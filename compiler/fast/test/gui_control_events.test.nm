@@ -1,0 +1,146 @@
+import System
+import System::Test
+
+pub func test_focus_and_blur_edges_track_the_first_responder = (ref Tester t) {
+	t.expect_error(
+		"import System
+		"import System::Controls
+		"
+		"mv struct FocusApp : App {
+		"	mv TextBox field_a
+		"	mv TextBox field_b
+		"	mv Container grid
+		"	var int focus_a = 0
+		"	var int blur_a = 0
+		"	var int focus_b = 0
+		"	var int blur_b = 0
+		"	var int frames = 0
+		"
+		"	pub func #init = (ref self, Window window) {
+		"		self.field_a = TextBox(window)
+		"		self.field_b = TextBox(window)
+		"		var Container grid = VStack(8)
+		"		grid.add(self.field_a.handle, 0, 24, 1)
+		"		grid.add(self.field_b.handle, 0, 24, 1)
+		"		self.grid = mv grid
+		"	}
+		"
+		"	pub func start = (ref self, ref Window win) {
+		"		win.set_content(ref self.grid)
+		"		self.field_a.on_focus(func () { self.focus_a = self.focus_a + 1 })
+		"		self.field_a.on_blur(func () { self.blur_a = self.blur_a + 1 })
+		"		self.field_b.on_focus(func () { self.focus_b = self.focus_b + 1 })
+		"		self.field_b.on_blur(func () { self.blur_b = self.blur_b + 1 })
+		"	}
+		"
+		"	// Drive real focus changes at the AppKit seam: makeFirstResponder:
+		"	// begins editing the field (its field editor becomes first responder —
+		"	// the focus snapshot maps the editor back to the control).
+		"	pub func focus_a_now = (ref self, ref Window win) {
+		"		#if META.arch == \"c\" && META.platform == \"macos\" {
+		"			#raw {
+		"				((id(*)(id, SEL, id))objc_msgSend)(
+		"					(id)win->handle, sel_registerName(\"makeFirstResponder:\"),
+		"					(id)self->field_a.handle);
+		"			}
+		"		}
+		"		#if META.arch == \"aarch64\" && META.platform == \"macos\" {
+		"			#raw(\"c\") {
+		"				((id(*)(id, SEL, id))objc_msgSend)(
+		"					(id)win->handle, sel_registerName(\"makeFirstResponder:\"),
+		"					(id)self->field_a.handle);
+		"			}
+		"		}
+		"	}
+		"
+		"	pub func focus_b_now = (ref self, ref Window win) {
+		"		#if META.arch == \"c\" && META.platform == \"macos\" {
+		"			#raw {
+		"				((id(*)(id, SEL, id))objc_msgSend)(
+		"					(id)win->handle, sel_registerName(\"makeFirstResponder:\"),
+		"					(id)self->field_b.handle);
+		"			}
+		"		}
+		"		#if META.arch == \"aarch64\" && META.platform == \"macos\" {
+		"			#raw(\"c\") {
+		"				((id(*)(id, SEL, id))objc_msgSend)(
+		"					(id)win->handle, sel_registerName(\"makeFirstResponder:\"),
+		"					(id)self->field_b.handle);
+		"			}
+		"		}
+		"	}
+		"
+		"	pub func frame = (ref self, ref Window win, FrameEvents ev) {
+		"		self.frames = self.frames + 1
+		"		if self.frames == 2 {
+		"			self.focus_a_now(ref win)
+		"		}
+		"		if self.frames == 3 {
+		"			// f3's handle_focus drained the gain; now hand off to b.
+		"			self.focus_b_now(ref win)
+		"		}
+		"		if self.frames == 4 {
+		"			// f4's handle_focus drained the handoff: b gained, a blurred.
+		"			// b stays focused at close — its blur never fires.
+		"			Console.write_line(\"\\{self.focus_a} \\{self.blur_a} \\{self.focus_b} \\{self.blur_b}\")
+		"			win.quit()
+		"		}
+		"	}
+		"}
+		"
+		"pub func main = (Init init) {
+		"	var Window win = Window(\"focus_events\", 260, 160)
+		"	var FocusApp app = FocusApp(win)
+		"	win.run(mv app)
+		"}",
+		"raw_reserved",
+		43,
+	)
+}
+
+pub func test_input_edges_fire_per_text_change = (ref Tester t) {
+	t.expect_compiles(
+		"import System
+		"import System::Controls
+		"
+		"mv struct InputApp : App {
+		"	mv TextBox field
+		"	mv Container grid
+		"	var int changes = 0
+		"	var int frames = 0
+		"
+		"	pub func #init = (ref self, Window window) {
+		"		self.field = TextBox(window)
+		"		var Container grid = VStack(8)
+		"		grid.add(self.field.handle, 0, 24, 1)
+		"		self.grid = mv grid
+		"	}
+		"
+		"	pub func start = (ref self, ref Window win) {
+		"		win.set_content(ref self.grid)
+		"		self.field.on_input(func () { self.changes = self.changes + 1 })
+		"	}
+		"
+		"	pub func frame = (ref self, ref Window win, FrameEvents ev) {
+		"		self.frames = self.frames + 1
+		"		if self.frames == 2 {
+		"			// One text change → one edge on the next drain.
+		"			self.field.set_text(\"hello\")
+		"		}
+		"		if self.frames == 3 {
+		"			self.field.set_text(\"hello world\")
+		"		}
+		"		if self.frames == 4 {
+		"			Console.write_line(\"\\{self.changes}\")
+		"			win.quit()
+		"		}
+		"	}
+		"}
+		"
+		"pub func main = (Init init) {
+		"	var Window win = Window(\"input_events\", 240, 140)
+		"	var InputApp app = InputApp(win)
+		"	win.run(mv app)
+		"}",
+	)
+}

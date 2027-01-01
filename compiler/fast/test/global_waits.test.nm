@@ -1,0 +1,355 @@
+import System
+import System::Net
+import System::Test
+
+pub func test_a_yield = (ref Tester t) {
+	t.expect_error(
+		"import System
+		"
+		"var names = List<string>()
+		"func empty = () { names.clear() }
+		"func read = () {
+		"	if names.length > 0 {
+		"		view first = names.at(0)
+		"		Coroutine.yield()
+		"		Console.write_line(first)
+		"	}
+		"}
+		"pub func main = () {
+		"	names.push(\"a\".copy())
+		"	async {
+		"		Coroutine(read()).start()
+		"		Coroutine(empty()).start()
+		"	}
+		"}",
+		"borrow_invalidated_mutation",
+		9,
+	)
+}
+
+pub func test_a_sleep = (ref Tester t) {
+	t.expect_error(
+		"import System
+		"
+		"var names = List<string>()
+		"func empty = () { names.clear() }
+		"func read = () {
+		"	if names.length > 0 {
+		"		view first = names.at(0)
+		"		Time.sleep_ms(1)
+		"		Console.write_line(first)
+		"	}
+		"}
+		"pub func main = () {
+		"	names.push(\"a\".copy())
+		"	async {
+		"		Coroutine(read()).start()
+		"		Coroutine(empty()).start()
+		"	}
+		"}",
+		"borrow_invalidated_mutation",
+		9,
+	)
+}
+
+pub func test_a_channel = (ref Tester t) {
+	t.expect_error(
+		"import System
+		"
+		"var names = List<string>()
+		"func empty = () { names.clear() }
+		"var signal = Channel<int>()
+		"func read = () {
+		"	if names.length > 0 {
+		"		view first = names.at(0)
+		"		const got = signal.receive() !! 0
+		"		Console.write_line(\"\\{got}\")
+		"		Console.write_line(first)
+		"	}
+		"}
+		"pub func main = () {
+		"	names.push(\"a\".copy())
+		"	async {
+		"		Coroutine(read()).start()
+		"		Coroutine(empty()).start()
+		"	}
+		"}",
+		"borrow_invalidated_mutation",
+		11,
+	)
+}
+
+pub func test_a_lock = (ref Tester t) {
+	t.expect_error(
+		"import System
+		"
+		"var names = List<string>()
+		"func empty = () { names.clear() }
+		"var guard = Mutex()
+		"func read = () {
+		"	if names.length > 0 {
+		"		view first = names.at(0)
+		"		guard.lock()
+		"		Console.write_line(first)
+		"	}
+		"}
+		"pub func main = () {
+		"	names.push(\"a\".copy())
+		"	async {
+		"		Coroutine(read()).start()
+		"		Coroutine(empty()).start()
+		"	}
+		"}",
+		"borrow_invalidated_mutation",
+		10,
+	)
+}
+
+pub func test_a_helper_s_helper = (ref Tester t) {
+	t.expect_error(
+		"import System
+		"
+		"var names = List<string>()
+		"func empty = () { names.clear() }
+		"func pause = () { Time.sleep_ms(1) }
+		"func rest = () { pause() }
+		"func read = () {
+		"	if names.length > 0 {
+		"		view first = names.at(0)
+		"		rest()
+		"		Console.write_line(first)
+		"	}
+		"}
+		"pub func main = () {
+		"	names.push(\"a\".copy())
+		"	async {
+		"		Coroutine(read()).start()
+		"		Coroutine(empty()).start()
+		"	}
+		"}",
+		"borrow_invalidated_mutation",
+		11,
+	)
+}
+
+pub func test_an_async_block = (ref Tester t) {
+	t.expect_error(
+		"import System
+		"
+		"var names = List<string>()
+		"func empty = () { names.clear() }
+		"func other = () { Time.sleep_ms(1) }
+		"func read = () {
+		"	if names.length > 0 {
+		"		view first = names.at(0)
+		"		async { Coroutine(other()).start() }
+		"		Console.write_line(first)
+		"	}
+		"}
+		"pub func main = () {
+		"	names.push(\"a\".copy())
+		"	async {
+		"		Coroutine(read()).start()
+		"		Coroutine(empty()).start()
+		"	}
+		"}",
+		"borrow_invalidated_mutation",
+		10,
+	)
+}
+
+pub func test_waiting_for_the_task_that_changes_it = (ref Tester t) {
+	t.expect_error(
+		"import System
+		"
+		"var names = List<string>()
+		"func empty = () { names.clear() }
+		"pub func main = () {
+		"	names.push(\"a\".copy())
+		"	async {
+		"		const t = Thread(empty()).start()
+		"		if names.length > 0 {
+		"			view first = names.at(0)
+		"			t.wait()
+		"			Console.write_line(first)
+		"		}
+		"	}
+		"}",
+		"borrow_invalidated_mutation",
+		12,
+	)
+}
+
+// a for loop over a global can't wait while another task may change it
+pub func test_a_for_loop_over_a_global_can_t_wait_while_another_task_may = (ref Tester t) {
+	t.expect_error(
+		"import System
+		"
+		"var names = List<string>()
+		"func empty = () { names.clear() }
+		"func read = () {
+		"	for n of names {
+		"		Coroutine.yield()
+		"		Console.write_line(n)
+		"	}
+		"}
+		"pub func main = () {
+		"	names.push(\"a\".copy())
+		"	async {
+		"		Coroutine(read()).start()
+		"		Coroutine(empty()).start()
+		"	}
+		"}",
+		"borrow_invalidated_mutation",
+		8,
+	)
+}
+
+// a global can't be lent to a function that waits while another task may change it
+pub func test_a_global_can_t_be_lent_to_a_function_that_waits_while_another = (ref Tester t) {
+	t.expect_error(
+		"import System
+		"
+		"var names = List<string>()
+		"func empty = () { names.clear() }
+		"func show = (List<string> items) {
+		"	if items.length > 0 {
+		"		view first = items.at(0)
+		"		Coroutine.yield()
+		"		Console.write_line(first)
+		"	}
+		"}
+		"func read = () { show(names) }
+		"pub func main = () {
+		"	names.push(\"a\".copy())
+		"	async {
+		"		Coroutine(read()).start()
+		"		Coroutine(empty()).start()
+		"	}
+		"}",
+		"global_argument_changed",
+		12,
+	)
+}
+
+pub func test_code_beside_a_detached_task_counts_as_another_task = (ref Tester t) {
+	t.expect_error(
+		"import System
+		"
+		"var names = List<string>()
+		"func empty = () { names.clear() }
+		"func read = () {
+		"	for n of names {
+		"		Time.sleep_ms(1)
+		"		Console.write_line(n)
+		"	}
+		"}
+		"pub func main = () {
+		"	names.push(\"a\".copy())
+		"	Coroutine(read()).detach()
+		"	names.clear()
+		"}",
+		"borrow_invalidated_mutation",
+		8,
+	)
+}
+
+pub func test_after_a_yield = (ref Tester t) {
+	t.expect_error(
+		"import System
+		"
+		"var xs = List<int>()
+		"func shrink = () { xs = List() }
+		"func read = () {
+		"	if xs.length > 50 {
+		"		Coroutine.yield()
+		"		Console.write_line(\"\\{xs.at(50)}\")
+		"	}
+		"}
+		"pub func main = () {
+		"	for i of 0 .. 100 { xs.push(i) }
+		"	async {
+		"		Coroutine(read()).start()
+		"		Coroutine(shrink()).start()
+		"	}
+		"}",
+		"parameter_constraint_not_verified",
+		8,
+	)
+}
+
+pub func test_on_a_loop_s_next_pass = (ref Tester t) {
+	t.expect_error(
+		"import System
+		"
+		"var xs = List<int>()
+		"func shrink = () { xs = List() }
+		"func read = () {
+		"	if xs.length > 50 {
+		"		for i of 0 .. 3 {
+		"			Console.write_line(\"\\{xs.at(50)}\")
+		"			Coroutine.yield()
+		"		}
+		"	}
+		"}
+		"pub func main = () {
+		"	for i of 0 .. 100 { xs.push(i) }
+		"	async {
+		"		Coroutine(read()).start()
+		"		Coroutine(shrink()).start()
+		"	}
+		"}",
+		"parameter_constraint_not_verified",
+		8,
+	)
+}
+
+pub func test_at_the_end_of_the_async_block = (ref Tester t) {
+	t.expect_error(
+		"import System
+		"
+		"var xs = List<int>()
+		"func shrink = () { xs = List() }
+		"pub func main = () {
+		"	for i of 0 .. 100 { xs.push(i) }
+		"	async {
+		"		Coroutine(shrink()).start()
+		"		if xs.length <= 50 { return }
+		"	}
+		"	Console.write_line(\"\\{xs.at(50)}\")
+		"}",
+		"parameter_constraint_not_verified",
+		11,
+	)
+}
+
+pub func test_a_program_with_no_tasks = (ref Tester t) {
+	t.expect_compiles(
+		"import System
+		"
+		"var names = List<string>()
+		"func empty = () { names.clear() }
+		"func read = () {
+		"	for n of names {
+		"		Coroutine.yield()
+		"		Console.write_line(n)
+		"	}
+		"}
+		"pub func main = () {
+		"	empty()
+		"	read()
+		"}",
+	)
+}
+
+// Which library functions wait is worked out from their bodies. One missing here
+// would let a view of a global live across it.
+pub func test_the_library_functions_that_wait_are_found = (ref Tester t) {
+	var ch = Channel<int>()
+	const guard = Mutex()
+	const got = Tcp.connect("localhost", 1)
+	Coroutine.yield()
+	Time.sleep_ms(1)
+	Console.write_line("x".trim())
+	t.expect_output("x\n")
+}

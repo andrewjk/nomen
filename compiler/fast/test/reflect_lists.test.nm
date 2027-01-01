@@ -1,0 +1,98 @@
+import System
+import System::Test
+
+// What JSON's list support is built on, each on its own.
+pub func test_an_array_field_of_small_elements_passed_as_an_argument = (ref Tester t) {
+	mv struct D {
+		pub var Array<bool> flags = [true, false]
+		pub var Array<int32> small = [1, 2, 3]
+	}
+	func count = (Array<bool> flags, out int) {
+		return flags.length
+	}
+	func total = (Array<int32> xs, out int) {
+		var n = 0
+		for x of xs {
+			n += x
+		}
+		return n
+	}
+	const d = D()
+	Console.write_line("\{count(d.flags)} \{total(d.small)}")
+	t.expect_output("2 6\n")
+}
+
+pub func test_a_ref_parameter_after_a_type_parameter = (ref Tester t) {
+	func bump<T> = (T x, type E, ref int n) {
+		n += META.name(E).length
+	}
+	var n = 1
+	bump("a", int, ref n)
+	Console.write_line("\{n > 0}")
+	t.expect_output("true\n")
+}
+
+pub func test_a_generic_call_takes_its_type_from_an_array_element = (ref Tester t) {
+	func show<T> = (T x) {
+		Console.write_line("\{META.name(T)} \{x}")
+	}
+	func each<E> = (Array<E> xs) {
+		for i of 0..xs.length {
+			show(xs.at(i))
+		}
+	}
+	const Array<int> a = [1]
+	show(a.at(0))
+	each(a)
+	const Array<string> b = ["x"]
+	show(b.at(0))
+	each(b)
+	t.expect_output("int 1\nint 1\nstring x\nstring x\n")
+}
+
+pub func test_list_truncate_drops_the_end_and_keeps_the_rest = (ref Tester t) {
+	var xs = List<string>()
+	xs.push("a")
+	xs.push("b")
+	xs.push("c")
+	if xs.length >= 1 {
+		xs.truncate(1)
+	}
+	Console.write_line("\{xs.length} \{xs.at(0)}")
+	xs.push("d")
+	Console.write_line("\{xs.length}")
+	var ns = List<int>()
+	ns.push(1)
+	ns.push(2)
+	ns.truncate(0)
+	Console.write_line("\{ns.length}")
+	t.expect_output("1 a\n2\n0\n")
+}
+
+pub func test_meta_generic_name_field_is_array_and_field_array_depth = (ref Tester t) {
+	func kind<T> = (T x) {
+		Console.write_line("[\{META.generic_name(T)}]")
+	}
+	mv struct P {
+		var int n
+		pub var Array<int> xs
+		pub var Array<Array<int>> grid
+	}
+	func arrays<T> = (T x) {
+		#for field of META.info(T).fields {
+			if field.is_array {
+				Console.write_line("\{field.name} \{field.array_depth}")
+			}
+			if field.array_depth == 2 {
+				Console.write_line("rows")
+			}
+			if field.array_depth == 0 {
+				Console.write_line("none")
+			}
+		}
+	}
+	kind(List<int>())
+	kind(1)
+	arrays(P(1, [2], [[3]]))
+	t.expect_output("[List]\n[]\nnone\nxs 1\ngrid 2\nrows\n")
+}

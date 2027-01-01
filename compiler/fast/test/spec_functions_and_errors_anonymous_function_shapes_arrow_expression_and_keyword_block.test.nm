@@ -1,0 +1,21 @@
+import System
+import System::Test
+
+var func(int, out int) quadrupler = func(x, out int) {
+	return x * 4
+}
+
+func apply = (func(out int) f, out int) { return f() }
+
+func program = () {
+	var a = 1
+	var b = 2
+	var int r1 = apply(() => a + b)
+	var int r2 = apply(func(out int) { return a + b })
+	Console.write_line("\{quadrupler(1)} \{r1} \{r2}")
+}
+
+pub func test_anonymous_function_shapes_arrow_expression_and_keyword_block = (ref Tester t) {
+	t.expect_output("4 3 3\n")
+	program()
+}

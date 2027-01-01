@@ -1,0 +1,446 @@
+import System
+import System::Test
+
+pub func test_set_of_a_call_result_reads_back_displaced_value_freed = (ref Tester t) {
+	func fake_parse = (string line, out string) {
+		return line.copy()
+	}
+
+	func main = () {
+		var items = List<string>()
+		items.push(fake_parse("a"))
+		items.push(fake_parse("b"))
+		var i = 0
+		while i < items.length; i += 1 {
+			items.set(i, fake_parse("x\{i}"))
+		}
+		Console.write("\{items.at_or(0, "?")}\{items.at_or(1, "?")}")
+	}
+	main()
+	t.expect_output("x0x1")
+}
+
+pub func test_set_across_the_growth_boundary = (ref Tester t) {
+	func fake_parse = (string line, out string) {
+		return line.copy()
+	}
+
+	func main = () {
+		var items = List<string>()
+		var i = 0
+		while i < 12; i += 1 {
+			items.push(fake_parse("\{i}"))
+		}
+		var j = 0
+		while j < items.length; j += 1 {
+			items.set(j, fake_parse("s\{j}"))
+		}
+		var acc = ""
+		var k = 0
+		while k < items.length; k += 1 {
+			acc = acc + items.at_or(k, "?")
+		}
+		Console.write(acc)
+	}
+	main()
+	t.expect_output("s0s1s2s3s4s5s6s7s8s9s10s11")
+}
+
+pub func test_set_of_a_ctor_result_into_a_struct_slot = (ref Tester t) {
+	mv struct Rec {
+		mv string name
+		var int a
+		var int b
+	}
+
+	func main = () {
+		var recs = List<Rec>()
+		recs.push(Rec("old0", 0, 0))
+		recs.push(Rec("old1", 1, 1))
+		var i = 0
+		while i < recs.length; i += 1 {
+			recs.set(i, Rec("new\{i}", i * 2, i * 3))
+		}
+		// Pop readback: a moved-out element owns its fields, so the pins avoid
+		// the pre-existing load-borrow teardown hazard (FOLLOWUP.md).
+		var total = 0
+		while recs.length > 0 {
+			var Rec r = recs.pop()
+			total = total + r.a + r.b
+		}
+		Console.write("\{total}")
+	}
+	main()
+	t.expect_output("5")
+}
+
+// Every slot is overwritten in place, then the whole list is
+// drained — audit counts one owner per heap string: the displaced
+// values must be reclaimed by the store (not leaked, not
+// double-freed at list teardown).
+pub func test_displaced_struct_value_is_destroyed_exactly_once = (ref Tester t) {
+	mv struct Rec {
+		mv string name
+		var int a
+	}
+
+	func main = () {
+		var recs = List<Rec>()
+		var i = 0
+		while i < 8; i += 1 {
+			recs.push(Rec("seed\{i}", i))
+		}
+		var j = 0
+		while j < recs.length; j += 1 {
+			recs.set(j, Rec("over\{j}", j))
+		}
+		var total = 0
+		while recs.length > 0 {
+			var Rec r = recs.pop()
+			total = total + r.a
+		}
+		Console.write("\{total}")
+	}
+	main()
+	t.expect_output("28")
+}
+
+pub func test_buffer_slot_store_of_a_call_result = (ref Tester t) {
+	func fake_parse = (string line, out string) {
+		return line.copy()
+	}
+
+	func main = () {
+		var buf = Buffer<string>()
+		buf.alloc(4)
+		buf.set(0, fake_parse("a"))
+		buf.set(1, fake_parse("b"))
+		buf.set(0, fake_parse("A"))
+		Console.write(buf.load(0))
+		Console.write(buf.load(1))
+		Console.write("\n")
+	}
+	main()
+	t.expect_output("Ab\n")
+}
+
+// The "a" replace path runs set_slot_ptr's displaced reclaim; the
+// insert path runs the bookkeeping. Audit on: the displaced "1" must
+// be freed exactly once.
+pub func test_insert_and_replace_paths_read_back = (ref Tester t) {
+	func fake_parse = (string line, out string) {
+		return line.copy()
+	}
+
+	func main = () {
+		var m = Map<string, string>()
+		m.set("a", fake_parse("1"))
+		m.set("b", fake_parse("2"))
+		m.set("a", fake_parse("9"))
+		Console.write("\{m.get_or("a", "?")}\{m.get_or("b", "?")}\{m.get_or("c", "?")}\{m.length}")
+	}
+	main()
+	t.expect_output("92?2")
+}
+
+pub func test_replace_path_across_rehash_growth = (ref Tester t) {
+	func fake_parse = (string line, out string) {
+		return line.copy()
+	}
+
+	func main = () {
+		var m = Map<int, string>()
+		var i = 0
+		while i < 40; i += 1 {
+			m.set(i, fake_parse("v\{i}"))
+		}
+		var j = 0
+		while j < 40; j += 1 {
+			m.set(j, fake_parse("w\{j}"))
+		}
+		var acc = ""
+		var k = 0
+		while k < 40; k += 1 {
+			acc = acc + m.get_or(k, "?")
+		}
+		Console.write(acc)
+		Console.write("\n\{m.length}")
+	}
+	main()
+	t.expect_output("w0w1w2w3w4w5w6w7w8w9w10w11w12w13w14w15w16w17w18w19w20w21w22w23w24w25w26w27w28w29w30w31w32w33w34w35w36w37w38w39\n40")
+}
+
+// A container element makes the replace path reclaim a whole
+// displaced List through `values.destroy_at` (its slab + slots) —
+// audit-clean on both backends. (A user-struct element is
+// unreachable in-source today: declaring `Map<string, SomeStruct>`
+// poisons every later `SomeStruct(...)` ctor call — pre-existing,
+// FOLLOWUP.md.)
+pub func test_container_values_ctor_result_into_the_probed_slot = (ref Tester t) {
+	func make = (int a, int b, out List<int>) {
+		var v = List<int>()
+		v.push(a)
+		v.push(b)
+		return v
+	}
+
+	func total = (Map<string, List<int>> m, out int) {
+		var acc = 0
+		var List<int> v = m.get_or("k", List<int>())
+		var i = 0
+		while i < v.length; i += 1 {
+			acc = acc + v.at_or(i, 0)
+		}
+		return acc
+	}
+
+	func main = () {
+		var Map<string, List<int>> m = Map<string, List<int>>()
+		m.set("k", make(1, 2))
+		m.set("k", make(30, 40))
+		Console.write("\{total(m)}")
+	}
+	main()
+	t.expect_output("70")
+}
+
+pub func test_scalar_elements_keep_the_set_callee = (ref Tester t) {
+	func main = () {
+		var xs = List<int>()
+		xs.push(1)
+		xs.push(2)
+		var i = 0
+		while i < xs.length; i += 1 {
+			xs.set(i, i * 10)
+		}
+		Console.write("\{xs.at_or(0, -1)}\{xs.at_or(1, -1)}")
+	}
+	main()
+	t.expect_output("010")
+}
+
+// A method call's receiver could alias the container — the hoisted
+// path stays (the same rule as push).
+pub func test_method_call_value_arguments_keep_the_hoisted_lowering = (ref Tester t) {
+	func main = () {
+		var items = List<string>()
+		items.push("a")
+		items.push("b")
+		var i = 0
+		while i < items.length; i += 1 {
+			items.set(i, items.at_or(i, "?").copy())
+		}
+		Console.write("\{items.at_or(0, "?")}\{items.at_or(1, "?")}")
+	}
+	main()
+	t.expect_output("ab")
+}
+
+// C backend: slot_ptr splice, displaced free, no temp, no set callee
+pub func test_c_backend_slot_ptr_splice_displaced_free_no_temp_no_set_callee = (ref Tester t) {
+	func fake_parse = (string line, out string) {
+		return line.copy()
+	}
+
+	func main = () {
+		var items = List<string>()
+		items.push(fake_parse("a"))
+		var i = 0
+		while i < items.length; i += 1 {
+			items.set(i, fake_parse("x"))
+		}
+		Console.write(items.at_or(0, "?"))
+	}
+	main()
+	t.expect_output("x")
+}
+
+pub func test_c_backend_struct_element_reclaims_through_the_slot_guard = (ref Tester t) {
+	mv struct Rec {
+		mv string name
+		var int a
+	}
+
+	func main = () {
+		var recs = List<Rec>()
+		recs.push(Rec("old", 1))
+		var i = 0
+		while i < recs.length; i += 1 {
+			recs.set(i, Rec("new", 2))
+		}
+		Console.write(recs.at_or(0, Rec("?", -1)).name)
+	}
+	main()
+	t.expect_output("new")
+}
+
+pub func test_c_backend_map_set_probes_through_set_slot_ptr = (ref Tester t) {
+	func fake_parse = (string line, out string) {
+		return line.copy()
+	}
+
+	func main = () {
+		var m = Map<string, string>()
+		m.set("k", fake_parse("v"))
+		Console.write(m.get_or("k", "?"))
+	}
+	main()
+	t.expect_output("v")
+}
+
+pub func test_set_or_panic_keeps_its_guarded_callee = (ref Tester t) {
+	func fake_parse = (string line, out string) {
+		return line.copy()
+	}
+
+	func main = () {
+		var items = List<string>()
+		items.push(fake_parse("a"))
+		items.set_or_panic(0, fake_parse("z"))
+		Console.write(items.at_or(0, "?"))
+	}
+	main()
+	t.expect_output("z")
+}
+
+// The donor spelling for set is NOT part of this tranche — it must
+// keep the ordinary (sound) mv transfer.
+pub func test_donor_form_keeps_the_ordinary_transfer = (ref Tester t) {
+	func fake_parse = (string line, out string) {
+		return line.copy()
+	}
+
+	func main = () {
+		var items = List<string>()
+		items.push(fake_parse("a"))
+		var p = fake_parse("donor")
+		if items.length > 0 {
+			items.set(0, mv p)
+		}
+		Console.write(items.at_or(0, "?"))
+	}
+	main()
+	t.expect_output("donor")
+}
+
+// a user struct with its own set and slot_ptr keeps the ordinary set call
+pub func test_a_user_struct_with_its_own_set_and_slot_ptr_keeps_the_ordinary = (ref Tester t) {
+	func fake_parse = (string line, out string) {
+		return line.copy()
+	}
+
+	mv struct Bag {
+		mv List<string> items
+		pub func set = (
+			ref self { items },
+			int i: i >= 0 && i < self.items.length,
+			mv string value
+		) {
+			Console.write("own set ")
+			self.items.set(i, mv value)
+		}
+		pub func slot_ptr = (ref self, int i, out int) {
+			return i
+		}
+	}
+
+	func main = () {
+		var l = List<string>()
+		l.push("a".copy())
+		var b = Bag(mv l)
+		if b.items.length > 0 {
+			b.set(0, fake_parse("x"))
+		}
+	}
+	main()
+	t.expect_output("own set ")
+}
+
+pub func test_list_elements_map_values_and_for_ref_items = (ref Tester tester) {
+	mv struct Tag {
+		mv name = ""
+		var n = 0
+		pub func #init = (ref self, string name, int n) {
+			self.name = name.copy()
+			self.n = n
+		}
+	}
+
+	func main = () {
+		var xs = List<List<int>>()
+		xs.push(List<int>())
+		xs.push(List<int>())
+		if xs.length > 1 {
+			ref v = xs.at(1)
+			v.push(1)
+			v = List<int>()
+			v.push(7)
+			v.push(8)
+			Console.write_line("v \{v.length}")
+		}
+		var tags = List<Tag>()
+		tags.push(Tag("a", 1))
+		if tags.length > 0 {
+			ref t = tags.at(0)
+			t = Tag("bb", 2)
+			Console.write_line("t \{t.name} \{t.n}")
+		}
+		for ref x of xs {
+			Console.write_line("x \{x.length}")
+		}
+		for ref t of tags {
+			Console.write_line("tag \{t.name}")
+		}
+		for ref x of xs {
+			x = List<int>()
+		}
+		var m = Map<string, List<int>>()
+		m.set("a", List<int>())
+		ref val = m.get_or_panic("a")
+		val.push(1)
+		val = List<int>()
+		val.push(2)
+		val.push(3)
+		ref w = m.get_or_panic("a")
+		Console.write_line("m \{w.length}")
+		for ref x of xs {
+			x.push(1)
+			x = List<int>()
+			x.push(4)
+		}
+		for ref x of xs {
+			Console.write_line("y \{x.length}")
+		}
+	}
+	main()
+	tester.expect_output("v 2
+		"t bb 2
+		"x 0
+		"x 2
+		"tag bb
+		"m 2
+		"y 1
+		"y 1
+	"")
+}
+
+pub func test_a_with_binding_from_a_fresh_value_a_copy_of_itself_or_a_move = (ref Tester t) {
+	const jobs = Locked(List<int>())
+	with(jobs) (ref q) {
+		q.push(1)
+		q = List<int>()
+		q.push(5)
+		q.push(6)
+		q = q.copy()
+		q.push(7)
+		Console.write_line("a \{q.length}")
+		var fresh = List<int>()
+		fresh.push(9)
+		fresh.push(9)
+		q = mv fresh
+	}
+	with(jobs) (ref q) {
+		Console.write_line("b \{q.length}")
+	}
+	t.expect_output("a 3\nb 2\n")
+}

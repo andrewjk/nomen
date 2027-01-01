@@ -1,0 +1,74 @@
+import System
+import System::Test
+
+// aarch64 treated the inline field as a heap buffer: it read each
+// element 8 bytes late and freed the struct's interior after the loop.
+pub func test_for_of_over_a_fixed_array_struct_field_twice_on_every_backend = (ref Tester t) {
+	mv struct Holder {
+		var n = 0
+		var string[3] items = ["a", "bb", "ccc"]
+	}
+
+	func main = () {
+		var h = Holder()
+		var total = 0
+		for s of h.items {
+			total += s.length
+		}
+		for s of h.items {
+			total += s.length
+		}
+		Console.write_line("\{total} \{h.items.at(2)}")
+	}
+	main()
+	t.expect_output("12 ccc\n")
+}
+
+// a mv param lent by ref is still destroyed when the function returns
+// The consumed scan counted \`ref h\` as an ownership escape, so the
+// teardown was skipped and the value leaked.
+pub func test_a_mv_param_lent_by_ref_is_still_destroyed_when_the_function = (ref Tester t) {
+	mv struct Handle {
+		pub var id = 0
+
+		pub func #destroy = (self) {
+			Console.write_line("destroy \{self.id}")
+		}
+	}
+
+	func bump = (ref Handle h) {
+		h.id += 1
+	}
+
+	func take = (mv Handle h) {
+		bump(ref h)
+		Console.write_line("took \{h.id}")
+	}
+
+	func main = () {
+		var h = Handle()
+		take(mv h)
+		Console.write_line("after")
+	}
+	main()
+	t.expect_output("took 1\ndestroy 1\nafter\n")
+}
+
+pub func test_no_advice_for_a_spawned_function_s_mv_parameter = (ref Tester t) {
+	t.expect_compiles(
+		"mv struct Handle {
+		"	pub var id = 0
+		"}
+		"
+		"func work = (mv Handle h) {
+		"	Console.write_line(\"\\{h.id}\")
+		"}
+		"
+		"pub func main = () {
+		"	async {
+		"		var h = Handle()
+		"		Coroutine(work(mv h)).start()
+		"	}
+		"}",
+	)
+}

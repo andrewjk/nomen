@@ -1,0 +1,1332 @@
+import System
+import System::Crypto
+import System::Test
+import System::Text
+
+pub func test_rfc_4648_section_10_vectors_padded = (ref Tester t) {
+	func show = (view string text) {
+		match Base64.decode(text) {
+			case .ok(b) -> Console.write_line("ok \{b}")
+			case .fail(e) {
+				match e {
+					case .invalid_length -> Console.write_line("invalid_length")
+					case .invalid_character(p) -> Console.write_line("invalid_character \{p}")
+					case .invalid_padding -> Console.write_line("invalid_padding")
+				}
+			}
+		}
+	}
+
+	func show_url = (view string text) {
+		match Base64.decode_url(text) {
+			case .ok(b) -> Console.write_line("ok \{Hex.encode(b)}")
+			case .fail(e) {
+				match e {
+					case .invalid_length -> Console.write_line("invalid_length")
+					case .invalid_character(p) -> Console.write_line("invalid_character \{p}")
+					case .invalid_padding -> Console.write_line("invalid_padding")
+				}
+			}
+		}
+	}
+
+	func show_hex = (view string text) {
+		match Hex.decode(text) {
+			case .ok(b) -> Console.write_line("ok \{b}")
+			case .fail(e) {
+				match e {
+					case .invalid_length -> Console.write_line("invalid_length")
+					case .invalid_character(p) -> Console.write_line("invalid_character \{p}")
+				}
+			}
+		}
+	}
+
+	func main = () {
+		Console.write_line("[" + Base64.encode("") + "]")
+		Console.write_line("[" + Base64.encode("f") + "]")
+		Console.write_line("[" + Base64.encode("fo") + "]")
+		Console.write_line("[" + Base64.encode("foo") + "]")
+		Console.write_line("[" + Base64.encode("foob") + "]")
+		Console.write_line("[" + Base64.encode("fooba") + "]")
+		Console.write_line("[" + Base64.encode("foobar") + "]")
+	}
+	main()
+	t.expect_output("[]
+		"[Zg==]
+		"[Zm8=]
+		"[Zm9v]
+		"[Zm9vYg==]
+		"[Zm9vYmE=]
+		"[Zm9vYmFy]
+	"")
+}
+
+pub func test_url_safe_alphabet_omits_padding = (ref Tester t) {
+	func show = (view string text) {
+		match Base64.decode(text) {
+			case .ok(b) -> Console.write_line("ok \{b}")
+			case .fail(e) {
+				match e {
+					case .invalid_length -> Console.write_line("invalid_length")
+					case .invalid_character(p) -> Console.write_line("invalid_character \{p}")
+					case .invalid_padding -> Console.write_line("invalid_padding")
+				}
+			}
+		}
+	}
+
+	func show_url = (view string text) {
+		match Base64.decode_url(text) {
+			case .ok(b) -> Console.write_line("ok \{Hex.encode(b)}")
+			case .fail(e) {
+				match e {
+					case .invalid_length -> Console.write_line("invalid_length")
+					case .invalid_character(p) -> Console.write_line("invalid_character \{p}")
+					case .invalid_padding -> Console.write_line("invalid_padding")
+				}
+			}
+		}
+	}
+
+	func show_hex = (view string text) {
+		match Hex.decode(text) {
+			case .ok(b) -> Console.write_line("ok \{b}")
+			case .fail(e) {
+				match e {
+					case .invalid_length -> Console.write_line("invalid_length")
+					case .invalid_character(p) -> Console.write_line("invalid_character \{p}")
+				}
+			}
+		}
+	}
+
+	func main = () {
+
+		Console.write_line("[" + Base64.encode_url("") + "]")
+		Console.write_line("[" + Base64.encode_url("f") + "]")
+		Console.write_line("[" + Base64.encode_url("fo") + "]")
+		Console.write_line("[" + Base64.encode_url("foo") + "]")
+		Console.write_line("[" + Base64.encode_url("foob") + "]")
+		Console.write_line("[" + Base64.encode_url("fooba") + "]")
+		Console.write_line("[" + Base64.encode_url("foobar") + "]")
+		Console.write_line(Base64.encode("\xFB\xFF") + " " + Base64.encode_url("\xFB\xFF"))
+		Console.write_line(Base64.encode("\xFB\xEF\xBE") + " " + Base64.encode_url("\xFB\xEF\xBE"))
+
+	}
+	main()
+	t.expect_output("[]
+		"[Zg]
+		"[Zm8]
+		"[Zm9v]
+		"[Zm9vYg]
+		"[Zm9vYmE]
+		"[Zm9vYmFy]
+		"+/8= -_8
+		"++++ ----
+	"")
+}
+
+pub func test_every_byte_value_round_trips_through_both_alphabets = (ref Tester t) {
+	func show = (view string text) {
+		match Base64.decode(text) {
+			case .ok(b) -> Console.write_line("ok \{b}")
+			case .fail(e) {
+				match e {
+					case .invalid_length -> Console.write_line("invalid_length")
+					case .invalid_character(p) -> Console.write_line("invalid_character \{p}")
+					case .invalid_padding -> Console.write_line("invalid_padding")
+				}
+			}
+		}
+	}
+
+	func show_url = (view string text) {
+		match Base64.decode_url(text) {
+			case .ok(b) -> Console.write_line("ok \{Hex.encode(b)}")
+			case .fail(e) {
+				match e {
+					case .invalid_length -> Console.write_line("invalid_length")
+					case .invalid_character(p) -> Console.write_line("invalid_character \{p}")
+					case .invalid_padding -> Console.write_line("invalid_padding")
+				}
+			}
+		}
+	}
+
+	func show_hex = (view string text) {
+		match Hex.decode(text) {
+			case .ok(b) -> Console.write_line("ok \{b}")
+			case .fail(e) {
+				match e {
+					case .invalid_length -> Console.write_line("invalid_length")
+					case .invalid_character(p) -> Console.write_line("invalid_character \{p}")
+				}
+			}
+		}
+	}
+
+	func main = () {
+
+		var sb = StringBuilder()
+		for i of 0 .. 256 {
+			sb.append_char(i as char)
+		}
+		const data = sb.to_string()
+		Console.write_line(Base64.encode("\x00\x00\x00\x00"))
+		show_url("AAEC")
+		const std = Base64.encode(data)
+		const url = Base64.encode_url(data)
+		Console.write_line(std)
+		Console.write_line(url)
+		match Base64.decode(std) {
+			case .ok(b) -> Console.write_line("\{b == data}")
+			case .fail(e) -> Console.write_line("fail")
+		}
+		match Base64.decode_url(url) {
+			case .ok(b) -> Console.write_line("\{b == data}")
+			case .fail(e) -> Console.write_line("fail")
+		}
+
+	}
+	main()
+	t.expect_output("AAAAAA==
+		"ok 000102
+		"AAECAwQFBgcICQoLDA0ODxAREhMUFRYXGBkaGxwdHh8gISIjJCUmJygpKissLS4vMDEyMzQ1Njc4OTo7PD0+P0BBQkNERUZHSElKS0xNTk9QUVJTVFVWV1hZWltcXV5fYGFiY2RlZmdoaWprbG1ub3BxcnN0dXZ3eHl6e3x9fn+AgYKDhIWGh4iJiouMjY6PkJGSk5SVlpeYmZqbnJ2en6ChoqOkpaanqKmqq6ytrq+wsbKztLW2t7i5uru8vb6/wMHCw8TFxsfIycrLzM3Oz9DR0tPU1dbX2Nna29zd3t/g4eLj5OXm5+jp6uvs7e7v8PHy8/T19vf4+fr7/P3+/w==
+		"AAECAwQFBgcICQoLDA0ODxAREhMUFRYXGBkaGxwdHh8gISIjJCUmJygpKissLS4vMDEyMzQ1Njc4OTo7PD0-P0BBQkNERUZHSElKS0xNTk9QUVJTVFVWV1hZWltcXV5fYGFiY2RlZmdoaWprbG1ub3BxcnN0dXZ3eHl6e3x9fn-AgYKDhIWGh4iJiouMjY6PkJGSk5SVlpeYmZqbnJ2en6ChoqOkpaanqKmqq6ytrq-wsbKztLW2t7i5uru8vb6_wMHCw8TFxsfIycrLzM3Oz9DR0tPU1dbX2Nna29zd3t_g4eLj5OXm5-jp6uvs7e7v8PHy8_T19vf4-fr7_P3-_w
+		"true
+		"true
+	"")
+}
+
+pub func test_rfc_4648_section_10_vectors = (ref Tester t) {
+	func show = (view string text) {
+		match Base64.decode(text) {
+			case .ok(b) -> Console.write_line("ok \{b}")
+			case .fail(e) {
+				match e {
+					case .invalid_length -> Console.write_line("invalid_length")
+					case .invalid_character(p) -> Console.write_line("invalid_character \{p}")
+					case .invalid_padding -> Console.write_line("invalid_padding")
+				}
+			}
+		}
+	}
+
+	func show_url = (view string text) {
+		match Base64.decode_url(text) {
+			case .ok(b) -> Console.write_line("ok \{Hex.encode(b)}")
+			case .fail(e) {
+				match e {
+					case .invalid_length -> Console.write_line("invalid_length")
+					case .invalid_character(p) -> Console.write_line("invalid_character \{p}")
+					case .invalid_padding -> Console.write_line("invalid_padding")
+				}
+			}
+		}
+	}
+
+	func show_hex = (view string text) {
+		match Hex.decode(text) {
+			case .ok(b) -> Console.write_line("ok \{b}")
+			case .fail(e) {
+				match e {
+					case .invalid_length -> Console.write_line("invalid_length")
+					case .invalid_character(p) -> Console.write_line("invalid_character \{p}")
+				}
+			}
+		}
+	}
+
+	func main = () {
+		show("")
+		show("Zg==")
+		show("Zm8=")
+		show("Zm9v")
+		show("Zm9vYg==")
+		show("Zm9vYmE=")
+		show("Zm9vYmFy")
+	}
+	main()
+	t.expect_output("ok 
+		"ok f
+		"ok fo
+		"ok foo
+		"ok foob
+		"ok fooba
+		"ok foobar
+	"")
+}
+
+pub func test_url_safe_decode_accepts_padded_and_unpadded_input = (ref Tester t) {
+	func show = (view string text) {
+		match Base64.decode(text) {
+			case .ok(b) -> Console.write_line("ok \{b}")
+			case .fail(e) {
+				match e {
+					case .invalid_length -> Console.write_line("invalid_length")
+					case .invalid_character(p) -> Console.write_line("invalid_character \{p}")
+					case .invalid_padding -> Console.write_line("invalid_padding")
+				}
+			}
+		}
+	}
+
+	func show_url = (view string text) {
+		match Base64.decode_url(text) {
+			case .ok(b) -> Console.write_line("ok \{Hex.encode(b)}")
+			case .fail(e) {
+				match e {
+					case .invalid_length -> Console.write_line("invalid_length")
+					case .invalid_character(p) -> Console.write_line("invalid_character \{p}")
+					case .invalid_padding -> Console.write_line("invalid_padding")
+				}
+			}
+		}
+	}
+
+	func show_hex = (view string text) {
+		match Hex.decode(text) {
+			case .ok(b) -> Console.write_line("ok \{b}")
+			case .fail(e) {
+				match e {
+					case .invalid_length -> Console.write_line("invalid_length")
+					case .invalid_character(p) -> Console.write_line("invalid_character \{p}")
+				}
+			}
+		}
+	}
+
+	func main = () {
+
+		show_url("Zg")
+		show_url("Zg==")
+		show_url("Zm8")
+		show_url("Zm8=")
+		show_url("-_8")
+		show_url("-_8=")
+		show_url("----")
+
+	}
+	main()
+	t.expect_output("ok 66
+		"ok 66
+		"ok 666f
+		"ok 666f
+		"ok fbff
+		"ok fbff
+		"ok fbefbe
+	"")
+}
+
+pub func test_invalid_input_reports_the_error = (ref Tester t) {
+	func show = (view string text) {
+		match Base64.decode(text) {
+			case .ok(b) -> Console.write_line("ok \{b}")
+			case .fail(e) {
+				match e {
+					case .invalid_length -> Console.write_line("invalid_length")
+					case .invalid_character(p) -> Console.write_line("invalid_character \{p}")
+					case .invalid_padding -> Console.write_line("invalid_padding")
+				}
+			}
+		}
+	}
+
+	func show_url = (view string text) {
+		match Base64.decode_url(text) {
+			case .ok(b) -> Console.write_line("ok \{Hex.encode(b)}")
+			case .fail(e) {
+				match e {
+					case .invalid_length -> Console.write_line("invalid_length")
+					case .invalid_character(p) -> Console.write_line("invalid_character \{p}")
+					case .invalid_padding -> Console.write_line("invalid_padding")
+				}
+			}
+		}
+	}
+
+	func show_hex = (view string text) {
+		match Hex.decode(text) {
+			case .ok(b) -> Console.write_line("ok \{b}")
+			case .fail(e) {
+				match e {
+					case .invalid_length -> Console.write_line("invalid_length")
+					case .invalid_character(p) -> Console.write_line("invalid_character \{p}")
+				}
+			}
+		}
+	}
+
+	func main = () {
+
+		show("Zg")
+		show("Zg=")
+		show("Zm9vY")
+		show("Zm9v!A==")
+		show("Zm9v\nYmE")
+		show("-_8=")
+		show("Zg=a")
+		show("Z===")
+		show("====")
+		show("Zh==")
+		show("Zm9=")
+		show_url("Z")
+		show_url("Zg=")
+		show_url("+/8")
+		show_url("Zh")
+
+	}
+	main()
+	t.expect_output("invalid_length
+		"invalid_length
+		"invalid_length
+		"invalid_character 4
+		"invalid_character 4
+		"invalid_character 0
+		"invalid_padding
+		"invalid_padding
+		"invalid_padding
+		"invalid_padding
+		"invalid_padding
+		"invalid_length
+		"invalid_padding
+		"invalid_character 0
+		"invalid_padding
+	"")
+}
+
+pub func test_rfc_4648_base16_vectors_lowercase_out_either_case_in = (ref Tester t) {
+	func show = (view string text) {
+		match Base64.decode(text) {
+			case .ok(b) -> Console.write_line("ok \{b}")
+			case .fail(e) {
+				match e {
+					case .invalid_length -> Console.write_line("invalid_length")
+					case .invalid_character(p) -> Console.write_line("invalid_character \{p}")
+					case .invalid_padding -> Console.write_line("invalid_padding")
+				}
+			}
+		}
+	}
+
+	func show_url = (view string text) {
+		match Base64.decode_url(text) {
+			case .ok(b) -> Console.write_line("ok \{Hex.encode(b)}")
+			case .fail(e) {
+				match e {
+					case .invalid_length -> Console.write_line("invalid_length")
+					case .invalid_character(p) -> Console.write_line("invalid_character \{p}")
+					case .invalid_padding -> Console.write_line("invalid_padding")
+				}
+			}
+		}
+	}
+
+	func show_hex = (view string text) {
+		match Hex.decode(text) {
+			case .ok(b) -> Console.write_line("ok \{b}")
+			case .fail(e) {
+				match e {
+					case .invalid_length -> Console.write_line("invalid_length")
+					case .invalid_character(p) -> Console.write_line("invalid_character \{p}")
+				}
+			}
+		}
+	}
+
+	func main = () {
+
+		Console.write_line("[" + Hex.encode("") + "]")
+		Console.write_line("[" + Hex.encode("f") + "]")
+		Console.write_line("[" + Hex.encode("fo") + "]")
+		Console.write_line("[" + Hex.encode("foo") + "]")
+		Console.write_line("[" + Hex.encode("foob") + "]")
+		Console.write_line("[" + Hex.encode("fooba") + "]")
+		Console.write_line("[" + Hex.encode("foobar") + "]")
+		Console.write_line(Hex.encode("\x00\x7F\x80\xFF"))
+		show_hex("666F6F626172")
+		match Hex.decode("00ff0001") {
+			case .ok(b) -> Console.write_line("\{b.length} \{Hex.encode(b)}")
+			case .fail(e) -> Console.write_line("fail")
+		}
+		show_hex("666f6F626172")
+		show_hex("")
+		show_hex("666")
+		show_hex("6g")
+		show_hex("x6")
+
+	}
+	main()
+	t.expect_output("[]
+		"[66]
+		"[666f]
+		"[666f6f]
+		"[666f6f62]
+		"[666f6f6261]
+		"[666f6f626172]
+		"007f80ff
+		"ok foobar
+		"4 00ff0001
+		"ok foobar
+		"ok 
+		"invalid_length
+		"invalid_character 1
+		"invalid_character 0
+	"")
+}
+
+pub func test_rfc_8439_2_8_2_seal_open_and_rejected_changes = (ref Tester t) {
+	const key = Hex.decode("808182838485868788898a8b8c8d8e8f909192939495969798999a9b9c9d9e9f") !! ""
+	const nonce = Hex.decode("070000004041424344454647") !! ""
+	const aad = Hex.decode("50515253c0c1c2c3c4c5c6c7") !! ""
+	const sealed = ChaCha20Poly1305.seal(
+		key,
+		nonce,
+		"Ladies and Gentlemen of the class of '99: If I could offer you only one tip for the future, sunscreen would be it.",
+		aad,
+	) !! ""
+	Console.write_line(Hex.encode(sealed))
+	Console.write_line(ChaCha20Poly1305.open(key, nonce, sealed, aad) !! "rejected")
+	// Wrong aad, wrong nonce, wrong key, a flipped bit, a cut tag.
+	Console.write_line(ChaCha20Poly1305.open(key, nonce, sealed, "x") !! "rejected")
+	const nonce2 = Hex.decode("070000004041424344454648") !! ""
+	Console.write_line(ChaCha20Poly1305.open(key, nonce2, sealed, aad) !! "rejected")
+	const key2 = Hex.decode("908182838485868788898a8b8c8d8e8f909192939495969798999a9b9c9d9e9f") !! ""
+	Console.write_line(ChaCha20Poly1305.open(key2, nonce, sealed, aad) !! "rejected")
+	const flipped = sealed.substring(0, 5) + "\x00" + sealed.substring(6, sealed.length)
+	Console.write_line(ChaCha20Poly1305.open(key, nonce, flipped, aad) !! "rejected")
+	Console.write_line(ChaCha20Poly1305.open(
+		key,
+		nonce,
+		sealed.substring(0, 20),
+		aad,
+	) !! "rejected")
+	t.expect_output("d31a8d34648e60db7b86afbc53ef7ec2a4aded51296e08fea9e2b5a736ee62d63dbea45e8ca9671282fafb69da92728b1a71de0a9e060b2905d6a5b67ecd3b3692ddbd7f2d778b8c9803aee328091b58fab324e4fad675945585808b4831d7bc3ff4def08e4b7a9de576d26586cec64b61161ae10b594f09e26a7e902ecbd0600691
+		"Ladies and Gentlemen of the class of '99: If I could offer you only one tip for the future, sunscreen would be it.
+		"rejected
+		"rejected
+		"rejected
+		"rejected
+		"rejected
+	"")
+}
+
+pub func test_errors_name_the_bad_input = (ref Tester t) {
+	func describe = (string ! CryptoError r, out string) {
+		return match r {
+			case .ok(s) -> "ok \{s.length}"
+			case .fail(e) -> match e {
+				case .invalid_key -> "invalid_key"
+				case .invalid_argument -> "invalid_argument"
+				case .not_authentic -> "not_authentic"
+				case .unsupported -> "unsupported"
+				case .failed -> "failed"
+			}
+		}
+	}
+	const key = "k" * 32
+	Console.write_line(describe(ChaCha20Poly1305.seal("short", "n" * 12, "hi")))
+	Console.write_line(describe(ChaCha20Poly1305.seal(key, "n" * 11, "hi")))
+	Console.write_line(describe(ChaCha20Poly1305.seal(key, "n" * 12, "")))
+	Console.write_line(describe(ChaCha20Poly1305.open(key, "n" * 12, "")))
+	Console.write_line(describe(XChaCha20Poly1305.seal(key, "n" * 12, "hi")))
+	Console.write_line(describe(XChaCha20Poly1305.open(key, "n" * 24, "x" * 40)))
+	t.expect_output("invalid_key
+		"invalid_argument
+		"ok 16
+		"not_authentic
+		"invalid_argument
+		"not_authentic
+	"")
+}
+
+pub func test_block_boundary_lengths_match_node_s_chacha20_poly1305 = (ref Tester t) {
+	func bytes = (int n, int mul, int add, out string) {
+		var sb = StringBuilder()
+		for i of 0 .. n {
+			sb.append_char(((i * mul + add) & 0xFF) as char)
+		}
+		return sb.to_string()
+	}
+	const key = bytes(32, 7, 3)
+	const nonce = bytes(12, 13, 1)
+	const lengths = [0, 1, 15, 16, 17, 63, 64, 65, 127, 128, 129, 300]
+	for n of lengths {
+		const plain = bytes(n, 31, 5)
+		const aad = bytes(n % 23, 1, 0)
+		const sealed = ChaCha20Poly1305.seal(key, nonce, plain, aad) !! ""
+		const opened = ChaCha20Poly1305.open(key, nonce, sealed, aad) !! "rejected"
+		Console.write_line("\{Hex.encode(sealed)} \{opened == plain}")
+	}
+	t.expect_output("25961b251baf32227117e475b37ab47b true
+		"9090f392aa9be40af339afe497b03fef9a true
+		"900ae4efa9d4c1a9b7b0c815abe5fdf03320adc350dc30203f872c33d6a85d true
+		"900ae4efa9d4c1a9b7b0c815abe5fd2dc2b592d57d8c26ac9826020478981756 true
+		"900ae4efa9d4c1a9b7b0c815abe5fd2d1c0ae8b6816d011c6fe1b5605f6e714e32 true
+		"900ae4efa9d4c1a9b7b0c815abe5fd2d1c33023f62f316ac986562832ae96c3284ba8039b3891d214d1929961f669e9d6202d4bf57faf1798d5d8cc9edce11f3d59347af3541055f5222b25bf11624 true
+		"900ae4efa9d4c1a9b7b0c815abe5fd2d1c33023f62f316ac986562832ae96c3284ba8039b3891d214d1929961f669e9d6202d4bf57faf1798d5d8cc9edce11db2fde8e005871819f77b6ff3775fdbc6f true
+		"900ae4efa9d4c1a9b7b0c815abe5fd2d1c33023f62f316ac986562832ae96c3284ba8039b3891d214d1929961f669e9d6202d4bf57faf1798d5d8cc9edce11db6af132257267edec005a76c9f6e5f1832a true
+		"900ae4efa9d4c1a9b7b0c815abe5fd2d1c33023f62f316ac986562832ae96c3284ba8039b3891d214d1929961f669e9d6202d4bf57faf1798d5d8cc9edce11db6a67981e0806bada1be513ae8706604dddd01fee336897410cc61a5f5f24564905b9f3506cd4b3b615b15d3df5f67e1440af435b0c98fc94a4f4f2c22da3269e58f2a4eb2f0a2e914680001bfc977e true
+		"900ae4efa9d4c1a9b7b0c815abe5fd2d1c33023f62f316ac986562832ae96c3284ba8039b3891d214d1929961f669e9d6202d4bf57faf1798d5d8cc9edce11db6a67981e0806bada1be513ae8706604dddd01fee336897410cc61a5f5f24564905b9f3506cd4b3b615b15d3df5f67e1440af435b0c98fc94a4f4f2c22da326f2530490197c15d111164e17044d054868 true
+		"900ae4efa9d4c1a9b7b0c815abe5fd2d1c33023f62f316ac986562832ae96c3284ba8039b3891d214d1929961f669e9d6202d4bf57faf1798d5d8cc9edce11db6a67981e0806bada1be513ae8706604dddd01fee336897410cc61a5f5f24564905b9f3506cd4b3b615b15d3df5f67e1440af435b0c98fc94a4f4f2c22da326f20c7d557209fdbf05272fc003b8f259cc14 true
+		"900ae4efa9d4c1a9b7b0c815abe5fd2d1c33023f62f316ac986562832ae96c3284ba8039b3891d214d1929961f669e9d6202d4bf57faf1798d5d8cc9edce11db6a67981e0806bada1be513ae8706604dddd01fee336897410cc61a5f5f24564905b9f3506cd4b3b615b15d3df5f67e1440af435b0c98fc94a4f4f2c22da326f20c7329ab96e255702dea6df9651297a625ee7e23ad1e3db297bb87d3af110bfd6c9e61fcc08d154545cf4348c994f44c7d3af7fed116938f13dcdfc495807834dcd22e95f699d1b22b9af4ad394ccd0b9f1a19fae775540e2c53cc73f0d49ad56292778ba36bb0332646734765945819f10422e45e3f48512d5accf4092410c3bb0bbc3a7a9f2c4834c23f75055a61c597c6dc8d5b773fd541d087f535ac60d374fd3f0d72f828cedcd25b594998a1690614a23c7b6568e3af1ae371 true
+	"")
+}
+
+pub func test_draft_irtf_cfrg_xchacha_a_3_1_seal_and_open = (ref Tester t) {
+	const key = Hex.decode("808182838485868788898a8b8c8d8e8f909192939495969798999a9b9c9d9e9f") !! ""
+	const nonce = Hex.decode("404142434445464748494a4b4c4d4e4f5051525354555657") !! ""
+	const aad = Hex.decode("50515253c0c1c2c3c4c5c6c7") !! ""
+	const sealed = XChaCha20Poly1305.seal(
+		key,
+		nonce,
+		"Ladies and Gentlemen of the class of '99: If I could offer you only one tip for the future, sunscreen would be it.",
+		aad,
+	) !! ""
+	Console.write_line(Hex.encode(sealed))
+	Console.write_line(XChaCha20Poly1305.open(key, nonce, sealed, aad) !! "rejected")
+	Console.write_line(XChaCha20Poly1305.open(key, nonce, sealed) !! "rejected")
+	t.expect_output("bd6d179d3e83d43b9576579493c0e939572a1700252bfaccbed2902c21396cbb731c7f1b0b4aa6440bf3a82f4eda7e39ae64c6708c54c216cb96b72e1213b4522f8c9ba40db5d945b11b69b982c1bb9e3f3fac2bc369488f76b2383565d3fff921f9664c97637da9768812f615c68b13b52ec0875924c1c7987947deafd8780acf49
+		"Ladies and Gentlemen of the class of '99: If I could offer you only one tip for the future, sunscreen would be it.
+		"rejected
+	"")
+}
+
+// sign and verify with -----BEGIN EC PRIVATE KEY-----\nMHcCAQEEIKKbTFnZmondyo+ZyHkyqv5V9DyCC38UGm7WSnRnVU8woAoGCCqGSM49\nAwEHoUQDQgAE7uC8Vk9AhzVi/QVI0GueOwxtDzqBF2rN54lb+gHVKliGkqGNJGlp\nh9eSjQ6vfkWvAOCM4HasOSar28bCvf7Zgw==\n-----END EC PRIVATE KEY-----\n, PKCS#8 and SPKI PEM keys
+pub func test_sign_and_verify_with_begin_ec_private_key = (ref Tester t) {
+	t.expect_output("supported true
+		"sec1 64 true false true
+		"pkcs8 64 true true
+		"openssl true false
+		"public key true
+		"malformed false false
+	"")
+const sec1 = "-----BEGIN EC PRIVATE KEY-----\nMHcCAQEEIKKbTFnZmondyo+ZyHkyqv5V9DyCC38UGm7WSnRnVU8woAoGCCqGSM49\nAwEHoUQDQgAE7uC8Vk9AhzVi/QVI0GueOwxtDzqBF2rN54lb+gHVKliGkqGNJGlp\nh9eSjQ6vfkWvAOCM4HasOSar28bCvf7Zgw==\n-----END EC PRIVATE KEY-----\n"
+const pkcs8 = "-----BEGIN PRIVATE KEY-----\nMIGHAgEAMBMGByqGSM49AgEGCCqGSM49AwEHBG0wawIBAQQgoptMWdmaid3Kj5nI\neTKq/lX0PIILfxQabtZKdGdVTzChRANCAATu4LxWT0CHNWL9BUjQa547DG0POoEX\nas3niVv6AdUqWIaSoY0kaWmH15KNDq9+Ra8A4Izgdqw5JqvbxsK9/tmD\n-----END PRIVATE KEY-----\n"
+const public_pem = "-----BEGIN PUBLIC KEY-----\nMFkwEwYHKoZIzj0CAQYIKoZIzj0DAQcDQgAE7uC8Vk9AhzVi/QVI0GueOwxtDzqB\nF2rN54lb+gHVKliGkqGNJGlph9eSjQ6vfkWvAOCM4HasOSar28bCvf7Zgw==\n-----END PUBLIC KEY-----\n"
+Console.write_line("supported \{EcdsaP256.is_supported()}")
+match EcdsaP256.sign(sec1, "header.payload") {
+	case .ok(sig) -> Console.write_line("sec1 \{sig.length} \{EcdsaP256.verify(public_pem, "header.payload", sig)} \{EcdsaP256.verify(public_pem, "header.payloaX", sig)} \{EcdsaP256.verify(sec1, "header.payload", sig)}")
+	case .fail(e) -> Console.write_line("sec1 failed")
+}
+match EcdsaP256.sign(pkcs8, "header.payload") {
+	case .ok(sig) -> Console.write_line("pkcs8 \{sig.length} \{EcdsaP256.verify(public_pem, "header.payload", sig)} \{EcdsaP256.verify(pkcs8, "header.payload", sig)}")
+	case .fail(e) -> Console.write_line("pkcs8 failed")
+}
+const reference = Hex.decode("7618e95fbff45b51ca094eaea8a72df380d383758ecbf4fc1ba402b90a7a22f532e096a6f131fda3ef1465c99f5482ed8f0bc3521b09572326b625642c26e8df") !! return
+Console.write_line("openssl \{EcdsaP256.verify(public_pem, "header.payload", reference)} \{EcdsaP256.verify(public_pem, "header.payload!", reference)}")
+match EcdsaP256.sign(public_pem, "x") {
+	case .ok(sig) -> Console.write_line("signed with a public key")
+	case .fail(e) -> Console.write_line("public key \{e == CryptoError.invalid_key}")
+}
+Console.write_line("malformed \{EcdsaP256.verify("nope", "x", reference)} \{EcdsaP256.verify(public_pem, "x", "short")}")
+}
+
+pub func test_rfc_8032_vectors_public_keys_and_node_s_signatures = (ref Tester t) {
+	func show = (string ! CryptoError r) {
+		match r {
+			case .ok(bytes) -> Console.write_line(Hex.encode(bytes))
+			case .fail(e) -> Console.write_line("error")
+		}
+	}
+
+	func main = () {
+
+		show(Ed25519.public_key("\x9d\x61\xb1\x9d\xef\xfd\x5a\x60\xba\x84\x4a\xf4\x92\xec\x2c\xc4\x44\x49\xc5\x69\x7b\x32\x69\x19\x70\x3b\xac\x03\x1c\xae\x7f\x60"))
+		show(Ed25519.sign(
+			"\x9d\x61\xb1\x9d\xef\xfd\x5a\x60\xba\x84\x4a\xf4\x92\xec\x2c\xc4\x44\x49\xc5\x69\x7b\x32\x69\x19\x70\x3b\xac\x03\x1c\xae\x7f\x60",
+			"",
+		))
+		show(Ed25519.public_key("\x4c\xcd\x08\x9b\x28\xff\x96\xda\x9d\xb6\xc3\x46\xec\x11\x4e\x0f\x5b\x8a\x31\x9f\x35\xab\xa6\x24\xda\x8c\xf6\xed\x4f\xb8\xa6\xfb"))
+		show(Ed25519.sign(
+			"\x4c\xcd\x08\x9b\x28\xff\x96\xda\x9d\xb6\xc3\x46\xec\x11\x4e\x0f\x5b\x8a\x31\x9f\x35\xab\xa6\x24\xda\x8c\xf6\xed\x4f\xb8\xa6\xfb",
+			"\x72",
+		))
+		show(Ed25519.public_key("\x00\x01\x02\x03\x04\x05\x06\x07\x08\x09\x0a\x0b\x0c\x0d\x0e\x0f\x10\x11\x12\x13\x14\x15\x16\x17\x18\x19\x1a\x1b\x1c\x1d\x1e\x1f"))
+		show(Ed25519.sign(
+			"\x00\x01\x02\x03\x04\x05\x06\x07\x08\x09\x0a\x0b\x0c\x0d\x0e\x0f\x10\x11\x12\x13\x14\x15\x16\x17\x18\x19\x1a\x1b\x1c\x1d\x1e\x1f",
+			"The quick brown fox jumps over the lazy dogThe quick brown fox jumps over the lazy dogThe quick brown fox jumps over the lazy dog",
+		))
+
+	}
+	main()
+	t.expect_output("d75a980182b10ab7d54bfed3c964073a0ee172f3daa62325af021a68f707511a
+		"e5564300c360ac729086e2cc806e828a84877f1eb8e5d974d873e065224901555fb8821590a33bacc61e39701cf9b46bd25bf5f0595bbe24655141438e7a100b
+		"3d4017c3e843895a92b70aa74d1b7ebc9c982ccf2ec4968cc0cd55f12af4660c
+		"92a009a9f0d4cab8720e820b5f642540a2b27b5416503f8fb3762223ebdb69da085ac1e43e15996e458f3613d0f11d8c387b2eaeb4302aeeb00d291612bb0c00
+		"03a107bff3ce10be1d70dd18e74bc09967e4d6309ba50d5f1ddc8664125531b8
+		"18f137e06d8af197b2423c8d694bc94aef58ffcb1fbcd772a3344142686cf4c34a61fa1b5ab5e6878beb1d06fa12dc1e83623d5d5cdc00b6b7fe349c9651be00
+	"")
+}
+
+pub func test_verify_accepts_good_signatures_and_rejects_tampering = (ref Tester t) {
+	const pk = "\xd7\x5a\x98\x01\x82\xb1\x0a\xb7\xd5\x4b\xfe\xd3\xc9\x64\x07\x3a\x0e\xe1\x72\xf3\xda\xa6\x23\x25\xaf\x02\x1a\x68\xf7\x07\x51\x1a"
+	const sig = "\xe5\x56\x43\x00\xc3\x60\xac\x72\x90\x86\xe2\xcc\x80\x6e\x82\x8a\x84\x87\x7f\x1e\xb8\xe5\xd9\x74\xd8\x73\xe0\x65\x22\x49\x01\x55\x5f\xb8\x82\x15\x90\xa3\x3b\xac\xc6\x1e\x39\x70\x1c\xf9\xb4\x6b\xd2\x5b\xf5\xf0\x59\x5b\xbe\x24\x65\x51\x41\x43\x8e\x7a\x10\x0b"
+	Console.write_line("\{Ed25519.verify(pk, "", sig)} \{Ed25519.verify(pk, "x", sig)}")
+	Console.write_line("\{Ed25519.verify("\x3d\x40\x17\xc3\xe8\x43\x89\x5a\x92\xb7\x0a\xa7\x4d\x1b\x7e\xbc\x9c\x98\x2c\xcf\x2e\xc4\x96\x8c\xc0\xcd\x55\xf1\x2a\xf4\x66\x0c", "", sig)} \{Ed25519.verify(pk, "", "\xe5\x56\x43\x00\xc3\x60\xac\x72\x90\x86\xe2\xcc\x80\x6e\x82\x8a\x84\x87\x7f\x1e\xb8\xe5\xd9\x74\xd8\x73\xe0\x65\x22\x49\x01\x55\x5f\xb8\x82\x15\x90\xa3\x3b\xac\xc6\x1e\x39\x70\x1c\xf9\xb4\x6b\xd2\x5b\xf5\xf0\x59\x5b\xbe\x24\x65\x51\x41\x43\x8e\x7a\x10\x0a")}")
+	Console.write_line("\{Ed25519.verify(pk, "", "\xe5\x56\x43\x00\xc3\x60\xac\x72\x90\x86\xe2\xcc\x80\x6e\x82\x8a\x84\x87\x7f\x1e\xb8\xe5\xd9\x74\xd8\x73\xe0\x65\x22\x49\x01\x55\x4c\x8c\x78\x72\xaa\x06\x4e\x04\x9d\xbb\x30\x13\xfb\xf2\x93\x80\xd2\x5b\xf5\xf0\x59\x5b\xbe\x24\x65\x51\x41\x43\x8e\x7a\x10\x1b")} \{Ed25519.verify(pk, "", "short")}")
+	Console.write_line("\{Ed25519.verify("\x3d\x40\x17\xc3\xe8\x43\x89\x5a\x92\xb7\x0a\xa7\x4d\x1b\x7e\xbc\x9c\x98\x2c\xcf\x2e\xc4\x96\x8c\xc0\xcd\x55\xf1\x2a\xf4\x66\x0c", "\x72", "\x92\xa0\x09\xa9\xf0\xd4\xca\xb8\x72\x0e\x82\x0b\x5f\x64\x25\x40\xa2\xb2\x7b\x54\x16\x50\x3f\x8f\xb3\x76\x22\x23\xeb\xdb\x69\xda\x08\x5a\xc1\xe4\x3e\x15\x99\x6e\x45\x8f\x36\x13\xd0\xf1\x1d\x8c\x38\x7b\x2e\xae\xb4\x30\x2a\xee\xb0\x0d\x29\x16\x12\xbb\x0c\x00")} \{Ed25519.verify("bad key", "", sig)}")
+	t.expect_output("true false\nfalse false\nfalse false\ntrue false\n")
+}
+
+pub func test_64_byte_seed_and_public_keys_and_pem_keys = (ref Tester t) {
+	func show = (string ! CryptoError r) {
+		match r {
+			case .ok(bytes) -> Console.write_line(Hex.encode(bytes))
+			case .fail(e) -> Console.write_line("error")
+		}
+	}
+
+	func main = () {
+
+		show(Ed25519.sign(
+			"\x9d\x61\xb1\x9d\xef\xfd\x5a\x60\xba\x84\x4a\xf4\x92\xec\x2c\xc4\x44\x49\xc5\x69\x7b\x32\x69\x19\x70\x3b\xac\x03\x1c\xae\x7f\x60\xd7\x5a\x98\x01\x82\xb1\x0a\xb7\xd5\x4b\xfe\xd3\xc9\x64\x07\x3a\x0e\xe1\x72\xf3\xda\xa6\x23\x25\xaf\x02\x1a\x68\xf7\x07\x51\x1a",
+			"",
+		))
+		show(Ed25519.sign(
+			"\x9d\x61\xb1\x9d\xef\xfd\x5a\x60\xba\x84\x4a\xf4\x92\xec\x2c\xc4\x44\x49\xc5\x69\x7b\x32\x69\x19\x70\x3b\xac\x03\x1c\xae\x7f\x60\x3d\x40\x17\xc3\xe8\x43\x89\x5a\x92\xb7\x0a\xa7\x4d\x1b\x7e\xbc\x9c\x98\x2c\xcf\x2e\xc4\x96\x8c\xc0\xcd\x55\xf1\x2a\xf4\x66\x0c",
+			"",
+		))
+		show(Ed25519.sign(
+			"-----BEGIN PRIVATE KEY-----\nMC4CAQAwBQYDK2VwBCIEIJ1hsZ3v/VpguoRK9JLsLMREScVpezJpGXA7rAMcrn9g\n-----END PRIVATE KEY-----\n",
+			"",
+		))
+		show(Ed25519.public_key("-----BEGIN PRIVATE KEY-----\nMC4CAQAwBQYDK2VwBCIEIJ1hsZ3v/VpguoRK9JLsLMREScVpezJpGXA7rAMcrn9g\n-----END PRIVATE KEY-----\n"))
+		Console.write_line("\{Ed25519.verify("-----BEGIN PUBLIC KEY-----\nMCowBQYDK2VwAyEA11qYAYKxCrfVS/7TyWQHOg7hcvPapiMlrwIaaPcHURo=\n-----END PUBLIC KEY-----\n", "", "\xe5\x56\x43\x00\xc3\x60\xac\x72\x90\x86\xe2\xcc\x80\x6e\x82\x8a\x84\x87\x7f\x1e\xb8\xe5\xd9\x74\xd8\x73\xe0\x65\x22\x49\x01\x55\x5f\xb8\x82\x15\x90\xa3\x3b\xac\xc6\x1e\x39\x70\x1c\xf9\xb4\x6b\xd2\x5b\xf5\xf0\x59\x5b\xbe\x24\x65\x51\x41\x43\x8e\x7a\x10\x0b")} \{Ed25519.verify("-----BEGIN PUBLIC KEY-----\nMCowBQYDK2VwAyEA11qYAYKxCrfVS/7TyWQHOg7hcvPapiMlrwIaaPcHURo=\n-----END PUBLIC KEY-----\n", "y", "\xe5\x56\x43\x00\xc3\x60\xac\x72\x90\x86\xe2\xcc\x80\x6e\x82\x8a\x84\x87\x7f\x1e\xb8\xe5\xd9\x74\xd8\x73\xe0\x65\x22\x49\x01\x55\x5f\xb8\x82\x15\x90\xa3\x3b\xac\xc6\x1e\x39\x70\x1c\xf9\xb4\x6b\xd2\x5b\xf5\xf0\x59\x5b\xbe\x24\x65\x51\x41\x43\x8e\x7a\x10\x0b")}")
+		show(Ed25519.sign(
+			"-----BEGIN PUBLIC KEY-----\nMCowBQYDK2VwAyEA11qYAYKxCrfVS/7TyWQHOg7hcvPapiMlrwIaaPcHURo=\n-----END PUBLIC KEY-----\n",
+			"",
+		))
+		show(Ed25519.sign("short", ""))
+
+	}
+	main()
+	t.expect_output("e5564300c360ac729086e2cc806e828a84877f1eb8e5d974d873e065224901555fb8821590a33bacc61e39701cf9b46bd25bf5f0595bbe24655141438e7a100b
+		"error
+		"e5564300c360ac729086e2cc806e828a84877f1eb8e5d974d873e065224901555fb8821590a33bacc61e39701cf9b46bd25bf5f0595bbe24655141438e7a100b
+		"d75a980182b10ab7d54bfed3c964073a0ee172f3daa62325af021a68f707511a
+		"true false
+		"error
+		"error
+	"")
+}
+
+pub func test_fips_180_4_vectors_and_boundary_lengths = (ref Tester t) {
+	Console.write_line(Hex.encode(Sha512.hash("")))
+	Console.write_line(Hex.encode(Sha512.hash("abc")))
+	Console.write_line(Hex.encode(Sha512.hash("abcdefghbcdefghicdefghijdefghijkefghijklfghijklmghijklmnhijklmnoijklmnopjklmnopqklmnopqrlmnopqrsmnopqrstnopqrstu")))
+	Console.write_line(Hex.encode(Sha512.hash("a" * 111)))
+	Console.write_line(Hex.encode(Sha512.hash("a" * 112)))
+	Console.write_line(Hex.encode(Sha512.hash("a" * 113)))
+	Console.write_line(Hex.encode(Sha512.hash("a" * 127)))
+	Console.write_line(Hex.encode(Sha512.hash("a" * 128)))
+	Console.write_line(Hex.encode(Sha512.hash("a" * 129)))
+	Console.write_line(Hex.encode(Sha512.hash("a" * 255)))
+	Console.write_line(Hex.encode(Sha512.hash("a" * 256)))
+	Console.write_line(Hex.encode(Sha512.hash("a" * 1000)))
+	t.expect_output("cf83e1357eefb8bdf1542850d66d8007d620e4050b5715dc83f4a921d36ce9ce47d0d13c5d85f2b0ff8318d2877eec2f63b931bd47417a81a538327af927da3e
+		"ddaf35a193617abacc417349ae20413112e6fa4e89a97ea20a9eeee64b55d39a2192992a274fc1a836ba3c23a3feebbd454d4423643ce80e2a9ac94fa54ca49f
+		"8e959b75dae313da8cf4f72814fc143f8f7779c6eb9f7fa17299aeadb6889018501d289e4900f7e4331b99dec4b5433ac7d329eeb6dd26545e96e55b874be909
+		"fa9121c7b32b9e01733d034cfc78cbf67f926c7ed83e82200ef86818196921760b4beff48404df811b953828274461673c68d04e297b0eb7b2b4d60fc6b566a2
+		"c01d080efd492776a1c43bd23dd99d0a2e626d481e16782e75d54c2503b5dc32bd05f0f1ba33e568b88fd2d970929b719ecbb152f58f130a407c8830604b70ca
+		"55ddd8ac210a6e18ba1ee055af84c966e0dbff091c43580ae1be703bdb85da31acf6948cf5bd90c55a20e5450f22fb89bd8d0085e39f85a86cc46abbca75e24d
+		"828613968b501dc00a97e08c73b118aa8876c26b8aac93df128502ab360f91bab50a51e088769a5c1eff4782ace147dce3642554199876374291f5d921629502
+		"b73d1929aa615934e61a871596b3f3b33359f42b8175602e89f7e06e5f658a243667807ed300314b95cacdd579f3e33abdfbe351909519a846d465c59582f321
+		"4f681e0bd53cda4b5a2041cc8a06f2eabde44fb16c951fbd5b87702f07aeab611565b19c47fde30587177ebb852e3971bbd8d3fd30da18d71037dfbd98420429
+		"d8b5a659e365f704ab114ae7079a8da24fb9997b3052a4a63b37d654652bad6fbdd2b52d737e20a9d5ac3c5831d6afdd32ff737a3dd95269d2793bc2aa850aab
+		"6a9169eb662f136d87374070e8828b3e615a7eca32a89446e9225b02832709be095e635c824a2bb70213ba2ea0ababac0809827843992c851903b7ac0c136699
+		"67ba5535a46e3f86dbfbed8cbbaf0125c76ed549ff8b0b9e03e0c88cf90fa634fa7b12b47d77b694de488ace8d9a65967dc96df599727d3292a8d9d447709c97
+	"")
+}
+
+pub func test_chunked_updates_match_the_one_shot_digest_and_finish_resets = (ref Tester t) {
+	const msg = "The quick brown fox jumps over the lazy dog. The quick brown fox jumps over the lazy dog. The quick brown fox jumps over the lazy dog. The quick brown fox jumps over the lazy dog. The quick brown fox jumps over the lazy dog. The quick brown fox jumps over the lazy dog. The quick brown fox jumps over the lazy dog. "
+	const expected = Hex.encode(Sha512.hash(msg))
+	var sizes = [1, 5, 127, 128, 129, 300]
+	var hasher = Sha512()
+	for size of sizes {
+		var i = 0
+		while i < msg.length; i += size {
+			var end = i + size
+			if end > msg.length {
+				end = msg.length
+			}
+			hasher.update(msg.substring(i, end))
+		}
+		const got = Hex.encode(hasher.finish())
+		Console.write("\{got == expected} ")
+	}
+	Console.write_line(expected)
+	t.expect_output("true true true true true true 693b80eeac14efcb80b5071e167983ca93d8a6934f24573964929da52538a9fcdda6d1e1635848ecca6233cff4a6ac955d8451d56224226e7ed8bb7107560198\n")
+}
+
+pub func test_returns_n_bytes_that_differ_between_calls = (ref Tester t) {
+	const a = SecureRandom.bytes(32)
+	const b = SecureRandom.bytes(32)
+	const big = SecureRandom.bytes(70000)
+	// Every byte value turns up in 70000 random bytes.
+	var seen = 0
+	var int[256] counts = [
+		0,
+		0,
+		0,
+		0,
+		0,
+		0,
+		0,
+		0,
+		0,
+		0,
+		0,
+		0,
+		0,
+		0,
+		0,
+		0,
+		0,
+		0,
+		0,
+		0,
+		0,
+		0,
+		0,
+		0,
+		0,
+		0,
+		0,
+		0,
+		0,
+		0,
+		0,
+		0,
+		0,
+		0,
+		0,
+		0,
+		0,
+		0,
+		0,
+		0,
+		0,
+		0,
+		0,
+		0,
+		0,
+		0,
+		0,
+		0,
+		0,
+		0,
+		0,
+		0,
+		0,
+		0,
+		0,
+		0,
+		0,
+		0,
+		0,
+		0,
+		0,
+		0,
+		0,
+		0,
+		0,
+		0,
+		0,
+		0,
+		0,
+		0,
+		0,
+		0,
+		0,
+		0,
+		0,
+		0,
+		0,
+		0,
+		0,
+		0,
+		0,
+		0,
+		0,
+		0,
+		0,
+		0,
+		0,
+		0,
+		0,
+		0,
+		0,
+		0,
+		0,
+		0,
+		0,
+		0,
+		0,
+		0,
+		0,
+		0,
+		0,
+		0,
+		0,
+		0,
+		0,
+		0,
+		0,
+		0,
+		0,
+		0,
+		0,
+		0,
+		0,
+		0,
+		0,
+		0,
+		0,
+		0,
+		0,
+		0,
+		0,
+		0,
+		0,
+		0,
+		0,
+		0,
+		0,
+		0,
+		0,
+		0,
+		0,
+		0,
+		0,
+		0,
+		0,
+		0,
+		0,
+		0,
+		0,
+		0,
+		0,
+		0,
+		0,
+		0,
+		0,
+		0,
+		0,
+		0,
+		0,
+		0,
+		0,
+		0,
+		0,
+		0,
+		0,
+		0,
+		0,
+		0,
+		0,
+		0,
+		0,
+		0,
+		0,
+		0,
+		0,
+		0,
+		0,
+		0,
+		0,
+		0,
+		0,
+		0,
+		0,
+		0,
+		0,
+		0,
+		0,
+		0,
+		0,
+		0,
+		0,
+		0,
+		0,
+		0,
+		0,
+		0,
+		0,
+		0,
+		0,
+		0,
+		0,
+		0,
+		0,
+		0,
+		0,
+		0,
+		0,
+		0,
+		0,
+		0,
+		0,
+		0,
+		0,
+		0,
+		0,
+		0,
+		0,
+		0,
+		0,
+		0,
+		0,
+		0,
+		0,
+		0,
+		0,
+		0,
+		0,
+		0,
+		0,
+		0,
+		0,
+		0,
+		0,
+		0,
+		0,
+		0,
+		0,
+		0,
+		0,
+		0,
+		0,
+		0,
+		0,
+		0,
+		0,
+		0,
+		0,
+		0,
+		0,
+		0,
+		0,
+		0,
+		0,
+		0,
+		0,
+		0,
+		0,
+		0,
+		0,
+		0,
+		0,
+		0,
+		0,
+		0,
+		0,
+		0,
+	]
+	for i of 0 .. big.length {
+		const c = big.char_code_at_or(i, 0)
+		if c >= 0 && c < 256 {
+			counts.set(c, counts.at(c) + 1)
+		}
+	}
+	for c of counts {
+		if c > 0 {
+			seen += 1
+		}
+	}
+	Console.write_line("\{a.length} \{b.length} \{a != b} \{big.length} \{seen}")
+	Console.write_line("\{SecureRandom.bytes(0).length} \{SecureRandom.bytes(-1).length}")
+	t.expect_output("32 32 true 70000 256\n0 0\n")
+}
+
+pub func test_next_matches_the_splitmix64_reference_sequence = (ref Tester t) {
+	var rng = Random(42)
+	Console.write("\{rng.next()}")
+	Console.write(",")
+	Console.write("\{rng.next()}")
+	Console.write(",")
+	Console.write("\{rng.next()}")
+	Console.write(",")
+	Console.write("\{rng.next()}")
+	t.expect_output("13679457532755275413,2949826092126892291,5139283748462763858,6349198060258255764")
+}
+
+pub func test_below_stays_in_0_bound_and_matches_next_bound = (ref Tester t) {
+	var rng = Random(7)
+	var uint64 i = 0
+	while i < 8 {
+		if i > 0 {
+			Console.write(",")
+		}
+		Console.write("\{rng.below(100)}")
+		i += 1
+	}
+	t.expect_output("87,4,46,3,74,5,98,82")
+}
+
+pub func test_range_stays_in_lo_hi_inclusive = (ref Tester t) {
+	var rng = Random(9)
+	var uint64 i = 0
+	while i < 6 {
+		if i > 0 {
+			Console.write(",")
+		}
+		Console.write("\{rng.range(1000, 10000)}")
+		i += 1
+	}
+	t.expect_output("6697,6149,9119,6302,4816,9177")
+}
+
+pub func test_rfc_7914_section_11_vectors = (ref Tester t) {
+	Console.write_line(Hex.encode(Pbkdf2HmacSha256.derive("passwd", "salt", 1, 64) !! ""))
+	Console.write_line(Hex.encode(Pbkdf2HmacSha256.derive("Password", "NaCl", 80000, 64) !! ""))
+	t.expect_output("55ac046e56e3089fec1691c22544b605f94185216dde0465e68b9d57c20dacbc49ca9cccf179b645991664b39d77ef317c71b845b1e30bd509112041d3a19783
+		"4ddcd8f60b98be21830cee5ef22701f9641a4418d04c0414aeff08876b34ab56a1d425a1225833549adb841b51c9b3176a272bdebba1d078478f62b397f33c8d
+	"")
+}
+
+pub func test_lengths_across_blocks_match_node_s_pbkdf2 = (ref Tester t) {
+	for n of [1, 31, 32, 33, 100] {
+		Console.write_line(Hex.encode(Pbkdf2HmacSha256.derive("pw", "NaCl", 3, n) !! ""))
+	}
+	Console.write_line(Pbkdf2HmacSha256.derive("pw", "NaCl", 0, 32) !! "rejected")
+	Console.write_line(Pbkdf2HmacSha256.derive("pw", "NaCl", 1, 0) !! "rejected")
+	t.expect_output("3d
+		"3d84c997bf5876e9072b9501787e49d49fb1d182feeca9d0c8fa9b2432f9df
+		"3d84c997bf5876e9072b9501787e49d49fb1d182feeca9d0c8fa9b2432f9df02
+		"3d84c997bf5876e9072b9501787e49d49fb1d182feeca9d0c8fa9b2432f9df02e1
+		"3d84c997bf5876e9072b9501787e49d49fb1d182feeca9d0c8fa9b2432f9df02e1491a0c70dab8e6d2b43aa39195b34fe1e7e851da6f8fd5c5c0b8f3506a78556b7773cb8e6c152940a0a4df6ed88e38fbc22939fc6fc8fbb02fe19ddb5ffe40a2ab0064
+		"rejected
+		"rejected
+	"")
+}
+
+pub func test_rfc_7914_section_12_vectors_1_and_2 = (ref Tester t) {
+	Console.write_line(Hex.encode(Scrypt.derive("", "", 16, 1, 1, 64) !! ""))
+	Console.write_line(Hex.encode(Scrypt.derive("password", "NaCl", 1024, 8, 16, 64) !! ""))
+	t.expect_output("77d6576238657b203b19ca42c18a0497f16b4844e3074ae8dfdffa3fede21442fcd0069ded0948f8326a753a0fc81f17e8d3e0fb2e0d3628cf35e20c38d18906
+		"fdbabe1c9d3472007856e7190d01e9fe7c6ad7cbc8237830e77376634b3731622eaf30d92e22a3886ff109279d9830dac727afb94a83ee6d8360cbdfa2cc0640
+	"")
+}
+
+pub func test_rfc_7914_section_12_vector_3_16_mib = (ref Tester t) {
+	Console.write_line(Hex.encode(Scrypt.derive(
+		"pleaseletmein",
+		"SodiumChloride",
+		16384,
+		8,
+		1,
+		64,
+	) !! ""))
+	t.expect_output("7023bdcb3afd7348461c06cd81fd38ebfda8fbba904f8e3ea9b543f6545da1f2d5432955613f0fcf62d49705242a9af9e61e85dc0d651e40dfcf017b45575887\n")
+}
+
+pub func test_small_parameters_match_node_s_scrypt_on_every_backend = (ref Tester t) {
+	Console.write_line(Hex.encode(Scrypt.derive("secret", "pepper", 2, 1, 1, 16) !! ""))
+	Console.write_line(Hex.encode(Scrypt.derive("secret", "pepper", 16, 1, 1, 64) !! ""))
+	Console.write_line(Hex.encode(Scrypt.derive("secret", "pepper", 32, 2, 3, 33) !! ""))
+	Console.write_line(Hex.encode(Scrypt.derive("secret", "pepper", 64, 3, 2, 100) !! ""))
+	t.expect_output("1a9c2be890f9ec1746bb2c37159f21e1
+		"51313ec2e532052d924a398f111a7844e44e1091657dbda8d219a35501ebd500784f354a76d028607daee81177ef045ef06224317ecae45619ed3428beedc97d
+		"454be23ba0bdd169e6a69d0966bc48c9758b97d82094308700c8ba99302033a4c8
+		"1a3c1b3caa3b74f439f1dbc47e141bc9ebf591b978953da2d73c3c7aea75ee7883e0cd9192390418df0c8e0af8112060f229802c34d19d43601af04cfb715caaba2442384c4e633f70c136eaacb6dc403dbafb3eec81265659bcc23d0001b2dc7f49a65c
+	"")
+}
+
+pub func test_out_of_range_parameters_fail_with_invalid_argument = (ref Tester t) {
+	func bad = (string ! CryptoError r, out string) {
+		return match r {
+			case .ok(s) -> "ok"
+			case .fail(e) -> match e {
+				case .invalid_argument -> "invalid_argument"
+				case _ -> "other"
+			}
+		}
+	}
+	Console.write_line(bad(Scrypt.derive("pw", "s", 1, 1, 1, 32)))
+	Console.write_line(bad(Scrypt.derive("pw", "s", 24, 1, 1, 32)))
+	Console.write_line(bad(Scrypt.derive("pw", "s", 16, 0, 1, 32)))
+	Console.write_line(bad(Scrypt.derive("pw", "s", 16, 1, 0, 32)))
+	Console.write_line(bad(Scrypt.derive("pw", "s", 16, 1, 1, 0)))
+	Console.write_line(bad(Scrypt.derive("pw", "s", 0x100000000, 8, 1, 32)))
+	t.expect_output("invalid_argument
+		"invalid_argument
+		"invalid_argument
+		"invalid_argument
+		"invalid_argument
+		"invalid_argument
+	"")
+}
+
+pub func test_empty_one_block_and_two_block_messages_fips_180_4 = (ref Tester t) {
+	Console.write_line(Hex.encode(Sha256.hash("")))
+	Console.write_line(Hex.encode(Sha256.hash("abc")))
+	Console.write_line(Hex.encode(Sha256.hash("abcdbcdecdefdefgefghfghighijhijkijkljklmklmnlmnomnopnopq")))
+	Console.write_line(Hex.encode(Sha256.hash("abcdefghbcdefghicdefghijdefghijkefghijklfghijklmghijklmnhijklmnoijklmnopjklmnopqklmnopqrlmnopqrsmnopqrstnopqrstu")))
+	t.expect_output("e3b0c44298fc1c149afbf4c8996fb92427ae41e4649b934ca495991b7852b855
+		"ba7816bf8f01cfea414140de5dae2223b00361a396177a9cb410ff61f20015ad
+		"248d6a61d20638b8e5c026930c3e6039a33ce45964ff2167f6ecedd419db06c1
+		"cf5b16a778af8380036ce59e7b0492370b249b11e8f07a51afac45037afee9d1
+	"")
+}
+
+pub func test_one_million_a_fips_180_4_long_message = (ref Tester t) {
+	const data = "a" * 1000000
+	Console.write_line(Hex.encode(Sha256.hash(data)))
+	t.expect_output("cdc76e5c9914fb9281a1c7e284d73e67f1809a48a497200e046d39ccc7112cd0\n")
+}
+
+// chunked updates match the one-shot digest, and finish resets
+pub func test_chunked_updates_match_the_one_shot_digest_and_finish_resets_2 = (ref Tester t) {
+	const msg = "abcdefghbcdefghicdefghijdefghijkefghijklfghijklmghijklmnhijklmnoijklmnopjklmnopqklmnopqrlmnopqrsmnopqrstnopqrstu"
+	const expected = Hex.encode(Sha256.hash(msg))
+	var sizes = [1, 3, 7, 63, 64, 65, 200]
+	var hasher = Sha256()
+	for size of sizes {
+		var i = 0
+		while i < msg.length; i += size {
+			var end = i + size
+			if end > msg.length {
+				end = msg.length
+			}
+			hasher.update(msg.substring(i, end))
+		}
+		const got = Hex.encode(hasher.finish())
+		Console.write("\{got == expected} ")
+	}
+	hasher.update("ab")
+	hasher.update("")
+	hasher.update("c")
+	Console.write_line(Hex.encode(hasher.finish()))
+	t.expect_output("true true true true true true true ba7816bf8f01cfea414140de5dae2223b00361a396177a9cb410ff61f20015ad\n")
+}
+
+pub func test_padding_boundary_lengths_match_node_s_sha_256 = (ref Tester t) {
+	const lengths = [55, 56, 57, 63, 64, 65, 119, 120, 128]
+	for n of lengths {
+		Console.write_line(Hex.encode(Sha256.hash("a" * n)))
+	}
+	t.expect_output("9f4390f8d30c2dd92ec9f095b65e2b9ae9b0a925a5258e241c9f1e910f734318
+		"b35439a4ac6f0948b6d6f9e3c6af0f5f590ce20f1bde7090ef7970686ec6738a
+		"f13b2d724659eb3bf47f2dd6af1accc87b81f09f59f2b75e5c0bed6589dfe8c6
+		"7d3e74a05d7db15bce4ad9ec0658ea98e3f06eeecf16b4c6fff2da457ddc2f34
+		"ffe054fe7ae0cb6dc65c3af9b61d5209f439851db43d0ba5997337df154668eb
+		"635361c48bb9eab14198e76ea8ab7f1a41685d6ad62aa9146d301d4f17eb0ae0
+		"31eba51c313a5c08226adf18d4a359cfdfd8d2e816b13f4af952f7ea6584dcfb
+		"2f3d335432c70b580af0e8e1b3674a7c020d683aa5f73aaaedfdc55af904c21c
+		"6836cf13bac400e9105071cd6af47084dfacad4e5e302c94bfed24e013afb73e
+	"")
+}
+
+pub func test_every_byte_value_hashes_as_binary_data = (ref Tester t) {
+	var sb = StringBuilder()
+	for i of 0 .. 256 {
+		sb.append_char(i as char)
+	}
+	const data = sb.to_string()
+	Console.write_line(Hex.encode(Sha256.hash(data)))
+	t.expect_output("40aff2e9d2d8922e47afd4648e6967497158785fbd1da870e7110266bf944880\n")
+}
+
+pub func test_test_cases_1_4 = (ref Tester t) {
+	Console.write_line(Hex.encode(HmacSha256.sign("\x0b" * 20, "Hi There")))
+	Console.write_line(Hex.encode(HmacSha256.sign("Jefe", "what do ya want for nothing?")))
+	Console.write_line(Hex.encode(HmacSha256.sign("\xaa" * 20, "\xdd" * 50)))
+	var kb = StringBuilder()
+	for i of 1 .. 26 {
+		kb.append_char(i as char)
+	}
+	const key4 = kb.to_string()
+	Console.write_line(Hex.encode(HmacSha256.sign(key4, "\xcd" * 50)))
+	t.expect_output("b0344c61d8db38535ca8afceaf0bf12b881dc200c9833da726e9376c2e32cff7
+		"5bdcc146bf60754e6a042426089575c75a003f089d2739839dec58b964ec3843
+		"773ea91e36800e46854db8ebd09181a72959098b3ef8c122d9635514ced565fe
+		"82558a389a443c0ea4cc819899f2083a85f0faa3e578f8077a2e3ff46729665b
+	"")
+}
+
+pub func test_test_case_5_truncated_to_128_bits = (ref Tester t) {
+	const tag = Hex.encode(HmacSha256.sign("\x0c" * 20, "Test With Truncation"))
+	Console.write_line(tag.substring(0, 32))
+	t.expect_output("a3b6167473100ee06e0c796c2955552b\n")
+}
+
+pub func test_test_cases_6_7_key_longer_than_the_block = (ref Tester t) {
+	const key = "\xaa" * 131
+	Console.write_line(Hex.encode(HmacSha256.sign(
+		key,
+		"Test Using Larger Than Block-Size Key - Hash Key First",
+	)))
+	Console.write_line(Hex.encode(HmacSha256.sign(
+		key,
+		"This is a test using a larger than block-size key and a larger than block-size data. The key needs to be hashed before being used by the HMAC algorithm.",
+	)))
+	t.expect_output("60e431591ee0b67f0d8a26aacbf5b77f8e0bc6213728c5140546040f0ee37f54
+		"9b09ffa71b942fcb27635fbcd5b0e944bfdc63644f0713938a7f51535c3a35e2
+	"")
+}
+
+pub func test_raw_digests_chain_as_keys_sigv4_signing_key_derivation = (ref Tester t) {
+	const k_date = HmacSha256.sign("AWS4wJalrXUtnFEMI/K7MDENG+bPxRfiCYEXAMPLEKEY", "20150830")
+	const k_region = HmacSha256.sign(k_date, "us-east-1")
+	const k_service = HmacSha256.sign(k_region, "iam")
+	const k_signing = HmacSha256.sign(k_service, "aws4_request")
+	Console.write_line(Hex.encode(k_signing))
+	Console.write_line(Hex.encode(HmacSha256.sign("\x00\x00\x00k", "msg")))
+	t.expect_output("c4afb1cc5771d871763a393e44b703571b55cc28424d1a5e86da6ed3c154a4b9
+		"5e5ec790d99dcf001444eabfbffcadc0bdbccd5696c876ae93c03e7e762eb192
+	"")
+}
+
+pub func test_incremental_updates_match_and_finish_re_arms_the_same_key = (ref Tester t) {
+	var mac = HmacSha256("Jefe")
+	mac.update("what do ya ")
+	mac.update("want for nothing?")
+	Console.write_line(Hex.encode(mac.finish()))
+	mac.update("what do ya want for nothing?")
+	Console.write_line(Hex.encode(mac.finish()))
+	t.expect_output("5bdcc146bf60754e6a042426089575c75a003f089d2739839dec58b964ec3843
+		"5bdcc146bf60754e6a042426089575c75a003f089d2739839dec58b964ec3843
+	"")
+}
+
+pub func test_verify_accepts_the_tag_and_rejects_any_change_to_it = (ref Tester t) {
+	const tag = HmacSha256.sign("Jefe", "what do ya want for nothing?")
+	Console.write_line("\{HmacSha256.verify("Jefe", "what do ya want for nothing?", tag)}")
+	Console.write_line("\{HmacSha256.verify("Jefe", "what do ya want for nothing!", tag)}")
+	Console.write_line("\{HmacSha256.verify("Jeff", "what do ya want for nothing?", tag)}")
+	var last = StringBuilder()
+	var short = StringBuilder()
+	for i of 0 .. 32 {
+		const code = tag.char_code_at_or(i, 0)
+		if i == 31 {
+			last.append_char((code ^ 1) as char)
+		}
+		if i < 31 {
+			last.append_char(code as char)
+		}
+		if i < 16 {
+			short.append_char(code as char)
+		}
+	}
+	Console.write_line("\{HmacSha256.verify("Jefe", "what do ya want for nothing?", last.to_string())}")
+	Console.write_line("\{HmacSha256.verify("Jefe", "what do ya want for nothing?", short.to_string())}")
+	Console.write_line("\{HmacSha256.verify("Jefe", "what do ya want for nothing?", "")}")
+	var mac = HmacSha256("Jefe")
+	mac.update("what do ya ")
+	mac.update("want for nothing?")
+	Console.write_line("\{mac.finish_verify(tag)}")
+	mac.update("what do ya want for nothing?")
+	Console.write_line("\{mac.finish_verify(tag)}")
+	t.expect_output("true
+		"false
+		"false
+		"false
+		"false
+		"false
+		"true
+		"true
+	"")
+}

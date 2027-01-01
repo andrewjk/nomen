@@ -1,0 +1,69 @@
+import System
+import System::Test
+
+pub func test_chained_start_still_works = (ref Tester tester) {
+	func work = (int n, out uint64) {
+		return (n * 2) as uint64
+	}
+
+	func main = () {
+		async {
+			var t = Thread(work(21)).start()
+			Console.write_line(t.result_uint64().to_string())
+		}
+	}
+	main()
+	tester.expect_output("42\n")
+}
+
+pub func test_a_stored_thread_can_be_started_later = (ref Tester tester) {
+	func work = (int n, out uint64) {
+		return (n + 1) as uint64
+	}
+
+	func main = () {
+		async {
+			var t = Thread(work(41))
+			Console.write_line("made")
+			var h = t.start()
+			Console.write_line(h.result_uint64().to_string())
+		}
+	}
+	main()
+	tester.expect_output("made\n42\n")
+}
+
+pub func test_a_stored_coroutine_can_be_started_later = (ref Tester t) {
+	func step = (out uint64) {
+		Coroutine.yield()
+		return 42
+	}
+
+	func main = () {
+		async {
+			var f = Coroutine(step())
+			var h = f.start()
+			Console.write_line((h.result() !! 0).to_string())
+		}
+	}
+	main()
+	t.expect_output("42\n")
+}
+
+pub func test_a_stored_thread_starts_inside_a_nursery_and_is_joined = (ref Tester tester) {
+	func work = (Channel<uint64> ch) {
+		ch.send(7)
+	}
+
+	func main = () {
+		var ch = Channel<uint64>()
+		async {
+			var t = Thread(work(ch))
+			var h = t.start()
+		}
+		var uint64 v = ch.receive() !! 0
+		Console.write_line(v.to_string())
+	}
+	main()
+	tester.expect_output("7\n")
+}

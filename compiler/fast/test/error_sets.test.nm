@@ -1,0 +1,252 @@
+import System
+import System::Test
+
+pub func test_passes_a_set_on_into_a_larger_one = (ref Tester t) {
+	error Small {
+		case tiny
+		case none
+	}
+
+	mv error Text {
+		case blank
+		case bad(string line, int at)
+	}
+
+	error Sized {
+		case long(int a, int b, int c)
+	}
+
+	error Extra {
+		case more
+	}
+
+	func inner = (int n, out string ! Text, Small, Sized) {
+		if n == 1 { return .none }
+		if n == 2 { return .bad("line " + "two", 2) }
+		if n == 3 { return .blank }
+		if n == 4 { return .long(7, 8, 9) }
+		return "ok" + " value"
+	}
+
+	func outer = (int n, out int ! Extra, Sized, Small, Text) {
+		const held = "held" + " text"
+		if n == 5 { return .more }
+		const got = inner(n)!
+		const again = inner(n)
+		const more = (mv again)!
+		return got.length + more.length + held.length
+	}
+
+	func unit = (int n, out ! Text, Extra, Small, Sized) {
+		inner(n)!
+	}
+
+	func show = (int n) {
+		match outer(n) {
+			case .ok(v) { Console.write_line("ok \{v}") }
+			case .fail(err) {
+				match err {
+					case .Small(e) { Console.write_line("small \{e == .none}") }
+					case .Text(e) {
+						match e {
+							case .blank { Console.write_line("blank") }
+							case .bad(line, at) { Console.write_line("\{line} at \{at}") }
+						}
+					}
+					case .Sized(e) {
+						match e {
+							case .long(a, b, c) { Console.write_line("\{a} \{b} \{c}") }
+						}
+					}
+					case .Extra(e) { Console.write_line("extra") }
+				}
+			}
+		}
+	}
+
+	func main = () {
+		for n of 0..6 { show(n) }
+		match unit(2) {
+			case .ok { Console.write_line("no") }
+			case .fail(e) { Console.write_line("unit failed") }
+		}
+	}
+	main()
+	t.expect_output("ok 25
+		"small true
+		"line two at 2
+		"blank
+		"7 8 9
+		"extra
+		"unit failed
+	"")
+}
+
+pub func test_a_case_named_by_its_enum_is_returned_into_an_owning_set = (ref Tester t) {
+	error Small {
+		case tiny
+		case none
+	}
+
+	mv error Text {
+		case blank
+		case bad(string line, int at)
+	}
+
+	error Sized {
+		case long(int a, int b, int c)
+	}
+
+	error Extra {
+		case more
+	}
+
+	func one = (int n, out ! Text) {
+		if n == 1 { return Text.blank }
+		if n == 2 { return Text.bad("a" + "b", 3) }
+	}
+
+	func two = (int n, out ! Text, Small) {
+		if n == 1 { return Text.blank }
+		if n == 2 { return Small.tiny }
+	}
+
+	func main = () {
+		for n of 0..3 {
+			match two(n) {
+				case .ok { Console.write_line("ok") }
+				case .fail(err) {
+					match err {
+						case .Text(e) { Console.write_line("text \{e == .blank}") }
+						case .Small(e) { Console.write_line("small") }
+					}
+				}
+			}
+			match one(n) {
+				case .ok { Console.write_line("ok") }
+				case .fail(e) { Console.write_line("blank \{e == .blank}") }
+			}
+		}
+	}
+	main()
+	t.expect_output("ok\nok\ntext true\nblank true\nsmall\nblank false\n")
+}
+
+pub func test_a_task_that_fails_with_a_set_gives_that_set_and_cancelled = (ref Tester tester) {
+	error Small {
+		case tiny
+		case none
+	}
+
+	mv error Text {
+		case blank
+		case bad(string line, int at)
+	}
+
+	error Sized {
+		case long(int a, int b, int c)
+	}
+
+	error Extra {
+		case more
+	}
+
+	func work = (int n, out int ! Text, Small) {
+		if n == 1 { return Text.blank }
+		if n == 2 { return .bad("from " + "task", 4) }
+		return n
+	}
+
+	func run = (int n, out int ! Text, Small, Cancelled) {
+		async {
+			var t = Coroutine(work(n)).start()
+			return t.result()!
+		}
+	}
+
+	func main = () {
+		for n of 0..3 {
+			match run(n) {
+				case .ok(v) { Console.write_line("ok \{v}") }
+				case .fail(err) {
+					match err {
+						case .Text(e) {
+							match e {
+								case .blank { Console.write_line("blank") }
+								case .bad(line, at) { Console.write_line("\{line} \{at}") }
+							}
+						}
+						case .Small(e) { Console.write_line("small") }
+						case .Cancelled(e) { Console.write_line("cancelled") }
+					}
+				}
+			}
+		}
+	}
+	main()
+	tester.expect_output("ok 0\nblank\nfrom task 4\n")
+}
+
+pub func test_still_needs_every_error_of_the_set_in_the_larger_one = (ref Tester t) {
+	t.expect_error(
+		"error Small {
+		"	case tiny
+		"	case none
+		"}
+		"
+		"mv error Text {
+		"	case blank
+		"	case bad(string line, int at)
+		"}
+		"
+		"error Sized {
+		"	case long(int a, int b, int c)
+		"}
+		"
+		"error Extra {
+		"	case more
+		"}
+		"
+		"func inner = (out ! Text, Small) {
+		"	return .tiny
+		"}
+		"
+		"func outer = (out ! Text, Extra) {
+		"	inner()!
+		"}",
+		"type_mismatch",
+		24,
+	)
+}
+
+pub func test_a_field_of_an_owning_error_still_can_t_be_shared = (ref Tester t) {
+	t.expect_error(
+		"error Small {
+		"	case tiny
+		"	case none
+		"}
+		"
+		"mv error Text {
+		"	case blank
+		"	case bad(string line, int at)
+		"}
+		"
+		"error Sized {
+		"	case long(int a, int b, int c)
+		"}
+		"
+		"error Extra {
+		"	case more
+		"}
+		"
+		"mv struct Holder {
+		"	pub var Text e
+		"}
+		"
+		"func take = (Holder h, out ! Text, Small) {
+		"	return h.e
+		"}",
+		"cannot_copy_owning_value",
+		24,
+	)
+}

@@ -1,0 +1,28 @@
+import System
+import System::Test
+
+pub const string[] WORDS = ["alpha", "beta", "gamma"]
+pub const int[] NUMS = [10, 20, 30]
+
+func program = () {
+	Console.write_line(WORDS.at_or_panic(0))
+	Console.write_line(WORDS.at_or_panic(2))
+	Console.write_line("\{WORDS.length} \{WORDS.at_or_panic(1).length}")
+	Console.write_line("\{NUMS.at_or_panic(2)} \{NUMS.length}")
+}
+
+// A module-level `const string[] = [...]` used to emit INVALID code on both
+// backends: the C initializer wrapped every element in `nomen_str_dup(...)` —
+// a function call, which a static initializer cannot contain — and the
+// aarch64 data rows doubled the `.quad` directive (and lacked the length
+// prefix word the Array_* accessors read from `[symbol - 8]`).
+// C now lowers file-scope string-array literals to constant `{ ptr, len }`
+// brace pairs (globals own nothing and have no scope exit to free them), and
+// aarch64 lays out the length-prefixed element storage statically while
+// main's prologue stores the rodata label addresses at runtime (Mach-O arm64
+// forbids pointer relocations in data sections). Primitive-element globals
+// (`const int[]`) gain the same length prefix.
+pub func test_global_const_string_and_int_literals = (ref Tester t) {
+	t.expect_output("alpha\ngamma\n3 4\n30 3\n")
+	program()
+}

@@ -1,0 +1,47 @@
+import System
+import System::Test
+
+pub func test_mint_capture_snapshot = (ref Tester t) {
+	t.expect_error(
+		"import System
+		"
+		"pub mv struct Counter {
+		"	var uint64 handle = 0
+		"
+		"	pub func #init = (ref self) {
+		"		self.handle = 42
+		"	}
+		"
+		"	pub func value = (self, out uint64) {
+		"		return self.handle
+		"	}
+		"
+		"	pub func #handle = () {}
+		"}
+		"
+		"pub struct Holder {
+		"	var CounterHandle counter
+		"}
+		"
+		"pub func main = (Init init) {
+		"	var Counter c = Counter()
+		"
+		"	// Mint a view of the owner: a copy that owns nothing.
+		"	var CounterHandle ch = CounterHandle(c)
+		"
+		"	// Capture the view into a closure — a copy again; the owner stays
+		"	// fully usable.
+		"	var func (out uint64) get = () => ch.value()
+		"
+		"	// Mutating the owner after the mint does not affect the snapshot.
+		"	c.handle = 99
+		"
+		"	var Holder h = Holder(CounterHandle(c))
+		"	Console.write_line(\"\\{h.counter.value()}\")
+		"	Console.write_line(\"\\{get()}\")
+		"	Console.write_line(\"\\{c.value()}\")
+		"}",
+		"unknown_type",
+		25,
+	)
+}

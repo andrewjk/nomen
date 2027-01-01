@@ -1,0 +1,166 @@
+import System
+import System::Test
+
+// a local past frame offset 4095 can be addressed, read, and written
+// A 16 KB local array pushes the later frame offsets past the imm12
+// encodings — the function only assembles with the large-frame shims
+// (asm_large_frame.ts). Cover the access kinds the shim rewrites:
+// address-of (ref param), 64-bit load/store, and a call.
+pub func test_a_local_past_frame_offset_4095_can_be_addressed_read_and_written = (ref Tester t) {
+	func bump = (ref uint64 y) {
+		y = 7
+	}
+
+	func main = () {
+		var uint64[2048] big
+		var uint64 x = 1
+		bump(ref x)
+		Console.write_line(x.to_string())
+	}
+	main()
+	t.expect_output("7\n")
+}
+
+// a struct with fields past every immediate range reads and writes them
+// A struct whose body crosses the aarch64 immediate encodings: fields
+// past ~4-7 KB break `add imm12`, sub-word scaled forms, stur simm9, and
+// ldp/stp simm7 — the receiver-relative shims (asm_large_frame.ts) are
+// the only thing between this program and a rejected `.s`. Covers the
+// access kinds the shim rewrites: the ctor's zero stores (sub-word +
+// stur string pair), a far-field write/read, and the far-field
+// address-of (ref param).
+pub func test_a_struct_with_fields_past_every_immediate_range_reads_and = (ref Tester t) {
+	struct Chunk {
+		var uint64 a = 0
+		var uint64 b = 0
+		var uint64 c = 0
+		var uint64 d = 0
+	}
+
+	struct Super {
+		var x = Chunk()
+		var y = Chunk()
+	}
+
+	mv struct Big {
+		var s0 = Super()
+		var s1 = Super()
+		var s2 = Super()
+		var s3 = Super()
+		var s4 = Super()
+		var s5 = Super()
+		var s6 = Super()
+		var s7 = Super()
+		var s8 = Super()
+		var s9 = Super()
+		var s10 = Super()
+		var s11 = Super()
+		var s12 = Super()
+		var s13 = Super()
+		var s14 = Super()
+		var s15 = Super()
+		var s16 = Super()
+		var s17 = Super()
+		var s18 = Super()
+		var s19 = Super()
+		var s20 = Super()
+		var s21 = Super()
+		var s22 = Super()
+		var s23 = Super()
+		var s24 = Super()
+		var s25 = Super()
+		var s26 = Super()
+		var s27 = Super()
+		var s28 = Super()
+		var s29 = Super()
+		var s30 = Super()
+		var s31 = Super()
+		var s32 = Super()
+		var s33 = Super()
+		var s34 = Super()
+		var s35 = Super()
+		var s36 = Super()
+		var s37 = Super()
+		var s38 = Super()
+		var s39 = Super()
+		var s40 = Super()
+		var s41 = Super()
+		var s42 = Super()
+		var s43 = Super()
+		var s44 = Super()
+		var s45 = Super()
+		var s46 = Super()
+		var s47 = Super()
+		var s48 = Super()
+		var s49 = Super()
+		var s50 = Super()
+		var s51 = Super()
+		var s52 = Super()
+		var s53 = Super()
+		var s54 = Super()
+		var s55 = Super()
+		var s56 = Super()
+		var s57 = Super()
+		var s58 = Super()
+		var s59 = Super()
+		var s60 = Super()
+		var s61 = Super()
+		var s62 = Super()
+		var s63 = Super()
+		var s64 = Super()
+		var s65 = Super()
+		var s66 = Super()
+		var s67 = Super()
+		var s68 = Super()
+		var s69 = Super()
+		var s70 = Super()
+		var s71 = Super()
+		var s72 = Super()
+		var s73 = Super()
+		var s74 = Super()
+		var s75 = Super()
+		var s76 = Super()
+		var s77 = Super()
+		var s78 = Super()
+		var s79 = Super()
+		var s80 = Super()
+		var s81 = Super()
+		var s82 = Super()
+		var s83 = Super()
+		var s84 = Super()
+		var s85 = Super()
+		var s86 = Super()
+		var s87 = Super()
+		var s88 = Super()
+		var s89 = Super()
+		var s90 = Super()
+		var s91 = Super()
+		var s92 = Super()
+		var s93 = Super()
+		var s94 = Super()
+		var s95 = Super()
+		var s96 = Super()
+		var s97 = Super()
+		var s98 = Super()
+		var s99 = Super()
+		var done = false
+		mv string label
+	}
+
+	func flip = (ref bool v) {
+		v = true
+	}
+
+	func main = () {
+		var b = Big("ok")
+		b.s99.y.b = 42
+		flip(ref b.done)
+		Console.write_line(b.s99.y.b.to_string())
+		if b.done {
+			Console.write_line("done")
+		}
+		Console.write_line(b.label)
+	}
+	main()
+	t.expect_output("42\ndone\nok\n")
+}

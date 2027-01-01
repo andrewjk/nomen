@@ -1,0 +1,304 @@
+import System
+import System::Test
+
+pub func test_as_an_argument = (ref Tester t) {
+	t.expect_error(
+		"func third = (int i: i >= 0 && i < 3, out int) {
+		"	const xs = [10, 20, 30]
+		"	return xs.at(i)
+		"}
+		"
+		"func apply = (func (int, out int) f, int n, out int) {
+		"	return f(n)
+		"}
+		"
+		"pub func main = (Init init) {
+		"	Console.write_line(\"\\{apply(third, 4000)}\")
+		"}",
+		"constraint_lost_in_conversion",
+		11,
+	)
+}
+
+pub func test_as_a_typed_variable = (ref Tester t) {
+	t.expect_error(
+		"func third = (int i: i >= 0 && i < 3, out int) {
+		"	return i
+		"}
+		"func f = (out int) {
+		"	const func (int, out int) g = third
+		"	return g(4000)
+		"}",
+		"constraint_lost_in_conversion",
+		5,
+	)
+}
+
+pub func test_as_an_inferred_variable = (ref Tester t) {
+	t.expect_error(
+		"func third = (int i: i >= 0 && i < 3, out int) {
+		"	return i
+		"}
+		"func f = (out int) {
+		"	const g = third
+		"	return g(4000)
+		"}",
+		"constraint_lost_in_conversion",
+		5,
+	)
+}
+
+pub func test_returned = (ref Tester t) {
+	t.expect_error(
+		"func third = (int i: i >= 0 && i < 3, out int) {
+		"	return i
+		"}
+		"func give = (out func (int, out int)) {
+		"	return third
+		"}",
+		"constraint_lost_in_conversion",
+		5,
+	)
+}
+
+pub func test_assigned = (ref Tester t) {
+	t.expect_error(
+		"func one = (int i, out int) {
+		"	return i
+		"}
+		"func third = (int i: i >= 0 && i < 3, out int) {
+		"	return i
+		"}
+		"func f = (out int) {
+		"	var func (int, out int) g = one
+		"	g = third
+		"	return g(4000)
+		"}",
+		"constraint_lost_in_conversion",
+		9,
+	)
+}
+
+pub func test_behind_a_function_that_checks = (ref Tester t) {
+	t.expect_compiles(
+		"func third = (int i: i >= 0 && i < 3, out int) {
+		"	return i
+		"}
+		"func apply = (func (int, out int) f, int n, out int) {
+		"	return f(n)
+		"}
+		"func safe = (int i, out int) {
+		"	if i >= 0 && i < 3 {
+		"		return third(i)
+		"	}
+		"	return 0
+		"}
+		"func f = (out int) {
+		"	return apply(safe, 4000)
+		"}",
+	)
+}
+
+pub func test_the_trait_has_no_constraint = (ref Tester t) {
+	t.expect_error(
+		"trait Pick {
+		"	pub func pick = (self, int i, out int)
+		"}
+		"
+		"pub struct Three : Pick {
+		"	pub var int base
+		"
+		"	pub func pick = (self, int i: i >= 0 && i < 3, out int) {
+		"		const xs = [10, 20, 30]
+		"		return xs.at(i) + self.base
+		"	}
+		"}
+		"
+		"func call<T> = (T p, int i, out int) {
+		"	return p.pick(i)
+		"}
+		"
+		"func call_trait = (Pick p, int i, out int) {
+		"	return p.pick(i)
+		"}
+		"
+		"pub func main = (Init init) {
+		"	Console.write_line(\"\\{call_trait(Three(0), 4000)}\")
+		"}",
+		"stricter_than_trait",
+		8,
+	)
+}
+
+pub func test_the_trait_s_is_weaker = (ref Tester t) {
+	t.expect_error(
+		"trait P {
+		"	func pick = (self, int n: n >= 0, out int)
+		"}
+		"struct A : P {
+		"	var int x
+		"	func pick = (self, int i: i >= 0 && i < 3, out int) {
+		"		return i
+		"	}
+		"}",
+		"stricter_than_trait",
+		6,
+	)
+}
+
+pub func test_the_same_or_weaker_is_fine = (ref Tester t) {
+	t.expect_compiles(
+		"trait P {
+		"	func pick = (self, int n: n >= 0 && n < 3, out int)
+		"}
+		"struct A : P {
+		"	var int x
+		"	func pick = (self, int i: i >= 0 && i < 3, out int) {
+		"		return i
+		"	}
+		"}
+		"struct B : P {
+		"	var int x
+		"	func pick = (self, int i: i >= 0, out int) {
+		"		return i
+		"	}
+		"}
+		"struct C : P {
+		"	var int x
+		"	func pick = (self, int i: i < 10, out int) {
+		"		return i
+		"	}
+		"}
+		"struct D : P {
+		"	var int x
+		"	func pick = (self, int i, out int) {
+		"		return i
+		"	}
+		"}",
+	)
+}
+
+pub func test_a_generic_call_is_checked_against_the_type = (ref Tester t) {
+	t.expect_error(
+		"struct Three {
+		"	pub var int base
+		"
+		"	pub func pick = (self, int i: i >= 0 && i < 3, out int) {
+		"		const xs = [10, 20, 30]
+		"		return xs.at(i) + self.base
+		"	}
+		"}
+		"
+		"func call<T> = (T p, int i, out int) {
+		"	return p.pick(i)
+		"}
+		"
+		"pub func main = (Init init) {
+		"	Console.write_line(\"\\{call(Three(0), 4000)}\")
+		"}",
+		"parameter_constraint_not_verified",
+		11,
+	)
+}
+
+pub func test_can_t_be_called_through_the_trait_at = (ref Tester t) {
+	t.expect_error(
+		"func f = (Indexable<int> xs, out int) { return xs.at(4000) }
+		"
+		"pub func main = () {
+		"}",
+		"constraint_lost_in_conversion",
+		1,
+	)
+}
+
+// can't be called through the trait: at, with a guard that has no length
+pub func test_can_t_be_called_through_the_trait_at_with_a_guard_that_has_no = (ref Tester t) {
+	t.expect_error(
+		"func f = (Enumerable<int> xs, int i, out int) {
+		"	if i >= 0 {
+		"		return xs.at(i)
+		"	}
+		"	return 0
+		"}
+		"
+		"pub func main = () {
+		"}",
+		"constraint_lost_in_conversion",
+		3,
+	)
+}
+
+pub func test_can_t_be_called_through_the_trait_set = (ref Tester t) {
+	t.expect_error(
+		"func f = (ref Indexable<int> xs) { xs.set(4000, 1) }
+		"
+		"pub func main = () {
+		"}",
+		"constraint_lost_in_conversion",
+		1,
+	)
+}
+
+pub func test_can_t_be_called_through_the_trait_a_field = (ref Tester t) {
+	t.expect_error(
+		"mv struct H {
+		"	mv Indexable<int> xs
+		"	func g = (self, out int) => self.xs.at(9)
+		"}
+		"
+		"pub func main = () {
+		"}",
+		"constraint_lost_in_conversion",
+		3,
+	)
+}
+
+pub func test_can_t_be_called_through_the_trait_a_variable = (ref Tester t) {
+	t.expect_error(
+		"func f = () {
+		"	const Indexable<int> xs = List<int>()
+		"	Console.write_line(\"\\{xs.at(5)}\")
+		"}
+		"
+		"pub func main = () {
+		"}",
+		"constraint_lost_in_conversion",
+		3,
+	)
+}
+
+pub func test_accepted_a_method_that_checks = (ref Tester t) {
+	t.expect_compiles(
+		"func f = (ref Indexable<int> xs) { xs.set_or_panic(4000, 1) }
+		"
+		"pub func main = () {
+		"}",
+	)
+}
+
+pub func test_accepted_the_type_itself = (ref Tester t) {
+	t.expect_compiles(
+		"func f = (List<int> xs, int i, out int) {
+		"	if i >= 0 && i < xs.length {
+		"		return xs.at(i)
+		"	}
+		"	return 0
+		"}
+		"
+		"pub func main = () {
+		"}",
+	)
+}
+
+pub func test_accepted_a_program_s_trait_with_no_constraint = (ref Tester t) {
+	t.expect_compiles(
+		"trait Pick {
+		"	func at = (self, int i, out int)
+		"}
+		"func f = (Pick p, out int) => p.at(4000)
+		"
+		"pub func main = () {
+		"}",
+	)
+}

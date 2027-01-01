@@ -1,0 +1,153 @@
+import System
+import System::Test
+
+pub func test_if_statement = (ref Tester t) {
+	var x = 10
+	if x > 5 {
+		x = 15
+	}
+	Console.write("\{x}")
+	t.expect_output("15")
+}
+
+pub func test_if_else_statement = (ref Tester t) {
+	var x = 10
+	if x > 5 {
+		x = 15
+	} else {
+		x = 20
+	}
+	Console.write("\{x}")
+	t.expect_output("15")
+}
+
+pub func test_if_else_expression = (ref Tester t) {
+	const x = 10
+	const y = if x > 5 {
+		let 50
+	} else {
+		let 0
+	}
+	Console.write("\{y}")
+	t.expect_output("50")
+}
+
+pub func test_medium_if_else_expression = (ref Tester t) {
+	const x = 10
+	const y = if x > 5 -> 50 else -> 0
+	Console.write("\{y}")
+	t.expect_output("50")
+}
+
+pub func test_medium_if_else_expression_with_statements = (ref Tester t) {
+	const x = 10
+	const y = if x > 5 -> (x + 1) else -> x - 1
+	Console.write("\{y}")
+	t.expect_output("11")
+}
+
+pub func test_short_if_else_expression_with_statements = (ref Tester t) {
+	const x = 10
+	const y = if x > 5 -> x + 1 else -> (x - 1)
+	Console.write("\{y}")
+	t.expect_output("11")
+}
+
+pub func test_nested_if_else = (ref Tester t) {
+	var x = 10
+	var y = 5
+	if x > 5 {
+		if y > 3 {
+			x = 15
+		} else {
+			x = 20
+		}
+	} else {
+		x = 25
+	}
+	Console.write("\{x}")
+	t.expect_output("15")
+}
+
+pub func test_less_than = (ref Tester t) {
+	var x = 3
+	if x < 5 {
+		x = 10
+	}
+	Console.write("\{x}")
+	t.expect_output("10")
+}
+
+pub func test_less_than_or_equal = (ref Tester t) {
+	var x = 5
+	if x <= 5 {
+		x = 10
+	}
+	Console.write("\{x}")
+	t.expect_output("10")
+}
+
+pub func test_greater_than_or_equal = (ref Tester t) {
+	var x = 10
+	if x >= 10 {
+		x = 20
+	}
+	Console.write("\{x}")
+	t.expect_output("20")
+}
+
+pub func test_equal = (ref Tester t) {
+	var x = 5
+	if x == 5 {
+		x = 10
+	}
+	Console.write("\{x}")
+	t.expect_output("10")
+}
+
+pub func test_not_equal = (ref Tester t) {
+	var x = 5
+	if x != 3 {
+		x = 10
+	}
+	Console.write("\{x}")
+	t.expect_output("10")
+}
+
+pub func test_block_yields_in_if_in_else = (ref Tester t) {
+	const x = 10
+	const y = if x > 5 { let 50 } else { let 0 }
+	Console.write("\{y}")
+	t.expect_output("50")
+}
+
+// if else expression with mixed literal and interpolated string branches
+// Mixed literal + interpolation branches in an if-expression: the literal
+// branch's static storage must be strdup'd so the join variable owns its
+// result uniformly (the interpolation branch's heap result is freed once
+// at scope exit; freeing the raw literal would crash).
+pub func test_if_else_expression_with_mixed_literal_and_interpolated_string = (ref Tester t) {
+	var n = 5
+	const y = if n > 0 -> "positive \{n}" else -> "zero"
+	Console.write(y)
+	Console.write("\n")
+	n = 0
+	const z = if n > 0 -> "positive \{n}" else -> "zero"
+	Console.write(z)
+	Console.write("\n")
+	t.expect_output("positive 5\nzero\n")
+}
+
+pub func test_if_else_expression_with_false = (ref Tester t) {
+	const x = 3
+	const y = if x > 5 -> 50 else -> 0
+	Console.write("\{y}")
+	t.expect_output("0")
+}
+
+pub func test_if_else_expression_with_parentheses = (ref Tester t) {
+	const x = 10
+	const y = if (x > 5) -> 50 else -> 0
+	Console.write("\{y}")
+	t.expect_output("50")
+}

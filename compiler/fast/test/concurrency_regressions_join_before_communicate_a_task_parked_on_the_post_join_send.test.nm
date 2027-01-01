@@ -1,0 +1,22 @@
+import System
+import System::Test
+
+func waiter = (Channel<uint64> ack) {
+	var uint64 v = ack.receive() !! 0   // parks: nobody sends before the join
+}
+
+func program = () {
+	var ack = Channel<uint64>()
+	async {
+		Coroutine(waiter(ack)).start()
+	}
+	ack.send(1)   // unreachable: the join above can never complete
+	Console.write_line("done")
+}
+
+// join-before-communicate: a task parked on the post-join send aborts the join
+pub func test_join_before_communicate_a_task_parked_on_the_post_join_send = (ref Tester t) {
+	t.expect_exit(2)
+	t.expect_output("")
+	program()
+}

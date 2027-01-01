@@ -1,0 +1,63 @@
+import System
+import System::Test
+
+pub func test_list_set_in_a_loop_for_each_scalar_width = (ref Tester t) {
+	var floats = List<float>()
+	var halves = List<float32>()
+	var bytes = List<int8>()
+	var shorts = List<int16>()
+	var words = List<int32>()
+	var chars = List<char>()
+	var flags = List<bool>()
+	for i of 0..9 {
+		floats.push(i as float)
+		halves.push(i as float32)
+		bytes.push(i as int8)
+		shorts.push(i as int16)
+		words.push(i as int32)
+		chars.push('a')
+		flags.push(false)
+	}
+	// Every other element, so a store wider than its element shows.
+	for i of 0..9 {
+		if i % 2 == 0 && i < floats.length && i < halves.length && i < bytes.length && i < shorts.length && i < words.length && i < chars.length && i < flags.length {
+			floats.set(i, floats.at(i) * 0.5 + floats.at(i) * 2.0)
+			halves.set(i, 1.5 as float32)
+			bytes.set(i, -1 as int8)
+			shorts.set(i, -2 as int16)
+			words.set(i, -3 as int32)
+			chars.set(i, 'z')
+			flags.set(i, true)
+		}
+	}
+	for i of 0..9 {
+		if i < floats.length && i < halves.length && i < bytes.length && i < shorts.length && i < words.length && i < chars.length && i < flags.length {
+			Console.write("\{floats.at(i)} \{halves.at(i)} \{bytes.at(i)} \{shorts.at(i)} \{words.at(i)} \{chars.at(i)} \{flags.at(i)}|")
+		}
+	}
+	t.expect_output("0.0 1.5 -1 -2 -3 z true|1.0 1.0 1 1 1 a false|5.0 1.5 -1 -2 -3 z true|3.0 3.0 3 3 3 a false|10.0 1.5 -1 -2 -3 z true|5.0 5.0 5 5 5 a false|15.0 1.5 -1 -2 -3 z true|7.0 7.0 7 7 7 a false|20.0 1.5 -1 -2 -3 z true|")
+}
+
+pub func test_compound_float_operands_over_several_lists = (ref Tester t) {
+	var a = List<float>()
+	var b = List<float>()
+	for i of 0..5 {
+		a.push(i as float)
+		b.push(10.0 - (i as float))
+	}
+	for i of 0..5 {
+		if i < a.length && i < b.length {
+			const x = (a.at(i) + b.at(i) * 2.0) * (a.at(i) - b.at(i) * 0.5)
+			a.set(i, x)
+			b.set(i, a.at(i) - x + (b.at(i) * 2.0 - a.at(i) * 0.5))
+		}
+	}
+	var sum = 0.0
+	for i of 0..5 {
+		if i < a.length && i < b.length {
+			sum += a.at(i) * 100.0 + b.at(i)
+		}
+	}
+	Console.write("\{sum}")
+	t.expect_output("-19322.5")
+}

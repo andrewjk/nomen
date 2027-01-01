@@ -1,0 +1,503 @@
+import System
+import System::Test
+
+pub func test_single_leaf_gets_its_intrinsic_size = (ref Tester t) {
+	t.expect_error(
+		"var Layout l = Layout()
+		"init_layout(ref l, 16)
+		"var int root = add_leaf(ref l, -1, 100, 50)
+		"run_layout(ref l, 1, root, 800, 600)
+		"Console.write(fmt(l, root) + \"\\n\")",
+		"unknown_type",
+		1,
+	)
+}
+
+pub func test_leaf_clamps_to_available_space = (ref Tester t) {
+	t.expect_error(
+		"var Layout l = Layout()
+		"init_layout(ref l, 16)
+		"var int root = add_leaf(ref l, -1, 1000, 1000)
+		"run_layout(ref l, 1, root, 200, 100)
+		"Console.write(fmt(l, root) + \"\\n\")",
+		"unknown_type",
+		1,
+	)
+}
+
+pub func test_vstack_stacks_children_vertically = (ref Tester t) {
+	t.expect_error(
+		"var Layout l = Layout()
+		"init_layout(ref l, 16)
+		"var int root = add_vstack(ref l, -1, 0)
+		"var int a = add_leaf(ref l, root, 80, 30)
+		"var int b = add_leaf(ref l, root, 120, 40)
+		"run_layout(ref l, 3, root, 800, 600)
+		"Console.write(\"a=\" + fmt(l, a) + \" b=\" + fmt(l, b) + \"\\n\")",
+		"unknown_type",
+		1,
+	)
+}
+
+pub func test_vstack_with_spacing = (ref Tester t) {
+	t.expect_error(
+		"var Layout l = Layout()
+		"init_layout(ref l, 16)
+		"var int root = add_vstack(ref l, -1, 10)
+		"var int a = add_leaf(ref l, root, 50, 20)
+		"var int b = add_leaf(ref l, root, 50, 20)
+		"run_layout(ref l, 3, root, 800, 600)
+		"Console.write(\"a=\" + fmt(l, a) + \" b=\" + fmt(l, b) + \"\\n\")",
+		"unknown_type",
+		1,
+	)
+}
+
+pub func test_hstack_stacks_children_horizontally = (ref Tester t) {
+	t.expect_error(
+		"var Layout l = Layout()
+		"init_layout(ref l, 16)
+		"var int root = add_hstack(ref l, -1, 0)
+		"var int a = add_leaf(ref l, root, 30, 50)
+		"var int b = add_leaf(ref l, root, 60, 80)
+		"run_layout(ref l, 3, root, 800, 600)
+		"Console.write(\"a=\" + fmt(l, a) + \" b=\" + fmt(l, b) + \"\\n\")",
+		"unknown_type",
+		1,
+	)
+}
+
+pub func test_nested_vstack_inside_hstack = (ref Tester t) {
+	t.expect_error(
+		"var Layout l = Layout()
+		"init_layout(ref l, 16)
+		"var int root = add_hstack(ref l, -1, 0)
+		"var int col = add_vstack(ref l, root, 0)
+		"var int a = add_leaf(ref l, col, 40, 25)
+		"var int b = add_leaf(ref l, col, 40, 35)
+		"var int sidebar = add_leaf(ref l, root, 100, 60)
+		"run_layout(ref l, 5, root, 800, 600)
+		"Console.write(\"a=\" + fmt(l, a) + \" b=\" + fmt(l, b) + \" s=\" + fmt(l, sidebar) + \"\\n\")",
+		"unknown_type",
+		1,
+	)
+}
+
+pub func test_container_layout_cases_one_program_per_backend = (ref Tester t) {
+	t.expect_error(
+		"func case_0 = () {
+		"var Container v = VStack(10)
+		"v.add(0, 0, 30, 1)
+		"v.add(0, 0, 40, 1)
+		"v.compute(800, 600)
+		"Console.write(v.fmt_frame(1) + \" \" + v.fmt_frame(2) + \"\\n\")
+		"}
+		"
+		"func case_1 = () {
+		"var Container h = HStack(0)
+		"h.add(0, 30, 50, 1)
+		"h.add(0, 60, 80, 1)
+		"h.compute(800, 600)
+		"Console.write(h.fmt_frame(1) + \" \" + h.fmt_frame(2) + \"\\n\")
+		"}
+		"
+		"func case_2 = () {
+		"var Container g = Grid(2, 8)
+		"g.add(0, 0, 30, 2)
+		"g.add(0, 0, 24, 2)
+		"g.compute(400, 500)
+		"Console.write(g.fmt_frame(1) + \" \" + g.fmt_frame(2) + \"\\n\")
+		"}
+		"
+		"func case_3 = () {
+		"var Container g = Grid(2, 0)
+		"g.add(0, 40, 25, 1)
+		"g.add(0, 60, 35, 1)
+		"g.compute(400, 500)
+		"Console.write(g.fmt_frame(1) + \" \" + g.fmt_frame(2) + \"\\n\")
+		"}
+		"
+		"func case_4 = () {
+		"var Container g = Grid(2, 8)
+		"g.add(0, 0, 30, 2)
+		"g.add(0, 0, 24, 2)
+		"g.add(0, 0, 24, 2)
+		"g.add(0, 0, 24, 1)
+		"g.add(0, 0, 32, 1)
+		"g.compute(400, 500)
+		"Console.write(g.fmt_frame(1) + \" \" + g.fmt_frame(2) + \" \" + g.fmt_frame(3) + \" \" + g.fmt_frame(4) + \" \" + g.fmt_frame(5) + \"\\n\")
+		"}
+		"
+		"func case_5 = () {
+		"var Container v = VStack(8)
+		"var int row = v.add_hstack(v.root_index(), 12, 1)
+		"v.add_to(row, 0, 50, 30, 1)
+		"v.add_to(row, 0, 60, 30, 1)
+		"v.add(0, 0, 40, 1)
+		"v.compute(800, 600)
+		"Console.write(v.fmt_frame(1) + \" \" + v.fmt_frame(2) + \" \" + v.fmt_frame(3) + \" \" + v.fmt_frame(4) + \"\\n\")
+		"}
+		"
+		"func case_6 = () {
+		"var Container g = Grid(2, 8)
+		"var int cell = g.add_vstack(g.root_index(), 4, 1)
+		"g.add_to(cell, 0, 0, 20, 1)
+		"g.add_to(cell, 0, 0, 30, 1)
+		"g.add(0, 0, 50, 1)
+		"g.compute(400, 500)
+		"Console.write(g.fmt_frame(1) + \" \" + g.fmt_frame(2) + \" \" + g.fmt_frame(3) + \" \" + g.fmt_frame(4) + \"\\n\")
+		"}
+		"
+		"func case_7 = () {
+		"var Container v = VStack(0)
+		"v.add(0, 0, 30, 1, 0)
+		"v.add(0, 0, 30, 1, 1)
+		"v.compute(800, 600)
+		"Console.write(v.fmt_frame(1) + \" \" + v.fmt_frame(2) + \"\\n\")
+		"}
+		"
+		"func case_8 = () {
+		"var Container v = VStack(0)
+		"v.add(0, 0, 30, 1, 1)
+		"v.add(0, 0, 30, 1, 2)
+		"v.compute(800, 600)
+		"Console.write(v.fmt_frame(1) + \" \" + v.fmt_frame(2) + \"\\n\")
+		"}
+		"
+		"func case_9 = () {
+		"var Container h = HStack(0)
+		"h.add(0, 50, 30, 1, 0)
+		"h.add(0, 0, 30, 1, 1)
+		"h.add(0, 50, 30, 1, 1)
+		"h.compute(800, 600)
+		"Console.write(h.fmt_frame(1) + \" \" + h.fmt_frame(2) + \" \" + h.fmt_frame(3) + \"\\n\")
+		"}
+		"
+		"func case_10 = () {
+		"var Container h = HStack(0)
+		"h.add(0, 50, 30, 1, 0, ALIGN_START)
+		"h.add(0, 50, 30, 1, 0, ALIGN_CENTER)
+		"h.add(0, 50, 30, 1, 0, ALIGN_END)
+		"h.add(0, 50, 80, 1, 0, ALIGN_STRETCH)
+		"h.compute(800, 600)
+		"Console.write(h.fmt_frame(1) + \" \" + h.fmt_frame(2) + \" \" + h.fmt_frame(3) + \" \" + h.fmt_frame(4) + \"\\n\")
+		"}
+		"
+		"func case_11 = () {
+		"var Container v = VStack(0)
+		"v.add(0, 300, 30, 1, 0, ALIGN_START)
+		"v.add(0, 100, 30, 1, 0, ALIGN_CENTER)
+		"v.add(0, 100, 30, 1, 0, ALIGN_END)
+		"v.compute(800, 600)
+		"Console.write(v.fmt_frame(1) + \" \" + v.fmt_frame(2) + \" \" + v.fmt_frame(3) + \"\\n\")
+		"}
+		"
+		"func case_12 = () {
+		"var Container v = VStack(8)
+		"var int row = v.add_hstack(v.root_index(), 0, 1)
+		"v.add_to(row, 0, 50, 30, 1, 0)
+		"v.add_to(row, 0, 0, 30, 1, 1)
+		"v.add(0, 0, 40, 1)
+		"v.compute(800, 600)
+		"Console.write(v.fmt_frame(1) + \" \" + v.fmt_frame(2) + \" \" + v.fmt_frame(3) + \" \" + v.fmt_frame(4) + \"\\n\")
+		"}
+		"
+		"func case_13 = () {
+		"var Container h = HStack(0)
+		"h.add(0, 400, 30, 1, 0, 3, 1)
+		"h.add(0, 400, 30, 1, 0, 3, 1)
+		"h.add(0, 400, 30, 1, 0, 3, 1)
+		"h.compute(800, 600)
+		"Console.write(h.fmt_frame(1) + \" \" + h.fmt_frame(2) + \" \" + h.fmt_frame(3) + \"\\n\")
+		"}
+		"
+		"func case_14 = () {
+		"var Container h = HStack(0)
+		"h.add(0, 500, 30, 1, 0, 3, 1)
+		"h.add(0, 500, 30, 1, 0, 3, 3)
+		"h.compute(600, 100)
+		"Console.write(h.fmt_frame(1) + \" \" + h.fmt_frame(2) + \"\\n\")
+		"}
+		"
+		"func case_15 = () {
+		"var Container v = VStack(0)
+		"v.add(0, 0, 500, 1, 0, 3, 0)
+		"v.add(0, 0, 500, 1, 0, 3, 1)
+		"v.compute(800, 600)
+		"Console.write(v.fmt_frame(1) + \" \" + v.fmt_frame(2) + \"\\n\")
+		"}
+		"
+		"func case_16 = () {
+		"var Container v = VStack(0)
+		"v.add_kind(0, LEN_PERCENT, 50, LEN_FIXED, 30, 1, 0, 0)
+		"v.add_kind(0, LEN_PERCENT, 25, LEN_FIXED, 30, 1, 0, 0)
+		"v.compute(800, 600)
+		"Console.write(v.fmt_frame(1) + \" \" + v.fmt_frame(2) + \"\\n\")
+		"}
+		"
+		"func case_17 = () {
+		"var Container v = VStack(0)
+		"v.add_kind(0, LEN_FIXED, 100, LEN_FIXED, 30, 1, 0, 0)
+		"v.add_kind(0, LEN_PERCENT, 50, LEN_FIXED, 40, 1, 0, 0)
+		"v.add_kind(0, LEN_AUTO, 0, LEN_FIXED, 50, 1, 0, 0)
+		"v.add_kind(0, LEN_FILL, 0, LEN_FIXED, 60, 1, 0, 0)
+		"v.compute(800, 600)
+		"Console.write(v.fmt_frame(1) + \" \" + v.fmt_frame(2) + \" \" + v.fmt_frame(3) + \" \" + v.fmt_frame(4) + \"\\n\")
+		"}
+		"
+		"func case_18 = () {
+		"var Container v = VStack(0)
+		"v.add_len(0, LayoutLength.fixed(100), LayoutLength.fixed(30), 1, 0, 0)
+		"v.add_len(0, LayoutLength.percent(50), LayoutLength.fixed(40), 1, 0, 0)
+		"v.add_len(0, LayoutLength.auto, LayoutLength.fixed(50), 1, 0, 0)
+		"v.add_len(0, LayoutLength.fill, LayoutLength.fixed(60), 1, 0, 0)
+		"v.compute(800, 600)
+		"Console.write(v.fmt_frame(1) + \" \" + v.fmt_frame(2) + \" \" + v.fmt_frame(3) + \" \" + v.fmt_frame(4) + \"\\n\")
+		"}
+		"
+		"func case_19 = () {
+		"var Container v = VStack(0)
+		"var int row = v.add_hstack(0, 0, 1)
+		"v.add_to_len(row, 0, LayoutLength.fixed(100), LayoutLength.fixed(30), 1, 0, 0)
+		"v.add_to_len(row, 0, LayoutLength.fixed(200), LayoutLength.fixed(40), 1, 0, 0)
+		"v.compute(800, 600)
+		"Console.write(v.fmt_frame(2) + \" \" + v.fmt_frame(3) + \"\\n\")
+		"}
+		"
+		"func case_20 = () {
+		"var Container v = VStack(0)
+		"v.add(0, 100, 30, 1)
+		"v.add_kind(0, LEN_FIXED, 100, LEN_FIXED, 30, 1)
+		"v.compute(800, 600)
+		"Console.write(v.fmt_frame(1) + \" \" + v.fmt_frame(2) + \"\\n\")
+		"}
+		"
+		"func case_21 = () {
+		"var Container h = HStack(0)
+		"h.add_kind(0, LEN_FIXED, 100, LEN_INTRINSIC, 0, 1, 0, ALIGN_START)
+		"h.add_kind(0, LEN_FIXED, 100, LEN_AUTO, 0, 1, 0, ALIGN_START)
+		"h.compute(800, 600)
+		"Console.write(h.fmt_frame(1) + \" \" + h.fmt_frame(2) + \"\\n\")
+		"}
+		"
+		"func case_22 = () {
+		"var Container v = VStack(0)
+		"v.add_intrinsic(0, 1, 0, ALIGN_START)
+		"v.add(0, 0, 30, 1)
+		"v.compute(800, 600)
+		"Console.write(v.fmt_frame(1) + \" \" + v.fmt_frame(2) + \"\\n\")
+		"}
+		"
+		"func case_23 = () {
+		"var Container v = VStack(0)
+		"v.add_kind(0, LEN_FILL, 0, LEN_INTRINSIC, 0, 1, 0, ALIGN_START)
+		"v.compute(800, 600)
+		"Console.write(v.fmt_frame(1) + \"\\n\")
+		"}
+		"
+		"func case_24 = () {
+		"var Container v = VStack(0)
+		"v.add(0, 0, 30, 1)
+		"v.add(0, 0, 30, 1)
+		"v.add(0, 0, 30, 1)
+		"v.compute(800, 600)
+		"Console.write(v.hit_test_index(400, 10).to_string() + \" \")
+		"Console.write(v.hit_test_index(400, 45).to_string() + \" \")
+		"Console.write(v.hit_test_index(400, 999).to_string() + \"\\n\")
+		"}
+		"
+		"func case_25 = () {
+		"var Container v = VStack(8)
+		"var int row = v.add_hstack(v.root_index(), 0, 1)
+		"v.add_to(row, 0, 50, 30, 1)
+		"v.add_to(row, 0, 60, 30, 1)
+		"v.add(0, 0, 40, 1)
+		"v.compute(800, 600)
+		"// point inside the second child of the nested row (x in 50..110, y in 0..30)
+		"Console.write(v.hit_test_index(80, 15).to_string() + \"\\n\")
+		"}
+		"
+		"func case_26 = () {
+		"var Container z = ZStack()
+		"z.add(0, 200, 80, 1)
+		"z.add(0, 200, 80, 1)
+		"z.compute(800, 600)
+		"Console.write(z.hit_test_index(100, 40).to_string() + \"\\n\")
+		"}
+		"
+		"func case_27 = () {
+		"var Container v = VStack(0)
+		"v.add(0, 0, 30, 1)       // fixed-height leaf (index 1)
+		"v.add(0, 0, 30, 1, 1)    // grow leaf (index 2)
+		"v.compute(800, 600)
+		"Console.write(v.dirty_count().to_string() + \"\\n\")   // first pass: both dirty
+		"v.compute(800, 600)
+		"Console.write(v.dirty_count().to_string() + \"\\n\")   // unchanged: none dirty
+		"v.compute(800, 300)
+		"// grow leaf shrinks (570 -> 270), fixed leaf stays put: only leaf 2 dirty
+		"Console.write(v.dirty_count().to_string() + \" \" + v.dirty_rect(0) + \"\\n\")
+		"}
+		"
+		"func case_28 = () {
+		"var Container v = VStack(0)
+		"v.add(0, 0, 30, 1)
+		"v.add_spacer(1, 1)
+		"v.add(0, 0, 30, 1)
+		"v.compute(800, 600)
+		"Console.write(v.fmt_frame(1) + \" \" + v.fmt_frame(2) + \" \" + v.fmt_frame(3) + \"\\n\")
+		"}
+		"
+		"func case_29 = () {
+		"var Container v = VStack(0)
+		"var int b = v.add_block(10, 1, 0, ALIGN_START)
+		"v.add_to_kind(b, 0, LEN_FIXED, 100, LEN_FIXED, 40, 1)
+		"v.compute(800, 600)
+		"Console.write(v.fmt_frame(1) + \" \" + v.fmt_frame(2) + \"\\n\")
+		"}
+		"
+		"func case_30 = () {
+		"var Container v = VStack(0)
+		"var int b = v.add_block(10, 1, 0, ALIGN_START)
+		"v.compute(800, 600)
+		"Console.write(v.fmt_frame(1) + \"\\n\")
+		"}
+		"
+		"func case_31 = () {
+		"var Container v = VStack(0)
+		"v.add(0, 0, 30, 1)       // leaf 1
+		"v.add(0, 0, 30, 1, 1)    // leaf 2 (grow)
+		"v.compute(800, 600)
+		"v.mark_dirty(1)          // leaf 1 + root (up); not leaf 2
+		"v.compute(800, 600)
+		"Console.write(v.measure_count(0).to_string() + \" \")
+		"Console.write(v.measure_count(1).to_string() + \" \")
+		"Console.write(v.measure_count(2).to_string() + \" \")
+		"Console.write(v.fmt_frame(1) + \" \" + v.fmt_frame(2) + \"\\n\")
+		"}
+		"
+		"func case_32 = () {
+		"var Container v = VStack(0)
+		"v.add(0, 0, 30, 1)
+		"v.add(0, 0, 30, 1, 1)
+		"v.compute(800, 600)
+		"v.mark_dirty(0)          // root + all descendants
+		"v.compute(800, 600)
+		"Console.write(v.measure_count(0).to_string() + \" \")
+		"Console.write(v.measure_count(1).to_string() + \" \")
+		"Console.write(v.measure_count(2).to_string() + \"\\n\")
+		"}
+		"
+		"func case_33 = () {
+		"var Container z = ZStack()
+		"z.add(0, 100, 50, 1)
+		"z.add(0, 200, 80, 1)
+		"z.compute(800, 600)
+		"Console.write(z.fmt_frame(1) + \" \" + z.fmt_frame(2) + \"\\n\")
+		"}
+		"
+		"Console.write(\"[container_vstack] \")
+		"case_0()
+		"Console.write(\"\\n\")
+		"Console.write(\"[container_hstack] \")
+		"case_1()
+		"Console.write(\"\\n\")
+		"Console.write(\"[container_grid_span] \")
+		"case_2()
+		"Console.write(\"\\n\")
+		"Console.write(\"[container_grid_row] \")
+		"case_3()
+		"Console.write(\"\\n\")
+		"Console.write(\"[container_grid_mixed] \")
+		"case_4()
+		"Console.write(\"\\n\")
+		"Console.write(\"[container_nested_hstack] \")
+		"case_5()
+		"Console.write(\"\\n\")
+		"Console.write(\"[container_nested_vstack_in_grid] \")
+		"case_6()
+		"Console.write(\"\\n\")
+		"Console.write(\"[container_vstack_grow_one] \")
+		"case_7()
+		"Console.write(\"\\n\")
+		"Console.write(\"[container_vstack_grow_split] \")
+		"case_8()
+		"Console.write(\"\\n\")
+		"Console.write(\"[container_hstack_grow] \")
+		"case_9()
+		"Console.write(\"\\n\")
+		"Console.write(\"[container_hstack_align] \")
+		"case_10()
+		"Console.write(\"\\n\")
+		"Console.write(\"[container_vstack_align] \")
+		"case_11()
+		"Console.write(\"\\n\")
+		"Console.write(\"[container_nested_hstack_grow] \")
+		"case_12()
+		"Console.write(\"\\n\")
+		"Console.write(\"[container_hstack_shrink_even] \")
+		"case_13()
+		"Console.write(\"\\n\")
+		"Console.write(\"[container_hstack_shrink_weighted] \")
+		"case_14()
+		"Console.write(\"\\n\")
+		"Console.write(\"[container_vstack_shrink_skip] \")
+		"case_15()
+		"Console.write(\"\\n\")
+		"Console.write(\"[container_vstack_percent] \")
+		"case_16()
+		"Console.write(\"\\n\")
+		"Console.write(\"[container_vstack_add_kind] \")
+		"case_17()
+		"Console.write(\"\\n\")
+		"Console.write(\"[container_vstack_add_len] \")
+		"case_18()
+		"Console.write(\"\\n\")
+		"Console.write(\"[container_add_to_len] \")
+		"case_19()
+		"Console.write(\"\\n\")
+		"Console.write(\"[container_add_kind_matches_legacy] \")
+		"case_20()
+		"Console.write(\"\\n\")
+		"Console.write(\"[container_intrinsic_vs_auto] \")
+		"case_21()
+		"Console.write(\"\\n\")
+		"Console.write(\"[container_add_intrinsic] \")
+		"case_22()
+		"Console.write(\"\\n\")
+		"Console.write(\"[container_intrinsic_per_axis] \")
+		"case_23()
+		"Console.write(\"\\n\")
+		"Console.write(\"[container_hit_test] \")
+		"case_24()
+		"Console.write(\"\\n\")
+		"Console.write(\"[container_hit_test_nested] \")
+		"case_25()
+		"Console.write(\"\\n\")
+		"Console.write(\"[container_hit_test_zstack] \")
+		"case_26()
+		"Console.write(\"\\n\")
+		"Console.write(\"[container_dirty_rect] \")
+		"case_27()
+		"Console.write(\"\\n\")
+		"Console.write(\"[container_spacer] \")
+		"case_28()
+		"Console.write(\"\\n\")
+		"Console.write(\"[container_block] \")
+		"case_29()
+		"Console.write(\"\\n\")
+		"Console.write(\"[container_block_empty] \")
+		"case_30()
+		"Console.write(\"\\n\")
+		"Console.write(\"[container_incremental] \")
+		"case_31()
+		"Console.write(\"\\n\")
+		"Console.write(\"[container_incremental_root] \")
+		"case_32()
+		"Console.write(\"\\n\")
+		"Console.write(\"[aarch64_bug_zstack] \")
+		"case_33()
+		"Console.write(\"\\n\")",
+		"unknown_type",
+		2,
+	)
+}

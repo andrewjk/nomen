@@ -1,0 +1,1346 @@
+import System
+import System::Test
+
+pub func test_list_into_ref_b_items_b_items_is_rejected = (ref Tester t) {
+	t.expect_error(
+		"import System
+		"
+		"mv struct Item {
+		"	mv name = \"\"
+		"}
+		"
+		"mv struct Bag {
+		"	mv items = List<Item>()
+		"	mv other = List<Item>()
+		"	var n = 0
+		"
+		"	pub func fill = (ref self { items }, List<Item> src) {
+		"		self.items.push(mv Item())
+		"		self.n += src.length
+		"	}
+		"
+		"	pub func absorb = (ref self { items }, Bag src) {
+		"		self.items.push(mv Item())
+		"		self.n += src.items.length
+		"	}
+		"
+		"	pub func give = (self, ref Bag dst) {
+		"		dst.items.push(mv Item())
+		"		dst.n += self.n
+		"	}
+		"
+		"	pub func bump = (ref self {}, Bag src) {
+		"		self.n += src.n
+		"	}
+		"
+		"	pub func trade = (ref self {}, ref Bag other) {
+		"		self.n = other.n
+		"	}
+		"}
+		"
+		"func list_into = (ref List<Item> dst, List<Item> src) {
+		"	if src.length > 0 {
+		"		dst.push(mv Item())
+		"	}
+		"}
+		"
+		"func list_from = (List<Item> src, ref List<Item> dst) {
+		"	if src.length > 0 {
+		"		dst.push(mv Item())
+		"	}
+		"}
+		"
+		"func bag_into = (ref Bag dst, List<Item> src) {
+		"	dst.items.push(mv Item())
+		"	dst.n += src.length
+		"}
+		"
+		"func part_into = (Bag src, ref List<Item> dst) {
+		"	dst.push(mv Item())
+		"	Console.write(\"\\{src.n}\")
+		"}
+		"
+		"func both = (ref Bag x, ref Bag y) {
+		"	x.items.push(mv Item())
+		"	y.items.push(mv Item())
+		"}
+		"
+		"func swap_first = (ref string[] dst, string[] src) {
+		"	if dst.length > 0 && src.length > 0 {
+		"		dst.set(0, \"new\".copy())
+		"	}
+		"}
+		"
+		"func swap_text = (ref Buffer<string> dst, Buffer<string> src) {
+		"	if dst.cap > 0 && src.cap > 0 {
+		"		dst.set(0, \"new\".copy())
+		"	}
+		"}
+		"
+		"pub func main = () {
+		"	var b = Bag()
+		"	var q = Buffer<string>()
+		"	q.alloc(1)
+		"	var s = [\"old\".copy()]
+		"	list_into(ref b.items, b.items)
+		"}",
+		"mutable_parameter_aliasing",
+		80,
+	)
+}
+
+pub func test_list_from_b_items_ref_b_items_is_rejected = (ref Tester t) {
+	t.expect_error(
+		"import System
+		"
+		"mv struct Item {
+		"	mv name = \"\"
+		"}
+		"
+		"mv struct Bag {
+		"	mv items = List<Item>()
+		"	mv other = List<Item>()
+		"	var n = 0
+		"
+		"	pub func fill = (ref self { items }, List<Item> src) {
+		"		self.items.push(mv Item())
+		"		self.n += src.length
+		"	}
+		"
+		"	pub func absorb = (ref self { items }, Bag src) {
+		"		self.items.push(mv Item())
+		"		self.n += src.items.length
+		"	}
+		"
+		"	pub func give = (self, ref Bag dst) {
+		"		dst.items.push(mv Item())
+		"		dst.n += self.n
+		"	}
+		"
+		"	pub func bump = (ref self {}, Bag src) {
+		"		self.n += src.n
+		"	}
+		"
+		"	pub func trade = (ref self {}, ref Bag other) {
+		"		self.n = other.n
+		"	}
+		"}
+		"
+		"func list_into = (ref List<Item> dst, List<Item> src) {
+		"	if src.length > 0 {
+		"		dst.push(mv Item())
+		"	}
+		"}
+		"
+		"func list_from = (List<Item> src, ref List<Item> dst) {
+		"	if src.length > 0 {
+		"		dst.push(mv Item())
+		"	}
+		"}
+		"
+		"func bag_into = (ref Bag dst, List<Item> src) {
+		"	dst.items.push(mv Item())
+		"	dst.n += src.length
+		"}
+		"
+		"func part_into = (Bag src, ref List<Item> dst) {
+		"	dst.push(mv Item())
+		"	Console.write(\"\\{src.n}\")
+		"}
+		"
+		"func both = (ref Bag x, ref Bag y) {
+		"	x.items.push(mv Item())
+		"	y.items.push(mv Item())
+		"}
+		"
+		"func swap_first = (ref string[] dst, string[] src) {
+		"	if dst.length > 0 && src.length > 0 {
+		"		dst.set(0, \"new\".copy())
+		"	}
+		"}
+		"
+		"func swap_text = (ref Buffer<string> dst, Buffer<string> src) {
+		"	if dst.cap > 0 && src.cap > 0 {
+		"		dst.set(0, \"new\".copy())
+		"	}
+		"}
+		"
+		"pub func main = () {
+		"	var b = Bag()
+		"	var q = Buffer<string>()
+		"	q.alloc(1)
+		"	var s = [\"old\".copy()]
+		"	list_from(b.items, ref b.items)
+		"}",
+		"mutable_parameter_aliasing",
+		80,
+	)
+}
+
+pub func test_bag_into_ref_b_b_items_is_rejected = (ref Tester t) {
+	t.expect_error(
+		"import System
+		"
+		"mv struct Item {
+		"	mv name = \"\"
+		"}
+		"
+		"mv struct Bag {
+		"	mv items = List<Item>()
+		"	mv other = List<Item>()
+		"	var n = 0
+		"
+		"	pub func fill = (ref self { items }, List<Item> src) {
+		"		self.items.push(mv Item())
+		"		self.n += src.length
+		"	}
+		"
+		"	pub func absorb = (ref self { items }, Bag src) {
+		"		self.items.push(mv Item())
+		"		self.n += src.items.length
+		"	}
+		"
+		"	pub func give = (self, ref Bag dst) {
+		"		dst.items.push(mv Item())
+		"		dst.n += self.n
+		"	}
+		"
+		"	pub func bump = (ref self {}, Bag src) {
+		"		self.n += src.n
+		"	}
+		"
+		"	pub func trade = (ref self {}, ref Bag other) {
+		"		self.n = other.n
+		"	}
+		"}
+		"
+		"func list_into = (ref List<Item> dst, List<Item> src) {
+		"	if src.length > 0 {
+		"		dst.push(mv Item())
+		"	}
+		"}
+		"
+		"func list_from = (List<Item> src, ref List<Item> dst) {
+		"	if src.length > 0 {
+		"		dst.push(mv Item())
+		"	}
+		"}
+		"
+		"func bag_into = (ref Bag dst, List<Item> src) {
+		"	dst.items.push(mv Item())
+		"	dst.n += src.length
+		"}
+		"
+		"func part_into = (Bag src, ref List<Item> dst) {
+		"	dst.push(mv Item())
+		"	Console.write(\"\\{src.n}\")
+		"}
+		"
+		"func both = (ref Bag x, ref Bag y) {
+		"	x.items.push(mv Item())
+		"	y.items.push(mv Item())
+		"}
+		"
+		"func swap_first = (ref string[] dst, string[] src) {
+		"	if dst.length > 0 && src.length > 0 {
+		"		dst.set(0, \"new\".copy())
+		"	}
+		"}
+		"
+		"func swap_text = (ref Buffer<string> dst, Buffer<string> src) {
+		"	if dst.cap > 0 && src.cap > 0 {
+		"		dst.set(0, \"new\".copy())
+		"	}
+		"}
+		"
+		"pub func main = () {
+		"	var b = Bag()
+		"	var q = Buffer<string>()
+		"	q.alloc(1)
+		"	var s = [\"old\".copy()]
+		"	bag_into(ref b, b.items)
+		"}",
+		"mutable_parameter_aliasing",
+		80,
+	)
+}
+
+pub func test_part_into_b_ref_b_items_is_rejected = (ref Tester t) {
+	t.expect_error(
+		"import System
+		"
+		"mv struct Item {
+		"	mv name = \"\"
+		"}
+		"
+		"mv struct Bag {
+		"	mv items = List<Item>()
+		"	mv other = List<Item>()
+		"	var n = 0
+		"
+		"	pub func fill = (ref self { items }, List<Item> src) {
+		"		self.items.push(mv Item())
+		"		self.n += src.length
+		"	}
+		"
+		"	pub func absorb = (ref self { items }, Bag src) {
+		"		self.items.push(mv Item())
+		"		self.n += src.items.length
+		"	}
+		"
+		"	pub func give = (self, ref Bag dst) {
+		"		dst.items.push(mv Item())
+		"		dst.n += self.n
+		"	}
+		"
+		"	pub func bump = (ref self {}, Bag src) {
+		"		self.n += src.n
+		"	}
+		"
+		"	pub func trade = (ref self {}, ref Bag other) {
+		"		self.n = other.n
+		"	}
+		"}
+		"
+		"func list_into = (ref List<Item> dst, List<Item> src) {
+		"	if src.length > 0 {
+		"		dst.push(mv Item())
+		"	}
+		"}
+		"
+		"func list_from = (List<Item> src, ref List<Item> dst) {
+		"	if src.length > 0 {
+		"		dst.push(mv Item())
+		"	}
+		"}
+		"
+		"func bag_into = (ref Bag dst, List<Item> src) {
+		"	dst.items.push(mv Item())
+		"	dst.n += src.length
+		"}
+		"
+		"func part_into = (Bag src, ref List<Item> dst) {
+		"	dst.push(mv Item())
+		"	Console.write(\"\\{src.n}\")
+		"}
+		"
+		"func both = (ref Bag x, ref Bag y) {
+		"	x.items.push(mv Item())
+		"	y.items.push(mv Item())
+		"}
+		"
+		"func swap_first = (ref string[] dst, string[] src) {
+		"	if dst.length > 0 && src.length > 0 {
+		"		dst.set(0, \"new\".copy())
+		"	}
+		"}
+		"
+		"func swap_text = (ref Buffer<string> dst, Buffer<string> src) {
+		"	if dst.cap > 0 && src.cap > 0 {
+		"		dst.set(0, \"new\".copy())
+		"	}
+		"}
+		"
+		"pub func main = () {
+		"	var b = Bag()
+		"	var q = Buffer<string>()
+		"	q.alloc(1)
+		"	var s = [\"old\".copy()]
+		"	part_into(b, ref b.items)
+		"}",
+		"mutable_parameter_aliasing",
+		80,
+	)
+}
+
+pub func test_b_fill_b_items_is_rejected = (ref Tester t) {
+	t.expect_error(
+		"import System
+		"
+		"mv struct Item {
+		"	mv name = \"\"
+		"}
+		"
+		"mv struct Bag {
+		"	mv items = List<Item>()
+		"	mv other = List<Item>()
+		"	var n = 0
+		"
+		"	pub func fill = (ref self { items }, List<Item> src) {
+		"		self.items.push(mv Item())
+		"		self.n += src.length
+		"	}
+		"
+		"	pub func absorb = (ref self { items }, Bag src) {
+		"		self.items.push(mv Item())
+		"		self.n += src.items.length
+		"	}
+		"
+		"	pub func give = (self, ref Bag dst) {
+		"		dst.items.push(mv Item())
+		"		dst.n += self.n
+		"	}
+		"
+		"	pub func bump = (ref self {}, Bag src) {
+		"		self.n += src.n
+		"	}
+		"
+		"	pub func trade = (ref self {}, ref Bag other) {
+		"		self.n = other.n
+		"	}
+		"}
+		"
+		"func list_into = (ref List<Item> dst, List<Item> src) {
+		"	if src.length > 0 {
+		"		dst.push(mv Item())
+		"	}
+		"}
+		"
+		"func list_from = (List<Item> src, ref List<Item> dst) {
+		"	if src.length > 0 {
+		"		dst.push(mv Item())
+		"	}
+		"}
+		"
+		"func bag_into = (ref Bag dst, List<Item> src) {
+		"	dst.items.push(mv Item())
+		"	dst.n += src.length
+		"}
+		"
+		"func part_into = (Bag src, ref List<Item> dst) {
+		"	dst.push(mv Item())
+		"	Console.write(\"\\{src.n}\")
+		"}
+		"
+		"func both = (ref Bag x, ref Bag y) {
+		"	x.items.push(mv Item())
+		"	y.items.push(mv Item())
+		"}
+		"
+		"func swap_first = (ref string[] dst, string[] src) {
+		"	if dst.length > 0 && src.length > 0 {
+		"		dst.set(0, \"new\".copy())
+		"	}
+		"}
+		"
+		"func swap_text = (ref Buffer<string> dst, Buffer<string> src) {
+		"	if dst.cap > 0 && src.cap > 0 {
+		"		dst.set(0, \"new\".copy())
+		"	}
+		"}
+		"
+		"pub func main = () {
+		"	var b = Bag()
+		"	var q = Buffer<string>()
+		"	q.alloc(1)
+		"	var s = [\"old\".copy()]
+		"	b.fill(b.items)
+		"}",
+		"mutable_parameter_aliasing",
+		80,
+	)
+}
+
+pub func test_b_absorb_b_is_rejected = (ref Tester t) {
+	t.expect_error(
+		"import System
+		"
+		"mv struct Item {
+		"	mv name = \"\"
+		"}
+		"
+		"mv struct Bag {
+		"	mv items = List<Item>()
+		"	mv other = List<Item>()
+		"	var n = 0
+		"
+		"	pub func fill = (ref self { items }, List<Item> src) {
+		"		self.items.push(mv Item())
+		"		self.n += src.length
+		"	}
+		"
+		"	pub func absorb = (ref self { items }, Bag src) {
+		"		self.items.push(mv Item())
+		"		self.n += src.items.length
+		"	}
+		"
+		"	pub func give = (self, ref Bag dst) {
+		"		dst.items.push(mv Item())
+		"		dst.n += self.n
+		"	}
+		"
+		"	pub func bump = (ref self {}, Bag src) {
+		"		self.n += src.n
+		"	}
+		"
+		"	pub func trade = (ref self {}, ref Bag other) {
+		"		self.n = other.n
+		"	}
+		"}
+		"
+		"func list_into = (ref List<Item> dst, List<Item> src) {
+		"	if src.length > 0 {
+		"		dst.push(mv Item())
+		"	}
+		"}
+		"
+		"func list_from = (List<Item> src, ref List<Item> dst) {
+		"	if src.length > 0 {
+		"		dst.push(mv Item())
+		"	}
+		"}
+		"
+		"func bag_into = (ref Bag dst, List<Item> src) {
+		"	dst.items.push(mv Item())
+		"	dst.n += src.length
+		"}
+		"
+		"func part_into = (Bag src, ref List<Item> dst) {
+		"	dst.push(mv Item())
+		"	Console.write(\"\\{src.n}\")
+		"}
+		"
+		"func both = (ref Bag x, ref Bag y) {
+		"	x.items.push(mv Item())
+		"	y.items.push(mv Item())
+		"}
+		"
+		"func swap_first = (ref string[] dst, string[] src) {
+		"	if dst.length > 0 && src.length > 0 {
+		"		dst.set(0, \"new\".copy())
+		"	}
+		"}
+		"
+		"func swap_text = (ref Buffer<string> dst, Buffer<string> src) {
+		"	if dst.cap > 0 && src.cap > 0 {
+		"		dst.set(0, \"new\".copy())
+		"	}
+		"}
+		"
+		"pub func main = () {
+		"	var b = Bag()
+		"	var q = Buffer<string>()
+		"	q.alloc(1)
+		"	var s = [\"old\".copy()]
+		"	b.absorb(b)
+		"}",
+		"mutable_parameter_aliasing",
+		80,
+	)
+}
+
+pub func test_b_give_ref_b_is_rejected = (ref Tester t) {
+	t.expect_error(
+		"import System
+		"
+		"mv struct Item {
+		"	mv name = \"\"
+		"}
+		"
+		"mv struct Bag {
+		"	mv items = List<Item>()
+		"	mv other = List<Item>()
+		"	var n = 0
+		"
+		"	pub func fill = (ref self { items }, List<Item> src) {
+		"		self.items.push(mv Item())
+		"		self.n += src.length
+		"	}
+		"
+		"	pub func absorb = (ref self { items }, Bag src) {
+		"		self.items.push(mv Item())
+		"		self.n += src.items.length
+		"	}
+		"
+		"	pub func give = (self, ref Bag dst) {
+		"		dst.items.push(mv Item())
+		"		dst.n += self.n
+		"	}
+		"
+		"	pub func bump = (ref self {}, Bag src) {
+		"		self.n += src.n
+		"	}
+		"
+		"	pub func trade = (ref self {}, ref Bag other) {
+		"		self.n = other.n
+		"	}
+		"}
+		"
+		"func list_into = (ref List<Item> dst, List<Item> src) {
+		"	if src.length > 0 {
+		"		dst.push(mv Item())
+		"	}
+		"}
+		"
+		"func list_from = (List<Item> src, ref List<Item> dst) {
+		"	if src.length > 0 {
+		"		dst.push(mv Item())
+		"	}
+		"}
+		"
+		"func bag_into = (ref Bag dst, List<Item> src) {
+		"	dst.items.push(mv Item())
+		"	dst.n += src.length
+		"}
+		"
+		"func part_into = (Bag src, ref List<Item> dst) {
+		"	dst.push(mv Item())
+		"	Console.write(\"\\{src.n}\")
+		"}
+		"
+		"func both = (ref Bag x, ref Bag y) {
+		"	x.items.push(mv Item())
+		"	y.items.push(mv Item())
+		"}
+		"
+		"func swap_first = (ref string[] dst, string[] src) {
+		"	if dst.length > 0 && src.length > 0 {
+		"		dst.set(0, \"new\".copy())
+		"	}
+		"}
+		"
+		"func swap_text = (ref Buffer<string> dst, Buffer<string> src) {
+		"	if dst.cap > 0 && src.cap > 0 {
+		"		dst.set(0, \"new\".copy())
+		"	}
+		"}
+		"
+		"pub func main = () {
+		"	var b = Bag()
+		"	var q = Buffer<string>()
+		"	q.alloc(1)
+		"	var s = [\"old\".copy()]
+		"	b.give(ref b)
+		"}",
+		"mutable_parameter_aliasing",
+		80,
+	)
+}
+
+pub func test_both_ref_b_ref_b_is_rejected = (ref Tester t) {
+	t.expect_error(
+		"import System
+		"
+		"mv struct Item {
+		"	mv name = \"\"
+		"}
+		"
+		"mv struct Bag {
+		"	mv items = List<Item>()
+		"	mv other = List<Item>()
+		"	var n = 0
+		"
+		"	pub func fill = (ref self { items }, List<Item> src) {
+		"		self.items.push(mv Item())
+		"		self.n += src.length
+		"	}
+		"
+		"	pub func absorb = (ref self { items }, Bag src) {
+		"		self.items.push(mv Item())
+		"		self.n += src.items.length
+		"	}
+		"
+		"	pub func give = (self, ref Bag dst) {
+		"		dst.items.push(mv Item())
+		"		dst.n += self.n
+		"	}
+		"
+		"	pub func bump = (ref self {}, Bag src) {
+		"		self.n += src.n
+		"	}
+		"
+		"	pub func trade = (ref self {}, ref Bag other) {
+		"		self.n = other.n
+		"	}
+		"}
+		"
+		"func list_into = (ref List<Item> dst, List<Item> src) {
+		"	if src.length > 0 {
+		"		dst.push(mv Item())
+		"	}
+		"}
+		"
+		"func list_from = (List<Item> src, ref List<Item> dst) {
+		"	if src.length > 0 {
+		"		dst.push(mv Item())
+		"	}
+		"}
+		"
+		"func bag_into = (ref Bag dst, List<Item> src) {
+		"	dst.items.push(mv Item())
+		"	dst.n += src.length
+		"}
+		"
+		"func part_into = (Bag src, ref List<Item> dst) {
+		"	dst.push(mv Item())
+		"	Console.write(\"\\{src.n}\")
+		"}
+		"
+		"func both = (ref Bag x, ref Bag y) {
+		"	x.items.push(mv Item())
+		"	y.items.push(mv Item())
+		"}
+		"
+		"func swap_first = (ref string[] dst, string[] src) {
+		"	if dst.length > 0 && src.length > 0 {
+		"		dst.set(0, \"new\".copy())
+		"	}
+		"}
+		"
+		"func swap_text = (ref Buffer<string> dst, Buffer<string> src) {
+		"	if dst.cap > 0 && src.cap > 0 {
+		"		dst.set(0, \"new\".copy())
+		"	}
+		"}
+		"
+		"pub func main = () {
+		"	var b = Bag()
+		"	var q = Buffer<string>()
+		"	q.alloc(1)
+		"	var s = [\"old\".copy()]
+		"	both(ref b, ref b)
+		"}",
+		"mutable_parameter_aliasing",
+		80,
+	)
+}
+
+pub func test_bag_into_ref_b_b_other_is_rejected = (ref Tester t) {
+	t.expect_error(
+		"import System
+		"
+		"mv struct Item {
+		"	mv name = \"\"
+		"}
+		"
+		"mv struct Bag {
+		"	mv items = List<Item>()
+		"	mv other = List<Item>()
+		"	var n = 0
+		"
+		"	pub func fill = (ref self { items }, List<Item> src) {
+		"		self.items.push(mv Item())
+		"		self.n += src.length
+		"	}
+		"
+		"	pub func absorb = (ref self { items }, Bag src) {
+		"		self.items.push(mv Item())
+		"		self.n += src.items.length
+		"	}
+		"
+		"	pub func give = (self, ref Bag dst) {
+		"		dst.items.push(mv Item())
+		"		dst.n += self.n
+		"	}
+		"
+		"	pub func bump = (ref self {}, Bag src) {
+		"		self.n += src.n
+		"	}
+		"
+		"	pub func trade = (ref self {}, ref Bag other) {
+		"		self.n = other.n
+		"	}
+		"}
+		"
+		"func list_into = (ref List<Item> dst, List<Item> src) {
+		"	if src.length > 0 {
+		"		dst.push(mv Item())
+		"	}
+		"}
+		"
+		"func list_from = (List<Item> src, ref List<Item> dst) {
+		"	if src.length > 0 {
+		"		dst.push(mv Item())
+		"	}
+		"}
+		"
+		"func bag_into = (ref Bag dst, List<Item> src) {
+		"	dst.items.push(mv Item())
+		"	dst.n += src.length
+		"}
+		"
+		"func part_into = (Bag src, ref List<Item> dst) {
+		"	dst.push(mv Item())
+		"	Console.write(\"\\{src.n}\")
+		"}
+		"
+		"func both = (ref Bag x, ref Bag y) {
+		"	x.items.push(mv Item())
+		"	y.items.push(mv Item())
+		"}
+		"
+		"func swap_first = (ref string[] dst, string[] src) {
+		"	if dst.length > 0 && src.length > 0 {
+		"		dst.set(0, \"new\".copy())
+		"	}
+		"}
+		"
+		"func swap_text = (ref Buffer<string> dst, Buffer<string> src) {
+		"	if dst.cap > 0 && src.cap > 0 {
+		"		dst.set(0, \"new\".copy())
+		"	}
+		"}
+		"
+		"pub func main = () {
+		"	var b = Bag()
+		"	var q = Buffer<string>()
+		"	q.alloc(1)
+		"	var s = [\"old\".copy()]
+		"	bag_into(ref b, b.other)
+		"}",
+		"mutable_parameter_aliasing",
+		80,
+	)
+}
+
+pub func test_b_trade_ref_b_is_rejected = (ref Tester t) {
+	t.expect_error(
+		"import System
+		"
+		"mv struct Item {
+		"	mv name = \"\"
+		"}
+		"
+		"mv struct Bag {
+		"	mv items = List<Item>()
+		"	mv other = List<Item>()
+		"	var n = 0
+		"
+		"	pub func fill = (ref self { items }, List<Item> src) {
+		"		self.items.push(mv Item())
+		"		self.n += src.length
+		"	}
+		"
+		"	pub func absorb = (ref self { items }, Bag src) {
+		"		self.items.push(mv Item())
+		"		self.n += src.items.length
+		"	}
+		"
+		"	pub func give = (self, ref Bag dst) {
+		"		dst.items.push(mv Item())
+		"		dst.n += self.n
+		"	}
+		"
+		"	pub func bump = (ref self {}, Bag src) {
+		"		self.n += src.n
+		"	}
+		"
+		"	pub func trade = (ref self {}, ref Bag other) {
+		"		self.n = other.n
+		"	}
+		"}
+		"
+		"func list_into = (ref List<Item> dst, List<Item> src) {
+		"	if src.length > 0 {
+		"		dst.push(mv Item())
+		"	}
+		"}
+		"
+		"func list_from = (List<Item> src, ref List<Item> dst) {
+		"	if src.length > 0 {
+		"		dst.push(mv Item())
+		"	}
+		"}
+		"
+		"func bag_into = (ref Bag dst, List<Item> src) {
+		"	dst.items.push(mv Item())
+		"	dst.n += src.length
+		"}
+		"
+		"func part_into = (Bag src, ref List<Item> dst) {
+		"	dst.push(mv Item())
+		"	Console.write(\"\\{src.n}\")
+		"}
+		"
+		"func both = (ref Bag x, ref Bag y) {
+		"	x.items.push(mv Item())
+		"	y.items.push(mv Item())
+		"}
+		"
+		"func swap_first = (ref string[] dst, string[] src) {
+		"	if dst.length > 0 && src.length > 0 {
+		"		dst.set(0, \"new\".copy())
+		"	}
+		"}
+		"
+		"func swap_text = (ref Buffer<string> dst, Buffer<string> src) {
+		"	if dst.cap > 0 && src.cap > 0 {
+		"		dst.set(0, \"new\".copy())
+		"	}
+		"}
+		"
+		"pub func main = () {
+		"	var b = Bag()
+		"	var q = Buffer<string>()
+		"	q.alloc(1)
+		"	var s = [\"old\".copy()]
+		"	b.trade(ref b)
+		"}",
+		"mutable_parameter_aliasing",
+		80,
+	)
+}
+
+pub func test_swap_text_ref_q_q_is_rejected = (ref Tester t) {
+	t.expect_error(
+		"import System
+		"
+		"mv struct Item {
+		"	mv name = \"\"
+		"}
+		"
+		"mv struct Bag {
+		"	mv items = List<Item>()
+		"	mv other = List<Item>()
+		"	var n = 0
+		"
+		"	pub func fill = (ref self { items }, List<Item> src) {
+		"		self.items.push(mv Item())
+		"		self.n += src.length
+		"	}
+		"
+		"	pub func absorb = (ref self { items }, Bag src) {
+		"		self.items.push(mv Item())
+		"		self.n += src.items.length
+		"	}
+		"
+		"	pub func give = (self, ref Bag dst) {
+		"		dst.items.push(mv Item())
+		"		dst.n += self.n
+		"	}
+		"
+		"	pub func bump = (ref self {}, Bag src) {
+		"		self.n += src.n
+		"	}
+		"
+		"	pub func trade = (ref self {}, ref Bag other) {
+		"		self.n = other.n
+		"	}
+		"}
+		"
+		"func list_into = (ref List<Item> dst, List<Item> src) {
+		"	if src.length > 0 {
+		"		dst.push(mv Item())
+		"	}
+		"}
+		"
+		"func list_from = (List<Item> src, ref List<Item> dst) {
+		"	if src.length > 0 {
+		"		dst.push(mv Item())
+		"	}
+		"}
+		"
+		"func bag_into = (ref Bag dst, List<Item> src) {
+		"	dst.items.push(mv Item())
+		"	dst.n += src.length
+		"}
+		"
+		"func part_into = (Bag src, ref List<Item> dst) {
+		"	dst.push(mv Item())
+		"	Console.write(\"\\{src.n}\")
+		"}
+		"
+		"func both = (ref Bag x, ref Bag y) {
+		"	x.items.push(mv Item())
+		"	y.items.push(mv Item())
+		"}
+		"
+		"func swap_first = (ref string[] dst, string[] src) {
+		"	if dst.length > 0 && src.length > 0 {
+		"		dst.set(0, \"new\".copy())
+		"	}
+		"}
+		"
+		"func swap_text = (ref Buffer<string> dst, Buffer<string> src) {
+		"	if dst.cap > 0 && src.cap > 0 {
+		"		dst.set(0, \"new\".copy())
+		"	}
+		"}
+		"
+		"pub func main = () {
+		"	var b = Bag()
+		"	var q = Buffer<string>()
+		"	q.alloc(1)
+		"	var s = [\"old\".copy()]
+		"	swap_text(ref q, q)
+		"}",
+		"mutable_parameter_aliasing",
+		80,
+	)
+}
+
+pub func test_swap_first_ref_s_s_is_rejected = (ref Tester t) {
+	t.expect_error(
+		"import System
+		"
+		"mv struct Item {
+		"	mv name = \"\"
+		"}
+		"
+		"mv struct Bag {
+		"	mv items = List<Item>()
+		"	mv other = List<Item>()
+		"	var n = 0
+		"
+		"	pub func fill = (ref self { items }, List<Item> src) {
+		"		self.items.push(mv Item())
+		"		self.n += src.length
+		"	}
+		"
+		"	pub func absorb = (ref self { items }, Bag src) {
+		"		self.items.push(mv Item())
+		"		self.n += src.items.length
+		"	}
+		"
+		"	pub func give = (self, ref Bag dst) {
+		"		dst.items.push(mv Item())
+		"		dst.n += self.n
+		"	}
+		"
+		"	pub func bump = (ref self {}, Bag src) {
+		"		self.n += src.n
+		"	}
+		"
+		"	pub func trade = (ref self {}, ref Bag other) {
+		"		self.n = other.n
+		"	}
+		"}
+		"
+		"func list_into = (ref List<Item> dst, List<Item> src) {
+		"	if src.length > 0 {
+		"		dst.push(mv Item())
+		"	}
+		"}
+		"
+		"func list_from = (List<Item> src, ref List<Item> dst) {
+		"	if src.length > 0 {
+		"		dst.push(mv Item())
+		"	}
+		"}
+		"
+		"func bag_into = (ref Bag dst, List<Item> src) {
+		"	dst.items.push(mv Item())
+		"	dst.n += src.length
+		"}
+		"
+		"func part_into = (Bag src, ref List<Item> dst) {
+		"	dst.push(mv Item())
+		"	Console.write(\"\\{src.n}\")
+		"}
+		"
+		"func both = (ref Bag x, ref Bag y) {
+		"	x.items.push(mv Item())
+		"	y.items.push(mv Item())
+		"}
+		"
+		"func swap_first = (ref string[] dst, string[] src) {
+		"	if dst.length > 0 && src.length > 0 {
+		"		dst.set(0, \"new\".copy())
+		"	}
+		"}
+		"
+		"func swap_text = (ref Buffer<string> dst, Buffer<string> src) {
+		"	if dst.cap > 0 && src.cap > 0 {
+		"		dst.set(0, \"new\".copy())
+		"	}
+		"}
+		"
+		"pub func main = () {
+		"	var b = Bag()
+		"	var q = Buffer<string>()
+		"	q.alloc(1)
+		"	var s = [\"old\".copy()]
+		"	swap_first(ref s, s)
+		"}",
+		"mutable_parameter_aliasing",
+		80,
+	)
+}
+
+pub func test_list_into_ref_b_items_b_other_is_allowed = (ref Tester t) {
+	t.expect_compiles(
+		"import System
+		"
+		"mv struct Item {
+		"	mv name = \"\"
+		"}
+		"
+		"mv struct Bag {
+		"	mv items = List<Item>()
+		"	mv other = List<Item>()
+		"	var n = 0
+		"
+		"	pub func fill = (ref self { items }, List<Item> src) {
+		"		self.items.push(mv Item())
+		"		self.n += src.length
+		"	}
+		"
+		"	pub func absorb = (ref self { items }, Bag src) {
+		"		self.items.push(mv Item())
+		"		self.n += src.items.length
+		"	}
+		"
+		"	pub func give = (self, ref Bag dst) {
+		"		dst.items.push(mv Item())
+		"		dst.n += self.n
+		"	}
+		"
+		"	pub func bump = (ref self {}, Bag src) {
+		"		self.n += src.n
+		"	}
+		"
+		"	pub func trade = (ref self {}, ref Bag other) {
+		"		self.n = other.n
+		"	}
+		"}
+		"
+		"func list_into = (ref List<Item> dst, List<Item> src) {
+		"	if src.length > 0 {
+		"		dst.push(mv Item())
+		"	}
+		"}
+		"
+		"func list_from = (List<Item> src, ref List<Item> dst) {
+		"	if src.length > 0 {
+		"		dst.push(mv Item())
+		"	}
+		"}
+		"
+		"func bag_into = (ref Bag dst, List<Item> src) {
+		"	dst.items.push(mv Item())
+		"	dst.n += src.length
+		"}
+		"
+		"func part_into = (Bag src, ref List<Item> dst) {
+		"	dst.push(mv Item())
+		"	Console.write(\"\\{src.n}\")
+		"}
+		"
+		"func both = (ref Bag x, ref Bag y) {
+		"	x.items.push(mv Item())
+		"	y.items.push(mv Item())
+		"}
+		"
+		"func swap_first = (ref string[] dst, string[] src) {
+		"	if dst.length > 0 && src.length > 0 {
+		"		dst.set(0, \"new\".copy())
+		"	}
+		"}
+		"
+		"func swap_text = (ref Buffer<string> dst, Buffer<string> src) {
+		"	if dst.cap > 0 && src.cap > 0 {
+		"		dst.set(0, \"new\".copy())
+		"	}
+		"}
+		"
+		"pub func main = () {
+		"	var b = Bag()
+		"	var q = Buffer<string>()
+		"	q.alloc(1)
+		"	var s = [\"old\".copy()]
+		"	list_into(ref b.items, b.other)
+		"}",
+	)
+}
+
+pub func test_b_fill_b_other_is_allowed = (ref Tester t) {
+	t.expect_compiles(
+		"import System
+		"
+		"mv struct Item {
+		"	mv name = \"\"
+		"}
+		"
+		"mv struct Bag {
+		"	mv items = List<Item>()
+		"	mv other = List<Item>()
+		"	var n = 0
+		"
+		"	pub func fill = (ref self { items }, List<Item> src) {
+		"		self.items.push(mv Item())
+		"		self.n += src.length
+		"	}
+		"
+		"	pub func absorb = (ref self { items }, Bag src) {
+		"		self.items.push(mv Item())
+		"		self.n += src.items.length
+		"	}
+		"
+		"	pub func give = (self, ref Bag dst) {
+		"		dst.items.push(mv Item())
+		"		dst.n += self.n
+		"	}
+		"
+		"	pub func bump = (ref self {}, Bag src) {
+		"		self.n += src.n
+		"	}
+		"
+		"	pub func trade = (ref self {}, ref Bag other) {
+		"		self.n = other.n
+		"	}
+		"}
+		"
+		"func list_into = (ref List<Item> dst, List<Item> src) {
+		"	if src.length > 0 {
+		"		dst.push(mv Item())
+		"	}
+		"}
+		"
+		"func list_from = (List<Item> src, ref List<Item> dst) {
+		"	if src.length > 0 {
+		"		dst.push(mv Item())
+		"	}
+		"}
+		"
+		"func bag_into = (ref Bag dst, List<Item> src) {
+		"	dst.items.push(mv Item())
+		"	dst.n += src.length
+		"}
+		"
+		"func part_into = (Bag src, ref List<Item> dst) {
+		"	dst.push(mv Item())
+		"	Console.write(\"\\{src.n}\")
+		"}
+		"
+		"func both = (ref Bag x, ref Bag y) {
+		"	x.items.push(mv Item())
+		"	y.items.push(mv Item())
+		"}
+		"
+		"func swap_first = (ref string[] dst, string[] src) {
+		"	if dst.length > 0 && src.length > 0 {
+		"		dst.set(0, \"new\".copy())
+		"	}
+		"}
+		"
+		"func swap_text = (ref Buffer<string> dst, Buffer<string> src) {
+		"	if dst.cap > 0 && src.cap > 0 {
+		"		dst.set(0, \"new\".copy())
+		"	}
+		"}
+		"
+		"pub func main = () {
+		"	var b = Bag()
+		"	var q = Buffer<string>()
+		"	q.alloc(1)
+		"	var s = [\"old\".copy()]
+		"	b.fill(b.other)
+		"}",
+	)
+}
+
+pub func test_b_bump_b_is_allowed = (ref Tester t) {
+	t.expect_compiles(
+		"import System
+		"
+		"mv struct Item {
+		"	mv name = \"\"
+		"}
+		"
+		"mv struct Bag {
+		"	mv items = List<Item>()
+		"	mv other = List<Item>()
+		"	var n = 0
+		"
+		"	pub func fill = (ref self { items }, List<Item> src) {
+		"		self.items.push(mv Item())
+		"		self.n += src.length
+		"	}
+		"
+		"	pub func absorb = (ref self { items }, Bag src) {
+		"		self.items.push(mv Item())
+		"		self.n += src.items.length
+		"	}
+		"
+		"	pub func give = (self, ref Bag dst) {
+		"		dst.items.push(mv Item())
+		"		dst.n += self.n
+		"	}
+		"
+		"	pub func bump = (ref self {}, Bag src) {
+		"		self.n += src.n
+		"	}
+		"
+		"	pub func trade = (ref self {}, ref Bag other) {
+		"		self.n = other.n
+		"	}
+		"}
+		"
+		"func list_into = (ref List<Item> dst, List<Item> src) {
+		"	if src.length > 0 {
+		"		dst.push(mv Item())
+		"	}
+		"}
+		"
+		"func list_from = (List<Item> src, ref List<Item> dst) {
+		"	if src.length > 0 {
+		"		dst.push(mv Item())
+		"	}
+		"}
+		"
+		"func bag_into = (ref Bag dst, List<Item> src) {
+		"	dst.items.push(mv Item())
+		"	dst.n += src.length
+		"}
+		"
+		"func part_into = (Bag src, ref List<Item> dst) {
+		"	dst.push(mv Item())
+		"	Console.write(\"\\{src.n}\")
+		"}
+		"
+		"func both = (ref Bag x, ref Bag y) {
+		"	x.items.push(mv Item())
+		"	y.items.push(mv Item())
+		"}
+		"
+		"func swap_first = (ref string[] dst, string[] src) {
+		"	if dst.length > 0 && src.length > 0 {
+		"		dst.set(0, \"new\".copy())
+		"	}
+		"}
+		"
+		"func swap_text = (ref Buffer<string> dst, Buffer<string> src) {
+		"	if dst.cap > 0 && src.cap > 0 {
+		"		dst.set(0, \"new\".copy())
+		"	}
+		"}
+		"
+		"pub func main = () {
+		"	var b = Bag()
+		"	var q = Buffer<string>()
+		"	q.alloc(1)
+		"	var s = [\"old\".copy()]
+		"	b.bump(b)
+		"}",
+	)
+}
+
+pub func test_a_method_can_read_one_field_while_it_replaces_another = (ref Tester t) {
+	mv struct Pair {
+		mv left = List<int>()
+		mv right = List<int>()
+
+		func fill = (ref self { left }, List<int> from) {
+			for n of from {
+				self.left.push(n * 2)
+			}
+		}
+	}
+
+	var p = Pair()
+	p.right.push(3)
+	p.right.push(4)
+	p.fill(p.right)
+	Console.write("\{p.left.length} \{p.left.at_or_panic(1)}")
+	t.expect_output("2 8")
+}
+
+pub func test_a_system_method_s_receiver_can_be_its_operand = (ref Tester t) {
+	var x = BigInt(7)
+	var scratch = BigInt()
+	const y = BigInt(3)
+	x.mul_to(x, y, ref scratch)
+	x.add_to(x, x)
+	Console.write_line("\{x.to_string()}")
+	t.expect_output("42\n")
+}

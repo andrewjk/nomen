@@ -1,0 +1,96 @@
+import System
+import System::Test
+
+pub func test_switch_on_the_right_of_an_assignment = (ref Tester t) {
+	var w = 1
+	var v = 1
+	v = 1 + switch { case w > 0 -> 5 case _ -> 7 }
+	Console.write("\{v}\n")
+	t.expect_output("6\n")
+}
+
+pub func test_match_on_the_right_of_a_declaration = (ref Tester t) {
+	var w = 2
+	const u = 1 + match w {
+		case 1 -> 5
+		case _ -> 7
+	}
+	Console.write("\{u}\n")
+	t.expect_output("8\n")
+}
+
+pub func test_match_on_the_left = (ref Tester tester) {
+	var w = 1
+	const t = match w {
+		case 1 -> 5
+		case _ -> 7
+	} * 3
+	Console.write("\{t}\n")
+	tester.expect_output("15\n")
+}
+
+pub func test_if_on_the_right = (ref Tester t) {
+	var w = 0
+	const s = 3 + if w > 0 -> 1 else -> 2
+	Console.write("\{s}\n")
+	t.expect_output("5\n")
+}
+
+pub func test_in_a_loop_with_call_temps = (ref Tester t) {
+	var v = 1
+	var w = 0
+	while w < 3 {
+		v = v + w.to_string().length + match w {
+			case 1 -> 5
+			case _ -> 7
+		}
+		w += 1
+	}
+	Console.write("\{v}\n")
+	t.expect_output("23\n")
+}
+
+pub func test_branches_that_give_nothing_in_parentheses = (ref Tester t) {
+	func even = (int n) {
+		Console.write_line("even \{n}")
+	}
+
+	func odd = (string s) {
+		Console.write_line("odd \{s}")
+	}
+
+	func f = (int n) {
+		(if n % 2 == 0 -> even(n) else -> odd("n\{n}"))
+	}
+
+	func main = () {
+		f(1)
+		f(2)
+	}
+	main()
+	t.expect_output("odd n1\neven 2\n")
+}
+
+pub func test_code_after_a_return = (ref Tester t) {
+	func shout = (string s, out string) {
+		const loud = s + "!"
+		return loud
+		const more = loud + "!"
+		return more
+	}
+
+	func next = (int n, out int) {
+		if n > 0 {
+			return n + 1
+			return 0
+		}
+		return n
+	}
+
+	func main = () {
+		Console.write_line(shout("hey"))
+		Console.write_line("\{next(1)} \{next(0)}")
+	}
+	main()
+	t.expect_output("hey!\n2 0\n")
+}

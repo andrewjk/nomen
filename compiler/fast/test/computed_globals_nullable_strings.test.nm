@@ -1,0 +1,34 @@
+import System
+import System::Test
+
+var string? name = "hello"
+var string? none = null
+var string? joined = "a" + "b"
+func fresh = (int n, out string?) => if n == 0 -> null else -> "f\{n}"
+var string? called = fresh(1)
+var string? empty = fresh(0)
+var made = "m\{3}"
+func show = () {
+	Console.write_line("\{name ?? "-"} \{none ?? "-"} \{joined ?? "-"} \{called ?? "-"} \{empty ?? "-"} \{made}")
+}
+func change = () {
+	name = null
+	none = "n\{1}"
+	joined = "lit"
+	called = null
+	empty = fresh(2)
+	made = "x\{4}"
+}
+func program = () {
+	show()
+	change()
+	show()
+	change()
+	name = "again"
+	show()
+}
+
+pub func test_nullable_strings = (ref Tester t) {
+	t.expect_output("hello - ab f1 - m3\n- n1 lit - f2 x4\nagain n1 lit - f2 x4\n")
+	program()
+}

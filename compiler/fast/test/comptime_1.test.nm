@@ -1,0 +1,807 @@
+import System
+import System::Test
+
+// Deep payload splices (the stage-6 residual): a case binding exposes
+// `.param_count` and `.params[i]` (each with `.name` and `.type`), and a
+// generated case's payload params take `#{...}` splices — the whole source
+// param (`#{c.params[0]}`, type and name verbatim) or its slots
+// (`#{c.params[0].type}` / `#{c.params[0].type.name}` in the type slot,
+// `#{c.params[0].name}` in the name slot). One enum becomes a
+// payload-preserving alias of another.
+pub func test_whole_param_splices_mirror_a_payload_case = (ref Tester t) {
+	mv enum Shape {
+		case point(int x, int y)
+	}
+	mv enum Mirror {
+		#for c of META.info(Shape).cases {
+			case #{c.name}(#{c.params[0]}, #{c.params[1]})
+		}
+	}
+	func main = () {
+		var Mirror.point m = Mirror.point(3, 4)
+		match m {
+			case .point(px, py) {
+				Console.write_line("point \{px},\{py}")
+			}
+		}
+	}
+	main()
+	t.expect_output("point 3,4\n")
+}
+
+pub func test_type_and_name_slot_splices_compose_a_custom_payload = (ref Tester t) {
+	mv enum Shape {
+		case tag(int code)
+	}
+	mv enum Mirror {
+		#for c of META.info(Shape).cases {
+			case #{c.name}(#{c.params[0].type} #{c.params[0].name})
+		}
+	}
+	func main = () {
+		var Mirror.tag m = Mirror.tag(7)
+		match m {
+			case .tag(c) {
+				Console.write_line("tag \{c}")
+			}
+		}
+	}
+	main()
+	t.expect_output("tag 7\n")
+}
+
+// type and name slot splices compose a custom payload
+pub func test_type_and_name_slot_splices_compose_a_custom_payload_2 = (ref Tester t) {
+	mv enum Shape {
+		case tag(int code)
+	}
+	mv enum MirrorByName {
+		#for c of META.info(Shape).cases {
+			case #{c.name}(#{c.params[0].type.name} #{c.params[0].name})
+		}
+	}
+	func main = () {
+		var MirrorByName.tag m = MirrorByName.tag(7)
+		Console.write_line("ok")
+	}
+	main()
+	t.expect_output("ok\n")
+}
+
+pub func test_a_fixed_type_mixes_with_a_spliced_name = (ref Tester t) {
+	t.expect_error(
+		"import System
+		"
+		"		mv enum Shape {
+		"			case tag(int code)
+		"		}
+		"		mv enum Mirror {
+		"			#for c of META.info(Shape).cases {
+		"				case #{c.name}(string kind, #{c.params[0].type} #{c.params[0].name})
+		"			}
+		"		}
+		"		pub func main = () {
+		"			var Mirror.tag m = Mirror.tag(1, 7)
+		"			Console.write_line(\"ok\")
+		"		}",
+		"type_mismatch",
+		12,
+	)
+}
+
+pub func test_param_count_is_a_comptime_int_at_body_scope = (ref Tester t) {
+	enum Shape {
+		case point(int x, int y)
+		case unit
+	}
+	func main = () {
+		#for c of META.info(Shape).cases {
+			if c.param_count == 2 {
+				Console.write_line(c.name + " has two")
+			}
+		}
+	}
+	main()
+	t.expect_output("point has two\n")
+}
+
+pub func test_an_out_of_range_payload_index_is_a_loud_error = (ref Tester t) {
+	t.expect_error(
+		"import System
+		"
+		"		mv enum Shape {
+		"			case only(int a)
+		"		}
+		"		mv enum Bad {
+		"			#for c of META.info(Shape).cases {
+		"				case #{c.name}(#{c.params[0]}, #{c.params[1]})
+		"			}
+		"		}
+		"		pub func main = () {}",
+		"invalid_name_splice",
+		8,
+	)
+}
+
+pub func test_payload_splices_over_a_non_cases_iterable_are_an_error = (ref Tester t) {
+	t.expect_error(
+		"import System
+		"
+		"		struct S {
+		"			var x = 0
+		"		}
+		"		mv enum Bad {
+		"			#for f of META.info(S).fields {
+		"				case #{f.name}(#{f.params[0]})
+		"			}
+		"		}
+		"		pub func main = () {}",
+		"invalid_case_param_path",
+		8,
+	)
+}
+
+pub func test_a_whole_param_path_in_the_name_slot_is_an_error_spelling_the_fix = (ref Tester t) {
+	t.expect_error(
+		"import System
+		"
+		"		mv enum Shape {
+		"			case tag(int code)
+		"		}
+		"		mv enum Bad {
+		"			#for c of META.info(Shape).cases {
+		"				case #{c.name}(int #{c.params[0]})
+		"			}
+		"		}
+		"		pub func main = () {}",
+		"splice_payload_name",
+		8,
+	)
+}
+
+pub func test_generated_payload_cases_construct_and_match_end_to_end = (ref Tester t) {
+	mv enum Shape {
+		case point(int x, int y)
+		case size(int w, int h)
+	}
+	mv enum Mirror {
+		#for c of META.info(Shape).cases {
+			case #{c.name}(#{c.params[0]}, #{c.params[1]})
+		}
+	}
+	func main = () {
+		var Mirror.point p = Mirror.point(3, 4)
+		match p {
+			case .point(px, py) {
+				Console.write_line("point \{px},\{py}")
+			}
+		}
+		var Mirror.size s = Mirror.size(30, 40)
+		match s {
+			case .size(w, h) {
+				Console.write_line("size \{w}x\{h}")
+			}
+		}
+	}
+	main()
+	t.expect_output("point 3,4\nsize 30x40\n")
+}
+
+// an enum body generates cases from another enum plus an #if-selected case
+pub func test_an_enum_body_generates_cases_from_another_enum_plus_an_if = (ref Tester t) {
+	pub enum Shape {
+		case circle
+		case square
+	}
+
+	pub enum Mirrored {
+		#for c of META.info(Shape).cases {
+			case #{c.name}
+		}
+		#if META.arch == "js" || META.arch == "c" || META.arch == "aarch64" {
+			case extra
+		}
+	}
+
+	func main = () {
+		var a = Mirrored.circle
+		var b = Mirrored.square
+		var c = Mirrored.extra
+		match a {
+			case .circle -> Console.write_line("circle")
+			case .square -> Console.write_line("square")
+			case .extra -> Console.write_line("extra")
+		}
+		Console.write_line("\{a == b}")
+	}
+	main()
+	t.expect_output("circle\nfalse\n")
+}
+
+pub func test_cases_iterate_over_another_enum_s_cases_inside_an_enum_body = (ref Tester t) {
+	pub enum Source {
+		case alpha
+		case beta
+	}
+
+	pub enum Copy {
+		#for c of META.info(Source).cases {
+			case #{c.name}
+		}
+	}
+
+	func main = () {
+		var v = Copy.beta
+		match v {
+			case .alpha -> Console.write_line("a")
+			case .beta -> Console.write_line("b")
+		}
+	}
+	main()
+	t.expect_output("b\n")
+}
+
+pub func test_cases_over_a_non_enum_errors = (ref Tester t) {
+	t.expect_error(
+		"import System
+		"
+		"		pub struct NotAnEnum {
+		"			pub var x = 0
+		"		}
+		"		#for c of META.info(NotAnEnum).cases {
+		"			pub func f_#{c.name} = (out int) { return 0 }
+		"		}",
+		"type_not_enum",
+		6,
+	)
+}
+
+pub func test_case_bindings_expose_name_only = (ref Tester t) {
+	t.expect_error(
+		"import System
+		"
+		"		pub enum Shape {
+		"			case circle
+		"		}
+		"		#for c of META.info(Shape).cases {
+		"			pub func f = (out string) { return c.type.name }
+		"		}",
+		"unknown_for_binding_member",
+		7,
+	)
+}
+
+pub func test_a_if_selected_case_needs_a_literal_name = (ref Tester t) {
+	t.expect_error(
+		"import System
+		"
+		"		pub enum Shape {
+		"			case circle
+		"		}
+		"		pub enum Bad {
+		"			#if 1 == 1 {
+		"				case #{shape_name}
+		"			}
+		"		}",
+		"expected_type_member",
+		8,
+	)
+}
+
+pub func test_a_case_outside_an_enum_body_is_a_loud_error = (ref Tester t) {
+	t.expect_error(
+		"import System
+		"
+		"		func f = () {
+		"			case stray
+		"		}",
+		"expected_token",
+		4,
+	)
+}
+
+pub func test_declaration_generation_an_enum_per_table_entry = (ref Tester t) {
+	#for w of ["x", "y"] {
+		pub enum E_#{w} {
+			case on(int v)
+			case off
+		}
+	}
+
+	pub func read_x = (E_x e, out string) {
+		match e {
+			case .on(v) { return "x:" + v.to_string() }
+			case .off { return "x:off" }
+		}
+	}
+
+	pub func read_y = (E_y e, out string) {
+		match e {
+			case .on(v) { return "y:" + v.to_string() }
+			case .off { return "y:off" }
+		}
+	}
+
+	func main = () {
+		Console.write_line(read_x(E_x.on(7)))
+		Console.write_line(read_y(E_y.off))
+	}
+	main()
+	t.expect_output("x:7\ny:off\n")
+}
+
+pub func test_a_generated_enum_s_body_folds_target_selected_cases = (ref Tester t) {
+	t.expect_compiles(
+		"import System
+		"
+		"		#for w of [\"a\"] {
+		"			pub enum E_#{w} {
+		"				case base
+		"				#if META.arch == \"js\" {
+		"					case js_only
+		"				} else {
+		"					case native_only
+		"				}
+		"			}
+		"		}
+		"
+		"		pub func probe = (out string) {
+		"			#if META.arch == \"js\" {
+		"				var j = E_a.js_only
+		"				return \"js\"
+		"			} else {
+		"				var n = E_a.native_only
+		"				return \"native\"
+		"			}
+		"		}",
+	)
+}
+
+// a generated extend adds methods and out-of-line conformance per type
+// Stage-6 follow-up: peer members on EXISTING types — `extend struct
+// #{t.name} { ... }` inside a file-scope `#for` arm. The extension merges
+// before the statement walk (so the generated methods are checked and
+// emitted exactly like in-body methods), and the body's `self` parameters
+// are retyped from the spliced target name.
+pub func test_a_generated_extend_adds_methods_and_out_of_line_conformance_per = (ref Tester tester) {
+	trait Named {
+		func label = (self, out string)
+	}
+
+	@entity
+	pub struct User {
+		pub var int count
+	}
+
+	@entity
+	pub struct Order {
+		pub var int count
+	}
+
+	#for t of META.types_with("entity") {
+		extend struct #{t.name}: Named {
+			pub func label = (self, out string) {
+				return t.name
+			}
+			pub func bump = (ref self, out int) {
+				self.count = self.count + 1
+				return self.count
+			}
+		}
+	}
+
+	func main = () {
+		var u = User(1)
+		Console.write_line(u.label())
+		Console.write_line(u.bump().to_string())
+		var o = Order(10)
+		Console.write_line(o.label())
+		Console.write_line(o.bump().to_string())
+	}
+	main()
+	tester.expect_output("User\n2\nOrder\n11\n")
+}
+
+pub func test_a_generated_extend_may_target_a_type_declared_later_in_the_file = (ref Tester t) {
+	t.expect_compiles(
+		"import System
+		"
+		"		#for t of META.types_with(\"entity\") {
+		"			extend struct #{t.name} {
+		"				pub func label = (self, out string) {
+		"					return t.name
+		"				}
+		"			}
+		"		}
+		"
+		"		@entity
+		"		pub struct Later {
+		"			pub var int id
+		"		}",
+	)
+}
+
+pub func test_a_generated_extend_of_an_unknown_type_names_the_resolved_target = (ref Tester t) {
+	t.expect_error(
+		"import System
+		"
+		"		#for i of 0..2 {
+		"			extend struct missing_#{i} {
+		"				pub func label = (self, out string) {
+		"					return \"x\"
+		"				}
+		"			}
+		"		}",
+		"cannot_extend_unknown",
+		4,
+	)
+}
+
+// generated extensions are independent per iteration (no shared body)
+pub func test_generated_extensions_are_independent_per_iteration_no_shared = (ref Tester t) {
+	t.expect_compiles(
+		"import System
+		"
+		"		@entity
+		"		pub struct A {
+		"			pub var int n
+		"		}
+		"		@entity
+		"		pub struct B {
+		"			pub var int n
+		"		}
+		"		#for t of META.types_with(\"entity\") {
+		"			extend struct #{t.name} {
+		"				pub func get = (self, out int) {
+		"					return self.n
+		"				}
+		"			}
+		"		}",
+	)
+}
+
+pub func test_concrete_t_expands_at_check_time_the_loop_compiles_per_field = (ref Tester t) {
+	t.expect_compiles(
+		"import System
+		"
+		"		struct Point {
+		"			var int x
+		"			var int y
+		"		}
+		"		func probe = () {
+		"			#for field of META.info(Point).fields {
+		"				Console.write_line(field.name)
+		"			}
+		"		}",
+	)
+}
+
+pub func test_comptime_field_dispatch_folds_the_int_string_arms = (ref Tester t) {
+	t.expect_compiles(
+		"import System
+		"
+		"		mv struct Counter {
+		"			var int n
+		"			mv string label
+		"		}
+		"		func reset_ints = (mv Counter c, mv out Counter) {
+		"			#for field of META.info(Counter).fields {
+		"				if field.type.name == \"int\" {
+		"					field.set(c, 0)
+		"				}
+		"			}
+		"			return c
+		"		}",
+	)
+}
+
+pub func test_field_set_outside_statement_position_is_an_error = (ref Tester t) {
+	t.expect_error(
+		"import System
+		"
+		"		struct Boxed {
+		"			var int n
+		"		}
+		"		func f = (Boxed b, out int) {
+		"			#for field of META.info(Boxed).fields {
+		"				var x = field.set(b, 1)
+		"			}
+		"			return 0
+		"		}",
+		"cannot_mutate_field",
+		8,
+	)
+}
+
+pub func test_bare_binding_use_is_an_error = (ref Tester t) {
+	t.expect_error(
+		"import System
+		"
+		"		struct Boxed {
+		"			var int n
+		"		}
+		"		func f = () {
+		"			#for field of META.info(Boxed).fields {
+		"				Console.write_line(field)
+		"			}
+		"		}",
+		"unknown_value",
+		8,
+	)
+}
+
+pub func test_unknown_comptime_member_is_an_error = (ref Tester t) {
+	t.expect_error(
+		"import System
+		"
+		"		struct Boxed {
+		"			var int n
+		"		}
+		"		func f = () {
+		"			#for field of META.info(Boxed).fields {
+		"				Console.write_line(field.offset)
+		"			}
+		"		}",
+		"invalid_case_param_path",
+		8,
+	)
+}
+
+// META.info over a generic type errors — reflect over a concrete instantiation
+pub func test_meta_info_over_a_generic_type_errors_reflect_over_a_concrete = (ref Tester t) {
+	t.expect_error(
+		"import System
+		"
+		"		struct Holder<T> {
+		"			var int n
+		"		}
+		"		func f = () {
+		"			#for field of META.info(Holder).fields {
+		"				var x = 1
+		"			}
+		"		}",
+		"generic_type_needs_arguments",
+		7,
+	)
+}
+
+// unresolvable T in a never-specialized generic is left deferred, not an error
+pub func test_unresolvable_t_in_a_never_specialized_generic_is_left_deferred = (ref Tester t) {
+	t.expect_compiles(
+		"import System
+		"
+		"		struct Point {
+		"			var int x
+		"		}
+		"		func describe<T> = (T value, out string) {
+		"			#for field of META.info(T).fields {
+		"				Console.write_line(field.name)
+		"			}
+		"			return \"\"
+		"		}",
+	)
+}
+
+pub func test_field_type_args_exposes_container_element_types_for_dispatch = (ref Tester t) {
+	t.expect_compiles(
+		"import System
+		"
+		"		mv struct Item {
+		"			var int n = 0
+		"		}
+		"		mv struct Holder {
+		"			mv items = StableList<Item>()
+		"			mv floats = StableList<float>()
+		"			mv name = \"\"
+		"		}
+		"		func probe = () {
+		"			#for field of META.info(Holder).fields {
+		"				if field.type.arg_count > 0 {
+		"					if field.type.args[0] == \"Item\" {
+		"						Console.write_line(field.name + \" is an Item list\")
+		"					}
+		"					if field.type.args[0] == \"float\" {
+		"						Console.write_line(field.name + \" is a float list\")
+		"					}
+		"				} else {
+		"					Console.write_line(field.name + \" has no type args\")
+		"				}
+		"			}
+		"		}",
+	)
+}
+
+pub func test_field_type_args_out_of_range_is_an_error = (ref Tester t) {
+	t.expect_error(
+		"import System
+		"
+		"		struct Plain {
+		"			mv name = \"\"
+		"		}
+		"		func probe = () {
+		"			#for field of META.info(Plain).fields {
+		"				Console.write_line(field.type.args[0])
+		"			}
+		"		}",
+		"copyable_owns_memory",
+		3,
+	)
+}
+
+pub func test_field_type_args_needs_a_comptime_index = (ref Tester t) {
+	t.expect_error(
+		"import System
+		"
+		"		mv struct Holder {
+		"			mv items = StableList<int>()
+		"		}
+		"		func probe = (int i) {
+		"			#for field of META.info(Holder).fields {
+		"				Console.write_line(field.type.args[i])
+		"			}
+		"		}",
+		"unknown_for_binding_member",
+		8,
+	)
+}
+
+// field.type.args nests recursively — args[0].args[0], .name, .arg_count
+pub func test_field_type_args_nests_recursively_args_0_args_0_name_arg_count = (ref Tester t) {
+	t.expect_compiles(
+		"import System
+		"
+		"		mv struct Leaf2 {
+		"			var int x = 0
+		"		}
+		"		mv struct Nest2 {
+		"			mv grid = StableList<StableList<Leaf2>>()
+		"			mv plain = StableList<float>()
+		"		}
+		"		func probe = () {
+		"			#for field of META.info(Nest2).fields {
+		"				if field.type.arg_count > 0 {
+		"					if field.type.args[0].arg_count > 0 {
+		"						if field.type.args[0].args[0] == \"Leaf2\" {
+		"							Console.write_line(field.name + \": nested Leaf2\")
+		"						} else {
+		"							nonexistent_a()
+		"						}
+		"						if field.type.args[0].name == \"StableList\" {
+		"							Console.write_line(field.name + \": outer StableList\")
+		"						} else {
+		"							nonexistent_b()
+		"						}
+		"					} else {
+		"						if field.type.args[0] == \"float\" {
+		"							Console.write_line(field.name + \": floats\")
+		"						} else {
+		"							nonexistent_c()
+		"						}
+		"					}
+		"				} else {
+		"					nonexistent_d()
+		"				}
+		"			}
+		"		}",
+	)
+}
+
+pub func test_reflection_over_a_mono_struct_keeps_type_args = (ref Tester t) {
+	t.expect_error(
+		"import System
+		"
+		"		mv struct Holder2<T> {
+		"			var items = StableList<T>()
+		"			var n = 0
+		"		}
+		"		func probe = () {
+		"			var h = Holder2<int>()
+		"			#for field of META.info(Holder2_int).fields {
+		"				if field.type.arg_count > 0 {
+		"					if field.type.args[0] == \"int\" {
+		"						Console.write_line(field.name + \": int args\")
+		"					} else {
+		"						nonexistent_e()
+		"					}
+		"				} else {
+		"					if field.name == \"items\" {
+		"						nonexistent_f()
+		"					}
+		"				}
+		"			}
+		"		}",
+		"unknown_type",
+		9,
+	)
+}
+
+// a member loop over the host's own type parameter names the host and param
+// FOLLOWUP, "`#for` in a generic-struct method whose iterable never binds":
+// the diagnostics say WHICH parameter and WHICH specialization failed to
+// bind, instead of an unlocatable "unknown type 'T'" pointing into the
+// generic's source.
+pub func test_a_member_loop_over_the_host_s_own_type_parameter_names_the_host = (ref Tester t) {
+	t.expect_error(
+		"import System
+		"
+		"		struct Holder<T> {
+		"			#for f of META.info(T).fields {
+		"				var #{f.name} = 0
+		"			}
+		"		}
+		"		pub func main = () {}",
+		"unknown_type",
+		4,
+	)
+}
+
+// a mono specialization over a non-struct arg names the substitution site
+pub func test_a_mono_specialization_over_a_non_struct_arg_names_the = (ref Tester t) {
+	t.expect_error(
+		"import System
+		"
+		"		trait Drawable {
+		"			func draw = (self, out string)
+		"		}
+		"		struct Holder<T> {
+		"			func count = (out int) {
+		"				var n = 0
+		"				#for f of META.info(T).fields {
+		"					n = n + 1
+		"				}
+		"				return n
+		"			}
+		"		}
+		"		pub func main = () {
+		"			var h = Holder<Drawable>()
+		"			var n = h.count()
+		"			Console.write_line(\"ok\")
+		"		}",
+		"static_method_on_instance",
+		17,
+	)
+}
+
+pub func test_an_iterable_naming_a_bare_unknown_word_keeps_the_plain_error = (ref Tester t) {
+	t.expect_error(
+		"import System
+		"
+		"		struct Weird {
+		"			#for f of META.info(Nope).fields {
+		"				var #{f.name} = 0
+		"			}
+		"		}
+		"		pub func main = () {}",
+		"unknown_type",
+		4,
+	)
+}
+
+pub func test_an_error_inside_a_for_arm_names_the_generating_loop = (ref Tester t) {
+	t.expect_error(
+		"import System
+		"
+		"	struct S {
+		"		var x = 0
+		"	}
+		"	func f = () {
+		"		#for field of META.info(S).fields {
+		"			not_a_function()
+		"		}
+		"	}",
+		"function_not_found",
+		8,
+	)
+}
+
+pub func test_an_error_outside_generated_code_carries_no_note = (ref Tester t) {
+	t.expect_error(
+		"import System
+		"
+		"		func g = () {
+		"			also_not_a_function()
+		"		}",
+		"function_not_found",
+		4,
+	)
+}

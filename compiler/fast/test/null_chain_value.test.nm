@@ -1,0 +1,780 @@
+import System
+import System::Test
+
+pub func test_a_chain_initializes_a_nullable_string_local_on_both_arms = (ref Tester t) {
+	mv struct Profile {
+		mv string nickname
+	}
+
+	func find = (int id, out Profile?) {
+		if id == 1 {
+			return Profile("ada")
+		}
+		return null
+	}
+
+	var p = find(1)
+	var nick = p ?. nickname
+	Console.write("\{nick ?? "none"}\n")
+	var q = find(2)
+	var none = q ?. nickname
+	Console.write("\{none ?? "none"}\n")
+	t.expect_output("ada\nnone\n")
+}
+
+pub func test_a_chain_initializes_a_nullable_scalar_local_on_both_arms = (ref Tester tester) {
+	struct Profile {
+		var int score
+	}
+
+	func find = (int id, out Profile?) {
+		if id == 1 {
+			return Profile(5)
+		}
+		return null
+	}
+
+	var p = find(1)
+	var s = p ?. score
+	Console.write("\{s ?? 0}\n")
+	var q = find(2)
+	var t = q ?. score
+	Console.write("\{t ?? 0}\n")
+	tester.expect_output("5\n0\n")
+}
+
+pub func test_a_chain_assigns_through_a_nullable_local_on_both_arms = (ref Tester t) {
+	struct Profile {
+		var int score
+	}
+
+	func find = (int id, out Profile?) {
+		if id == 1 {
+			return Profile(5)
+		}
+		return null
+	}
+
+	var p = find(2)
+	var int? s = null
+	s = p ?. score
+	Console.write("\{s ?? -1}\n")
+	var q = find(1)
+	s = q ?. score
+	Console.write("\{s ?? -1}\n")
+	t.expect_output("-1\n5\n")
+}
+
+pub func test_a_chain_returns_a_nullable_scalar_the_flag_rides_ret_has = (ref Tester t) {
+	struct Profile {
+		var int score
+	}
+
+	func find = (int id, out Profile?) {
+		if id == 1 {
+			return Profile(5)
+		}
+		return null
+	}
+
+	func score_of = (int id, out int?) {
+		var p = find(id)
+		return p ?. score
+	}
+
+	Console.write("\{score_of(1) ?? -1}\n")
+	Console.write("\{score_of(2) ?? -1}\n")
+	t.expect_output("5\n-1\n")
+}
+
+// The result is consumed through a local (an owned pair either way).
+pub func test_a_chain_returns_a_nullable_string = (ref Tester t) {
+	mv struct Profile {
+		mv string nickname
+	}
+
+	func find = (int id, out Profile?) {
+		if id == 1 {
+			return Profile("ada")
+		}
+		return null
+	}
+
+	func nick_of = (int id, out string?) {
+		var p = find(id)
+		return p ?. nickname
+	}
+
+	var a = nick_of(1)
+	Console.write("\{a ?? "none"}\n")
+	var b = nick_of(2)
+	Console.write("\{b ?? "none"}\n")
+	t.expect_output("ada\nnone\n")
+}
+
+// a nullable-string call coalesces without leaking (producer arms transfer)
+// Audit-on: the call left transfers its fresh buffer (dup'ing it would
+// leak the original — the pre-`?.`-v2 `??` shape), the producer
+// fallback transfers too, and the alias arm is dup'd. Every arm yields
+// exactly one owner (FOLLOWUP "`?.` nullable-value residuals").
+pub func test_a_nullable_string_call_coalesces_without_leaking_producer_arms = (ref Tester tester) {
+	func f = (out string?) {
+		return "hello"
+	}
+
+	func g = (out string) {
+		return "fresh"
+	}
+
+	func main = () {
+		var s = f() ?? "fb"
+		Console.write("s=\{s}\n")
+		var string? p = null
+		var t = p ?? g()
+		Console.write("t=\{t}\n")
+		var string? lit = "lit"
+		Console.write("\{lit ?? "none"}\n")
+	}
+	main()
+	tester.expect_output("s=hello\nt=fresh\nlit\n")
+}
+
+// a field read on a nullable base coalesces like the chain spelling
+// The plain field spelling used to type as the FIELD type, so the `??`
+// tested the raw field bytes and handed back garbage when the base was
+// null (receipt: `val_of(0)?.v` correct, `var y = val_of(0); y.v ?? 0`
+// garbage on aarch64). The checker now rewrites it to the chain
+// spelling's node shape — the base's `_has` flag joins the test.
+pub func test_a_field_read_on_a_nullable_base_coalesces_like_the_chain = (ref Tester tester) {
+	struct Val {
+		var int v
+	}
+
+	func val_of = (int x, out Val?) {
+		if x > 0 {
+			return Val(x)
+		}
+		return null
+	}
+
+	func main = () {
+		var y = val_of(0)
+		Console.write("\{y.v ?? 0}\n")
+		var z = val_of(7)
+		Console.write("\{z.v ?? 0}\n")
+		var t = y.v ?? -1
+		Console.write("\{t}\n")
+	}
+	main()
+	tester.expect_output("0\n7\n-1\n")
+}
+
+// a string field read on a nullable base coalesces (owned on every arm)
+pub func test_a_string_field_read_on_a_nullable_base_coalesces_owned_on_every = (ref Tester t) {
+	mv struct Rec {
+		mv string name
+	}
+
+	func rec = (int pick, out Rec?) {
+		if pick == 1 {
+			return Rec("ada")
+		}
+		return null
+	}
+
+	func main = () {
+		var r = rec(0)
+		Console.write("\{r.name ?? "none"}\n")
+		r = rec(1)
+		Console.write("\{r.name ?? "none"}\n")
+	}
+	main()
+	t.expect_output("none\nada\n")
+}
+
+// a chain passes a nullable argument (the flag rides the companion param)
+pub func test_a_chain_passes_a_nullable_argument_the_flag_rides_the_companion = (ref Tester t) {
+	struct Profile {
+		var int score
+	}
+
+	func find = (int id, out Profile?) {
+		if id == 1 {
+			return Profile(5)
+		}
+		return null
+	}
+
+	func show = (int? s) {
+		Console.write("\{s ?? -1}\n")
+	}
+
+	var p = find(1)
+	show(p ?. score)
+	var q = find(2)
+	show(q ?. score)
+	t.expect_output("5\n-1\n")
+}
+
+// a method-call hop (`p?.greet(...)`) calls only on the non-null path
+pub func test_a_method_call_hop_p_greet_calls_only_on_the_non_null_path = (ref Tester t) {
+	mv struct Profile {
+		mv string nickname
+		func greet = (self, string w, out string) {
+			return "\{w} \{self.nickname}"
+		}
+	}
+
+	func find = (int id, out Profile?) {
+		if id == 1 {
+			return Profile("ada")
+		}
+		return null
+	}
+
+	var p = find(1)
+	Console.write("\{p?.greet("hi") ?? "none"}\n")
+	var q = find(2)
+	Console.write("\{q?.greet("hi") ?? "none"}\n")
+	t.expect_output("hi ada\nnone\n")
+}
+
+pub func test_a_chain_through_a_call_base_evaluates_the_base_once = (ref Tester t) {
+	struct Inner {
+		var int value
+	}
+
+	struct Outer {
+		var Inner inner
+	}
+
+	func mk = (int v, out Outer?) {
+		if v > 0 {
+			return Outer(Inner(v))
+		}
+		return null
+	}
+
+	Console.write("\{mk(7)?.inner.value ?? -1}\n")
+	Console.write("\{mk(0)?.inner.value ?? -1}\n")
+	t.expect_output("7\n-1\n")
+}
+
+pub func test_a_chain_through_a_method_hop_continues_on_its_result = (ref Tester t) {
+	struct Inner {
+		var int value
+	}
+
+	struct Box {
+		var Inner inner
+		func get = (self, out Inner) {
+			return self.inner
+		}
+	}
+
+	func mk = (int v, out Box?) {
+		if v > 0 {
+			return Box(Inner(v))
+		}
+		return null
+	}
+
+	Console.write("\{mk(7)?.get().value ?? -1}\n")
+	Console.write("\{mk(0)?.get().value ?? -1}\n")
+	t.expect_output("7\n-1\n")
+}
+
+// a chain whose final member is itself nullable tests the member's flag
+// The last hop is a plain `.` onto a nullable field — its own `_has`
+// flag joins the chain's hop tests, so a null tag takes the fallback.
+pub func test_a_chain_whose_final_member_is_itself_nullable_tests_the_member = (ref Tester t) {
+	struct Inner {
+		var int? tag
+	}
+
+	struct Outer {
+		var Inner inner
+	}
+
+	func mk = (int v, out Outer?) {
+		if v > 0 {
+			return Outer(Inner(v))
+		}
+		return null
+	}
+
+	var a = mk(7)
+	Console.write("\{a?.inner.tag ?? -1}\n")
+	var b = mk(0)
+	Console.write("\{b?.inner.tag ?? -1}\n")
+	t.expect_output("7\n-1\n")
+}
+
+pub func test_a_null_tag_on_the_final_member_takes_the_fallback = (ref Tester t) {
+	struct Inner {
+		var int? tag
+	}
+
+	struct Outer {
+		var Inner inner
+	}
+
+	func mk = (out Outer?) {
+		return Outer(Inner(null))
+	}
+
+	var a = mk()
+	Console.write("\{a?.inner.tag ?? -2}\n")
+	t.expect_output("-2\n")
+}
+
+pub func test_a_chain_returns_a_nullable_struct_member_the_flag_rides_sret = (ref Tester t) {
+	struct Val {
+		var int v
+	}
+
+	struct Holder {
+		var Val val
+	}
+
+	func mk = (int v, out Holder?) {
+		if v > 0 {
+			return Holder(Val(v))
+		}
+		return null
+	}
+
+	func val_of = (int v, out Val?) {
+		var h = mk(v)
+		return h ?. val
+	}
+
+	Console.write("\{val_of(5)?.v ?? 0}\n")
+	Console.write("\{val_of(0)?.v ?? 0}\n")
+	t.expect_output("5\n0\n")
+}
+
+// a chain in a return position compiles with no errors (was a v1 build error)
+pub func test_a_chain_in_a_return_position_compiles_with_no_errors_was_a_v1 = (ref Tester t) {
+	t.expect_compiles(
+		"import System
+		"
+		"struct Profile {
+		"	var int score
+		"}
+		"func find = (int id, out Profile?) {
+		"	if id == 1 {
+		"		return Profile(5)
+		"	}
+		"	return null
+		"}
+		"func read = (out int?) {
+		"	var p = find(1)
+		"	return p?.score
+		"}",
+	)
+}
+
+// `??` on a non-nullable left is an error (the fallback could never run)
+pub func test_on_a_non_nullable_left_is_an_error_the_fallback_could_never_run = (ref Tester t) {
+	t.expect_error(
+		"var string lit = \"lit\"
+		"var s = lit ?? \"none\"",
+		"coalesce_not_nullable",
+		2,
+	)
+}
+
+pub func test_on_a_non_nullable_scalar_left_is_the_same_error = (ref Tester t) {
+	t.expect_error(
+		"var int x = 5
+		"var y = x ?? 10",
+		"coalesce_not_nullable",
+		2,
+	)
+}
+
+pub func test_runs_on_the_non_null_and_null_paths = (ref Tester t) {
+	mv struct Holder {
+		mv items = List<string>()
+	}
+
+	func find = (int k, out Holder?) {
+		if k > 0 {
+			var h = Holder()
+			h.items.push("e".copy())
+			return h
+		}
+		return null
+	}
+
+	func main = () {
+		const found = find(1) ?. items.contains("e") ?? false
+		const missing = find(0) ?. items.contains("e") ?? false
+		const first = find(1) ?. items.at_or(0, "-") ?? "none"
+		const none = find(0) ?. items.at_or(0, "-") ?? "none"
+		const upper = find(1) ?. items.at_or(0, "-").to_uppercase() ?? "none"
+		const size = find(1) ?. items.at_or(0, "-").length ?? -1
+		Console.write_line("\{found} \{missing} \{first} \{none} \{upper} \{size}")
+	}
+	main()
+	t.expect_output("true false e none E 1\n")
+}
+
+// binds, reassigns, returns and passes on the non-null and null paths
+pub func test_binds_reassigns_returns_and_passes_on_the_non_null_and_null = (ref Tester t) {
+	struct Inner {
+		var score = 7
+		var ok = true
+	}
+
+	mv struct Holder {
+		mv name = "nm".copy()
+		var inner = Inner()
+		mv items = List<string>()
+	}
+
+	func find = (int k, out Holder?) {
+		if k > 0 {
+			return Holder()
+		}
+		return null
+	}
+
+	func score_of = (int k, out int?) {
+		return find(k) ?. inner.score
+	}
+
+	func show = (int? n, out string) {
+		return "\{n ?? -1}"
+	}
+
+	func main = () {
+		const len = find(1) ?. name.length
+		const len0 = find(0) ?. name.length
+		const sc = find(1) ?. inner.score
+		const sc0 = find(0) ?. inner.score
+		const ok = find(1) ?. inner.ok
+		const ok0 = find(0) ?. inner.ok
+		const count = find(1) ?. items.length
+		const count0 = find(0) ?. items.length
+		Console.write_line("\{len ?? -1} \{len0 ?? -1} \{sc ?? -1} \{sc0 ?? -1} \{ok ?? false} \{ok0 ?? false} \{count ?? -1} \{count0 ?? -1}")
+		var n = find(0) ?. inner.score
+		Console.write_line("\{n ?? -1}")
+		n = find(1) ?. inner.score
+		Console.write_line("\{n ?? -1}")
+		Console.write_line("\{score_of(1) ?? -1} \{score_of(0) ?? -1} \{show(find(1)?.inner.score)} \{show(find(0)?.inner.score)}")
+	}
+	main()
+	t.expect_output("2 -1 7 -1 true false 0 -1\n-1\n7\n7 -1 7 -1\n")
+}
+
+pub func test_binding_it_to_a_non_nullable_type_is_an_error = (ref Tester t) {
+	t.expect_error(
+		"import System
+		"mv struct Holder {
+		"	mv name = \"nm\".copy()
+		"}
+		"
+		"func find = (int k, out Holder?) {
+		"	return null
+		"}
+		"
+		"pub func main = () {
+		"	const int v = find(1)?.name.length
+		"	Console.write_line(\"\\{v}\")
+		"}",
+		"variable_may_be_null",
+		11,
+	)
+}
+
+pub func test_arithmetic_ordering_unary_and_logical_operators_reject_one = (ref Tester t) {
+	t.expect_error(
+		"import System
+		"mv struct Holder {
+		"	mv name = \"nm\".copy()
+		"	var n = 3
+		"	var ok = true
+		"}
+		"
+		"func find = (int k, out Holder?) {
+		"	if k > 0 {
+		"		return Holder()
+		"	}
+		"	return null
+		"}
+		"
+		"func maybe = (int k, out int?) {
+		"	if k > 0 {
+		"		return k
+		"	}
+		"	return null
+		"}
+		"
+		"pub func main = () {
+		"	const v = find(1)?.n + 1
+		"	Console.write_line(\"\\{v}\")
+		"}",
+		"variable_may_be_null",
+		23,
+	)
+}
+
+// arithmetic, ordering, unary and logical operators reject one
+pub func test_arithmetic_ordering_unary_and_logical_operators_reject_one_2 = (ref Tester t) {
+	t.expect_error(
+		"import System
+		"mv struct Holder {
+		"	mv name = \"nm\".copy()
+		"	var n = 3
+		"	var ok = true
+		"}
+		"
+		"func find = (int k, out Holder?) {
+		"	if k > 0 {
+		"		return Holder()
+		"	}
+		"	return null
+		"}
+		"
+		"func maybe = (int k, out int?) {
+		"	if k > 0 {
+		"		return k
+		"	}
+		"	return null
+		"}
+		"
+		"pub func main = () {
+		"	const v = 1 + find(1)?.name.length
+		"	Console.write_line(\"\\{v}\")
+		"}",
+		"variable_may_be_null",
+		23,
+	)
+}
+
+// arithmetic, ordering, unary and logical operators reject one
+pub func test_arithmetic_ordering_unary_and_logical_operators_reject_one_3 = (ref Tester t) {
+	t.expect_error(
+		"import System
+		"mv struct Holder {
+		"	mv name = \"nm\".copy()
+		"	var n = 3
+		"	var ok = true
+		"}
+		"
+		"func find = (int k, out Holder?) {
+		"	if k > 0 {
+		"		return Holder()
+		"	}
+		"	return null
+		"}
+		"
+		"func maybe = (int k, out int?) {
+		"	if k > 0 {
+		"		return k
+		"	}
+		"	return null
+		"}
+		"
+		"pub func main = () {
+		"	if find(1)?.n > 1 {
+		"		Console.write_line(\"big\")
+		"	}
+		"}",
+		"variable_may_be_null",
+		23,
+	)
+}
+
+// arithmetic, ordering, unary and logical operators reject one
+pub func test_arithmetic_ordering_unary_and_logical_operators_reject_one_4 = (ref Tester t) {
+	t.expect_error(
+		"import System
+		"mv struct Holder {
+		"	mv name = \"nm\".copy()
+		"	var n = 3
+		"	var ok = true
+		"}
+		"
+		"func find = (int k, out Holder?) {
+		"	if k > 0 {
+		"		return Holder()
+		"	}
+		"	return null
+		"}
+		"
+		"func maybe = (int k, out int?) {
+		"	if k > 0 {
+		"		return k
+		"	}
+		"	return null
+		"}
+		"
+		"pub func main = () {
+		"	const v = -find(1)?.n
+		"	Console.write_line(\"\\{v}\")
+		"}",
+		"variable_may_be_null",
+		23,
+	)
+}
+
+// arithmetic, ordering, unary and logical operators reject one
+pub func test_arithmetic_ordering_unary_and_logical_operators_reject_one_5 = (ref Tester t) {
+	t.expect_error(
+		"import System
+		"mv struct Holder {
+		"	mv name = \"nm\".copy()
+		"	var n = 3
+		"	var ok = true
+		"}
+		"
+		"func find = (int k, out Holder?) {
+		"	if k > 0 {
+		"		return Holder()
+		"	}
+		"	return null
+		"}
+		"
+		"func maybe = (int k, out int?) {
+		"	if k > 0 {
+		"		return k
+		"	}
+		"	return null
+		"}
+		"
+		"pub func main = () {
+		"	const v = !find(1)?.ok
+		"	Console.write_line(\"\\{v}\")
+		"}",
+		"variable_may_be_null",
+		23,
+	)
+}
+
+// arithmetic, ordering, unary and logical operators reject one
+pub func test_arithmetic_ordering_unary_and_logical_operators_reject_one_6 = (ref Tester t) {
+	t.expect_error(
+		"import System
+		"mv struct Holder {
+		"	mv name = \"nm\".copy()
+		"	var n = 3
+		"	var ok = true
+		"}
+		"
+		"func find = (int k, out Holder?) {
+		"	if k > 0 {
+		"		return Holder()
+		"	}
+		"	return null
+		"}
+		"
+		"func maybe = (int k, out int?) {
+		"	if k > 0 {
+		"		return k
+		"	}
+		"	return null
+		"}
+		"
+		"pub func main = () {
+		"	if find(1)?.ok && true {
+		"		Console.write_line(\"ok\")
+		"	}
+		"}",
+		"variable_may_be_null",
+		23,
+	)
+}
+
+// arithmetic, ordering, unary and logical operators reject one
+pub func test_arithmetic_ordering_unary_and_logical_operators_reject_one_7 = (ref Tester t) {
+	t.expect_error(
+		"import System
+		"mv struct Holder {
+		"	mv name = \"nm\".copy()
+		"	var n = 3
+		"	var ok = true
+		"}
+		"
+		"func find = (int k, out Holder?) {
+		"	if k > 0 {
+		"		return Holder()
+		"	}
+		"	return null
+		"}
+		"
+		"func maybe = (int k, out int?) {
+		"	if k > 0 {
+		"		return k
+		"	}
+		"	return null
+		"}
+		"
+		"pub func main = () {
+		"	const v = maybe(1) * 2
+		"	Console.write_line(\"\\{v}\")
+		"}",
+		"variable_may_be_null",
+		23,
+	)
+}
+
+// equality and a coalesced operand are fine, and compare on both paths
+pub func test_equality_and_a_coalesced_operand_are_fine_and_compare_on_both = (ref Tester t) {
+	mv struct Holder {
+		mv name = "nm".copy()
+		var n = 3
+		var ok = true
+	}
+
+	func find = (int k, out Holder?) {
+		if k > 0 {
+			return Holder()
+		}
+		return null
+	}
+
+	func maybe = (int k, out int?) {
+		if k > 0 {
+			return k
+		}
+		return null
+	}
+
+	func main = () {
+		const a = find(1) ?. n == 3
+		const b = find(0) ?. n == 3
+		const c = find(0) ?. n == null
+		const d = find(1) ?. n != null
+		const e = maybe(2) == 2
+		const f = maybe(0) != 2
+		const g = (find(0) ?. n ?? 10) + 1
+		const h = -(find(1) ?. n ?? 0)
+		Console.write_line("\{a} \{b} \{c} \{d} \{e} \{f} \{g} \{h}")
+	}
+	main()
+	t.expect_output("true false true true true true 11 -3\n")
+}
+
+pub func test_checks_and_runs_on_both_paths = (ref Tester t) {
+	struct Inner {
+		var score = 7
+		func doubled = (self, out int) { return self.score * 2 }
+	}
+
+	struct Slot {
+		var Inner? inner
+	}
+
+	func main = () {
+		var s = Slot(null)
+		const before = s.inner ?. doubled() ?? -1
+		s.inner = Inner()
+		const after = s.inner ?. doubled() ?? -1
+		Console.write_line("\{before} \{after}")
+	}
+	main()
+	t.expect_output("-1 14\n")
+}

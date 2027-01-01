@@ -1,0 +1,164 @@
+import System
+import System::Test
+
+pub func test_struct_with_custom_init = (ref Tester t) {
+	struct Counter {
+		var int count
+
+		func #init = (ref self, int start) {
+			self.count = start
+		}
+	}
+
+	const c = Counter(5)
+	Console.write("\{c.count}")
+	t.expect_output("5")
+}
+
+pub func test_struct_with_custom_init_and_computed_field = (ref Tester t) {
+	struct Point {
+		var int x
+		var int y
+		var int sum
+
+		func #init = (ref self, int x, int y) {
+			self.x = x
+			self.y = y
+			self.sum = x + y
+		}
+	}
+
+	const p = Point(3, 4)
+	Console.write("\{p.sum}")
+	t.expect_output("7")
+}
+
+pub func test_struct_with_custom_init_using_default_field = (ref Tester t) {
+	struct Config {
+		var timeout = 30
+		var int retries
+
+		func #init = (ref self, int retries) {
+			self.retries = retries
+		}
+	}
+
+	const cfg = Config(3)
+	Console.write("\{cfg.timeout}")
+	t.expect_output("30")
+}
+
+pub func test_pub_struct_with_pub_init = (ref Tester t) {
+	pub mv struct Widget {
+		mv string name
+
+		pub func #init = (ref self, string name) {
+			self.name = name.copy()
+		}
+	}
+
+	const w = Widget("test")
+	Console.write(w.name)
+	t.expect_output("test")
+}
+
+pub func test_auto_destroy_runs_at_scope_exit = (ref Tester t) {
+	mv struct Resource {
+		var int handle
+
+		func #destroy = (ref self) {
+			self.handle = 0
+		}
+	}
+
+	const r = Resource(42)
+	Console.write("\{r.handle}")
+	t.expect_output("42")
+}
+
+pub func test_auto_destroy_on_second_instance = (ref Tester t) {
+	mv struct Resource {
+		var int handle
+
+		func #destroy = (ref self) {
+			self.handle = 0
+		}
+	}
+
+	const r1 = Resource(1)
+	const r2 = Resource(2)
+	Console.write("\{r2.handle}")
+	t.expect_output("2")
+}
+
+pub func test_struct_without_destroy_block_produces_no_error = (ref Tester t) {
+	struct Counter {
+		var int count
+
+		func reset = (ref self) {
+			self.count = 0
+		}
+	}
+
+	const c = Counter(5)
+	Console.write("\{c.count}")
+	t.expect_output("5")
+}
+
+pub func test_returning_struct_field_does_not_mv_the_struct = (ref Tester t) {
+	mv struct Resource {
+		var int handle
+
+		func #destroy = (ref self) {
+			self.handle = 0
+		}
+	}
+
+	func get_handle = (out int) {
+		const r = Resource(42)
+		return r.handle
+	}
+
+	Console.write("\{get_handle()}")
+	t.expect_output("42")
+}
+
+pub func test_struct_assigned_to_struct_field_via_init = (ref Tester t) {
+	mv struct Inner {
+		var int value
+
+		func #destroy = (ref self) {
+			self.value = 0
+		}
+	}
+
+	mv struct Outer {
+		mv Inner child
+	}
+
+	var inner = Inner(42)
+	var outer = Outer(Inner(1))
+	outer.child = mv inner
+	Console.write("\{outer.child.value}")
+	t.expect_output("42")
+}
+
+pub func test_recursive_destroy_of_struct_fields = (ref Tester t) {
+	mv struct File {
+		var int handle
+
+		func #destroy = (ref self) {
+			self.handle = 0
+		}
+	}
+
+	mv struct FileManager {
+		var int id
+		mv File file
+	}
+
+	var f = File(10)
+	const mgr = FileManager(1, mv f)
+	Console.write("\{mgr.id}")
+	t.expect_output("1")
+}

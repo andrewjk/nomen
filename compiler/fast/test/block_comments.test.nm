@@ -1,0 +1,38 @@
+import System
+import System::Test
+
+pub func test_a_stray_in_a_doc_comment_is_reported_where_it_opens = (ref Tester t) {
+	t.expect_error(
+		"import System
+		"
+		"/** docs for cluster/* here */
+		"pub func main = () {
+		"	Console.write_line(\"hi\")
+		"}",
+		"unterminated_block_comment_close",
+		3,
+	)
+}
+
+pub func test_an_unclosed_comment_is_reported_at_its_start = (ref Tester t) {
+	t.expect_error(
+		"import System
+		"
+		"pub func main = () {
+		"	Console.write_line(\"hi\")
+		"}
+		"/* trailing",
+		"unterminated_block_comment_close",
+		6,
+	)
+}
+
+pub func test_balanced_nested_comments_and_doc_comments_are_fine = (ref Tester t) {
+	/* a /* nested */ comment */
+	/** docs **/
+	func main = () {
+		Console.write_line("hi")
+	}
+	main()
+	t.expect_output("hi\n")
+}

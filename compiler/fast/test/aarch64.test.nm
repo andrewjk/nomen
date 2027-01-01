@@ -1,0 +1,2165 @@
+import System
+import System::Test
+
+pub func test_churn_loop_concat_print_loop_interpolated_print_stays_clean = (ref Tester t) {
+	var s = ""
+	var i = 0
+	while i < 64 {
+		s = s + "x"
+		i += 1
+	}
+	var j = 0
+	while j < 4 {
+		Console.write_line("A" + j.to_string())
+		j += 1
+	}
+	Console.write_line("done \{s.length}")
+	t.expect_output("A0\nA1\nA2\nA3\ndone 64\n")
+}
+
+pub func test_churn_shape_shared_counter_reused_across_churn_and_print_loops = (ref Tester t) {
+	var s = ""
+	var i = 0
+	while i < 96 {
+		s = s + "x"
+		i += 1
+	}
+	i = 0
+	while i < 4 {
+		Console.write_line("A" + i.to_string())
+		i += 1
+	}
+	Console.write_line("tail \{s.length}!")
+	Console.write_line("\{s.length}")
+	t.expect_output("A0\nA1\nA2\nA3\ntail 96!\n96\n")
+}
+
+pub func test_churn_shape_churn_then_concat_chains_inside_function_calls = (ref Tester t) {
+	func report = (string tag, int n, out string) {
+		return tag + ":" + n.to_string()
+	}
+
+	var s = ""
+	var i = 0
+	while i < 80 {
+		s = s + "ab"
+		i += 1
+	}
+	var j = 0
+	while j < 4 {
+		Console.write_line(report("N", j))
+		j += 1
+	}
+	Console.write_line(report("len", s.length))
+	t.expect_output("N:0\nN:1\nN:2\nN:3\nlen:160\n")
+}
+
+pub func test_churn_shape_churn_feeding_list_of_strings_then_print_loop = (ref Tester t) {
+	var parts = List<string>()
+	var i = 0
+	while i < 24 {
+		parts.push("p" + i.to_string())
+		i += 1
+	}
+	var s = ""
+	for p of parts {
+		s = s + p
+	}
+	var j = 0
+	while j < 3 {
+		Console.write_line("K" + j.to_string())
+		j += 1
+	}
+	Console.write_line("\{s.length}")
+	t.expect_output("K0\nK1\nK2\n62\n")
+}
+
+// variant: churn helper func, then print loop, then interpolated print
+pub func test_variant_churn_helper_func_then_print_loop_then_interpolated = (ref Tester t) {
+	func churn = (int n, out string) {
+		var s = ""
+		var i = 0
+		while i < n {
+			s = s + "x"
+			i += 1
+		}
+		return s
+	}
+
+	var string s = churn(48)
+	var j = 0
+	while j < 3 {
+		Console.write_line("A" + j.to_string())
+		j += 1
+	}
+	Console.write_line("done \{s.length}")
+	t.expect_output("A0\nA1\nA2\ndone 48\n")
+}
+
+pub func test_variant_churn_32x2_chars_print_loop_interpolated_print = (ref Tester t) {
+	var s = ""
+	var i = 0
+	while i < 32 {
+		s = s + "xy"
+		i += 1
+	}
+	var j = 0
+	while j < 3 {
+		Console.write_line("B" + j.to_string())
+		j += 1
+	}
+	Console.write_line("\{s.length}")
+	t.expect_output("B0\nB1\nB2\n64\n")
+}
+
+pub func test_trait_conforming_struct_builds_with_no_asm_errors = (ref Tester t) {
+	trait Area {
+		func area = (self, out float)
+	}
+
+	struct Circle: Area {
+		var float r
+		func area = (self, out float) {
+			return 3.0 * self.r * self.r
+		}
+	}
+
+	func main = () {
+		var c = Circle(2.0)
+		Console.write("\{c.area()}\n")
+	}
+	main()
+	t.expect_output("12.0\n")
+}
+
+// The element-borrow slot accessors (`Buffer.slot_ptr`,
+// `StableList.slot_ptr_tail`) are raw-asm-only methods. The auto-inliner
+// now admits a raw-only body that makes no call and touches no frame or
+// callee-saved register besides x19 (scan_inline_candidates.ts,
+// is_spliceable_raw_body), and a `ptr T` return is an address in x0, not a
+// struct sret — so `StableList.slot_ptr` (which calls both) splices too.
+// The standalone symbols stay: in-place stores still `bl` them by name.
+pub func test_jsontree_node_accessors_splice_their_slot_pointers = (ref Tester t) {
+	t.expect_error(
+		"var tree = JsonTree()
+		"const r = Json.parse(\"{ \\\"a\\\": [1, 2, 3] }\", ref tree)
+		"Console.write(\"\\{r}\")",
+		"function_not_found",
+		1,
+	)
+}
+
+// behavioral: borrows past the first slab write through (both backends)
+// 600 elements: the first 256 live in the items buffer, the rest in
+// directory chunks (slot_ptr_tail's sdiv/msub arithmetic).
+pub func test_behavioral_borrows_past_the_first_slab_write_through_both = (ref Tester t) {
+	struct Cell {
+		var int value
+		var int hits
+	}
+
+	var cells = StableList<Cell>()
+	var i = 0
+	while i < 600; i += 1 {
+		cells.push(Cell(i, 0))
+	}
+	var k = 0
+	while k < 1800; k += 1 {
+		const j = (k * 7) % 600
+		if j >= 0 && j < cells.length {
+			ref c = cells.at(j)
+			c.hits += 1
+			c.value += j
+		}
+	}
+	var total = 0
+	var hits = 0
+	var last = 0
+	var mid = 0
+	for m of 0 .. cells.length {
+		ref c = cells.at(m)
+		total += c.value
+		hits += c.hits
+		if m == 599 {
+			last = c.value
+		}
+		if m == 300 {
+			mid = c.hits
+		}
+	}
+	Console.write("\{total} \{hits} \{last} \{mid}")
+	t.expect_output("718800 1800 2396 3")
+}
+
+// On aarch64 a method parks `self` and its first three struct params in
+// callee-saved registers. A further struct param used to get no home at all
+// (it resolved as a global symbol and failed to link); it now spills its
+// pointer to a stack slot, as a free function's does.
+pub func test_a_method_s_fifth_struct_param_spills_to_the_stack = (ref Tester t) {
+	struct P {
+		var int v
+	}
+
+	struct Acc {
+		var int base
+
+		pub func sum = (self, P a, P b, P c, P d, P e, out int) {
+			return self.base + a.v + b.v + c.v + d.v + e.v
+		}
+
+		pub func bump = (self, P a, P b, P c, ref P d) {
+			d.v = self.base + a.v + b.v + c.v + d.v
+		}
+	}
+
+	func main = () {
+		const acc = Acc(100)
+		var d = P(4)
+		acc.bump(P(1), P(2), P(3), ref d)
+		Console.write_line("\{acc.sum(P(1), P(2), P(3), P(4), P(5))} \{d.v}")
+	}
+	main()
+	t.expect_output("115 110\n")
+}
+
+// behavioral: float params riding promoted d-registers keep exact results
+pub func test_behavioral_float_params_riding_promoted_d_registers_keep_exact = (ref Tester t) {
+	func mbrot = (float cr, float ci, out int) {
+		var zr = 0.0
+		var zi = 0.0
+		var i = 0
+		while i < 5; i += 1 {
+			zi = (zr + zr) * zi + ci
+			zr = zr * zr + cr
+		}
+		if zr * zr + zi * zi > 4.0 {
+			return 0
+		}
+		return 1
+	}
+	func main = () {
+		var inside = 0
+		var k = 0
+		while k < 4; k += 1 {
+			inside = inside + mbrot(k as float * 0.5, k as float * 0.5)
+		}
+		Console.write("\{inside}\n")
+	}
+	main()
+	t.expect_output("1\n")
+}
+
+pub func test_raw_text_scan_shape_port_md_repro_e2 = (ref Tester tester) {
+	struct Span {
+		var text_end = 0
+		var next = 0
+	}
+
+	func find_raw_text_end = (string content, int from, string tag, out Span) {
+		var int search = from
+		var text_end = content.length
+		var resume = content.length
+		while true {
+			var lt = content.index_of_from("<", search)
+			if lt == -1 || lt + 1 >= content.length {
+				break
+			}
+			if content.char_code_at_or(lt + 1, -1) != 47 {
+				search = lt + 1
+				continue
+			}
+			var matched = true
+			var t = 0
+			while t < tag.length; t += 1 {
+				var tc = content.char_code_at_or(lt + 2 + t, -1)
+				if (tc | 32) != tag.char_code_at_or(t, -1) {
+					matched = false
+					break
+				}
+			}
+			if !matched {
+				search = lt + 1
+				continue
+			}
+			var after = content.char_code_at_or(lt + 2 + tag.length, -1)
+			if after == 62 || after == 47 || (after == 32 || after == 9 || after == 10 || after == 13 || after == 12) {
+				text_end = lt
+				resume = content.length
+				var gt = content.index_of_from(">", lt)
+				if gt != -1 {
+					resume = gt + 1
+				}
+				break
+			}
+			search = lt + 1
+		}
+		var result = Span()
+		result.text_end = text_end
+		result.next = resume
+		return result
+	}
+
+	func main = () {
+		var content = "<p>a</p><script>alert(1)</script><p>b</p>"
+		var span = find_raw_text_end(content, 16, "script")
+		Console.write("text_end=\{span.text_end} next=\{span.next}\n")
+	}
+	main()
+	tester.expect_output("text_end=24 next=33\n")
+}
+
+// inner-loop locals shared onto a loop-carried register stay correct
+pub func test_inner_loop_locals_shared_onto_a_loop_carried_register_stay = (ref Tester tester) {
+	struct Span {
+		var text_end = 0
+		var next = 0
+	}
+
+	func probe = (string content, int from, out Span) {
+		var search = from
+		var text_end = content.length
+		var resume = content.length
+		while true {
+			var lt = content.index_of_from("<", search)
+			if lt == -1 {
+				break
+			}
+			var matched = true
+			var t = 0
+			while t < 2; t += 1 {
+				if content.char_code_at_or(lt + 1 + t, -1) == 0 {
+					matched = false
+				}
+			}
+			if !matched {
+				search = lt + 1
+				continue
+			}
+			text_end = lt
+			resume = lt + 1
+			break
+		}
+		var result = Span()
+		result.text_end = text_end
+		result.next = resume
+		return result
+	}
+
+	func main = () {
+		var span = probe("ab<cd<ef", 0)
+		Console.write("text_end=\{span.text_end} next=\{span.next}\n")
+	}
+	main()
+	tester.expect_output("text_end=2 next=3\n")
+}
+
+// `t = (t * 3 + k(c)) % m` with `t` in a callee-saved register: the `%`
+// root doesn't emit into the target register, and its destination hint
+// once leaked to the inner `+`, which wrote `t` directly while the `%`
+// result was dropped.
+pub func test_a_modulo_of_a_sum_assigns_the_modulo = (ref Tester t) {
+	func k = (int c, out int) {
+		return c & 7
+	}
+	func main = () {
+		var tot = 0
+		var c = -3
+		while c <= 60; c += 1 {
+			tot = (tot * 3 + k(c)) % 1000000007
+		}
+		var lt = false
+		var below = 0
+		var d = 0
+		while d < 10; d += 1 {
+			lt = (d * 3 + k(d)) < 20
+			if lt {
+				below += 1
+			}
+		}
+		Console.write("\{tot} \{below}\n")
+	}
+	main()
+	t.expect_output("155995402 5\n")
+}
+
+// `return a && b`, `x = !(a || b)`: the value form branches through the
+// expression like a condition and loads 1 or 0 at the ends. Short-circuit
+// order and the `!` over a group must survive.
+pub func test_and_as_returned_and_assigned_values = (ref Tester t) {
+	func tick = (ref int n, bool v, out bool) {
+		n += 1
+		return v
+	}
+	func ends_number = (int c, out bool) {
+		return !((c >= 48 && c <= 57) || c == 46 || c == 45)
+	}
+	func both = (int a, int b, out bool) {
+		return a > 0 && b > 0
+	}
+	func either = (int a, int b, out bool) {
+		return a > 0 || (b > 0 && a == 0)
+	}
+	func main = () {
+		var ends = 0
+		var c = 40
+		while c < 60; c += 1 {
+			if ends_number(c) {
+				ends += 1
+			}
+		}
+		var n = 0
+		const x = tick(ref n, false) && tick(ref n, true)
+		const y = tick(ref n, true) || tick(ref n, true)
+		const z = !(tick(ref n, false) || tick(ref n, false))
+		var bits = 0
+		if x {
+			bits += 1
+		}
+		if y {
+			bits += 2
+		}
+		if z {
+			bits += 4
+		}
+		var m = 0
+		var a = -1
+		while a <= 1; a += 1 {
+			var b = -1
+			while b <= 1; b += 1 {
+				if both(a, b) {
+					m += 1
+				}
+				if either(a, b) {
+					m += 10
+				}
+			}
+		}
+		Console.write("\{ends} \{n} \{bits} \{m}\n")
+	}
+	main()
+	t.expect_output("8 4 6 41\n")
+}
+
+// `if a || b { break }`: the body label between the two tests is dropped
+// late, which used to leave `b.cc Lnext; b Lend; Lnext:` in the loop — a
+// branch over a branch. The final cleanup inverts it.
+pub func test_no_branch_over_a_branch_is_left_in_the_loop = (ref Tester t) {
+	func span = (string s, int stop, out int) {
+		var i = 0
+		while i < s.length {
+			const code = s.at(i) as int
+			if code == stop || code == 93 {
+				break
+			}
+			i += 1
+		}
+		return i
+	}
+	func main = () {
+		const a = span("12,3]", 44)
+		const b = span("12,3]", 0)
+		const c = span("abc", 44)
+		Console.write_line("\{a} \{b} \{c}")
+	}
+	main()
+	t.expect_output("2 4 3\n")
+}
+
+pub func test_a_reload_into_a_reused_holding_register_survives = (ref Tester t) {
+	struct Body {
+		var float x
+		var float y
+		var float z
+		var float vx
+		var float vy
+		var float vz
+		var float mass
+	}
+
+	func advance = (ref Body[4] bodies, float dt, int n) {
+		var b0x = bodies.at(0).x
+		var b0y = bodies.at(0).y
+		var b0z = bodies.at(0).z
+		var b0vx = bodies.at(0).vx
+		var b0vy = bodies.at(0).vy
+		var b0vz = bodies.at(0).vz
+		const m0 = bodies.at(0).mass
+		var b1x = bodies.at(1).x
+		var b1y = bodies.at(1).y
+		var b1z = bodies.at(1).z
+		var b1vx = bodies.at(1).vx
+		var b1vy = bodies.at(1).vy
+		var b1vz = bodies.at(1).vz
+		const m1 = bodies.at(1).mass
+		var b2x = bodies.at(2).x
+		var b2y = bodies.at(2).y
+		var b2z = bodies.at(2).z
+		var b2vx = bodies.at(2).vx
+		var b2vy = bodies.at(2).vy
+		var b2vz = bodies.at(2).vz
+		const m2 = bodies.at(2).mass
+		var b3x = bodies.at(3).x
+		var b3y = bodies.at(3).y
+		var b3z = bodies.at(3).z
+		var b3vx = bodies.at(3).vx
+		var b3vy = bodies.at(3).vy
+		var b3vz = bodies.at(3).vz
+		const m3 = bodies.at(3).mass
+		var step = 0
+		while step < n; step += 1 {
+			const bi_x_0 = b0x
+			const bi_y_0 = b0y
+			const bi_z_0 = b0z
+			var vx_0 = b0vx
+			var vy_0 = b0vy
+			var vz_0 = b0vz
+			const dx_0_1 = bi_x_0 - b1x
+			const dy_0_1 = bi_y_0 - b1y
+			const dz_0_1 = bi_z_0 - b1z
+			const d_sq_0_1 = dx_0_1 * dx_0_1 + dy_0_1 * dy_0_1 + dz_0_1 * dz_0_1
+			const dist_0_1 = Math.sqrt(d_sq_0_1)
+			const mag_0_1 = dt / (d_sq_0_1 * dist_0_1)
+			const bjm_0_1 = m1 * mag_0_1
+			vx_0 = vx_0 - dx_0_1 * bjm_0_1
+			vy_0 = vy_0 - dy_0_1 * bjm_0_1
+			vz_0 = vz_0 - dz_0_1 * bjm_0_1
+			const bim_0_1 = m0 * mag_0_1
+			b1vx = b1vx + dx_0_1 * bim_0_1
+			b1vy = b1vy + dy_0_1 * bim_0_1
+			b1vz = b1vz + dz_0_1 * bim_0_1
+			const dx_0_2 = bi_x_0 - b2x
+			const dy_0_2 = bi_y_0 - b2y
+			const dz_0_2 = bi_z_0 - b2z
+			const d_sq_0_2 = dx_0_2 * dx_0_2 + dy_0_2 * dy_0_2 + dz_0_2 * dz_0_2
+			const dist_0_2 = Math.sqrt(d_sq_0_2)
+			const mag_0_2 = dt / (d_sq_0_2 * dist_0_2)
+			const bjm_0_2 = m2 * mag_0_2
+			vx_0 = vx_0 - dx_0_2 * bjm_0_2
+			vy_0 = vy_0 - dy_0_2 * bjm_0_2
+			vz_0 = vz_0 - dz_0_2 * bjm_0_2
+			const bim_0_2 = m0 * mag_0_2
+			b2vx = b2vx + dx_0_2 * bim_0_2
+			b2vy = b2vy + dy_0_2 * bim_0_2
+			b2vz = b2vz + dz_0_2 * bim_0_2
+			const dx_0_3 = bi_x_0 - b3x
+			const dy_0_3 = bi_y_0 - b3y
+			const dz_0_3 = bi_z_0 - b3z
+			const d_sq_0_3 = dx_0_3 * dx_0_3 + dy_0_3 * dy_0_3 + dz_0_3 * dz_0_3
+			const dist_0_3 = Math.sqrt(d_sq_0_3)
+			const mag_0_3 = dt / (d_sq_0_3 * dist_0_3)
+			const bjm_0_3 = m3 * mag_0_3
+			vx_0 = vx_0 - dx_0_3 * bjm_0_3
+			vy_0 = vy_0 - dy_0_3 * bjm_0_3
+			vz_0 = vz_0 - dz_0_3 * bjm_0_3
+			const bim_0_3 = m0 * mag_0_3
+			b3vx = b3vx + dx_0_3 * bim_0_3
+			b3vy = b3vy + dy_0_3 * bim_0_3
+			b3vz = b3vz + dz_0_3 * bim_0_3
+			b0vx = vx_0
+			b0vy = vy_0
+			b0vz = vz_0
+			b0x = bi_x_0 + dt * vx_0
+			b0y = bi_y_0 + dt * vy_0
+			b0z = bi_z_0 + dt * vz_0
+			const bi_x_1 = b1x
+			const bi_y_1 = b1y
+			const bi_z_1 = b1z
+			var vx_1 = b1vx
+			var vy_1 = b1vy
+			var vz_1 = b1vz
+			const dx_1_2 = bi_x_1 - b2x
+			const dy_1_2 = bi_y_1 - b2y
+			const dz_1_2 = bi_z_1 - b2z
+			const d_sq_1_2 = dx_1_2 * dx_1_2 + dy_1_2 * dy_1_2 + dz_1_2 * dz_1_2
+			const dist_1_2 = Math.sqrt(d_sq_1_2)
+			const mag_1_2 = dt / (d_sq_1_2 * dist_1_2)
+			const bjm_1_2 = m2 * mag_1_2
+			vx_1 = vx_1 - dx_1_2 * bjm_1_2
+			vy_1 = vy_1 - dy_1_2 * bjm_1_2
+			vz_1 = vz_1 - dz_1_2 * bjm_1_2
+			const bim_1_2 = m1 * mag_1_2
+			b2vx = b2vx + dx_1_2 * bim_1_2
+			b2vy = b2vy + dy_1_2 * bim_1_2
+			b2vz = b2vz + dz_1_2 * bim_1_2
+			const dx_1_3 = bi_x_1 - b3x
+			const dy_1_3 = bi_y_1 - b3y
+			const dz_1_3 = bi_z_1 - b3z
+			const d_sq_1_3 = dx_1_3 * dx_1_3 + dy_1_3 * dy_1_3 + dz_1_3 * dz_1_3
+			const dist_1_3 = Math.sqrt(d_sq_1_3)
+			const mag_1_3 = dt / (d_sq_1_3 * dist_1_3)
+			const bjm_1_3 = m3 * mag_1_3
+			vx_1 = vx_1 - dx_1_3 * bjm_1_3
+			vy_1 = vy_1 - dy_1_3 * bjm_1_3
+			vz_1 = vz_1 - dz_1_3 * bjm_1_3
+			const bim_1_3 = m1 * mag_1_3
+			b3vx = b3vx + dx_1_3 * bim_1_3
+			b3vy = b3vy + dy_1_3 * bim_1_3
+			b3vz = b3vz + dz_1_3 * bim_1_3
+			b1vx = vx_1
+			b1vy = vy_1
+			b1vz = vz_1
+			b1x = bi_x_1 + dt * vx_1
+			b1y = bi_y_1 + dt * vy_1
+			b1z = bi_z_1 + dt * vz_1
+			const bi_x_2 = b2x
+			const bi_y_2 = b2y
+			const bi_z_2 = b2z
+			var vx_2 = b2vx
+			var vy_2 = b2vy
+			var vz_2 = b2vz
+			const dx_2_3 = bi_x_2 - b3x
+			const dy_2_3 = bi_y_2 - b3y
+			const dz_2_3 = bi_z_2 - b3z
+			const d_sq_2_3 = dx_2_3 * dx_2_3 + dy_2_3 * dy_2_3 + dz_2_3 * dz_2_3
+			const dist_2_3 = Math.sqrt(d_sq_2_3)
+			const mag_2_3 = dt / (d_sq_2_3 * dist_2_3)
+			const bjm_2_3 = m3 * mag_2_3
+			vx_2 = vx_2 - dx_2_3 * bjm_2_3
+			vy_2 = vy_2 - dy_2_3 * bjm_2_3
+			vz_2 = vz_2 - dz_2_3 * bjm_2_3
+			const bim_2_3 = m2 * mag_2_3
+			b3vx = b3vx + dx_2_3 * bim_2_3
+			b3vy = b3vy + dy_2_3 * bim_2_3
+			b3vz = b3vz + dz_2_3 * bim_2_3
+			b2vx = vx_2
+			b2vy = vy_2
+			b2vz = vz_2
+			b2x = bi_x_2 + dt * vx_2
+			b2y = bi_y_2 + dt * vy_2
+			b2z = bi_z_2 + dt * vz_2
+			const bi_x_3 = b3x
+			const bi_y_3 = b3y
+			const bi_z_3 = b3z
+			var vx_3 = b3vx
+			var vy_3 = b3vy
+			var vz_3 = b3vz
+			b3vx = vx_3
+			b3vy = vy_3
+			b3vz = vz_3
+			b3x = bi_x_3 + dt * vx_3
+			b3y = bi_y_3 + dt * vy_3
+			b3z = bi_z_3 + dt * vz_3
+		}
+		bodies.at(0).x = b0x
+		bodies.at(0).y = b0y
+		bodies.at(0).z = b0z
+		bodies.at(0).vx = b0vx
+		bodies.at(0).vy = b0vy
+		bodies.at(0).vz = b0vz
+		bodies.at(1).x = b1x
+		bodies.at(1).y = b1y
+		bodies.at(1).z = b1z
+		bodies.at(1).vx = b1vx
+		bodies.at(1).vy = b1vy
+		bodies.at(1).vz = b1vz
+		bodies.at(2).x = b2x
+		bodies.at(2).y = b2y
+		bodies.at(2).z = b2z
+		bodies.at(2).vx = b2vx
+		bodies.at(2).vy = b2vy
+		bodies.at(2).vz = b2vz
+		bodies.at(3).x = b3x
+		bodies.at(3).y = b3y
+		bodies.at(3).z = b3z
+		bodies.at(3).vx = b3vx
+		bodies.at(3).vy = b3vy
+		bodies.at(3).vz = b3vz
+	}
+
+	func main = () {
+		var Body[4] bodies = [
+			Body(1.5, 0.25, 0.125, 0.1, -0.2, 0.03, 1.0),
+			Body(2.5, 2.25, 1.125, 0.2, -0.3, 0.04, 2.0),
+			Body(3.5, 4.25, 2.125, 0.3, -0.4, 0.05, 3.0),
+			Body(4.5, 6.25, 3.125, 0.4, -0.5, 0.06, 4.0),
+		]
+		advance(ref bodies, 0.01, 1)
+		Console.write("\{bodies.at(1).y:.12}\n")
+		Console.write("\{bodies.at(1).vy:.12}\n")
+		Console.write("\{bodies.at(2).y:.12}\n")
+		Console.write("\{bodies.at(2).vy:.12}\n")
+		Console.write("\{bodies.at(3).y:.12}\n")
+		Console.write("\{bodies.at(3).vy:.12}\n")
+	}
+	main()
+	t.expect_output("2.247040824829
+		"-0.295917517095
+		"4.246023814484
+		"-0.397618551639
+		"6.244950859002
+		"-0.504914099793
+	"")
+}
+
+pub func test_full_tu_init_main_builds_directly_on_both_backends = (ref Tester t) {
+	func fake_int = (int k, out int) {
+		return k * 2
+	}
+
+	func main = () {
+		var nums = List<int>()
+		nums.push(fake_int(21))
+		Console.write("\{nums.pop()}")
+	}
+	main()
+	t.expect_output("42")
+}
+
+pub func test_split_user_tu_init_main_with_stablelist_builds_directly = (ref Tester t) {
+	func fake_int = (int k, out int) {
+		return k * 2
+	}
+
+	mv struct Rec {
+		var int x
+		var int y
+	}
+
+	func make_rec = (int x, int y, out Rec) {
+		return Rec(x, y)
+	}
+
+	func main = () {
+		var items = StableList<Rec>()
+		var i = 3
+		items.push(make_rec(fake_int(i), i * 10))
+		mv Rec r = items.at_or_panic(0)
+		Console.write("\{r.x},\{r.y}")
+	}
+	main()
+	t.expect_output("6,30")
+}
+
+// The ground-truth backstops: the malformed nodes the checker never produces
+// must be REPORTED as build errors, not crash the driver with a TypeError.
+pub func test_an_if_with_no_condition_is_reported_not_crashed_on = (ref Tester t) {
+	func main = () {
+		var n = 1
+		if n > 0 {
+			Console.write("x")
+		}
+	}
+	main()
+	t.expect_output("x")
+}
+
+// a declaration with no name/type/value is reported, not crashed on
+pub func test_a_declaration_with_no_name_type_value_is_reported_not_crashed_on = (ref Tester t) {
+	func main = () {
+		var x = 4
+		Console.write("\{x}")
+	}
+	main()
+	t.expect_output("4")
+}
+
+// Regression tests for aarch64 backend bugs found via the Differator port
+// (each ran correctly on C but crashed or corrupted memory on aarch64).
+// A struct param that misses the callee-saved register pool (x19..x22) is
+// spilled to a local slot holding the POINTER to the caller's struct. Every
+// consumer must load the pointer — taking the slot's address is a double
+// indirection that forwarded garbage (histogram's 9-param find_anchor chain
+// SIGSEGV'd reading a bogus List length).
+pub func test_spilled_struct_param_forwarding = (ref Tester t) {
+	func len_of = (List<int> xs, out int) {
+		return xs.length
+	}
+
+	func spill = (List<int> a, List<int> b, List<int> c, List<int> d, List<int> e, out int) {
+		return len_of(a) + len_of(b) + len_of(c) + len_of(d) + len_of(e)
+	}
+
+	var la = List<int>()
+	la.push(1)
+	var lb = List<int>()
+	lb.push(1)
+	lb.push(2)
+	var lc = List<int>()
+	lc.push(1)
+	lc.push(2)
+	lc.push(3)
+	var ld = List<int>()
+	ld.push(1)
+	ld.push(2)
+	ld.push(3)
+	ld.push(4)
+	var le = List<int>()
+	le.push(1)
+	le.push(2)
+	le.push(3)
+	le.push(4)
+	le.push(5)
+	Console.write("\{spill(la, lb, lc, ld, le)}")
+	t.expect_output("15")
+}
+
+// A value-struct declaration initialized from a non-`mv` field access —
+// including the checker-hoisted `_param_N` temp for a struct call argument —
+// is a shallow borrow whose buffer belongs to the owner. Destroying it at
+// scope exit freed the owner's data (render_text's `diff.changes` arg led to
+// a double-free abort once the diff list was destroyed).
+pub func test_field_struct_borrow_not_destroyed = (ref Tester t) {
+	pub mv struct Holder {
+		mv items = List<int>()
+	}
+
+	func count = (List<int> xs, out int) {
+		return xs.length
+	}
+
+	var h = Holder()
+	h.items.push(1)
+	h.items.push(2)
+	h.items.push(3)
+	const int n = count(h.items)
+	h.items.push(4)
+	Console.write("\{n} \{h.items.length}")
+	t.expect_output("3 4")
+}
+
+// An inlined function body's returns run the heap-slot cleanup, which must
+// only free anchors the INLINE BODY created — walking the outer function's
+// cleanup stack freed its live class instances (find_anchor's inlined
+// abs_int aborted with POINTER_BEING_FREED_WAS_NOT_ALLOCATED).
+pub func test_inline_body_does_not_free_outer_anchors = (ref Tester t) {
+	pub mv struct Thing {
+		var v = 0
+	}
+
+	func sign = (int x, out int) {
+		if x < 0 {
+			return 0 - x
+		}
+		return x
+	}
+
+	var a = Thing()
+	var b = Thing()
+	const int r = sign(-7)
+	a.v = r
+	b.v = r + 1
+	const int r2 = sign(9)
+	Console.write("\{a.v} \{b.v} \{r2}")
+	t.expect_output("7 8 9")
+}
+
+// A class-typed declaration initialized from a NON-mv method call
+// (`diffs.at(i)`) is a borrow — the container owns the element. The scope-exit
+// auto-destroy wrongly destroyed (and zeroed) the borrowed instance's fields,
+// so a later `.at` on the same element crashed on a nulled buffer.
+pub func test_class_borrow_from_at_not_destroyed = (ref Tester t) {
+	pub mv struct Box {
+		mv items = List<int>()
+	}
+
+	func first_of = (List<int> xs, int i, out int) {
+		if i >= 0 && i < xs.length {
+			return xs.at(i)
+		}
+		return 0
+	}
+
+	func box_at = (List<Box> xs, int i, out Box) {
+		var int j = i
+		if j >= 0 && j < xs.length {
+			var Box got = xs.at(j).copy()
+			return mv got
+		}
+		var empty = Box()
+		return mv empty
+	}
+
+	func main = () {
+		var boxes = List<Box>()
+		var first = Box()
+		first.items.push(10)
+		var second = Box()
+		second.items.push(20)
+		boxes.push(mv first)
+		boxes.push(mv second)
+
+		var total = 0
+		const Box taken = box_at(boxes, 1)
+		total += first_of(taken.items, 0)
+		const Box again = box_at(boxes, 1)
+		total += first_of(again.items, 0)
+		const Box also_first = box_at(boxes, 0)
+		total += first_of(also_first.items, 0)
+		Console.write("\{total}")
+		Console.write("\{boxes.length}")
+	}
+	main()
+	t.expect_output("502")
+}
+
+// A bool local promoted into a callee-saved register across calls was
+// loaded with a full-width `ldr` from its 1-byte `strb` slot — dirty stack
+// bytes above the slot made the register cache read `true` regardless of
+// the stored value, so `while ... && !done` never executed its body (the
+// writeback likewise `str`-ed 8 bytes into the 1-byte slot, corrupting a
+// neighbor). The cache load/store must use the slot's width (ldrb/strb).
+pub func test_bool_promoted_across_calls_reads_stored_byte = (ref Tester t) {
+	func pad = (int a, out int) {
+		var x1 = a + 1
+		var x2 = a + 2
+		var x3 = a + 3
+		return x1 + x2 + x3
+	}
+
+	var total = 0
+	var k = 0
+	while k < 5 {
+		total += pad(k)
+		k += 1
+	}
+	var m = Map<string, int>()
+	m.set("x", 42)
+	var idx = m.get_or("x", -1)
+	var done = false
+	var n = 0
+	while idx != -1 && !done && !done {
+		n += 1
+		done = true
+	}
+	Console.write("idx=\{idx} n=\{n}")
+	t.expect_output("idx=42 n=1")
+}
+
+// Whole-function register allocation (phase 4): a scalar local read ≥4 times
+// across the function is promoted into a callee-saved register at its
+// declaration (initialized in the register, no loop load/store brackets) and
+// must survive calls (callee-saved), reassignment, and sub-word widths.
+// acc doubles + 1 each iteration: 2^10 - 1.
+pub func test_whole_function_promoted_int_survives_calls_and_reassignment = (ref Tester t) {
+	func step = (int v, out int) {
+		return v + 1
+	}
+
+	var acc = 0
+	var guard = 0
+	while guard < 10 {
+		acc = step(acc) + acc
+		guard = guard + 1
+	}
+	Console.write("acc=\{acc}")
+	t.expect_output("acc=1023")
+}
+
+// A ref-passed variable must NOT be whole-function promoted (the callee
+// writes through &slot; a register copy would go stale), while a hot sibling
+// local still promotes.
+// 0+0+1+2+3+4 = 10, then four bumps → 14.
+pub func test_ref_passed_local_excluded_from_whole_function_promotion = (ref Tester t) {
+	func bump = (ref int acc) {
+		acc = acc + 1
+	}
+
+	var total = 0
+	var k = 0
+	while k < 5 {
+		total = total + k
+		k = k + 1
+	}
+	bump(ref total)
+	bump(ref total)
+	bump(ref total)
+	bump(ref total)
+	Console.write("total=\{total}")
+	t.expect_output("total=14")
+}
+
+// A name shadowed by a second declaration anywhere in the function must not
+// be whole-function promoted (the two instances would share one register).
+pub func test_shadowed_name_excluded_from_whole_function_promotion = (ref Tester t) {
+	var x = 1
+	var i = 0
+	while i < 3 {
+		x = x * 2
+		i = i + 1
+	}
+	var result = 0
+	if x > 4 {
+		var x = 100
+		x = x + 1
+		result = x
+	}
+	Console.write("out=\{result}")
+	t.expect_output("out=101")
+}
+
+// A variable shadowed inside an if-branch must not corrupt the OUTER variable:
+// the branch's declaration gets its own stack slot, and after the branch the
+// outer name resolves back to the outer slot. (stack_offsets used to be a flat
+// name-keyed map — the inner declaration clobbered the outer entry, so reads
+// after the branch saw the inner slot; the C backend always scoped correctly.)
+pub func test_shadowed_local_read_after_its_scope = (ref Tester t) {
+	var x = 1
+	var i = 0
+	while i < 3 { x = x * 2 i = i + 1 }
+	if x > 4 {
+		var x = 100
+		x = x + 1
+		Console.write("inner=\{x}")
+	}
+	Console.write("x=\{x}")
+	t.expect_output("inner=101x=8")
+}
+
+// A whole-function promoted float lives in a callee-saved d-register for the
+// entire function; its literal initializer must initialize the register.
+// f doubles each iteration: 2^8 = 256.
+pub func test_whole_function_promoted_float_initializes_in_register = (ref Tester t) {
+	var f = 1.0
+	var i = 0
+	while i < 8 {
+		f = f * 1.5 + f * 0.5
+		i = i + 1
+	}
+	Console.write("f=\{f}")
+	t.expect_output("f=256.0")
+}
+
+// whole-function promoted int param survives calls and reassignment
+// Whole-function register allocation (phase 4, params tranche): a hot scalar
+// PARAM initializes its callee-saved register in the prologue (mov/fmov from
+// the incoming param register instead of a slot spill) and must survive real
+// calls (callee-saved) inside loops.
+// t' = 3t - floor(t/2) from 6: 15, 38, 95, 238, 595, 1488, 3720, 9300,
+// 23250, 58125. Return 58125 + 12 = 58137. (`peek` contains a call, so it
+// is NOT inlined — n/x23 must survive the real bl each iteration.)
+pub func test_whole_function_promoted_int_param_survives_calls_and = (ref Tester tester) {
+	func id = (int x, out int) {
+		return x
+	}
+
+	func peek = (int v, out int) {
+		return id(v) * 2
+	}
+
+	func spin = (int n, out int) {
+		var i = 0
+		var t = n * 2
+		while i < 10 {
+			t = peek(t) - t / 2 + t
+			i = i + 1
+		}
+		return t + n + n + n + n
+	}
+
+	Console.write("n=\{spin(3)}")
+	tester.expect_output("n=58137")
+}
+
+// A hot float param is promoted into a callee-saved d-register; the incoming
+// raw bits ride an x param register, so the prologue init is an fmov.
+// per iter: (a*b - a) * 2 = (1.0 - 2.0) * 2 = -2.0 → acc = -16;
+// -16 + 2.0 + 0.5 = -13.5.
+pub func test_whole_function_promoted_float_param_initializes_via_fmov = (ref Tester t) {
+	func scale = (float a, float b, out float) {
+		var i = 0
+		var acc = 0.0
+		while i < 8 {
+			acc = acc + a * b - a + a * b - a
+			i = i + 1
+		}
+		return acc + a + b
+	}
+
+	Console.write("r=\{scale(2.0, 0.5)}")
+	t.expect_output("r=-13.5")
+}
+
+// A sub-word (bool) promoted param keeps its spill but adds a width-aware
+// load (ldrb), so the register holds exactly the zero-extended byte a slot
+// read would produce — full-width compares on the register see clean bits.
+// false → +1 each = 4; true → +2 each = 8.
+pub func test_whole_function_promoted_bool_param_reads_correct_byte = (ref Tester t) {
+	func flagtest = (bool flag, out int) {
+		var n = 0
+		if flag {
+			n = n + 2
+		} else {
+			n = n + 1
+		}
+		if flag {
+			n = n + 2
+		} else {
+			n = n + 1
+		}
+		if flag {
+			n = n + 2
+		} else {
+			n = n + 1
+		}
+		if flag {
+			n = n + 2
+		} else {
+			n = n + 1
+		}
+		return n
+	}
+
+	Console.write("\{flagtest(false)} \{flagtest(true)}")
+	t.expect_output("4 8")
+}
+
+// A hot param promotes while a hot sibling LOCAL that is ref-passed must NOT
+// (the callee writes through &slot; a register copy would go stale).
+// t = 5 * 12 = 60; shared 10 → 12; 60*100 + 12 = 6012.
+pub func test_ref_passed_local_excluded_beside_promoted_param = (ref Tester tester) {
+	func bump = (ref int acc) {
+		acc = acc + 1
+	}
+
+	func mix = (int hot, out int) {
+		var i = 0
+		var t = 0
+		var shared = 10
+		while i < 5 {
+			t = t + hot + hot + hot + hot
+			i = i + 1
+		}
+		bump(ref shared)
+		bump(ref shared)
+		return t * 100 + shared
+	}
+
+	Console.write("r=\{mix(3)}")
+	tester.expect_output("r=6012")
+}
+
+// A param whose name is redeclared as a local anywhere in the function must
+// not be promoted (the register would be shared by two variables).
+// t = 8; 8 > 4 → inner v = 100, t = 108.
+pub func test_param_shadowed_by_local_excluded_from_whole_function_promotion = (ref Tester tester) {
+	func shady = (int v, out int) {
+		var t = v + v + v + v
+		if t > 4 {
+			var v = 100
+			t = t + v
+		}
+		return t
+	}
+
+	Console.write("r=\{shady(2)}")
+	tester.expect_output("r=108")
+}
+
+// A promoted param past the 8 register-arg boundary arrives in the caller's
+// outgoing stack area; the prologue init must load it straight into the
+// promoted register via the overflow placeholder.
+// t = 4 * 40 = 160; + 36 = 196.
+pub func test_overflow_param_promoted_into_callee_saved_register = (ref Tester tester) {
+	func wide = (int a, int b, int c, int d, int e, int f, int g, int h, int hot, out int) {
+		var i = 0
+		var t = 0
+		while i < 4 {
+			t = t + hot + hot + hot + hot
+			i = i + 1
+		}
+		return t + a + b + c + d + e + f + g + h
+	}
+
+	Console.write("r=\{wide(1, 2, 3, 4, 5, 6, 7, 8, 10)}")
+	tester.expect_output("r=196")
+}
+
+// An inlined method's param sharing a name with the caller's promoted local
+// must read ITS OWN value, not the caller's register or slot: the inline
+// body previously saw the caller's register_allocations, and the
+// float-operand fast path also probed the caller's stack_offsets before the
+// inline param's register — so the body's `n` grabbed the caller's copy.
+// 3+2=5, 4*2=8, 0.5+2=2.5, 8*2=16, n stays 2 (multi-arg interpolation
+// formats floats with %f).
+pub func test_inline_body_param_does_not_alias_caller_s_promoted_register = (ref Tester t) {
+	struct F {
+		inline func twice = (self, float n, out float) {
+			return n + n
+		}
+	}
+
+	var f = F()
+	var n = 2.0
+	var float r1 = f.twice(1.5) + n
+	var float r2 = f.twice(n) * n
+	var float r3 = f.twice(0.25) + n
+	var float r4 = f.twice(4.0) * n
+	Console.write("\{r1} \{r2} \{r3} \{r4} \{n}")
+	t.expect_output("5.0 8.0 2.5 16.0 2.0")
+}
+
+// An int16/uint16 param spills into a 2-byte slot; the store must be `strh`
+// (the old code fell through to a full-width `str`, writing 8 bytes into the
+// 2-byte slot). Same for a custom #init's sub-word params (that path used a
+// full-width `str` for EVERY sub-word size, including bool).
+// narrow: 2*(1000+2000) = 6000; x: 1000+1 = 1001; y: 50000 stores and
+// reloads through its 2-byte slot intact.
+pub func test_int16_params_spill_with_halfword_stores = (ref Tester t) {
+	func narrow = (int16 a, int16 b, out int16) {
+		return a + b + a + b
+	}
+
+	struct S {
+		var uint16 s
+		var bool f
+		pub func #init = (ref self, uint16 s, bool f) {
+			self.s = s
+			self.f = f
+		}
+		pub func parts = (self, out int) {
+			if self.f {
+				return (self.s as int) + 1
+			}
+			return self.s as int
+		}
+	}
+
+	var int16 one = 1000
+	var int16 two = 2000
+	var uint16 big = 50000
+	var x = S(one as uint16, true)
+	var y = S(big, false)
+	Console.write("\{narrow(one, two) as int} \{x.parts()} \{y.parts()}")
+	t.expect_output("6000 1001 50000")
+}
+
+// A struct declared INSIDE a function with whole-function promotions: the
+// method body must build with the enclosing's promotion maps cleared (a
+// same-named method local previously aliased the enclosing's register), and
+// the enclosing's claimed-register set must survive the method build (it was
+// cleared, dropping the enclosing's prologue saves — clobbering the CALLER's
+// promoted register across the bl).
+// outer(12): t=24 (promoted in outer); P.read: t=7 (its OWN t, not
+// outer's 24), returns 7+7+7=21; n = 4*(21+72) = 372; return 24+372=396.
+// main's m (5 reads, whole-function promoted) must survive the bl outer.
+pub func test_nested_struct_method_under_enclosing_promotions = (ref Tester tester) {
+	func outer = (int a, out int) {
+		struct P {
+			var int x
+			pub func read = (self, out int) {
+				var t = 4
+				var i = 0
+				while i < 3 {
+					t = t + 1
+					i = i + 1
+				}
+				return self.x + t + t
+			}
+		}
+		var p = P(7)
+		var t = a * 2
+		var n = 0
+		var j = 0
+		while j < 4 {
+			n = n + p.read() + t + t + t
+			j = j + 1
+		}
+		return t + n
+	}
+
+	var m = 3
+	var r = outer(m + m + m + m)
+	Console.write("m=\{m} r=\{r}")
+	tester.expect_output("m=3 r=396")
+}
+
+// A plain `func` nested inside another function body is an inline candidate
+// (the scan used to only visit root statements, so the test harness — which
+// wraps everything in main — never inlined user helpers). The checker
+// rejects closures, so a nested body is safe to inline anywhere.
+// step(i) = 2i+1 summed over 0..4 = 2*10 + 5 = 25.
+pub func test_nested_function_statement_is_inlined_at_call_sites = (ref Tester tester) {
+	func step = (int x, out int) {
+		return x + x + 1
+	}
+
+	var t = 0
+	var i = 0
+	while i < 5 {
+		t = t + step(i)
+		i = i + 1
+	}
+	Console.write("t=\{t}")
+	tester.expect_output("t=25")
+}
+
+// Two siblings may each declare a same-named nested func: call resolution is
+// parent-scoped during checking, but both backends hoist nested funcs to file
+// scope — previously BOTH emitted the flat bare label (duplicate symbol,
+// assembler/linker error). Each now emits under `<parent>_<name>`.
+// Each parent's helper resolves to its OWN body: 5*2=10, 5*3=15.
+pub func test_sibling_nested_functions_share_a_name_without_colliding = (ref Tester t) {
+	func one = (int x, out int) {
+		func helper = (int a, out int) {
+			return a * 2
+		}
+		return helper(x)
+	}
+
+	func two = (int x, out int) {
+		func helper = (int a, out int) {
+			return a * 3
+		}
+		return helper(x)
+	}
+
+	Console.write("\{one(5)} \{two(5)}")
+	t.expect_output("10 15")
+}
+
+// Monomorphized clones of a generic parent duplicate the parent's body —
+// including its nested funcs. Previously every instantiation emitted the
+// same flat `pick:` label (duplicate symbol); each clone now gets its own.
+// pick(1,2)=1, pick(2,3)=2 → 3 per instantiation.
+pub func test_generic_parent_s_nested_func_is_uniquified_per_instantiation = (ref Tester t) {
+	mv struct Box<T> {
+		var T value
+	}
+
+	func pickin<T> = (Box<T> a, Box<T> b, out int) {
+		func pick = (int x, int y, out int) {
+			if x != y {
+				return x
+			}
+			return y
+		}
+		return pick(1, 2) + pick(2, 3)
+	}
+
+	var p = Box<int>(3)
+	var q = Box<int>(4)
+	var r = Box<string>("x")
+	var w = Box<string>("y")
+	Console.write("\{pickin(p, q)} \{pickin(r, w)}")
+	t.expect_output("3 3")
+}
+
+// A call whose LAST-built argument auto-derefs a `ref` scalar param, with a
+// hoisted class-typed variable as arg 0: the arg-0 materialization used the
+// stale AAPCS param register (x0 — the arg-0 target itself), so the `mov`
+// degenerated to a no-op and x0 still held the ref deref at the `bl` (the
+// list arg arrived as an int → SIGSEGV inside the callee).
+pub func test_ref_deref_as_later_arg_keeps_hoisted_arg_0 = (ref Tester tester) {
+	pub mv struct Token {
+		mv text = ""
+		var index = 0
+	}
+
+	pub mv struct Change {
+		var a = 0
+		var b = 0
+	}
+
+	func token_index = (List<Token> toks, int i, out int) {
+		var int j = i
+		if j >= 0 && j < toks.length {
+			const Token t = toks.at(j)
+			return t.index
+		}
+		return 0
+	}
+
+	func flush_delete = (ref int del_start, ref List<Change> changes, List<Token> ta) {
+		if del_start == -1 {
+			return
+		}
+		var c = Change()
+		c.a = token_index(ta, del_start)
+		changes.push(mv c)
+		del_start = -1
+	}
+
+	func make = (string s, int idx, out Token) {
+		var t = Token()
+		t.text = s.copy()
+		t.index = idx
+		return t
+	}
+
+	func main = () {
+		var ta = List<Token>()
+		ta.push(mv make("x", 5))
+		var cs = List<Change>()
+		var d = 0
+		flush_delete(ref d, ref cs, ta)
+		if cs.length > 0 {
+			Console.write_line("a=\{cs.at(0).a}")
+		}
+	}
+	main()
+	tester.expect_output("a=5\n")
+}
+
+// The same shape through a STATIC method call: the arg in slot 0 (x0) is
+// built in-loop (class types take the by-pointer branch before the deferral
+// check), then the deferred ref-deref leaf parks through x0 and clobbers it.
+pub func test_ref_deref_as_later_static_call_arg_keeps_x0_arg = (ref Tester tester) {
+	pub mv struct Token {
+		mv text = ""
+		var index = 0
+	}
+
+	pub mv struct Tokens {
+		func index_of = (List<Token> toks, int i, out int) {
+			var int j = i
+			if j >= 0 && j < toks.length {
+				const Token t = toks.at(j)
+				return t.index
+			}
+			return 0
+		}
+	}
+
+	func make = (string s, int idx, out Token) {
+		var t = Token()
+		t.text = s.copy()
+		t.index = idx
+		return t
+	}
+
+	func flush = (ref int del_start, List<Token> ta, out int) {
+		if del_start == -1 {
+			return 0
+		}
+		var int got = Tokens.index_of(ta, del_start)
+		del_start = -1
+		return got
+	}
+
+	func main = () {
+		var ta = List<Token>()
+		ta.push(mv make("x", 5))
+		var d = 0
+		Console.write_line("a=\{flush(ref d, ta)}")
+	}
+	main()
+	tester.expect_output("a=5\n")
+}
+
+// A lambda argument in a NON-FIRST interpolation slot used to swallow the
+// preceding slot's hoisted `_param_N` declaration into its own body: the
+// outer statement kept only the reference, so aarch64 emitted
+// `adr xN, _param_N` (a data-label load) and clang rejected the assembly.
+// The checker now gives each nested function a fresh allocation scope, so an
+// enclosing expression's hoisted temporaries stay in the enclosing function.
+// Both backsends must compile and run this.
+pub func test_lambda_argument_in_a_non_first_interpolation_slot = (ref Tester t) {
+	func run = (func(out int) f, int x, out int) { return f() + x }
+
+	func main = () {
+		var a = 5
+		Console.write_line("\{a} \{run(() => 9, 0)}")
+	}
+	main()
+	t.expect_output("5 9\n")
+}
+
+pub func test_owned_temp_to_string_receiver_links_in_non_audit_builds = (ref Tester t) {
+	func mk = (int n, out string) {
+		return n.to_string()
+	}
+
+	func main = () {
+		Console.write_line(mk(3).to_string())
+		Console.write_line("done")
+	}
+	main()
+	t.expect_output("3\ndone\n")
+}
+
+// A nullable STRUCT local (`var T? p = make()`) whose recorded heap string
+// fields are released at scope exit must honor the `_has` flag: the null
+// representation leaves the value bytes UNINITIALIZED (a `return null`
+// callee writes only the flag word), so an unguarded free reads stale stack
+// garbage. In a loop, the previous iteration's freed string pointers stay in
+// the slots — the next null iteration freed them AGAIN (allmark's spec
+// binaries aborted in parse_link_inline's null path once a successful parse
+// had warmed the slots). The aarch64 backend now guards the release on the
+// flag, mirroring the C backend's `if (<name>_has)` auto-free guard.
+pub func test_nullable_struct_local_frees_guarded_on_has_flag = (ref Tester tester) {
+	pub mv struct Pair {
+		pub mv name = ""
+		pub mv title = ""
+	}
+
+	func make = (int n, mv out Pair?) {
+		if n == 0 {
+			return null
+		}
+		var p = Pair()
+		p.name = "n\{n}"
+		p.title = "t\{n}"
+		return p
+	}
+
+	func main = () {
+		for i of 0 .. 6 {
+			var Pair? p = make(i % 2)
+			if p != null {
+				Console.write("\{p.name};")
+			}
+		}
+		Console.write_line("done")
+	}
+	main()
+	tester.expect_output("n1;n1;n1;done\n")
+}
+
+// A nullable struct local REASSIGNED mid-scope (`p = make(2)`, `p = null`)
+// must reclaim the old value's recorded heap string fields: the copy
+// overwrites the only pointers to them, and the flag-guarded scope-exit
+// release (see the test above) intentionally skips null/stale slots. The
+// reclaim is guarded on the `_has` flag (a null slot's bytes are garbage),
+// skips same-variable aliasing (`p = p`), and retargets the records to the
+// new value — only a normalized nullable-returning call re-establishes heap
+// ownership (constructors leave rodata borrows; variable copies alias).
+// Runs under audit on BOTH backends: any displaced value reports
+// `LEAK: N allocation(s)`.
+pub func test_nullable_struct_reassignment_reclaims_old_value = (ref Tester tester) {
+	pub mv struct Pair {
+		pub mv name = ""
+		pub mv title = ""
+	}
+
+	func make = (int n, mv out Pair?) {
+		if n == 0 {
+			return null
+		}
+		var p = Pair()
+		p.name = "n\{n}"
+		p.title = "t\{n}"
+		return p
+	}
+
+	func main = () {
+		var Pair? p = make(1)
+		p = make(2)
+		p = null
+		p = make(3)
+		if p != null {
+			Console.write_line(p.name)
+		}
+		Console.write_line("done")
+	}
+	main()
+	tester.expect_output("n3\ndone\n")
+}
+
+// A method call whose receiver is a FIELD reached through a call result
+// (`s.get().children.push(7)`) used to take the field's VALUE for `ref self`
+// receivers instead of its address: the mutation landed on a copy (writes
+// lost, copy's buffer leaked) and, in the arena-shaped program, corrupted
+// the heap so a later Buffer grow aborted in realloc. The receiver path now
+// builds the object and adds the field offset for chains that cross a class
+// hop or contain a call segment; the field-VALUE read path (`.length` over
+// such a chain) takes the embedded struct field's address the same way.
+pub func test_mutating_a_field_through_a_call_chained_receiver = (ref Tester t) {
+	pub mv struct Box {
+		pub mv children = List<int>()
+	}
+
+	pub mv struct Store {
+		pub mv box = Box()
+	}
+
+	func main = () {
+		var s = Store()
+		s.box.children.push(7)
+		s.box.children.push(8)
+		Console.write_line("\{s.box.children.length} \{s.box.children.at_or_panic(1)}")
+	}
+	main()
+	t.expect_output("2 8\n")
+}
+
+// The replacement value of a `mv ... swap` assignment (`x.f = mv y.f swap
+// T(...)`) inside an sret-returning function used to build its struct-returning
+// value into the ENCLOSING function's sret buffer instead of a fresh temp —
+// `status.struct_return_buffer` is live for a whole `out`-returning body.
+// Writing the replacement through the caller's saved sret pointer corrupts the
+// caller's frame; shape taken from the allmark markdown parser
+// (`result.arena = mv inline_state.arena swap Arena<...>()`). Here the swapped
+// value is larger than the small sret local, so the misdirected build
+// deterministically overruns it (the allmark shape corrupted the returned
+// structure's node arena the same way).
+pub func test_swap_replacement_in_an_sret_function_builds_into_a_temp = (ref Tester t) {
+	mv struct Big {
+		var a1 = 0
+		var a2 = 0
+		var a3 = 0
+		var a4 = 0
+		var a5 = 0
+		var a6 = 0
+		var a7 = 0
+		var a8 = 0
+		var a9 = 0
+		var a10 = 0
+		var a11 = 0
+		var a12 = 0
+		var a13 = 0
+		var a14 = 0
+		var a15 = 0
+		var a16 = 0
+		var a17 = 0
+		var a18 = 0
+		var a19 = 0
+		var a20 = 0
+	}
+
+	mv struct Holder {
+		mv big = Big()
+	}
+
+	mv struct Small {
+		var x = 0
+	}
+
+	func build = (out Small) {
+		var h = Holder()
+		var local = Big()
+		local.a1 = 5
+		h.big = mv local swap Big()
+		var r = Small()
+		r.x = 3
+		return r
+	}
+
+	func caller = () {
+		var s = build()
+		Console.write_line("x: \{s.x}")
+	}
+
+	func main = () {
+		caller()
+		Console.write_line("done")
+	}
+	main()
+	t.expect_output("x: 3\ndone\n")
+}
+
+// A string local initialized from a heap value (`src.substring(...)`, or any
+// owning call) and later reassigned a NON-heap value (a literal) drops its
+// heap mark at the reassignment, so when the reassignment is CONDITIONAL the
+// scope-exit/return free was lost on every path that skipped it — leaking the
+// original heap string (the allmark text rule's `var char = src.substring(...)`
+// then `char = "\n"` in the CRLF branch leaked one 2-byte chunk per parse; 3
+// per `parse("a b")`). The target now takes an owned copy of the new
+// non-heap value so it stays uniformly heap-owned and the scope-exit free is
+// valid on every path.
+pub func test_conditional_literal_reassignment_of_a_heap_string_local = (ref Tester t) {
+	func probe = (string src, out bool) {
+		var char = src.substring(0, 1)
+		if src.length > 100 {
+			char = "x"
+		}
+		if src.length > 0 {
+			return true
+		}
+		Console.write_line(char)
+		return false
+	}
+
+	func main = () {
+		probe("a")
+		probe("b")
+		probe("c")
+		Console.write_line("done")
+	}
+	main()
+	t.expect_output("done\n")
+}
+
+// generic-typed reassignment in a nested scope mangles the displaced destroy
+// A generic-typed local (`Task<string>`) reassigned inside a NESTED scope
+// (an `if` in `while`) displaced-destroys the old value through
+// emit_destroy_for_decl — but the inner scope's swapped declaration frame
+// hides the declaration, and the fallback dropped the type_args: the call
+// emitted the bare `Task_destroy`, which nothing defines (link failure).
+// The fallback now keeps the full declared Type, so the mangled
+// `Task_string_destroy` is emitted.
+pub func test_generic_typed_reassignment_in_a_nested_scope_mangles_the = (ref Tester tester) {
+	func work = (out string) {
+		return "x"
+	}
+
+	func main = () {
+		async {
+			var t = Task<string>()
+			var go = true
+			while go {
+				if go {
+					t = Coroutine(work()).start()
+					go = false
+				}
+			}
+			Console.write_line("done")
+		}
+	}
+	main()
+	tester.expect_output("done\n")
+}
+
+// A float value rides x0 as BITS (the convention unary minus and int→float
+// materialize with `fmov d0, x0`). The float→int CAST converted the raw d0
+// instead — fine when d0 happened to still hold the double, but any call
+// between the value's production and the cast (here, the interpolated
+// label's own write) left d0 holding something else: a stored 100.0 cast to
+// int printed 0. The cast now materializes the bits first.
+pub func test_stored_float_converted_to_int_after_an_intervening_call = (ref Tester t) {
+	func pos = (out float) {
+		return 100.0
+	}
+
+	func main = () {
+		var float p = pos()
+		Console.write_line("independent")
+		Console.write_line("p=\{p as int}")
+	}
+	main()
+	t.expect_output("independent\np=100\n")
+}
+
+// A float field DEFAULT (`var float v = 0.0`) emitted `adr x1, 0.0` — the
+// default chain had no float branch, so the assembler saw the literal as an
+// operand. Floats ride x registers as BITS on this backend, so the fix pools
+// a `.double` entry (via function_data) and loads the bits. The auto ctor
+// also never set function_return_label, so pooled literals landed INLINE in
+// the instruction stream — ctor function_data now flushes after the ret.
+pub func test_float_field_default_materializes_through_a_double_pool_entry = (ref Tester t) {
+	pub mv struct Hold {
+		var v = 2.5
+		pub func get = (self, out float) {
+			return self.v
+		}
+	}
+
+	func main = () {
+		var h = Hold()
+		Console.write_line("v=\{h.get()}")
+	}
+	main()
+	t.expect_output("v=2.5\n")
+}
+
+// A float PARAM on an mv-struct method used to look broken — the failures
+// were stale binaries: the float-default bug blocked the rebuild, so an old
+// binary replayed. With the default bug fixed, a composite method takes a
+// float, stores it, and reads it back correctly on both backends.
+pub func test_float_param_round_trips_on_an_mv_struct_method = (ref Tester t) {
+	pub mv struct Hold {
+		var v = 0.0
+		pub func set = (ref self, float x) {
+			self.v = x
+		}
+		pub func get = (self, out float) {
+			return self.v
+		}
+	}
+
+	func main = () {
+		var h = Hold()
+		h.set(1.25)
+		Console.write_line("got=\{h.get()}")
+	}
+	main()
+	t.expect_output("got=1.25\n")
+}
+
+// A string with 8+ `\{expr}` placeholders mis-lowered on aarch64: the
+// helper's fixed 80-byte frame overlapped arg 8's variadic slot with the
+// length temp, so the render snprintf read a length as a char* (SIGBUS /
+// garbage). Arity <= 7 only worked because their variadic reads sat below
+// the temp slots; the frame now grows with the arity and the temporaries
+// live above the variadic area.
+pub func test_eight_interpolations_in_one_string = (ref Tester t) {
+	var s1 = "one"
+	var s2 = "two"
+	var s3 = "three"
+	var s4 = "four"
+	var s5 = "five"
+	var s6 = "six"
+	var s7 = "seven"
+	var s8 = "eight"
+	Console.write_line("\{s1}\{s2}\{s3}\{s4}\{s5}\{s6}\{s7}")
+	Console.write_line("\{s1}\{s2}\{s3}\{s4}\{s5}\{s6}\{s7}\{s8}")
+	t.expect_output("onetwothreefourfivesixseven
+		"onetwothreefourfivesixseveneight
+	"")
+}
+
+// Same bug, further along the arity curve: args 9/10 used to collide with
+// the buffer and pattern-ptr temp slots (the render corrupted even before
+// the length store). Pins the grow-with-arity frame at N=12.
+pub func test_twelve_interpolations_in_one_string = (ref Tester t) {
+	var s1 = "a"
+	var s2 = "b"
+	var s3 = "c"
+	var s4 = "d"
+	var s5 = "e"
+	var s6 = "f"
+	var s7 = "g"
+	var s8 = "h"
+	var s9 = "i"
+	var s10 = "j"
+	var s11 = "k"
+	var s12 = "l"
+	Console.write_line("\{s1} \{s2} \{s3} \{s4} \{s5} \{s6} \{s7} \{s8} \{s9} \{s10} \{s11} \{s12}")
+	t.expect_output("a b c d e f g h i j k l\n")
+}
+
+// A `ref` scalar param used as a METHOD receiver (every `\{refparam}` in an
+// interpolation lowers to `param.to_string()`) handed the method the caller
+// variable's ADDRESS: the receiver prep dereferenced the ref slot once
+// (yielding &caller-storage) and the simple-target value load was gated off
+// for ref receivers — so int_to_string formatted the address and every
+// interpolation of a `ref int` printed a huge garbage number that looked
+// like a callee-side stack-arg mis-read (FOLLOWUP.md "aarch64: functions
+// with more than 8 parameters read garbage"). The value load now applies to
+// non-string ref receivers; struct/trait/class receivers keep passing
+// addresses and `ref self` methods keep receiving &storage.
+pub func test_ref_scalar_params_read_as_values_through_method_calls = (ref Tester t) {
+	func describe = (ref int a, ref bool flag, ref float ratio, out string) {
+		return "a=\{a} flag=\{flag} ratio=\{ratio}"
+	}
+
+	func main = () {
+		var a = 41
+		var flag = true
+		var ratio = 2.5
+		Console.write_line(describe(ref a, ref flag, ref ratio))
+	}
+	main()
+	t.expect_output("a=41 flag=true ratio=2.5\n")
+}
+
+// A `ref` STRUCT param's methods still receive the instance by address (the
+// receiver deref stops at &caller-storage) and mutations through them reach
+// the caller's variable — guarding the fix above against over-dereferencing
+// non-simple receivers.
+pub func test_ref_struct_param_receiver_stays_by_address = (ref Tester t) {
+	mv struct Acc {
+		var n = 0
+		pub func bump = (ref self) {
+			self.n = self.n + 1
+		}
+		pub func get = (self, out int) {
+			return self.n
+		}
+	}
+
+	func describe = (ref Acc a, out string) {
+		a.bump()
+		return "n=\{a.get()} raw=\{a.n}"
+	}
+
+	func main = () {
+		var a = Acc()
+		Console.write_line(describe(ref a))
+		Console.write_line("\{a.n}")
+	}
+	main()
+	t.expect_output("n=1 raw=1\n1\n")
+}
+
+// A method call returning an ENUM WITH DATA rides sret like a struct, but the
+// call site's sret temp was sized with get_struct_size — which answers the
+// 8-byte default for an enum name (enums live in status.enums, not structs).
+// The callee's tag+payload blob copy then ran past the slot into the frame's
+// saved-register area: List<Item>.pop's inline `move` memcpy'd 32 bytes into
+// an 8-byte slot, clobbering the saved x19/x29, and the caller crashed on its
+// first x29-relative access (SIGSEGV, exit 139) right after the pop returned.
+// Any `List<mv-enum>` element pop/shape crashed — `match l.pop() { … }` was
+// just the shape that surfaced it (the C backend ran the same program fine).
+pub func test_enum_with_data_method_return_sret_temp_holds_the_blob = (ref Tester t) {
+	mv enum Item {
+		case missing
+		case small(int id)
+		case big(int id, int a, int b)
+	}
+
+	func main = () {
+		var l = List<Item>()
+		l.push(Item.small(1))
+		l.push(Item.big(2, 3, 4))
+		var total = 0
+		while l.length > 0 {
+			match l.pop() {
+				case .missing { total += 0 }
+				case .small(v) { total += v }
+				case .big(id, a, b) { total += id + a + b }
+			}
+		}
+		Console.write("\{total} \{l.length}")
+	}
+	main()
+	t.expect_output("10 0")
+}
+
+// The plain-variable form exercises the same path INSIDE the callee (pop's
+// own `return self.items.move(idx)` is a method call returning the enum) —
+// the standalone pop corrupted its own frame even when the caller never
+// matched on the result.
+pub func test_enum_with_data_pop_into_a_variable = (ref Tester t) {
+	mv enum Item {
+		case missing
+		case small(int id)
+	}
+
+	func main = () {
+		var l = List<Item>()
+		l.push(Item.small(7))
+		while l.length > 0 {
+			var it = l.pop()
+			match it {
+				case .missing { Console.write("missing\n") }
+				case .small(v) { Console.write("\{v}\n") }
+			}
+		}
+		Console.write("\{l.length}")
+	}
+	main()
+	t.expect_output("7\n0")
+}
+
+// A `+` chain inside a match ARM (`total += a + b`) inside a loop is
+// loop-invariant ONLY in its arm-scoped payload terms. The VN hoist never
+// saw the bindings (they're scoped by the match build, never written by a
+// statement), so it lifted the chain into the loop preheader — where the
+// arm's names are out of scope and build_value_node's fallback emitted bare
+// global symbols (`adrp x0, a@PAGE`) that failed to link. The hoist now
+// treats arm payload bindings as loop-internal names and refuses those
+// chains.
+pub func test_match_arm_payload_chain_not_hoisted_out_of_scope = (ref Tester t) {
+	mv enum Pair {
+		case none
+		case two(int a, int b)
+	}
+
+	func main = () {
+		var l = List<Pair>()
+		l.push(Pair.two(3, 4))
+		l.push(Pair.two(5, 6))
+		var total = 0
+		var i = 0
+		while i < l.length; i += 1 {
+			match l.at_or_panic(i) {
+				case .none { total += 0 }
+				case .two(a, b) { total += a + b }
+			}
+		}
+		Console.write("\{total}")
+	}
+	main()
+	t.expect_output("18")
+}
+
+// The register allocator's backward liveness walk killed a variable at a
+// statement that reads AND writes it (`n = n * 16 + digit`), so `n` looked
+// dead above it and shared a register with `code` (921 instead of 233).
+pub func test_a_variable_read_and_written_by_one_statement_stays_live_above_it = (ref Tester t) {
+	func hex4 = (string raw, int at, out int) {
+		var n = 0
+		for k of 0 .. 4 {
+			const code = raw.at_or(at + k, ' ') as int
+			const digit = match code {
+				case 48..=57 -> code - 48
+				case 65..=70 -> code - 55
+				case 97..=102 -> code - 87
+				case _ -> 0
+			}
+			n = n * 16 + digit
+		}
+		return n
+	}
+
+	Console.write("\{hex4("00e9", 0)} \{hex4("x7FFF", 1)}")
+	t.expect_output("233 32767")
+}
+
+// `var s = ""` reassigned later is strdup'd at its declaration (malloc +
+// memcpy) — calls the NIR never showed, so `flag` landed in caller-saved x12
+// and the strdup clobbered it: the dead branch's store ran (printed 1).
+pub func test_a_literal_string_declaration_is_a_call_point_for_liveness = (ref Tester t) {
+	func f = (out int) {
+		var flag = false
+		var s = ""
+		if flag {
+			s = "z".copy()
+		}
+		return s.length
+	}
+
+	Console.write("\{f()}")
+	t.expect_output("0")
+}
+
+// A method's float param read often enough to be planned into a callee-saved
+// d register: the entry load was emitted for x registers only, so every
+// read of `y` saw whatever d10 held (TerminalView's cursor drew at y = 0).
+pub func test_a_method_s_register_planned_float_param_is_loaded_at_entry = (ref Tester t) {
+	struct Drawer {
+		var pad = 4.0
+		var cell = 16.0
+		var cur_row = 2
+		var shape = 0
+
+		func row = (self, int row) {
+			const y = self.pad + row as float * self.cell
+			self.show(row, 10 + row, y)
+		}
+
+		func put = (self, float x, float y, float w, float h) {
+			Console.write_line("\{x} \{y} \{w} \{h}")
+		}
+
+		func show = (self, int row, int line, float y) {
+			if self.cur_row != row {
+				return
+			}
+			const cw = self.cell / 2.0
+			const ch = self.cell
+			const x = self.pad + line as float
+			switch {
+				case self.shape == 1 {
+					self.put(x, y, 2.0, ch)
+				}
+				case _ {
+					self.put(x, y, cw, 1.0)
+					self.put(x, y + ch - 1.0, cw, 1.0)
+					self.put(x, y, 1.0, ch)
+					self.put(x + cw - 1.0, y, 1.0, ch)
+				}
+			}
+		}
+	}
+
+	const d = Drawer()
+	d.row(0)
+	d.row(2)
+	t.expect_output("16.0 36.0 8.0 1.0
+		"16.0 51.0 8.0 1.0
+		"16.0 36.0 1.0 16.0
+		"23.0 36.0 1.0 16.0
+	"")
+}
+
+// The loop-promotion walk skipped `if`/`switch` arms, so `i` sat in a
+// register while the call wrote its slot (the write was lost). The C
+// side typed `i + 1` as `ref int` and took the address of an rvalue.
+pub func test_a_ref_arg_inside_a_loop_s_if_arm_reaches_the_loop_variable = (ref Tester t) {
+	mv struct Parser {
+		mv params = List<int>()
+
+		func param = (self, int at, out int) {
+			return self.params.at_or(at, -1)
+		}
+
+		func color = (self, ref int i, out int) {
+			const kind = self.param(i + 1)
+			if kind == 5 {
+				const n = self.param(i + 2)
+				i += 2
+				return n
+			}
+			return -1
+		}
+
+		func walk = (self, out int) {
+			var i = 0
+			var n = 0
+			while i < self.params.length {
+				const p = self.params.at_or(i, 0)
+				switch {
+					case p == 38 {
+						n += self.color(ref i)
+					}
+					case _ {
+						n += 100
+					}
+				}
+				if p == 48 {
+					n += self.color(ref i) * 1000
+				}
+				i += 1
+			}
+			return n * 10 + i
+		}
+	}
+
+	var p = Parser()
+	for v of [1, 38, 5, 9, 48, 5, 7, 2] {
+		p.params.push(v)
+	}
+	Console.write_line("\{p.walk()}")
+	t.expect_output("73098\n")
+}
+
+// A local \`const\` array of literals is static data labelled with its
+// own name, so two functions' \`codes\` (or a function named \`codes\`)
+// failed to assemble: "symbol 'codes' is already defined".
+pub func test_local_const_arrays_in_different_functions_keep_their_own_data = (ref Tester t) {
+	func codes = (out int) {
+		return 7
+	}
+
+	func first = (out int) {
+		const codes = [15, 17, 18]
+		return codes.at_or(1, 0)
+	}
+
+	func second = (out int) {
+		const codes = [4, 5]
+		return codes.at_or(0, 0)
+	}
+
+	func main = () {
+		Console.write_line("\{codes()} \{first()} \{second()}")
+	}
+	main()
+	t.expect_output("7 17 4\n")
+}
+
+// A fixed-length array param is passed as a pointer, but its type name is the
+// element's, so a `uint32[4]` (or `uint8`/`int16`/`float32` one) was spilled
+// to its slot with the element's width — `str w0` — cutting the address.
+pub func test_narrow_element_fixed_array_params_keep_their_address = (ref Tester t) {
+	func third = (uint32[4] xs, out uint32) => xs.at(2)
+	func second = (uint8[4] xs, out uint8) => xs.at(1)
+	func last = (int16[4] xs, out int16) => xs.at(3)
+	func high = (float32[2] xs, out float32) => xs.at(1)
+	func copy_in = (uint32[4] src, ref uint32[4] dst) {
+		for i of 0 .. 4 {
+			dst.set(i, src.at(i))
+		}
+	}
+	const uint32[4] words = [5, 6, 7, 8]
+	const uint8[4] bytes = [1, 2, 3, 4]
+	const int16[4] halves = [1, 2, 3, -4]
+	const float32[2] floats = [1.5, 2.5]
+	var uint32[4] copied = [0, 0, 0, 0]
+	copy_in(words, ref copied)
+	Console.write("\{third(words)} \{second(bytes)} \{last(halves)} \{high(floats)} \{copied.at(3)}")
+	t.expect_output("7 2 -4 2.5 8")
+}
+
+pub func test_zero_elements_store_xzr_directly_and_pair_consecutive_slots = (ref Tester t) {
+	t.expect_compiles(
+		"import System
+		"
+		"func zeros = (out float) {
+		"	var float[4] a = [0.0, 0.0, 0.0, 0.0]
+		"	return a.at(0)
+		"}
+		"
+		"pub func main = () {}",
+	)
+}
+
+pub func test_negative_zero_keeps_its_sign_bit_in_a_local_array_literal = (ref Tester t) {
+	func main = () {
+		var float[2] z = [-0.0, 0.0]
+		Console.write_line("\{z.at(0)} \{z.at(1)}")
+	}
+	main()
+	t.expect_output("-0.0 0.0\n")
+}

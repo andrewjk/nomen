@@ -1,0 +1,12 @@
+import System
+import System::Test
+
+const nums = Array(10, 20, 30)
+func program = () {
+	Console.write("\{nums.at(0)} \{nums.at(1)} \{nums.at(2)}")
+}
+
+pub func test_global_root_scope_array_at_inside_main = (ref Tester t) {
+	t.expect_output("10 20 30")
+	program()
+}

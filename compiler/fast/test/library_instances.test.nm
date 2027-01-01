@@ -1,0 +1,745 @@
+import System
+import System::Test
+
+pub func test_stablelist_copy_clones_box_elements = (ref Tester t) {
+	struct Pt {
+		var x = 0
+	}
+
+	func main = () {
+		var a = StableList<Box<Pt>>()
+		a.push(Box(Pt()))
+		{
+			const b = a.copy()
+			Console.write("\{b.length}")
+		}
+		Console.write_line("\{a.length}")
+	}
+	main()
+	t.expect_output("11\n")
+}
+
+pub func test_stablelist_copy_deep_copies_nested_lists = (ref Tester tester) {
+	mv struct Feature {
+		mv tags = StableList<string>()
+		mv kids = StableList<Leaf>()
+	}
+
+	mv struct Leaf {
+		mv name = ""
+	}
+
+	func main = () {
+		var a = StableList<Feature>()
+		var f = Feature()
+		f.tags.push("t".copy())
+		var l = Leaf()
+		l.name = "leaf".copy()
+		f.kids.push(mv l)
+		a.push(mv f)
+		var b = a.copy()
+		b.push(mv Feature())
+		var c = b.copy()
+		if c.length > 0 {
+			ref e = c.at(0)
+			e.tags.push("u".copy())
+			Console.write_line("\{e.tags.length} \{e.kids.length}")
+		}
+		if a.length > 0 {
+			ref e = a.at(0)
+			Console.write_line("\{e.tags.length} \{e.kids.at_or_panic(0).name}")
+		}
+		Console.write_line("\{a.length} \{b.length} \{c.length}")
+	}
+	main()
+	tester.expect_output("2 1\n1 leaf\n1 2 2\n")
+}
+
+pub func test_map_copy_deep_copies_array_box_and_struct_values = (ref Tester t) {
+	mv struct Named {
+		mv string name
+		mv List<string> tags
+	}
+
+	func main = () {
+		var l = Map<string, string[]>()
+		l.set("a", ["q".copy(), "r".copy()])
+		var c = l.copy()
+		c.set("a", ["z".copy()])
+		c.set("b", ["y".copy()])
+		const v = l.get_or_panic("a")
+		Console.write_line("\{l.length} \{c.length} \{v.at_or(1, "")}")
+
+		var o = Map<int, Box<Named>>()
+		o.set(1, Box(Named("x".copy(), List<string>())))
+		{
+			const n = o.copy()
+			Console.write("\{n.length}")
+		}
+		var q = Map<int, Named>()
+		q.set(1, Named("y".copy(), List<string>()))
+		{
+			const n = q.copy()
+			Console.write("\{n.length}")
+		}
+		Console.write_line("\{o.length}\{q.length}")
+	}
+	main()
+	t.expect_output("1 2 r\n1111\n")
+}
+
+// The element's copy isn't synthesized yet when its List is made.
+pub func test_a_list_of_the_struct_that_holds_it_copies = (ref Tester t) {
+	mv struct Value {
+		mv name = ""
+		mv items = List<Value>()
+	}
+
+	func main = () {
+		var v = Value()
+		var c = Value()
+		c.name = "child".copy()
+		v.items.push(mv c)
+		{
+			const other = v.items.copy()
+			Console.write_line("\{other.length} \{other.at_or_panic(0).name}")
+		}
+		Console.write_line("\{v.items.length} \{v.items.at_or_panic(0).name}")
+	}
+	main()
+	t.expect_output("1 child\n1 child\n")
+}
+
+// aarch64 copied its own code bytes into the result.
+pub func test_map_get_returns_a_zero_struct_or_data_enum_for_a_missing_key = (ref Tester t) {
+	struct Pt {
+		var x = 0
+		var y = 0
+		var z = 0
+	}
+
+	mv struct Deep {
+		mv items = List<int>()
+		mv name = ""
+	}
+
+	enum Shape {
+		case circle(int r)
+		case square(int w, int h)
+	}
+
+	func probe = (Map<string, Deep> d, string key, out int) {
+		return d.get(key).items.length
+	}
+
+	func main = () {
+		var p = Map<string, Pt>()
+		const empty = p.get("x")
+		Console.write_line("\{empty.x} \{empty.z}")
+		var one = Pt()
+		one.z = 3
+		p.set("k".copy(), one)
+		const miss = p.get("x")
+		Console.write_line("\{miss.x} \{miss.z} \{p.get("k").z}")
+		var d = Map<string, Deep>()
+		Console.write_line("\{probe(d, "x")}")
+		var v = Deep()
+		v.name = "deep".copy()
+		v.items.push(1)
+		d.set("k".copy(), mv v)
+		Console.write_line("\{probe(d, "x")} \{probe(d, "k")} [\{d.get("x").name}] \{d.get("k").name}")
+		var e = Map<string, Shape>()
+		e.set("k".copy(), .square(2, 5))
+		match e.get("x") {
+			case .circle(r) {
+				Console.write_line("circle \{r}")
+			}
+			case .square(w, h) {
+				Console.write_line("square \{w} \{h}")
+			}
+		}
+	}
+	main()
+	t.expect_output("0 0\n0 0 3\n0\n0 1 [] deep\ncircle 0\n")
+}
+
+pub func test_list_deep = (ref Tester t) {
+	t.expect_compiles(
+		"import System
+		"
+		"mv struct Deep {
+		"	mv items = List<int>()
+		"}
+		"mv struct NoCopy {
+		"	var fd = 0
+		"
+		"	func #destroy = (self) {
+		"		Console.write(\"\")
+		"	}
+		"}
+		"trait Animal {
+		"	func speak = (self, out string)
+		"}
+		"struct Pt {
+		"	var x = 0
+		"}
+		"struct Line {
+		"	view text = \"\"
+		"}
+		"enum Maybe {
+		"	case some(int n)
+		"	case none
+		"}
+		"
+		"pub func main = () {
+		"	const a = List<Deep>()
+		"}",
+	)
+}
+
+pub func test_list_nocopy = (ref Tester t) {
+	t.expect_compiles(
+		"import System
+		"
+		"mv struct Deep {
+		"	mv items = List<int>()
+		"}
+		"mv struct NoCopy {
+		"	var fd = 0
+		"
+		"	func #destroy = (self) {
+		"		Console.write(\"\")
+		"	}
+		"}
+		"trait Animal {
+		"	func speak = (self, out string)
+		"}
+		"struct Pt {
+		"	var x = 0
+		"}
+		"struct Line {
+		"	view text = \"\"
+		"}
+		"enum Maybe {
+		"	case some(int n)
+		"	case none
+		"}
+		"
+		"pub func main = () {
+		"	const a = List<NoCopy>()
+		"}",
+	)
+}
+
+pub func test_list_animal = (ref Tester t) {
+	t.expect_compiles(
+		"import System
+		"
+		"mv struct Deep {
+		"	mv items = List<int>()
+		"}
+		"mv struct NoCopy {
+		"	var fd = 0
+		"
+		"	func #destroy = (self) {
+		"		Console.write(\"\")
+		"	}
+		"}
+		"trait Animal {
+		"	func speak = (self, out string)
+		"}
+		"struct Pt {
+		"	var x = 0
+		"}
+		"struct Line {
+		"	view text = \"\"
+		"}
+		"enum Maybe {
+		"	case some(int n)
+		"	case none
+		"}
+		"
+		"pub func main = () {
+		"	const a = List<Animal>()
+		"}",
+	)
+}
+
+pub func test_list_box_pt = (ref Tester t) {
+	t.expect_compiles(
+		"import System
+		"
+		"mv struct Deep {
+		"	mv items = List<int>()
+		"}
+		"mv struct NoCopy {
+		"	var fd = 0
+		"
+		"	func #destroy = (self) {
+		"		Console.write(\"\")
+		"	}
+		"}
+		"trait Animal {
+		"	func speak = (self, out string)
+		"}
+		"struct Pt {
+		"	var x = 0
+		"}
+		"struct Line {
+		"	view text = \"\"
+		"}
+		"enum Maybe {
+		"	case some(int n)
+		"	case none
+		"}
+		"
+		"pub func main = () {
+		"	const a = List<Box<Pt>>()
+		"}",
+	)
+}
+
+pub func test_list_maybe = (ref Tester t) {
+	t.expect_compiles(
+		"import System
+		"
+		"mv struct Deep {
+		"	mv items = List<int>()
+		"}
+		"mv struct NoCopy {
+		"	var fd = 0
+		"
+		"	func #destroy = (self) {
+		"		Console.write(\"\")
+		"	}
+		"}
+		"trait Animal {
+		"	func speak = (self, out string)
+		"}
+		"struct Pt {
+		"	var x = 0
+		"}
+		"struct Line {
+		"	view text = \"\"
+		"}
+		"enum Maybe {
+		"	case some(int n)
+		"	case none
+		"}
+		"
+		"pub func main = () {
+		"	const a = List<Maybe>()
+		"}",
+	)
+}
+
+pub func test_list_line = (ref Tester t) {
+	t.expect_compiles(
+		"import System
+		"
+		"mv struct Deep {
+		"	mv items = List<int>()
+		"}
+		"mv struct NoCopy {
+		"	var fd = 0
+		"
+		"	func #destroy = (self) {
+		"		Console.write(\"\")
+		"	}
+		"}
+		"trait Animal {
+		"	func speak = (self, out string)
+		"}
+		"struct Pt {
+		"	var x = 0
+		"}
+		"struct Line {
+		"	view text = \"\"
+		"}
+		"enum Maybe {
+		"	case some(int n)
+		"	case none
+		"}
+		"
+		"pub func main = () {
+		"	const a = List<Line>()
+		"}",
+	)
+}
+
+pub func test_list_task_int = (ref Tester t) {
+	t.expect_compiles(
+		"import System
+		"
+		"mv struct Deep {
+		"	mv items = List<int>()
+		"}
+		"mv struct NoCopy {
+		"	var fd = 0
+		"
+		"	func #destroy = (self) {
+		"		Console.write(\"\")
+		"	}
+		"}
+		"trait Animal {
+		"	func speak = (self, out string)
+		"}
+		"struct Pt {
+		"	var x = 0
+		"}
+		"struct Line {
+		"	view text = \"\"
+		"}
+		"enum Maybe {
+		"	case some(int n)
+		"	case none
+		"}
+		"
+		"pub func main = () {
+		"	const a = List<Task<int>>()
+		"}",
+	)
+}
+
+pub func test_stablelist_deep = (ref Tester t) {
+	t.expect_compiles(
+		"import System
+		"
+		"mv struct Deep {
+		"	mv items = List<int>()
+		"}
+		"mv struct NoCopy {
+		"	var fd = 0
+		"
+		"	func #destroy = (self) {
+		"		Console.write(\"\")
+		"	}
+		"}
+		"trait Animal {
+		"	func speak = (self, out string)
+		"}
+		"struct Pt {
+		"	var x = 0
+		"}
+		"struct Line {
+		"	view text = \"\"
+		"}
+		"enum Maybe {
+		"	case some(int n)
+		"	case none
+		"}
+		"
+		"pub func main = () {
+		"	const a = StableList<Deep>()
+		"}",
+	)
+}
+
+pub func test_stablelist_nocopy = (ref Tester t) {
+	t.expect_compiles(
+		"import System
+		"
+		"mv struct Deep {
+		"	mv items = List<int>()
+		"}
+		"mv struct NoCopy {
+		"	var fd = 0
+		"
+		"	func #destroy = (self) {
+		"		Console.write(\"\")
+		"	}
+		"}
+		"trait Animal {
+		"	func speak = (self, out string)
+		"}
+		"struct Pt {
+		"	var x = 0
+		"}
+		"struct Line {
+		"	view text = \"\"
+		"}
+		"enum Maybe {
+		"	case some(int n)
+		"	case none
+		"}
+		"
+		"pub func main = () {
+		"	const a = StableList<NoCopy>()
+		"}",
+	)
+}
+
+pub func test_stablelist_animal = (ref Tester t) {
+	t.expect_compiles(
+		"import System
+		"
+		"mv struct Deep {
+		"	mv items = List<int>()
+		"}
+		"mv struct NoCopy {
+		"	var fd = 0
+		"
+		"	func #destroy = (self) {
+		"		Console.write(\"\")
+		"	}
+		"}
+		"trait Animal {
+		"	func speak = (self, out string)
+		"}
+		"struct Pt {
+		"	var x = 0
+		"}
+		"struct Line {
+		"	view text = \"\"
+		"}
+		"enum Maybe {
+		"	case some(int n)
+		"	case none
+		"}
+		"
+		"pub func main = () {
+		"	const a = StableList<Animal>()
+		"}",
+	)
+}
+
+pub func test_stablelist_box_pt = (ref Tester t) {
+	t.expect_compiles(
+		"import System
+		"
+		"mv struct Deep {
+		"	mv items = List<int>()
+		"}
+		"mv struct NoCopy {
+		"	var fd = 0
+		"
+		"	func #destroy = (self) {
+		"		Console.write(\"\")
+		"	}
+		"}
+		"trait Animal {
+		"	func speak = (self, out string)
+		"}
+		"struct Pt {
+		"	var x = 0
+		"}
+		"struct Line {
+		"	view text = \"\"
+		"}
+		"enum Maybe {
+		"	case some(int n)
+		"	case none
+		"}
+		"
+		"pub func main = () {
+		"	const a = StableList<Box<Pt>>()
+		"}",
+	)
+}
+
+pub func test_tree_box_pt = (ref Tester t) {
+	t.expect_compiles(
+		"import System
+		"
+		"mv struct Deep {
+		"	mv items = List<int>()
+		"}
+		"mv struct NoCopy {
+		"	var fd = 0
+		"
+		"	func #destroy = (self) {
+		"		Console.write(\"\")
+		"	}
+		"}
+		"trait Animal {
+		"	func speak = (self, out string)
+		"}
+		"struct Pt {
+		"	var x = 0
+		"}
+		"struct Line {
+		"	view text = \"\"
+		"}
+		"enum Maybe {
+		"	case some(int n)
+		"	case none
+		"}
+		"
+		"pub func main = () {
+		"	const a = Tree<Box<Pt>>()
+		"}",
+	)
+}
+
+pub func test_map_string_box_pt = (ref Tester t) {
+	t.expect_compiles(
+		"import System
+		"
+		"mv struct Deep {
+		"	mv items = List<int>()
+		"}
+		"mv struct NoCopy {
+		"	var fd = 0
+		"
+		"	func #destroy = (self) {
+		"		Console.write(\"\")
+		"	}
+		"}
+		"trait Animal {
+		"	func speak = (self, out string)
+		"}
+		"struct Pt {
+		"	var x = 0
+		"}
+		"struct Line {
+		"	view text = \"\"
+		"}
+		"enum Maybe {
+		"	case some(int n)
+		"	case none
+		"}
+		"
+		"pub func main = () {
+		"	const a = Map<string, Box<Pt>>()
+		"}",
+	)
+}
+
+pub func test_map_string_animal = (ref Tester t) {
+	t.expect_compiles(
+		"import System
+		"
+		"mv struct Deep {
+		"	mv items = List<int>()
+		"}
+		"mv struct NoCopy {
+		"	var fd = 0
+		"
+		"	func #destroy = (self) {
+		"		Console.write(\"\")
+		"	}
+		"}
+		"trait Animal {
+		"	func speak = (self, out string)
+		"}
+		"struct Pt {
+		"	var x = 0
+		"}
+		"struct Line {
+		"	view text = \"\"
+		"}
+		"enum Maybe {
+		"	case some(int n)
+		"	case none
+		"}
+		"
+		"pub func main = () {
+		"	const a = Map<string, Animal>()
+		"}",
+	)
+}
+
+pub func test_map_string_nocopy = (ref Tester t) {
+	t.expect_compiles(
+		"import System
+		"
+		"mv struct Deep {
+		"	mv items = List<int>()
+		"}
+		"mv struct NoCopy {
+		"	var fd = 0
+		"
+		"	func #destroy = (self) {
+		"		Console.write(\"\")
+		"	}
+		"}
+		"trait Animal {
+		"	func speak = (self, out string)
+		"}
+		"struct Pt {
+		"	var x = 0
+		"}
+		"struct Line {
+		"	view text = \"\"
+		"}
+		"enum Maybe {
+		"	case some(int n)
+		"	case none
+		"}
+		"
+		"pub func main = () {
+		"	const a = Map<string, NoCopy>()
+		"}",
+	)
+}
+
+pub func test_an_undeclared_type_argument_is_an_error_at_its_line = (ref Tester t) {
+	t.expect_error(
+		"import System
+		"
+		"mv struct Deep {
+		"	mv items = List<int>()
+		"}
+		"mv struct NoCopy {
+		"	var fd = 0
+		"
+		"	func #destroy = (self) {
+		"		Console.write(\"\")
+		"	}
+		"}
+		"trait Animal {
+		"	func speak = (self, out string)
+		"}
+		"struct Pt {
+		"	var x = 0
+		"}
+		"struct Line {
+		"	view text = \"\"
+		"}
+		"enum Maybe {
+		"	case some(int n)
+		"	case none
+		"}
+		"
+		"pub func main = () {
+		"	const a = List<Nope>()
+		"}",
+		"unknown_type",
+		28,
+	)
+}
+
+pub func test_binding_a_nullable_data_enum_needs_a_fallback = (ref Tester t) {
+	t.expect_compiles(
+		"import System
+		"
+		"mv struct Deep {
+		"	mv items = List<int>()
+		"}
+		"mv struct NoCopy {
+		"	var fd = 0
+		"
+		"	func #destroy = (self) {
+		"		Console.write(\"\")
+		"	}
+		"}
+		"trait Animal {
+		"	func speak = (self, out string)
+		"}
+		"struct Pt {
+		"	var x = 0
+		"}
+		"struct Line {
+		"	view text = \"\"
+		"}
+		"enum Maybe {
+		"	case some(int n)
+		"	case none
+		"}
+		"
+		"pub func main = () {
+		"	const a = List<Maybe>()
+		"	const m = a.at_or_null(0) ?? .none
+		"}",
+	)
+}

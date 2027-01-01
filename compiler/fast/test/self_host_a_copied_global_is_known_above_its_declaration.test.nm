@@ -1,0 +1,16 @@
+import System
+import System::Test
+
+func program = () {
+	Console.write_line("\{words} \{more.length}")
+	words = "c".copy()
+	Console.write_line(words)
+}
+
+pub var words = "a".copy()
+pub var more = (words + "b").copy()
+
+pub func test_a_copied_global_is_known_above_its_declaration = (ref Tester t) {
+	t.expect_output("a 2\nc\n")
+	program()
+}

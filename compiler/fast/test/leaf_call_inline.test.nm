@@ -1,0 +1,66 @@
+import System
+import System::Test
+
+pub func test_binarytrees_shaped_default_constructors_inline = (ref Tester t) {
+	mv struct Node {
+		mv Box<Node>? left = null
+		mv Box<Node>? right = null
+	}
+
+	func make = (int depth, out Node) {
+		var node = Node()
+		if depth > 0 {
+			node.left = Box<Node>(make(depth - 1))
+			node.right = Box<Node>(make(depth - 1))
+		}
+		return node
+	}
+
+	const n = make(3)
+	Console.write("\{n.left != null}")
+	t.expect_output("true")
+}
+
+// behavioral: inlined constructors build the same trees (both backends)
+pub func test_behavioral_inlined_constructors_build_the_same_trees_both = (ref Tester t) {
+	mv struct Node {
+		mv Box<Node>? left = null
+		mv Box<Node>? right = null
+	}
+
+	func make = (int depth, out Node) {
+		var node = Node()
+		if depth > 0 {
+			node.left = Box<Node>(make(depth - 1))
+			node.right = Box<Node>(make(depth - 1))
+		}
+		return node
+	}
+
+	func count = (ref Box<Node>? node, out int) {
+		if node == null {
+			return 0
+		}
+		var sum = 1
+		if node.left != null {
+			sum = sum + count(ref node.left)
+		}
+		if node.right != null {
+			sum = sum + count(ref node.right)
+		}
+		return sum
+	}
+
+	func count_tree = (mv Node node, out int) {
+		var boxed = Box<Node>(mv node)
+		return count(ref boxed)
+	}
+
+	var total = 0
+	var i = 0
+	while i < 5; i += 1 {
+		total += count_tree(make(4))
+	}
+	Console.write("\{count_tree(make(6))} \{total}")
+	t.expect_output("127 155")
+}

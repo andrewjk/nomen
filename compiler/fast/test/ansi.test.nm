@@ -1,0 +1,37 @@
+import System
+import System::Test
+
+pub func test_red_wraps_with_esc_31m_esc_0m = (ref Tester t) {
+	Console.write(Ansi.red("err"))
+	t.expect_output("\x1b[31merr\x1b[0m")
+}
+
+pub func test_green_and_blue_concatenate_correctly = (ref Tester t) {
+	Console.write(Ansi.green("ok") + Ansi.blue("info"))
+	t.expect_output("\x1b[32mok\x1b[0m\x1b[34minfo\x1b[0m")
+}
+
+pub func test_bg_red_wraps_with_esc_41m = (ref Tester t) {
+	Console.write(Ansi.bg_red("ERROR"))
+	t.expect_output("\x1b[41mERROR\x1b[0m")
+}
+
+pub func test_bold_wraps_with_esc_1m = (ref Tester t) {
+	Console.write(Ansi.bold("title"))
+	t.expect_output("\x1b[1mtitle\x1b[0m")
+}
+
+pub func test_underline_wraps_with_esc_4m = (ref Tester t) {
+	Console.write(Ansi.underline("link"))
+	t.expect_output("\x1b[4mlink\x1b[0m")
+}
+
+pub func test_can_be_used_inline_via_string_interpolation = (ref Tester tester) {
+	Console.write("\{Ansi.bg_red("ERROR")}: it didn't work")
+	tester.expect_output("\x1b[41mERROR\x1b[0m: it didn't work")
+}
+
+pub func test_can_be_nested = (ref Tester t) {
+	Console.write(Ansi.bold(Ansi.green("success")))
+	t.expect_output("\x1b[1m\x1b[32msuccess\x1b[0m\x1b[0m")
+}

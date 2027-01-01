@@ -1,0 +1,80 @@
+import System
+import System::Test
+
+pub func test_raw_in_a_followed_callee_keeps_the_init_exempt = (ref Tester t) {
+	t.expect_error(
+		"mv struct Handle {
+		"  var uint64 id
+		"  func touch = (ref self) {
+		"  #if META.arch == \"c\" {
+		"  	#raw {
+		"  	  self->id = 3;
+		"  	}
+		"  }
+		"  }
+		"  pub func #init = (ref self) {
+		"    self.touch()
+		"  }
+		"}",
+		"field_not_assigned",
+		10,
+	)
+}
+
+pub func test_trusted_allow_internal_raw_constructors_stay_exempt = (ref Tester t) {
+	t.expect_error(
+		"mv struct Handle {
+		"  var uint64 id
+		"  pub func #init = (ref self) {
+		"  #if META.arch == \"c\" {
+		"  	#raw {
+		"  	  self->id = 7;
+		"  	}
+		"  }
+		"  }
+		"}",
+		"field_not_assigned",
+		3,
+	)
+}
+
+pub func test_a_static_call_on_a_field_read_inside_init = (ref Tester t) {
+	struct Pair {
+		var uint64 a = 0
+		var b = 0
+
+		pub func #init = (ref self {}, int seed) {
+			self.a = seed as uint64
+			self.b = Pair.twice(self.a)
+		}
+
+		func twice = (uint64 x, out int) {
+			return (x * 2) as int
+		}
+	}
+
+	func main = () {
+		const p = Pair(4)
+		Console.write_line("\{p.b}")
+	}
+	main()
+	t.expect_output("8\n")
+}
+
+pub func test_an_interpolation_of_a_string_parameter_assigns_into_a_field = (ref Tester t) {
+	mv struct Label {
+		mv text = ""
+
+		#init = (ref self, string prefix, int n = 1) {
+			self.text = "\{prefix}\{n}"
+		}
+	}
+
+	func main = () {
+		const a = Label("p", 4)
+		const b = Label("q")
+		Console.write_line("\{a.text} \{b.text}")
+	}
+	main()
+	t.expect_output("p4 q1\n")
+}

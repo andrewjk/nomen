@@ -1,0 +1,113 @@
+import System
+import System::Test
+
+pub func test_same_named_lambdas_in_two_functions = (ref Tester t) {
+	func apply = (func(int, out int) f, int x, out int) { return f(x) }
+
+	func one = () {
+		var func(int, out int) quad = (y) => y * 4
+		var func(int, out int) f = (x, out int) => x * 2
+		const h = (int x, out int) => x + 100
+		Console.write_line("\{apply(quad, 3)} \{f(3)} \{h(1)}")
+	}
+
+	func two = () {
+		var func(int, out int) quad = (y) => y * 5
+		var func(int, out int) f = (x, out int) => x * 3
+		const h = (int x, out int) => x + 200
+		Console.write_line("\{apply(quad, 3)} \{f(3)} \{h(1)}")
+	}
+
+	func main = () {
+		one()
+		two()
+	}
+	main()
+	t.expect_output("12 6 101\n15 9 201\n")
+}
+
+pub func test_same_named_capturing_and_reassigned_lambdas_in_two_functions = (ref Tester t) {
+	func apply = (func(int, out int) f, int x, out int) { return f(x) }
+
+	func one = () {
+		var k = 10
+		var func(int, out int) quad = (x) => x + k
+		var func(int, out int) f = (x, out int) => x * 7
+		f = (x, out int) => x * 8
+		Console.write_line("\{quad(1)} \{apply(quad, 2)} \{f(1)}")
+	}
+
+	func two = () {
+		var k = 20
+		var func(int, out int) quad = (x) => x + k
+		var func(int, out int) f = (x, out int) => x * 9
+		f = (x, out int) => x * 10
+		Console.write_line("\{quad(1)} \{apply(quad, 2)} \{f(1)}")
+	}
+
+	func main = () {
+		one()
+		two()
+	}
+	main()
+	t.expect_output("11 12 8\n21 22 10\n")
+}
+
+pub func test_same_named_box_and_owned_string_arrays_in_two_functions = (ref Tester t) {
+	mv struct P {
+		var int v
+		mv string s
+	}
+
+	func one = () {
+		var Array<Box<P>> a = [Box<P>(P(1, "a" + "b")), Box<P>(P(2, "c" + "d"))]
+		var Array<string> filler = Array<string>.with("x" + "y", 2)
+		Console.write_line("\{a.at(0).s} \{filler.at(1)}")
+	}
+
+	func two = () {
+		var Array<Box<P>> a = [Box<P>(P(3, "e" + "f"))]
+		var Array<string> filler = Array<string>.with("z" + "w", 3)
+		Console.write_line("\{a.at(0).s} \{filler.at(2)}")
+	}
+
+	func main = () {
+		one()
+		two()
+	}
+	main()
+	t.expect_output("ab xy\nef zw\n")
+}
+
+pub func test_the_same_cleanup_in_a_second_test = (ref Tester t) {
+	mv struct P {
+		var int v
+		mv string s
+	}
+
+	func main = () {
+		var Array<Box<P>> a = [Box<P>(P(4, "g" + "h"))]
+		var Array<string> filler = Array<string>.with("u" + "v", 1)
+		Console.write_line("\{a.at(0).s} \{filler.at(0)}")
+	}
+	main()
+	t.expect_output("gh uv\n")
+}
+
+pub func test_chain_values_beside_over_chains = (ref Tester t) {
+	func size = (Array<int>? xs, out int) {
+		return xs ?. length ?? -1
+	}
+
+	func main = () {
+		var Array<int>? a = null
+		const m = a ?. length
+		var o = "\{a?.length ?? -1} \{m ?? 0}"
+		a = [4, 5, 6]
+		const n = a ?. length
+		o = o + " \{a?.at_or(1, 0) ?? -1} \{n ?? 0} \{size(null)} \{size([1, 2])}"
+		Console.write_line(o)
+	}
+	main()
+	t.expect_output("-1 0 5 3 -1 2\n")
+}

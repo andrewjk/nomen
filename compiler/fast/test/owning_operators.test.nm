@@ -1,0 +1,266 @@
+import System
+import System::Test
+
+pub func test_a_method_on_itself = (ref Tester tester) {
+	mv struct V {
+		mv xs = List<int>()
+
+		func #op_add = (self, V other, mv out V) => self.plus(other)
+
+		func plus = (self, V other, mv out V) {
+			var r = V()
+			r.xs.push(self.sum() * 10 + other.sum() + 1)
+			return mv r
+		}
+		func sum = (self, out int) {
+			var t = 0
+			for x of self.xs {
+				t += x
+			}
+			return t
+		}
+	}
+
+	func join = (V a, V b, mv out V) => a.plus(b)
+
+	func main = () {
+		const one = V().plus(V())
+		var a = one.plus(one)
+		a = a.plus(a)
+		Console.write_line("\{a.sum()} \{one.sum()}")
+	}
+	main()
+	tester.expect_output("133 1\n")
+}
+
+pub func test_a_method_on_another_value = (ref Tester tester) {
+	mv struct V {
+		mv xs = List<int>()
+
+		func #op_add = (self, V other, mv out V) => self.plus(other)
+
+		func plus = (self, V other, mv out V) {
+			var r = V()
+			r.xs.push(self.sum() * 10 + other.sum() + 1)
+			return mv r
+		}
+		func sum = (self, out int) {
+			var t = 0
+			for x of self.xs {
+				t += x
+			}
+			return t
+		}
+	}
+
+	func join = (V a, V b, mv out V) => a.plus(b)
+
+	func main = () {
+		const one = V().plus(V())
+		var a = one.plus(one)
+		a = one.plus(a)
+		Console.write_line("\{a.sum()} \{one.sum()}")
+	}
+	main()
+	tester.expect_output("23 1\n")
+}
+
+pub func test_a_chain = (ref Tester tester) {
+	mv struct V {
+		mv xs = List<int>()
+
+		func #op_add = (self, V other, mv out V) => self.plus(other)
+
+		func plus = (self, V other, mv out V) {
+			var r = V()
+			r.xs.push(self.sum() * 10 + other.sum() + 1)
+			return mv r
+		}
+		func sum = (self, out int) {
+			var t = 0
+			for x of self.xs {
+				t += x
+			}
+			return t
+		}
+	}
+
+	func join = (V a, V b, mv out V) => a.plus(b)
+
+	func main = () {
+		const one = V().plus(V())
+		var a = one.plus(one)
+		a = one.plus(one).plus(a)
+		Console.write_line("\{a.sum()} \{one.sum()}")
+	}
+	main()
+	tester.expect_output("133 1\n")
+}
+
+pub func test_a_nested_argument = (ref Tester tester) {
+	mv struct V {
+		mv xs = List<int>()
+
+		func #op_add = (self, V other, mv out V) => self.plus(other)
+
+		func plus = (self, V other, mv out V) {
+			var r = V()
+			r.xs.push(self.sum() * 10 + other.sum() + 1)
+			return mv r
+		}
+		func sum = (self, out int) {
+			var t = 0
+			for x of self.xs {
+				t += x
+			}
+			return t
+		}
+	}
+
+	func join = (V a, V b, mv out V) => a.plus(b)
+
+	func main = () {
+		const one = V().plus(V())
+		var a = one.plus(one)
+		a = one.plus(a.plus(one))
+		Console.write_line("\{a.sum()} \{one.sum()}")
+	}
+	main()
+	tester.expect_output("133 1\n")
+}
+
+pub func test_a_function = (ref Tester tester) {
+	mv struct V {
+		mv xs = List<int>()
+
+		func #op_add = (self, V other, mv out V) => self.plus(other)
+
+		func plus = (self, V other, mv out V) {
+			var r = V()
+			r.xs.push(self.sum() * 10 + other.sum() + 1)
+			return mv r
+		}
+		func sum = (self, out int) {
+			var t = 0
+			for x of self.xs {
+				t += x
+			}
+			return t
+		}
+	}
+
+	func join = (V a, V b, mv out V) => a.plus(b)
+
+	func main = () {
+		const one = V().plus(V())
+		var a = one.plus(one)
+		a = join(a, one)
+		a = join(one, a)
+		Console.write_line("\{a.sum()} \{one.sum()}")
+	}
+	main()
+	tester.expect_output("133 1\n")
+}
+
+pub func test_an_operator = (ref Tester tester) {
+	mv struct V {
+		mv xs = List<int>()
+
+		func #op_add = (self, V other, mv out V) => self.plus(other)
+
+		func plus = (self, V other, mv out V) {
+			var r = V()
+			r.xs.push(self.sum() * 10 + other.sum() + 1)
+			return mv r
+		}
+		func sum = (self, out int) {
+			var t = 0
+			for x of self.xs {
+				t += x
+			}
+			return t
+		}
+	}
+
+	func join = (V a, V b, mv out V) => a.plus(b)
+
+	func main = () {
+		const one = V().plus(V())
+		var a = one.plus(one)
+		a = a + one
+		a += one
+		Console.write_line("\{a.sum()} \{one.sum()}")
+	}
+	main()
+	tester.expect_output("1222 1\n")
+}
+
+pub func test_operators_in_parentheses = (ref Tester tester) {
+	mv struct V {
+		mv xs = List<int>()
+
+		func #op_add = (self, V other, mv out V) => self.plus(other)
+
+		func plus = (self, V other, mv out V) {
+			var r = V()
+			r.xs.push(self.sum() * 10 + other.sum() + 1)
+			return mv r
+		}
+		func sum = (self, out int) {
+			var t = 0
+			for x of self.xs {
+				t += x
+			}
+			return t
+		}
+	}
+
+	func join = (V a, V b, mv out V) => a.plus(b)
+
+	func main = () {
+		const one = V().plus(V())
+		var a = one.plus(one)
+		a = one + (a + one)
+		Console.write("\{(a + one).xs.length} ")
+		Console.write_line("\{a.sum()} \{one.sum()}")
+	}
+	main()
+	tester.expect_output("1 133 1\n")
+}
+
+pub func test_bigint_operators = (ref Tester t) {
+	func factorial = (int n, mv out BigInt) {
+		var r = BigInt(1)
+		var i = 2
+		while i <= n; i += 1 {
+			r *= BigInt(i)
+		}
+		return mv r
+	}
+
+	func main = () {
+		const a = BigInt(17)
+		const b = BigInt(-5)
+		Console.write_line("\{a + b} \{a - b} \{a * b} \{a / b} \{a % b} \{b % a}")
+		Console.write_line("\{a == b} \{a != b} \{a < b} \{a >= b} \{a == BigInt(17)}")
+		Console.write_line("\{factorial(30)} \{factorial(30) / factorial(28)}")
+		var c = a + b * a - BigInt(1)
+		c += BigInt(100)
+		c -= a
+		c = c * c + c
+		Console.write_line("\{c} \{a + a} \{a - a} \{a}")
+		const zero = BigInt()
+		Console.write_line("\{zero == BigInt(0)} \{zero + a} \{a * zero} \{zero - a} \{zero / a} \{zero < a}")
+		if a + b == BigInt(12) && a * a > BigInt(288) {
+			Console.write_line("ok")
+		}
+	}
+	main()
+	t.expect_output("12 22 -85 -3 2 -5
+		"false true false true true
+		"265252859812191058636308480000000 870
+		"210 34 0 17
+		"true 17 0 -17 0 true
+		"ok
+	"")
+}

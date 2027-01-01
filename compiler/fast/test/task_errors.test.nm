@@ -1,0 +1,406 @@
+import System
+import System::Test
+
+pub func test_a_coroutine_s_result_propagates_with_and_coalesces_with = (ref Tester tester) {
+	error FetchError {
+		case notfound
+	}
+
+	func fetch = (int n, out int ! FetchError) {
+		if n == 0 {
+			return .notfound
+		}
+		return n + 1
+	}
+
+	func run = (int n, out int ! FetchError, Cancelled) {
+		async {
+			var t = Coroutine(fetch(n)).start()
+			const r = t.result()!
+			return r
+		}
+	}
+
+	func main = () {
+		Console.write_line("\{run(41) !! 0}")
+		Console.write_line("\{run(0) !! 99}")
+	}
+	main()
+	tester.expect_output("42\n99\n")
+}
+
+pub func test_a_unit_result_task_fails_into_try_catch = (ref Tester tester) {
+	error SaveError {
+		case full
+	}
+
+	func save = (int n, out ! SaveError) {
+		if n == 0 {
+			return .full
+		}
+	}
+
+	func run = (int n, out ! SaveError, Cancelled) {
+		async {
+			var t = Thread(save(n)).start()
+			t.result()!
+		}
+	}
+
+	func main = () {
+		try run(0) catch {
+			case .full { Console.write_line("full") }
+			case .cancelled { Console.write_line("cancelled") }
+		}
+		try run(1) catch {
+			case .full { Console.write_line("unexpected") }
+			case .cancelled { Console.write_line("cancelled") }
+		}
+		Console.write_line("done")
+	}
+	main()
+	tester.expect_output("full\ndone\n")
+}
+
+pub func test_closure_form_and_nursery_spawns_carry_the_result_too = (ref Tester tester) {
+	error FetchError {
+		case notfound
+	}
+
+	func fetch = (int n, out int ! FetchError) {
+		if n == 0 {
+			return .notfound
+		}
+		return n + 1
+	}
+
+	func main = () {
+		async {
+			var base = 41
+			var t = Thread(() => fetch(base)).start()
+			Console.write_line("\{t.result() !! 0}")
+			async pool {
+				var u = pool.start(Thread(fetch(0)))
+				Console.write_line("\{u.result() !! 99}")
+			}
+		}
+	}
+	main()
+	tester.expect_output("42\n99\n")
+}
+
+pub func test_a_payload_less_enum_result_crosses_the_task_boundary = (ref Tester tester) {
+	enum Color {
+		case red
+		case green
+	}
+
+	func pick = (int n, out Color) {
+		if n == 0 {
+			return .red
+		}
+		return .green
+	}
+
+	func main = () {
+		async {
+			var t = Thread(pick(1)).start()
+			if (t.result() !! .red) == .green {
+				Console.write_line("green")
+			}
+		}
+	}
+	main()
+	tester.expect_output("green\n")
+}
+
+pub func test_a_statement_start_is_an_error = (ref Tester t) {
+	t.expect_error(
+		"error SaveError {
+		"	case full
+		"}
+		"
+		"func save = (int n, out ! SaveError) {
+		"	if n == 0 {
+		"		return .full
+		"	}
+		"}
+		"pub func main = () {
+		"	async {
+		"		Coroutine(save(0)).start()
+		"	}
+		"}",
+		"task_result_discarded",
+		12,
+	)
+}
+
+pub func test_a_statement_pool_start_is_an_error = (ref Tester t) {
+	t.expect_error(
+		"error SaveError {
+		"	case full
+		"}
+		"
+		"func save = (int n, out ! SaveError) {
+		"	if n == 0 {
+		"		return .full
+		"	}
+		"}
+		"pub func main = () {
+		"	async pool {
+		"		pool.start(Thread(save(0)))
+		"	}
+		"}",
+		"task_result_discarded",
+		12,
+	)
+}
+
+pub func test_detach_is_an_error = (ref Tester t) {
+	t.expect_error(
+		"error SaveError {
+		"	case full
+		"}
+		"
+		"func save = (int n, out ! SaveError) {
+		"	if n == 0 {
+		"		return .full
+		"	}
+		"}
+		"pub func main = () {
+		"	Coroutine(save(0)).detach()
+		"}",
+		"detach_discards_result",
+		11,
+	)
+}
+
+pub func test_keeping_the_task_or_discarding_it_deliberately_is_fine = (ref Tester t) {
+	t.expect_compiles(
+		"error SaveError {
+		"	case full
+		"}
+		"
+		"func save = (int n, out ! SaveError) {
+		"	if n == 0 {
+		"		return .full
+		"	}
+		"}
+		"pub func main = () {
+		"	async {
+		"		var t = Thread(save(0)).start()
+		"		try t.result() catch {
+		"			case .full { Console.write_line(\"full\") }
+		"			case .cancelled { Console.write_line(\"cancelled\") }
+		"		}
+		"		var _ = Coroutine(save(1)).start()
+		"	}
+		"}",
+	)
+}
+
+pub func test_an_infallible_task_still_starts_as_a_statement = (ref Tester t) {
+	t.expect_compiles(
+		"error SaveError {
+		"	case full
+		"}
+		"
+		"func save = (int n, out ! SaveError) {
+		"	if n == 0 {
+		"		return .full
+		"	}
+		"}
+		"func work = (int n) {
+		"}
+		"
+		"pub func main = () {
+		"	async {
+		"		Thread(work(0)).start()
+		"	}
+		"	Coroutine(work(1)).detach()
+		"}",
+	)
+}
+
+pub func test_a_task_with_an_anonymous_error_set_hands_back_its_result = (ref Tester tester) {
+	func fetch = (int id, out int ! [.missing, .slow]) {
+		if id == 0 {
+			return .missing
+		}
+		return id * 10
+	}
+
+	func load = (int id, out int ! Cancelled) {
+		async {
+			var t = Coroutine(fetch(id)).start()
+			const r = t.result()!
+			return r !! -1
+		}
+	}
+
+	func reload = (int id, out int ! Cancelled) {
+		async {
+			var t = Coroutine(fetch(id)).start()
+			var r = t.result()!
+			var u = Coroutine(fetch(id + 1)).start()
+			r = u.result()!
+			return r !! -1
+		}
+	}
+
+	func main = () {
+		Console.write_line("\{load(4) !! 0} \{load(0) !! 0} \{reload(4) !! 0}")
+	}
+	main()
+	tester.expect_output("40 -1 50\n")
+}
+
+pub func test_const_x_f_keeps_an_enum_with_data_value = (ref Tester t) {
+	enum Shape {
+		case dot
+		case circle(int radius)
+	}
+
+	error ShapeError {
+		case bad
+	}
+
+	func make = (int r, out Shape ! ShapeError) {
+		if r < 0 {
+			return ShapeError.bad
+		}
+		return Shape.circle(r)
+	}
+
+	func area = (int r, out int ! ShapeError) {
+		const s = make(r)!
+		match s {
+			case .dot {
+				return 0
+			}
+			case .circle(radius) {
+				return radius * radius * 3
+			}
+		}
+	}
+
+	func main = () {
+		Console.write_line("\{area(2) !! -1} \{area(-1) !! -1}")
+	}
+	main()
+	t.expect_output("12 -1\n")
+}
+
+// A Thread whose function returns a STRUCT: the spawn trampoline named the
+// result by its bare typedef (`Pair`), which the aarch64 companion spells
+// `nm_Pair` (clang: "must use 'struct' tag"), and a GENERIC result
+// (`Cell<int>`) instantiated `Task<Cell>` — dropping the type arguments —
+// so both backends named a `struct Cell` that doesn't exist. The result is
+// now named by its mono struct tag and `Task<T>` keeps `T`'s arguments.
+pub func test_a_struct_typed_task_result = (ref Tester tester) {
+	struct Pair {
+		var int a
+		var int b
+	}
+
+	struct Cell<T> {
+		var T v
+	}
+
+	func make_pair = (int n, out Pair) {
+		return Pair(n, n * 2)
+	}
+
+	func make_cell = (int n, out Cell<int>) {
+		return Cell<int>(n + 1)
+	}
+
+	func main = () {
+		async {
+			var t = Thread(make_pair(3)).start()
+			const p = t.result() !! return
+			var u = Thread(() => make_pair(5)).start()
+			const q = u.result() !! return
+			var v = Thread(make_cell(7)).start()
+			const c = v.result() !! return
+			Console.write_line("\{p.a} \{p.b} \{q.a} \{q.b} \{c.v}")
+		}
+	}
+	main()
+	tester.expect_output("3 6 5 10 8\n")
+}
+
+// A generic System container result: `Buffer<float>` emitted a bare
+// `Buffer` (no such struct) on both backends.
+pub func test_a_buffer_float_task_result = (ref Tester t) {
+	t.expect_error(
+		"import System
+		"
+		"func make_buf = (int n, mv out Buffer<float>) {
+		"	var b = Buffer<float>()
+		"	b.alloc_float(n)
+		"	if 0 < b.cap {
+		"		b.store_float(0, 1.5)
+		"	}
+		"	return b
+		"}
+		"
+		"pub func main = () {
+		"	async {
+		"		var t = Thread(make_buf(4)).start()
+		"		const b = t.result() !! return
+		"		if 0 < b.cap {
+		"			Console.write_line(\"\\{b.load_float(0) == 1.5} \\{b.cap}\")
+		"		}
+		"	}
+		"}",
+		"cannot_access_function",
+		17,
+	)
+}
+
+// The aarch64 companion's typedef must match the aarch64 layout, since its
+// spawn trampoline copies the result struct by value. It wrote a fixed-array
+// field as one element (no length header, no inline elements) and dropped a
+// nullable field's `_has` flag, so the typedef was smaller than the struct
+// and the copy into the result cell overran it (a bus error or segfault).
+pub func test_a_task_result_with_fixed_array_and_nullable_fields = (ref Tester t) {
+	struct Band {
+		var lo = 0
+		var float[4] vals = [0.0, 0.0, 0.0, 0.0]
+	}
+
+	struct Inner {
+		var int a
+		var int b
+	}
+
+	struct Holder {
+		var int? x
+		var Inner? inner
+		var int y
+	}
+
+	func make_band = (int lo, out Band) {
+		var b = Band()
+		b.lo = lo
+		b.vals.set(3, 2.5)
+		return b
+	}
+
+	func make_holder = (int v, out Holder) {
+		return Holder(v, Inner(v, v + 1), v * 3)
+	}
+
+	func main = () {
+		async {
+			var tb = Thread(make_band(7)).start()
+			const b = tb.result() !! return
+			var th = Thread(make_holder(4)).start()
+			const h = th.result() !! return
+			Console.write_line("\{b.lo} \{b.vals.at(3) == 2.5} \{h.x ?? -1} \{h.inner?.b ?? -1} \{h.y}")
+		}
+	}
+	main()
+	t.expect_output("7 true 4 5 12\n")
+}

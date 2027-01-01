@@ -1,0 +1,183 @@
+import System
+import System::Test
+
+// Move-on-last-use inference is RETIRED by D3: a bare `s = t` from another
+// string binding is now a compile error, so `scan_last_use_string_moves` can
+// only ever observe explicitly-spelled transfers (`mv`) or copies
+// (`.copy()`), and it reports NEITHER (an explicit mv already carries
+// `is_moved`; a copy is a fresh value). These pins encode that new reality:
+// explicit transfers are not re-inferred as last-use sites, and no D3-valid
+// shape makes the scanner invent a transfer. The old "detects the pattern"
+// assertions are gone with the inference they measured.
+pub func test_an_explicit_string_mv_is_not_re_inferred_as_a_last_use_site = (ref Tester t) {
+	t.expect_compiles(
+		"var t = \"a\".to_string()
+		"var s = \"b\".to_string()
+		"s = mv t",
+	)
+}
+
+// an explicit declare mv is not re-inferred (loop accumulator shape)
+pub func test_an_explicit_declare_mv_is_not_re_inferred_loop_accumulator_shape = (ref Tester t) {
+	func render = (string[] lines, out string) {
+		var acc = "".to_string()
+		var i = 0
+		while i < lines.length; i += 1 {
+			var next = acc + lines.at(i)
+			acc = mv next
+			i += 1
+		}
+		return acc
+	}
+	func main = () {
+		var lines = ["a".to_string(), "b".to_string()]
+		Console.write_line(render(lines))
+	}
+	main()
+	t.expect_output("a\n")
+}
+
+pub func test_an_explicit_mv_inside_a_switch_case_is_not_re_inferred = (ref Tester t) {
+	t.expect_compiles(
+		"var t = \"a\".to_string()
+		"var s = \"b\".to_string()
+		"switch {
+		"	case true {
+		"		s = mv t
+		"	}
+		"}",
+	)
+}
+
+pub func test_a_copy_source_is_never_inferred_switch_expression_read = (ref Tester tester) {
+	var t = "a".to_string()
+	var s = "b".to_string()
+	s = t.copy()
+	var label = switch {
+		case true -> t
+		case _ -> "z"
+	}
+	Console.write_line(label)
+	tester.expect_output("a\n")
+}
+
+pub func test_a_copy_source_is_never_inferred_read_after_the_assignment = (ref Tester tester) {
+	var t = "a".to_string()
+	var s = "b".to_string()
+	s = t.copy()
+	Console.write_line(t)
+	tester.expect_output("a\n")
+}
+
+// a copy source is never inferred (back-edge re-read of an outer-loop binding)
+pub func test_a_copy_source_is_never_inferred_back_edge_re_read_of_an_outer = (ref Tester tester) {
+	var t = "a".to_string()
+	var s = "b".to_string()
+	var i = 0
+	while i < 3; i += 1 {
+		s = t.copy()
+		Console.write_line(t)
+	}
+	tester.expect_output("a\na\na\n")
+}
+
+// a copy source is never inferred (const source and a sibling branch)
+pub func test_a_copy_source_is_never_inferred_const_source_and_a_sibling = (ref Tester t) {
+	t.expect_compiles(
+		"const t = \"a\".to_string()
+		"var s = \"b\".to_string()
+		"s = t.copy()",
+	)
+}
+
+// a copy source is never inferred (const source and a sibling branch)
+pub func test_a_copy_source_is_never_inferred_const_source_and_a_sibling_2 = (ref Tester t) {
+	t.expect_error(
+		"import System
+		"pub func main = (bool c) {
+		"	var t = \"a\".to_string()
+		"	var s = \"b\".to_string()
+		"	if c {
+		"		s = t.copy()
+		"	} else {
+		"		Console.write(t)
+		"	}
+		"}",
+		"main_parameters",
+		2,
+	)
+}
+
+pub func test_an_explicit_mv_followed_by_a_source_write_is_not_re_inferred = (ref Tester tester) {
+	var t = "a".to_string()
+	mv u = t
+	t = "b".to_string()
+	Console.write(u)
+	tester.expect_output("a")
+}
+
+pub func test_a_function_containing_a_raw_body_contributes_no_sites = (ref Tester t) {
+	t.expect_error(
+		"import System
+		"func probe = (string s, out int) {
+		"	#if META.arch == \"c\" {
+		"		#raw {
+		"			return 0;
+		"		}
+		"	}
+		"}
+		"pub func main = () {
+		"	var t = \"a\".to_string()
+		"	var u = t.copy()
+		"	Console.write(u)
+		"	var n = probe(t)
+		"	Console.write(n.to_string())
+		"}",
+		"missing_return",
+		2,
+	)
+}
+
+pub func test_refuses_non_string_and_compound_assignments = (ref Tester t) {
+	t.expect_compiles(
+		"var t = 5
+		"var s = 6
+		"s = t",
+	)
+}
+
+// refuses non-string and compound assignments
+pub func test_refuses_non_string_and_compound_assignments_2 = (ref Tester t) {
+	t.expect_compiles(
+		"var t = 5
+		"var s = 6
+		"s += t",
+	)
+}
+
+// a checker-hoisted interpolation read of a copy source is not inferred
+pub func test_a_checker_hoisted_interpolation_read_of_a_copy_source_is_not = (ref Tester tester) {
+	var t = "a".to_string()
+	var s = "b".to_string()
+	s = t.copy()
+	Console.write_line("v=\{t}")
+	tester.expect_output("v=a\n")
+}
+
+// an explicit mv declare against a hoisted interpolation read reports nothing
+pub func test_an_explicit_mv_declare_against_a_hoisted_interpolation_read = (ref Tester tester) {
+	var t = "a".to_string()
+	var u = t.copy()
+	Console.write_line("v=\{t}")
+	Console.write_line(u)
+	tester.expect_output("v=a\na\n")
+}
+
+// a hoisted interpolation reading another variable still reports no inference
+pub func test_a_hoisted_interpolation_reading_another_variable_still_reports = (ref Tester tester) {
+	var t = "a".to_string()
+	var s = "b".to_string()
+	s = mv t
+	Console.write_line("v=\{s}")
+	tester.expect_output("v=a\n")
+}

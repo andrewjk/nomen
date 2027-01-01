@@ -1,0 +1,84 @@
+import System
+import System::Test
+
+pub func test_a_task_typed_value_dispatches_wait_through_the_trait = (ref Tester tester) {
+	func work = (uint64 n, out uint64) {
+		return n * 2
+	}
+
+	func join_it = (Awaitable a) {
+		a.wait()
+	}
+
+	func main = () {
+		async {
+			var t = Thread(work(21)).start()
+			join_it(t)
+			Console.write_line(t.result_uint64().to_string())
+		}
+	}
+	main()
+	tester.expect_output("42\n")
+}
+
+pub func test_a_coroutine_s_task_is_awaitable_too = (ref Tester t) {
+	func work = (uint64 n, out uint64) {
+		return n + 1
+	}
+
+	func join_it = (Awaitable a) {
+		a.wait()
+	}
+
+	func main = () {
+		async {
+			var f = Coroutine(work(41))
+			var h = f.start()
+			join_it(h)
+			Console.write_line(h.result_uint64().to_string())
+		}
+	}
+	main()
+	t.expect_output("42\n")
+}
+
+pub func test_non_conforming_types_are_rejected_as_awaitable = (ref Tester t) {
+	t.expect_error(
+		"import System
+		"
+		"pub mv struct NotATask {
+		"	var int x = 0
+		"}
+		"
+		"func join_it = (Awaitable a) {
+		"	a.wait()
+		"}
+		"
+		"pub func main = () {
+		"	var NotATask n = NotATask()
+		"	join_it(n)
+		"}",
+		"type_mismatch",
+		13,
+	)
+}
+
+pub func test_the_awaitable_spec_example_compiles = (ref Tester tester) {
+	func work = (uint64 n, out uint64) {
+		return n * 2
+	}
+
+	func join_it = (Awaitable a) {
+		a.wait()
+	}
+
+	func main = () {
+		async {
+			var t = Thread(work(21)).start()
+			join_it(t)
+			Console.write_line((t.result() !! 0).to_string())
+		}
+	}
+	main()
+	tester.expect_output("42\n")
+}

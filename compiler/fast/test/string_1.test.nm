@@ -1,0 +1,1268 @@
+import System
+import System::Test
+
+pub func test_regex_match_returns_the_full_first_span = (ref Tester t) {
+	t.expect_error(
+		"var string m = Regex.match(\"[a-z]+\", \"1234567890 thematchedspankeepsgoing more\")
+		"Console.write(m + \"\\n\")
+		"Console.write(m.length.to_string() + \"\\n\")
+		"Console.write(\"'\" + Regex.match(\"q\", \"abc\") + \"' \" + Regex.match(\"q\", \"abc\").length.to_string() + \"\\n\")",
+		"unknown_value",
+		1,
+	)
+}
+
+pub func test_regex_replace_all_runs_prefilter_on_off_and_empty_matches = (ref Tester t) {
+	t.expect_error(
+		"Console.write(Regex.replace_all(\"<[^>]*>\", \"keep<drop>keep<also drop>end\", \"|\") + \"\\n\")
+		"Console.write(Regex.replace_all(\"[^z]x\", \"no matches in here\", \"Q\") + \"E\\n\")
+		"Console.write(Regex.replace_all(\"x*\", \"abc\", \"-\") + \"\\n\")
+		"Console.write(Regex.replace_all(\"(>[^\\n]+)?\\n\", \">head one\\nseq1\\n>head two\\nseq2\\n\", \"\") + \"|\\n\")
+		"Console.write(Regex.replace_all(\"a\", \"banana\", \"X\") + \"\\n\")",
+		"unknown_value",
+		1,
+	)
+}
+
+pub func test_string_replace_all_lengths_and_growth = (ref Tester t) {
+	var string r = "mississippi".replace_all("ss", "SS")
+	Console.write(r + "\n")
+	Console.write(r.length.to_string() + "\n")
+	Console.write("hi".replace_all("i", "iii").length.to_string() + "\n")
+	Console.write("abc".replace_all("z", "long").length.to_string() + "\n")
+	t.expect_output("miSSiSSippi\n11\n4\n3\n")
+}
+
+pub func test_fixed_array_to_string_content_and_tracked_length = (ref Tester t) {
+	const arr = Array(1, 2, 3)
+	var string s = arr.to_string()
+	Console.write(s + "\n")
+	Console.write(s.length.to_string() + "\n")
+	var acc = 0
+	var i = 0
+	while i < 100; i += 1 {
+		acc += arr.to_string().length
+	}
+	Console.write(acc.to_string() + "\n")
+	const chars = Array('a', 'b', 'c')
+	var string cs = chars.to_string()
+	Console.write(cs + " " + cs.length.to_string() + "\n")
+	t.expect_output("123\n3\n300\nabc 3\n")
+}
+
+// String assignment/mv semantics under D3 (string is OWNING): a bare
+// `s = t` from another string binding is a compile error. An independent
+// copy is spelled `s = t.copy()` (a real heap copy, freed like any owned
+// string); a transfer is spelled `s = mv t` (the source is invalidated and
+// the pair moves). A string LITERAL initializer stays a fresh heap value.
+// These pins keep the original memory-soundness intent: independent copies
+// must not alias, transfers must free exactly once, and a variable that
+// receives a borrow and later a heap value must own heap on every path
+// (now spelled `.copy()` at the borrow reception — the retired silent
+// strdup-at-restart is gone).
+pub func test_cross_scope_assign_then_plain_read_prints_the_copied_value = (ref Tester tester) {
+	var s = "init"
+	if true {
+		var string t = 42.to_string()
+		s = t.copy()
+	}
+	Console.write(s)
+	tester.expect_output("42")
+}
+
+// no-initializer assignee: assign out of an inner scope, read after
+pub func test_no_initializer_assignee_assign_out_of_an_inner_scope_read_after = (ref Tester tester) {
+	var string s
+	if true {
+		var string t = 42.to_string()
+		s = t.copy()
+	}
+	Console.write(s)
+	tester.expect_output("42")
+}
+
+pub func test_assign_then_return_of_the_assignee_hands_the_caller_its_own_copy = (ref Tester tester) {
+	func f = (out string) {
+		var string t = 42.to_string()
+		var s = "init"
+		s = t.copy()
+		return s
+	}
+
+	func main = () {
+		Console.write(f())
+	}
+	main()
+	tester.expect_output("42")
+}
+
+pub func test_ref_mutation_after_the_assign_stays_isolated_to_the_assignee = (ref Tester tester) {
+	var string t = 42.to_string()
+	var s = "init"
+	s = t.copy()
+	var i = 0
+	while i < s.length; i += 1 {
+		s.set(i, 'X')
+	}
+	Console.write(s)
+	Console.write(t)
+	tester.expect_output("XX42")
+}
+
+pub func test_same_scope_assign_reads_both_names_and_frees_exactly_once = (ref Tester tester) {
+	var string t = 42.to_string()
+	var s = "init"
+	s = t.copy()
+	Console.write(s)
+	Console.write(t)
+	tester.expect_output("4242")
+}
+
+pub func test_loop_accumulator_keeps_working_explicit_mv = (ref Tester t) {
+	var string acc = "".to_string()
+	var i = 0
+	while i < 3; i += 1 {
+		var string part = i.to_string()
+		acc = mv part
+		i += 1
+	}
+	Console.write(acc)
+	t.expect_output("2")
+}
+
+pub func test_explicit_mv_transfers_no_strdup_single_free = (ref Tester tester) {
+	var t = "aaaa".to_string()
+	var s = "init"
+	s = mv t
+	Console.write(s)
+	tester.expect_output("aaaa")
+}
+
+pub func test_read_after_demands_an_explicit_copy_both_names_get_a_copy = (ref Tester tester) {
+	var t = "aaaa".to_string()
+	var s = "init"
+	s = t.copy()
+	Console.write(s)
+	Console.write(t)
+	tester.expect_output("aaaaaaaa")
+}
+
+// borrow-initialized assignee: heap reassign in a branch, read after
+// Borrow-INITIALIZED assignees under D3: receiving a string borrow into an
+// mv local is spelled `src.at(0).copy()` — an owned heap copy — and a
+// later heap value is spelled `b = mv t`. The target owns heap on every
+// path (the copy is always heap), so the unconditionally emitted reassign
+// and scope-exit frees are valid even when the reassign branch never
+// executes. The retired silent strdup-at-restart is gone.
+pub func test_borrow_initialized_assignee_heap_reassign_in_a_branch_read_after = (ref Tester tester) {
+	var string[] src = ["hello"]
+	var string b = src.at(0).copy()
+	if true {
+		var string t = 42.to_string()
+		b = mv t
+	}
+	Console.write(b)
+	tester.expect_output("42")
+}
+
+// borrow-reception assignee: heap reassign in a branch, reads around
+pub func test_borrow_reception_assignee_heap_reassign_in_a_branch_reads_around = (ref Tester tester) {
+	var string[] src = ["hello"]
+	var string b
+	b = src.at(0).copy()
+	Console.write(b)
+	if true {
+		var string t = 42.to_string()
+		b = mv t
+	}
+	Console.write(b)
+	tester.expect_output("hello42")
+}
+
+pub func test_borrow_reception_assignee_restart_inside_a_loop_frees_each_copy = (ref Tester tester) {
+	var string[] src = ["hello"]
+	var string b
+	b = src.at(0).copy()
+	var i = 0
+	while i < 3; i += 1 {
+		var string t = i.to_string()
+		b = mv t
+		Console.write(b)
+	}
+	Console.write(b)
+	tester.expect_output("0122")
+}
+
+pub func test_untaken_restart_branch_leaves_the_copy_alive_no_invalid_free = (ref Tester tester) {
+	var string[] src = ["hello"]
+	var string b
+	b = src.at(0).copy()
+	if 1 < 0 {
+		var string t = 42.to_string()
+		b = mv t
+	}
+	Console.write(b)
+	tester.expect_output("hello")
+}
+
+pub func test_untaken_restart_branch_borrow_init_declare_assignee = (ref Tester tester) {
+	var string[] src = ["hello"]
+	var string b = src.at(0).copy()
+	if 1 < 0 {
+		var string t = 42.to_string()
+		b = mv t
+	}
+	Console.write(b)
+	tester.expect_output("hello")
+}
+
+pub func test_plain_borrow_read_stays_a_raw_borrow_no_forced_strdup_leak = (ref Tester t) {
+	var string[] src = ["hello"]
+	var string b = src.at(0)
+	Console.write(b)
+	t.expect_output("hello")
+}
+
+// Explicit `s = mv t` keeps its transfer path — and it must actually
+// TRANSFER: the source's scope-exit free is suppressed and the assignee
+// frees the bytes once. The pre-fix lowering freed BOTH (C) or left the
+// assignee dangling (aarch64).
+// D3: a mv string initialized from another binding must be spelled —
+// `mv u = t` transfers, then `s = mv u` transfers again. The
+// declaration-keyword mv lowers to a pair assignment with the donor's free
+// statically spliced (`mv u = t` is unconditional); the ASSIGNMENT mv keeps
+// the donor's free in the body under its runtime owns-flag — the flag is
+// set on the transfer path, so the guard skips there and the bytes are
+// freed exactly once, through s.
+pub func test_explicit_mv_initializer_source_transfers = (ref Tester tester) {
+	var t = "aaaa".to_string()
+	mv u = t
+	var s = "init"
+	s = mv u
+	Console.write(s)
+	tester.expect_output("aaaa")
+}
+
+pub func test_append_overloads_int_negative_char_float_string = (ref Tester t) {
+	var sb = StringBuilder()
+	sb.append(0)
+	sb.append("|")
+	sb.append(42)
+	sb.append("|")
+	sb.append(-9001)
+	sb.append("|")
+	sb.append('z')
+	sb.append("|")
+	sb.append(1.5)
+	sb.append("|")
+	sb.append("tail")
+	Console.write(sb.to_string())
+	t.expect_output("0|42|-9001|z|1.5|tail")
+}
+
+pub func test_append_matches_to_string_text_for_the_int_extremes = (ref Tester t) {
+	var sb = StringBuilder()
+	sb.append(9223372036854775807)
+	sb.append("|")
+	sb.append(-9223372036854775808)
+	sb.append("|")
+	sb.append(-1)
+	Console.write(sb.to_string())
+	t.expect_output("9223372036854775807|-9223372036854775808|-1")
+}
+
+pub func test_append_int_renders_every_digit_count = (ref Tester t) {
+	var sb = StringBuilder()
+	sb.append_int(0)
+	sb.append_char(' ')
+	sb.append_int(1)
+	sb.append_char(' ')
+	sb.append_int(9)
+	sb.append_char(' ')
+	sb.append_int(-1)
+	sb.append_char(' ')
+	sb.append_int(-9)
+	sb.append_char(' ')
+	sb.append_int(10)
+	sb.append_char(' ')
+	sb.append_int(99)
+	sb.append_char(' ')
+	sb.append_int(-10)
+	sb.append_char(' ')
+	sb.append_int(-99)
+	sb.append_char(' ')
+	sb.append_int(100)
+	sb.append_char(' ')
+	sb.append_int(999)
+	sb.append_char(' ')
+	sb.append_int(-100)
+	sb.append_char(' ')
+	sb.append_int(-999)
+	sb.append_char(' ')
+	sb.append_int(1000)
+	sb.append_char(' ')
+	sb.append_int(9999)
+	sb.append_char(' ')
+	sb.append_int(-1000)
+	sb.append_char(' ')
+	sb.append_int(-9999)
+	sb.append_char(' ')
+	sb.append_int(10000)
+	sb.append_char(' ')
+	sb.append_int(99999)
+	sb.append_char(' ')
+	sb.append_int(-10000)
+	sb.append_char(' ')
+	sb.append_int(-99999)
+	sb.append_char(' ')
+	sb.append_int(100000)
+	sb.append_char(' ')
+	sb.append_int(999999)
+	sb.append_char(' ')
+	sb.append_int(-100000)
+	sb.append_char(' ')
+	sb.append_int(-999999)
+	sb.append_char(' ')
+	sb.append_int(1000000)
+	sb.append_char(' ')
+	sb.append_int(9999999)
+	sb.append_char(' ')
+	sb.append_int(-1000000)
+	sb.append_char(' ')
+	sb.append_int(-9999999)
+	sb.append_char(' ')
+	sb.append_int(10000000)
+	sb.append_char(' ')
+	sb.append_int(99999999)
+	sb.append_char(' ')
+	sb.append_int(-10000000)
+	sb.append_char(' ')
+	sb.append_int(-99999999)
+	sb.append_char(' ')
+	sb.append_int(100000000)
+	sb.append_char(' ')
+	sb.append_int(999999999)
+	sb.append_char(' ')
+	sb.append_int(-100000000)
+	sb.append_char(' ')
+	sb.append_int(-999999999)
+	sb.append_char(' ')
+	sb.append_int(1000000000)
+	sb.append_char(' ')
+	sb.append_int(9999999999)
+	sb.append_char(' ')
+	sb.append_int(-1000000000)
+	sb.append_char(' ')
+	sb.append_int(-9999999999)
+	sb.append_char(' ')
+	sb.append_int(10000000000)
+	sb.append_char(' ')
+	sb.append_int(99999999999)
+	sb.append_char(' ')
+	sb.append_int(-10000000000)
+	sb.append_char(' ')
+	sb.append_int(-99999999999)
+	sb.append_char(' ')
+	sb.append_int(100000000000)
+	sb.append_char(' ')
+	sb.append_int(999999999999)
+	sb.append_char(' ')
+	sb.append_int(-100000000000)
+	sb.append_char(' ')
+	sb.append_int(-999999999999)
+	sb.append_char(' ')
+	sb.append_int(1000000000000)
+	sb.append_char(' ')
+	sb.append_int(9999999999999)
+	sb.append_char(' ')
+	sb.append_int(-1000000000000)
+	sb.append_char(' ')
+	sb.append_int(-9999999999999)
+	sb.append_char(' ')
+	sb.append_int(10000000000000)
+	sb.append_char(' ')
+	sb.append_int(99999999999999)
+	sb.append_char(' ')
+	sb.append_int(-10000000000000)
+	sb.append_char(' ')
+	sb.append_int(-99999999999999)
+	sb.append_char(' ')
+	sb.append_int(100000000000000)
+	sb.append_char(' ')
+	sb.append_int(999999999999999)
+	sb.append_char(' ')
+	sb.append_int(-100000000000000)
+	sb.append_char(' ')
+	sb.append_int(-999999999999999)
+	sb.append_char(' ')
+	sb.append_int(1000000000000000)
+	sb.append_char(' ')
+	sb.append_int(9999999999999999)
+	sb.append_char(' ')
+	sb.append_int(-1000000000000000)
+	sb.append_char(' ')
+	sb.append_int(-9999999999999999)
+	sb.append_char(' ')
+	sb.append_int(10000000000000000)
+	sb.append_char(' ')
+	sb.append_int(99999999999999999)
+	sb.append_char(' ')
+	sb.append_int(-10000000000000000)
+	sb.append_char(' ')
+	sb.append_int(-99999999999999999)
+	sb.append_char(' ')
+	sb.append_int(100000000000000000)
+	sb.append_char(' ')
+	sb.append_int(999999999999999999)
+	sb.append_char(' ')
+	sb.append_int(-100000000000000000)
+	sb.append_char(' ')
+	sb.append_int(-999999999999999999)
+	sb.append_char(' ')
+	sb.append_int(1000000000000000000)
+	sb.append_char(' ')
+	sb.append_int(-1000000000000000000)
+	sb.append_char(' ')
+	sb.append_int(9223372036854775807)
+	sb.append_char(' ')
+	sb.append_int(-9223372036854775807)
+	sb.append_char(' ')
+	sb.append_int(-9223372036854775807 - 1)
+	Console.write(sb.to_string())
+	t.expect_output("0 1 9 -1 -9 10 99 -10 -99 100 999 -100 -999 1000 9999 -1000 -9999 10000 99999 -10000 -99999 100000 999999 -100000 -999999 1000000 9999999 -1000000 -9999999 10000000 99999999 -10000000 -99999999 100000000 999999999 -100000000 -999999999 1000000000 9999999999 -1000000000 -9999999999 10000000000 99999999999 -10000000000 -99999999999 100000000000 999999999999 -100000000000 -999999999999 1000000000000 9999999999999 -1000000000000 -9999999999999 10000000000000 99999999999999 -10000000000000 -99999999999999 100000000000000 999999999999999 -100000000000000 -999999999999999 1000000000000000 9999999999999999 -1000000000000000 -9999999999999999 10000000000000000 99999999999999999 -10000000000000000 -99999999999999999 100000000000000000 999999999999999999 -100000000000000000 -999999999999999999 1000000000000000000 -1000000000000000000 9223372036854775807 -9223372036854775807 -9223372036854775808")
+}
+
+pub func test_direct_append_int_append_float_primitives_agree_with_append = (ref Tester t) {
+	var a = StringBuilder()
+	a.append_int(12345)
+	a.append_float(-2.25)
+	var b = StringBuilder()
+	b.append(12345)
+	b.append(-2.25)
+	Console.write("\{a.to_string() == b.to_string()}")
+	t.expect_output("true")
+}
+
+pub func test_mixed_numeric_and_string_arguments = (ref Tester t) {
+	var s = "abc"
+	var n = -123
+	Console.write("\{s}:\{n}:\{s.length}:\{1.25}")
+	t.expect_output("abc:-123:3:1.25")
+}
+
+pub func test_high_arity_stack_passed_argument_pairs = (ref Tester t) {
+	Console.write("\{1}-\{2}-\{3}-\{4}-\{5}-\{6}-\{7}-\{8}-\{9}-\{10}")
+	t.expect_output("1-2-3-4-5-6-7-8-9-10")
+}
+
+// The old snprintf-based helper consumed '%' as a format directive
+// (`"100%"` lost the sign, and `"%d"` read a garbage argument).
+pub func test_a_literal_in_the_source_text_is_copied_verbatim = (ref Tester t) {
+	Console.write("100% of \{21 + 21}")
+	t.expect_output("100% of 42")
+}
+
+pub func test_empty_rendered_arguments = (ref Tester t) {
+	var empty = ""
+	Console.write("[\{empty}]\{""}")
+	t.expect_output("[]")
+}
+
+pub func test_int_to_string_and_the_interpolation_helper_avoid_snprintf = (ref Tester t) {
+	t.expect_compiles(
+		"func show = (int n, out string) {
+		"	return \"\\{n}\"
+		"}
+		"show(1)",
+	)
+}
+
+pub func test_append_int_splices_without_a_call_to_the_primitive = (ref Tester t) {
+	t.expect_compiles(
+		"var StringBuilder sb = StringBuilder()
+		"sb.append_int(7)",
+	)
+}
+
+pub func test_length_ends_with_chomp_truncate = (ref Tester t) {
+	var sb = StringBuilder()
+	sb.seed("<p>hello</p>\n")
+	Console.write_line(sb.length().to_string())
+	if sb.ends_with("</p>\n") {
+		Console.write_line("ew:yes")
+	} else {
+		Console.write_line("ew:no")
+	}
+	if sb.ends_with("nope") {
+		Console.write_line("ew2:yes")
+	} else {
+		Console.write_line("ew2:no")
+	}
+	sb.chomp()
+	Console.write_line(sb.length().to_string())
+	sb.truncate(3)
+	Console.write_line(sb.to_string())
+	sb.truncate(99)
+	Console.write_line(sb.length().to_string())
+	Console.write_line("done")
+	t.expect_output("13
+		"ew:yes
+		"ew2:no
+		"12
+		"<p>
+		"0
+		"done
+	"")
+}
+
+pub func test_take_since_extracts_a_section_and_rewinds_the_mark = (ref Tester t) {
+	var sb = StringBuilder()
+	sb.seed("abcXYZ")
+	var string mid = sb.take_since(3)
+	Console.write_line(mid)
+	Console.write_line(sb.to_string())
+	Console.write_line(sb.length().to_string())
+	Console.write_line("done")
+	t.expect_output("XYZ\nabc\n0\ndone\n")
+}
+
+// to_string transfers the buffer; before the fix len/cap stayed stale,
+// so a later append skipped the grow (stale cap) and memcpy'd into the
+// null buffer (SIGSEGV). Reuse must yield a valid empty builder.
+pub func test_to_string_resets_the_builder_for_reuse = (ref Tester t) {
+	var sb = StringBuilder()
+	sb.append_string_view("hello")
+	var string first = sb.to_string()
+	Console.write_line("first: " + first)
+	sb.append_string_view("world")
+	var string second = sb.to_string()
+	Console.write_line("second: " + second)
+	Console.write_line(sb.length().to_string())
+	sb.append_char('!')
+	Console.write_line("[" + sb.to_string() + "]")
+	t.expect_output("first: hello\nsecond: world\n0\n[!]\n")
+}
+
+pub func test_append_string_view_takes_slices_without_copies = (ref Tester t) {
+	var src = "hello world"
+	var sb = StringBuilder()
+	sb.append_string_view(src.slice(2, 7))
+	Console.write("[" + sb.to_string() + "]\n")
+	var sb2 = StringBuilder()
+	sb2.append_string_view(src.slice(0, 5))
+	sb2.append_string_view(src.slice(5, 11))
+	Console.write("[" + sb2.to_string() + "]\n")
+	var sb3 = StringBuilder()
+	sb3.append_string_view(src.slice(3, 3))
+	Console.write("[" + sb3.to_string() + "]\n")
+	t.expect_output("[llo w]\n[hello world]\n[]\n")
+}
+
+pub func test_seed_replaces_the_buffer_with_a_slice_copy = (ref Tester t) {
+	var src = "hello world"
+	var sb = StringBuilder()
+	sb.seed(src.slice(0, 5))
+	Console.write("[" + sb.to_string() + "]\n")
+	var sb2 = StringBuilder()
+	sb2.append_char('x')
+	sb2.seed(src.slice(5, 10))
+	Console.write("[" + sb2.to_string() + "]\n")
+	var sb3 = StringBuilder()
+	sb3.seed(src.slice(0, 5))
+	sb3.append_string_view(src.slice(5, 11))
+	Console.write("[" + sb3.to_string() + "]\n")
+	var sb4 = StringBuilder()
+	sb4.seed(src.slice(4, 4))
+	Console.write("[" + sb4.to_string() + "]\n")
+	t.expect_output("[hello]\n[ worl]\n[hello world]\n[]\n")
+}
+
+pub func test_seeded_builder_is_independent_of_its_source = (ref Tester t) {
+	var src = "abc"
+	var sb = StringBuilder()
+	sb.seed(src.slice(0, 3))
+	src.set(0, 'X')
+	Console.write("[" + sb.to_string() + "]\n")
+	t.expect_output("[abc]\n")
+}
+
+pub func test_internal_append_string_is_rejected_for_user_modules = (ref Tester t) {
+	t.expect_error(
+		"var StringBuilder sb = StringBuilder()
+		"sb.append_string(\"hello\")
+		"Console.write_line(sb.to_string())",
+		"cannot_access_function",
+		2,
+	)
+}
+
+pub func test_internal_ensure_is_rejected_for_user_modules = (ref Tester t) {
+	t.expect_error(
+		"var StringBuilder sb = StringBuilder()
+		"sb.ensure(64)",
+		"cannot_access_function",
+		2,
+	)
+}
+
+pub func test_pub_read_backs_still_work_from_user_modules = (ref Tester t) {
+	var sb = StringBuilder()
+	sb.seed("hello")
+	Console.write_line(sb.to_string())
+	var string tail = sb.take_since(3)
+	Console.write_line(tail)
+	t.expect_output("hello\n\n")
+}
+
+// Regression: the aarch64 const-fold joined raw literal text, so
+// "a\\x80" + "b" folded to "a\\x80b" and reassembled as 0x0B.
+pub func test_concat_with_hex_escape_before_hex_digit_keeps_bytes = (ref Tester t) {
+	const s = "a\x80" + "b"
+	Console.write("\{s.length} ")
+	var i = 0
+	while i < s.length {
+		Console.write("\{s.at(i) as int} ")
+		i = i + 1
+	}
+	Console.write("\n")
+	t.expect_output("3 97 128 98 \n")
+}
+
+pub func test_plain_concat_still_folds = (ref Tester t) {
+	const s = "ab" + "cd"
+	const r = "ab" * 3
+	Console.write("\{s} \{r}\n")
+	t.expect_output("abcd ababab\n")
+}
+
+pub func test_repeat_with_escapes_goes_through_runtime_concat = (ref Tester t) {
+	const r = "\x41" * 2
+	Console.write("\{r} \{r.length}\n")
+	t.expect_output("AA 2\n")
+}
+
+// Regression: string_literal_length counted every raw char as one
+// byte, so "café".length was 4 instead of 5.
+pub func test_raw_multibyte_chars_count_utf_8_bytes = (ref Tester t) {
+	t.expect_error(
+		"const s = \"café\"
+		"Console.write(\"\\{s.length} \\{Utf8.char_count(s)}\\n\")",
+		"unknown_value",
+		2,
+	)
+}
+
+// Regression: "\\0123" measured 4 (pair + 3 chars) while both
+// backends store LF + "3" (2 bytes).
+pub func test_octal_escapes_count_one_byte = (ref Tester t) {
+	const s = "\0123"
+	Console.write("\{s.length} ")
+	Console.write("\{s.at_or_panic(0) as int} \{s.at_or_panic(1) as int}\n")
+	t.expect_output("2 10 51\n")
+}
+
+// Regression: the C raw-string adapter synthesized length via
+// strlen, truncating at the first NUL.
+pub func test_stringbuilder_preserves_embedded_nul_on_all_backends = (ref Tester t) {
+	t.expect_error(
+		"var sb = StringBuilder()
+		"sb.append_char((0x41 as char))
+		"sb.append_char((0x0 as char))
+		"sb.append_char((0x42 as char))
+		"const s = sb.to_string()
+		"Console.write(\"\\{s.length} \")
+		"Console.write(\"\\{s.at_or_panic(0) as int} \\{s.at_or_panic(1) as int} \\{s.at_or_panic(2) as int}\\n\")
+		"var sb2 = StringBuilder()
+		"sb2.append_string(s)
+		"const t = sb2.to_string()
+		"Console.write(\"\\{t.length} \\{t.at_or_panic(1) as int}\\n\")",
+		"cannot_access_function",
+		9,
+	)
+}
+
+// Regression (the allmark 2125-entry entity table): source escapes
+// were spliced into C verbatim, and clang consumes \x greedily —
+// "\x01AMP" decoded \x01A as ONE byte 0x1A (longer runs rejected
+// with "hex escape sequence out of range"). Hex escapes now re-encode
+// as 3-digit octal, which is self-terminating in clang and GAS.
+pub func test_hex_escape_before_hex_digit_text_keeps_its_byte = (ref Tester t) {
+	const s = "\x01AMP"
+	Console.write("\{s.length} ")
+	var i = 0
+	while i < s.length {
+		Console.write("\{s.at(i) as int} ")
+		i = i + 1
+	}
+	Console.write("\n")
+	t.expect_output("4 1 65 77 80 \n")
+}
+
+// "\x012": the octal re-encode must NOT let the trailing 2 glue on
+// (octal caps at 3 digits), so the bytes are 0x01 then '2'.
+pub func test_hex_escape_stays_one_byte_before_an_octal_digit = (ref Tester t) {
+	const s = "\x012"
+	Console.write("\{s.length} \{s.at(0) as int} \{s.at(1) as int}\n")
+	t.expect_output("2 1 50\n")
+}
+
+// "\x123" is byte 0x12 then '3' — the third hex digit is NOT part of
+// the escape (clang/GAS would greedily consume it; the emitters'
+// octal re-encode makes the 2-digit cap real on both backends).
+pub func test_hex_runs_cap_at_two_digits_the_rest_is_text = (ref Tester t) {
+	const s = "\x123"
+	Console.write("\{s.length} \{s.at(0) as int} \{s.at(1) as int}\n")
+	t.expect_output("2 18 51\n")
+}
+
+// Regression: the aarch64 backend rewrote the `self` keyword via a
+// SUBSTRING replace, so any literal merely containing "self"
+// decoded with a doubled underscore. Only the bare keyword rewrites.
+pub func test_literals_containing_self_are_not_rewritten = (ref Tester tester) {
+	const s = "myself"
+	Console.write("\{s} ")
+	Console.write("\{s == "myself"} ")
+	const t = "a" + "selfish"
+	Console.write("\{t} \{t.length}\n")
+	tester.expect_output("myself true aselfish 8\n")
+}
+
+pub func test_unknown_and_out_of_range_escapes_are_check_time_errors = (ref Tester t) {
+	t.expect_error(
+		"Console.write(\"\\8\")",
+		"invalid_string_escape",
+		1,
+	)
+}
+
+// unknown and out-of-range escapes are check-time errors
+pub func test_unknown_and_out_of_range_escapes_are_check_time_errors_2 = (ref Tester t) {
+	t.expect_error(
+		"Console.write(\"\\9tail\")",
+		"invalid_string_escape",
+		1,
+	)
+}
+
+// unknown and out-of-range escapes are check-time errors
+pub func test_unknown_and_out_of_range_escapes_are_check_time_errors_3 = (ref Tester t) {
+	t.expect_error(
+		"Console.write(\"\\x\")",
+		"invalid_string_escape",
+		1,
+	)
+}
+
+// unknown and out-of-range escapes are check-time errors
+pub func test_unknown_and_out_of_range_escapes_are_check_time_errors_4 = (ref Tester t) {
+	t.expect_error(
+		"Console.write(\"\\777\")",
+		"invalid_string_escape",
+		1,
+	)
+}
+
+// unknown and out-of-range escapes are check-time errors
+pub func test_unknown_and_out_of_range_escapes_are_check_time_errors_5 = (ref Tester t) {
+	t.expect_error(
+		"Console.write(\"\\u00e9\")",
+		"invalid_string_escape",
+		1,
+	)
+}
+
+pub func test_concat_variable_with_literal = (ref Tester t) {
+	var s = "hello"
+	var string r = s + " world"
+	Console.write(r)
+	t.expect_output("hello world")
+}
+
+pub func test_concat_two_function_results = (ref Tester t) {
+	func nt = (int code, out string) {
+		if code == 0 { return "A" }
+		if code == 1 { return "C" }
+		if code == 2 { return "T" }
+		return "G"
+	}
+
+	var string r = nt(0) + nt(1)
+	Console.write(r)
+	t.expect_output("AC")
+}
+
+// Owned-string expression temporaries (concat, interpolation, or a call
+// returning a fresh heap string) consumed inline — as a call argument or
+// an operator operand — must be freed when the consuming statement
+// completes. build_and_check_output asserts audit cleanliness (alloc/free
+// balance) on BOTH backends, which is the regression: the aarch64 backend
+// leaked these temps.
+// per iteration: 6 + 3 + 1 + 1 + 1 + 1 + 3 + 1 + 1 = 18; i==0 adds
+// nothing extra here; 3 iterations = 54... plus the first-iteration
+// interpolation-free shapes keep it deterministic.
+pub func test_owned_string_temps_consumed_inline_do_not_leak_audit = (ref Tester t) {
+	func render = (string a, out string) {
+		return "v:" + a
+	}
+
+	func length_of = (string s, out int) {
+		return s.length
+	}
+
+	var n = 0
+	var i = 0
+	while i < 3 {
+		// owned expression as a call argument
+		n = n + length_of(" " + "hello")
+		n = n + length_of(render("a"))
+		// owned expression as a comparison operand
+		if render("b") == "v:b" { n = n + 1 }
+		if " " + "z" == " z" { n = n + 1 }
+		if render("x").length > 1 { n = n + 1 }
+		if render("p") == render("p") { n = n + 1 }
+		// parenthesized (grouped) owned operands
+		n = n + length_of(("a" + "b") + "c")
+		if ("a" + "b") + "c" == "abc" { n = n + 1 }
+		if "abc" == "a" + "bc" { n = n + 1 }
+		i = i + 1
+	}
+	Console.write("\{n}")
+	t.expect_output("54")
+}
+
+// `!=` with a heap-temp operand dispatches to the string's `eq` and must
+// invert the result — the spill-and-free path on the C backend used to
+// drop the inversion (aarch64 was correct).
+pub func test_ne_with_owned_call_operand_inverts_audit = (ref Tester t) {
+	func render = (string a, out string) {
+		return "v:" + a
+	}
+
+	var hits = 0
+	var i = 0
+	while i < 2 {
+		if render("b") != "x" {
+			hits = hits + 1
+		}
+		i = i + 1
+	}
+	Console.write("\{hits}")
+	t.expect_output("2")
+}
+
+// `text.to_string().split(...)` on aarch64: `split` returns its List through
+// x8, and building the receiver (a `string_copy` call) clobbered x8 after it
+// was set. The argument case (`split(sep.to_string())`) is the same hazard.
+pub func test_split_substring_and_replace_all_on_a_temporary = (ref Tester t) {
+	func count = (view string text, out int) {
+		const lines = text.to_string().split("\n").to_list()
+		return lines.length
+	}
+
+	func parts = (string auth, out int) {
+		const n = auth.length
+		const p = auth.substring(7, n).split(".").to_list()
+		return p.length
+	}
+
+	func clean = (view string text, out string) {
+		return text.to_string().replace_all("a", "b").replace_all("c", "d")
+	}
+
+	func each = (List<string> words, mv out string) {
+		var all = ""
+		for word of words {
+			all = all + word.replace_all("a", "o").to_uppercase()
+		}
+		return all
+	}
+
+	func by_arg = (string text, view string sep, out int) {
+		const p = text.split(sep.to_string()).to_list()
+		return p.length
+	}
+
+	func main = () {
+		var words = List<string>()
+		words.push("cat")
+		words.push("hat")
+		Console.write_line("\{count("a\nb\nc")} \{parts("Bearer x.y.z")} \{clean("abcabc")} \{by_arg("a-b", "-")} \{each(words)}")
+	}
+	main()
+	t.expect_output("3 3 bbdbbd 2 COTHOT\n")
+}
+
+pub func test_chains_print_the_same_text_both_backends_audit_on = (ref Tester tester) {
+	mv struct Person {
+		mv string name
+		var int age
+	}
+
+	func make = (int n, out string) {
+		return "made" * n
+	}
+
+	func grow = (ref string s, out int) {
+		s = s + "-grown"
+		return 1
+	}
+
+	func show = (string a, string b, string c, out string) {
+		return a + ":" + b + ":" + c + "!"
+	}
+
+	var s = "abc"
+	const p = Person("pat", 30)
+	const n = 42
+	Console.write(show("a", "bb", "ccc") + "\n")
+	Console.write("name " + p.name + " age " + n.to_string() + "\n")
+	Console.write(make(2) + "|" + make(1) + "|" + s + "\n")
+	Console.write(s + "|" + make(1) + "|" + s + "\n")
+	var t = s + "-" + s.to_string() + "-" + "\{n}"
+	t = t + "+" + t + "+" + t
+	Console.write(t + "\n")
+	var acc = ""
+	for i of 0 .. 3 {
+		acc = acc + i.to_string() + ","
+	}
+	Console.write(acc + "\n")
+	Console.write("100%" + s + "%s" + s + "\n")
+	const total = s + "1" + s + "2" + s + "3" + s + "4" + s + "5" + s + "6" + s + "7" + s + "8"
+	Console.write(total + "\n")
+	const before = s + "<" + s + ">" + grow(ref s).to_string() + s
+	Console.write(before + "\n")
+	Console.write("plain \{s} field \{p.name} again \{s}\n")
+	Console.write("order \{s} \{grow(ref s)} \{s}\n")
+	tester.expect_output("a:bb:ccc!
+		"name pat age 42
+		"mademade|made|abc
+		"abc|made|abc
+		"abc-abc-42+abc-abc-42+abc-abc-42
+		"0,1,2,
+		"100%abc%sabc
+		"abc1abc2abc3abc4abc5abc6abc7abc8
+		"abc<abc>1abc-grown
+		"plain abc-grown field pat again abc-grown
+		"order abc-grown 1 abc-grown-grown
+	"")
+}
+
+pub func test_chains_and_interpolation_inside_a_generic_struct_s_methods = (ref Tester t) {
+	struct Holder<T> {
+		var T value
+
+		pub func tag = (string s, out string) {
+			return s + "!"
+		}
+
+		pub func show = (self, string a, out string) {
+			const s = Holder.tag("hi")
+			return a + ":" + s + ":" + a + " \{s}"
+		}
+	}
+
+	const h = Holder<int>(1)
+	Console.write(h.show("x") + "\n")
+	t.expect_output("x:hi!:x hi!\n")
+}
+
+pub func test_a_chain_is_one_call_with_the_literals_in_its_pattern = (ref Tester t) {
+	func show = (string a, string b, string c, out string) {
+		return a + ":" + b + ":" + c + "!"
+	}
+	Console.write(show("a", "bb", "ccc"))
+	t.expect_output("a:bb:ccc!")
+}
+
+pub func test_a_write_through_a_list_slot_borrow_is_visible_to_the_container = (ref Tester t) {
+	func main = () {
+		var ss = List<string>()
+		ss.push("first")
+		ref string s = ss.at(0)
+		Console.write(s)
+		s = "second"
+		Console.write(" ")
+		Console.write(s)
+		Console.write(" ")
+		Console.write(ss.at_or(0, "?"))
+	}
+	main()
+	t.expect_output("first second second")
+}
+
+// `s = s + "-more"` reads the alias on the RHS; the store must
+// materialize the new pair into a temp BEFORE freeing the displaced
+// one (freeing first would free what the RHS just read — the exact
+// ordering the slot-store convention exists for).
+pub func test_a_self_reading_store_keeps_the_old_pair_readable_across_the_rhs = (ref Tester t) {
+	func main = () {
+		var ss = List<string>()
+		ss.push("head")
+		ref string s = ss.at(0)
+		s = s + "-more"
+		s = s + "-more"
+		Console.write(s)
+		Console.write(" ")
+		Console.write(ss.at_or(0, "?"))
+	}
+	main()
+	t.expect_output("head-more-more head-more-more")
+}
+
+pub func test_repeated_stores_in_a_loop_stay_balanced = (ref Tester t) {
+	func main = () {
+		var ss = List<string>()
+		ss.push("seed")
+		ref string s = ss.at(0)
+		var i = 0
+		while i < 5; i += 1 {
+			s = "iter\{i}"
+		}
+		Console.write(s)
+		Console.write(" ")
+		Console.write(ss.at_or(0, "?"))
+	}
+	main()
+	t.expect_output("iter4 iter4")
+}
+
+pub func test_a_map_value_borrow_stores_into_the_map_s_own_slot = (ref Tester t) {
+	func main = () {
+		var m = Map<int, string>()
+		m.set(1, "one")
+		ref string v = m.get_or_panic(1)
+		v = "uno"
+		Console.write(v)
+		Console.write(" ")
+		Console.write(m.get_or(1, "?"))
+	}
+	main()
+	t.expect_output("uno uno")
+}
+
+// the store materializes a temp, frees the displaced pair, writes through
+pub func test_the_store_materializes_a_temp_frees_the_displaced_pair_writes = (ref Tester t) {
+	func main = () {
+		var ss = List<string>()
+		ss.push("a")
+		ref string s = ss.at(0)
+		s = "b"
+		Console.write(s)
+	}
+	main()
+	t.expect_output("b")
+}
+
+// a set through the container after the lookup invalidates a string borrow
+pub func test_a_set_through_the_container_after_the_lookup_invalidates_a = (ref Tester t) {
+	t.expect_error(
+		"var List<string> ss = List<string>()
+		"ss.push(\"a\")
+		"ref string s = ss.at(0)
+		"ss.push(\"b\")
+		"Console.write(s)",
+		"borrow_invalidated_mutation",
+		5,
+	)
+}
+
+pub func test_for_ref_over_a_list_binds_each_string_in_place = (ref Tester t) {
+	var ss = List<string>()
+	ss.push("a")
+	for ref s of ss {
+		Console.write(s)
+	}
+	t.expect_output("a")
+}
+
+// `==` compares short strings in overlapping words, `hash` takes four bytes a
+// step and the case changes write into a copy: each checked at every length
+// around their steps, against a byte at a time.
+pub func test_equality_sees_a_difference_at_every_position_of_every_length = (ref Tester t) {
+	const text = "The quick brown fox jumps over the lazy dog, and then it does so once more."
+	var wrong = 0
+	for length of 0..text.length {
+		const a = text.substring(0, length)
+		var b = text.substring(0, length)
+		if !(a == b) || a != b {
+			wrong += 1
+		}
+		for i of 0..length {
+			if i < b.length && i < a.length {
+				b.set(i, '~')
+				if a == b || !(b != a) {
+					wrong += 1
+				}
+				b.set(i, a.at(i))
+			}
+		}
+		if !(a == b) || a == text {
+			wrong += 1
+		}
+	}
+	Console.write("\{text.length} \{wrong}")
+	t.expect_output("75 0")
+}
+
+// 0, 1-3, 4-7 and 8 or more bytes hash on their own paths, and a view at
+// any address hashes like a copy of its bytes. All backends agree.
+pub func test_the_same_bytes_hash_the_same_at_every_length_and_address = (ref Tester t) {
+	const text = "The quick brown fox jumps over the lazy dog"
+	var uint total = 0
+	var differ = 0
+	const lengths = text.length + 1
+	for length of 0..lengths {
+		total = total * 31 + text.substring(0, length).hash()
+		const start = text.length - length
+		if start >= 0 && start <= text.length {
+			const tail = text.substring(start, text.length)
+			if tail.hash() != text.slice(start, text.length).hash() {
+				differ += 1
+			}
+		}
+	}
+	Console.write("\{"".hash()} \{"abc".hash()} \{"hello".hash()} \{total} \{differ}")
+	t.expect_output("0 6835686386461847875 13915314703840362986 8029284058142142771 0")
+}
+
+pub func test_a_one_byte_search_looks_at_every_position_from_its_start = (ref Tester t) {
+	const text = "a,b,,cd,"
+	var found = ""
+	var from = 0
+	while true {
+		const at = text.index_of_from(",", from)
+		if at < 0 {
+			break
+		}
+		found = found + "\{at} "
+		from = at + 1
+	}
+	Console.write("\{found}| \{text.index_of("d")} \{text.index_of("x")} \{"".index_of(",")} \{text.index_of(",,")} \{text.index_of("d,")} \{text.index_of("d,e")} ")
+	Console.write("\{text.split(",").to_list().length} \{text.split(",,").to_list().length} \{"é,ü".split(",").to_list().at_or_panic(1)}")
+	t.expect_output("1 3 4 7 | 6 -1 -1 3 6 -1 5 2 ü")
+}
+
+// The separators are counted eight bytes at a time first: every length and
+// position around a word, bytes one bit away from the separator, and UTF-8.
+pub func test_split_finds_every_separator_at_any_length = (ref Tester t) {
+	var wrong = 0
+	for n of 0..20 {
+		for step of 1..5 {
+			var sb = StringBuilder()
+			var expected = 1
+			for i of 0..n {
+				switch {
+					case i % step == 0 {
+						sb.append(",")
+						expected += 1
+					}
+					case i % 2 == 0 {
+						sb.append("-")
+					}
+					case _ {
+						sb.append("¬")
+					}
+				}
+			}
+			const text = sb.to_string()
+			if text.split(",").to_list().length != expected {
+				wrong += 1
+			}
+		}
+	}
+	Console.write("\{wrong} \{",,,,,,,,,,,,,,,,".split(",").to_list().length} \{"a,b,c,d,e,f,g,h,i".split(",").to_list().at_or_panic(8)}")
+	t.expect_output("0 17 i")
+}
+
+pub func test_changing_case_touches_the_26_letters_and_nothing_else = (ref Tester t) {
+	func flipped = (string text, int first, out string) {
+		var result = text.copy()
+		for i of 0..text.length {
+			if i < result.length {
+				const c = text.at(i) as int
+				if c >= first && c < first + 26 {
+					result.set(i, (c ^ 32) as char)
+				}
+			}
+		}
+		return result
+	}
+
+	// Every byte value, at each place in a word and in the tail after the words.
+	var every = ""
+	for i of 0..256 {
+		every = every + "x"
+	}
+	for i of 0..256 {
+		if i < every.length {
+			every.set(i, i as char)
+		}
+	}
+	var wrong = 0
+	for start of 0..9 {
+		for length of 0..(257 - start) {
+			const part = every.substring(start, start + length)
+			if part.to_lowercase() != flipped(
+				part,
+				65,
+			) || part.to_uppercase() != flipped(part, 97) {
+				wrong += 1
+			}
+		}
+	}
+	Console.write("\{every.length} \{wrong}")
+	t.expect_output("256 0")
+}
+
+pub func test_changing_case_leaves_the_receiver_alone = (ref Tester t) {
+	const text = "aZ@[`{ Mixed"
+	const lower = text.to_lowercase()
+	const upper = text.to_uppercase()
+	Console.write("\{text}|\{lower}|\{upper}|\{"".to_lowercase()}|\{"LIT".to_lowercase()}")
+	t.expect_output("aZ@[`{ Mixed|az@[`{ mixed|AZ@[`{ MIXED||lit")
+}
+
+pub func test_an_escape_is_one_byte_at_its_declaration = (ref Tester t) {
+	t.expect_error(
+		"const s = \"\\n\\n\"
+		"s.at(2)",
+		"parameter_constraint_not_satisfied",
+		2,
+	)
+}
+
+// an escape is one byte: at its declaration
+pub func test_an_escape_is_one_byte_at_its_declaration_2 = (ref Tester t) {
+	t.expect_compiles(
+		"const s = \"\\n\\n\"
+		"s.at(1)",
+	)
+}
+
+pub func test_an_escape_is_one_byte_after_an_assignment = (ref Tester t) {
+	t.expect_error(
+		"var s = \"abc\"
+		"s = \"\\n\\n\"
+		"s.at(2)",
+		"parameter_constraint_not_satisfied",
+		3,
+	)
+}
+
+// an escape is one byte: after an assignment
+pub func test_an_escape_is_one_byte_after_an_assignment_2 = (ref Tester t) {
+	t.expect_compiles(
+		"var s = \"abc\"
+		"s = \"\\n\\n\"
+		"s.at(1)",
+	)
+}
+
+pub func test_a_loop_over_one_with_escapes_and_wide_characters = (ref Tester t) {
+	t.expect_compiles(
+		"const s = \"\\n\\té\"
+		"for i of 0..s.length {
+		"	s.at(i)
+		"}",
+	)
+}

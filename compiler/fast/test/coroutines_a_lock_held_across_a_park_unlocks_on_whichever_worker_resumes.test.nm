@@ -1,0 +1,34 @@
+import System
+import System::Test
+
+var inside = Atomic<int>()
+var bad = Atomic<int>()
+var done = Atomic<int>()
+
+func worker = (Mutex m, int rounds) {
+	for i of 0..rounds {
+		m.lock()
+		if inside.fetch_add(1) != 0 {
+			bad.fetch_add(1)
+		}
+		Time.sleep_ms(1)
+		inside.fetch_add(-1)
+		m.unlock()
+		done.fetch_add(1)
+	}
+}
+
+func program = () {
+	var m = Mutex()
+	async {
+		for c of 0..8 {
+			Coroutine(worker(m, 25)).start()
+		}
+	}
+	Console.write_line("done \{done.load()}, overlaps \{bad.load()}")
+}
+
+pub func test_a_lock_held_across_a_park_unlocks_on_whichever_worker_resumes = (ref Tester t) {
+	t.expect_output("done 200, overlaps 0\n")
+	program()
+}

@@ -1,0 +1,13 @@
+import System
+import System::Test
+
+pub func test_signal_records_ctrl_c_once_per_press = (ref Tester t) {
+	t.expect_output("false\ncaught false\n")
+	Console.write_line("\{Signal.interrupted()}")
+	Signal.catch_interrupt()
+	var _ = Process.shell("kill -INT \{Process.id()}")
+	while !Signal.interrupted() {
+		Time.sleep_ms(1)
+	}
+	Console.write_line("caught \{Signal.interrupted()}")
+}

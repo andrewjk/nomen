@@ -1,0 +1,58 @@
+import System
+import System::Test
+
+pub func test_buffer_cap_can_t_be_passed_by_ref_from_user_code = (ref Tester t) {
+	t.expect_error(
+		"func set_neg = (ref int x) {
+		"	x = -5
+		"}
+		"var buf = Buffer<int>()
+		"set_neg(ref buf.cap)",
+		"cannot_assign_readonly",
+		5,
+	)
+}
+
+// a mutating method can't be called on a readonly List field from outside
+pub func test_a_mutating_method_can_t_be_called_on_a_readonly_list_field_from = (ref Tester t) {
+	t.expect_error(
+		"mv struct Bag<T> {
+		"	readonly items = List<T>()
+		"}
+		"var b = Bag<int>()
+		"b.items.push(1)",
+		"cannot_assign_readonly",
+		5,
+	)
+}
+
+pub func test_a_generic_type_s_methods_may_mutate_its_readonly_list_field = (ref Tester t) {
+	mv struct Stack<T> {
+		readonly items = List<T>()
+		func put = (ref self, T x) {
+			self.items.push(x)
+		}
+	}
+	var s = Stack<int>()
+	s.put(1)
+	Console.write("\{s.items.length}")
+	t.expect_output("1")
+}
+
+pub func test_readonly_field_mutated_by_its_own_methods_runs_on_both_backends = (ref Tester t) {
+	struct Counter {
+		readonly count = 0
+		func bump = (ref self, out: self.count += 1) {
+			self.count += 1
+		}
+		func get = (self, out int) {
+			return self.count
+		}
+	}
+	var c = Counter()
+	c.bump()
+	c.bump()
+	c.bump()
+	Console.write("\{c.get()}")
+	t.expect_output("3")
+}

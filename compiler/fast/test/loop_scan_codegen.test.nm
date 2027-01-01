@@ -1,0 +1,107 @@
+import System
+import System::Test
+
+pub func test_conditions_use_c_s_operators_and_tables_are_read_in_place = (ref Tester t) {
+	t.expect_compiles(
+		"func say = (int n, out bool) {
+		"	Console.write(\"\\{n} \")
+		"	return n > 2
+		"}
+		"func words = (string s, out int) {
+		"	var n = 0
+		"	for i of 0..s.length {
+		"		if s.char_code_at(i) != 32 && (i == 0 || s.char_code_at(i - 1) == 32) {
+		"			n += 1
+		"		}
+		"	}
+		"	return n
+		"}
+		"func lazy = (int n, out int) {
+		"	var hits = 0
+		"	if n > 1 && say(n - 1) {
+		"		hits += 1
+		"	}
+		"	if n > 1 || say(n + 5) {
+		"		hits += 10
+		"	}
+		"	if (n > 1 && say(n * 2)) || (n < 0 && say(n - 10)) {
+		"		hits += 100
+		"	}
+		"	return hits
+		"}
+		"func table = (string s, out int) {
+		"	var int[8] seen
+		"	var float[2] parts = [0.5, 1.5]
+		"	var bool[2] flags = [true, false]
+		"	var n = 0
+		"	for i of 0..s.length {
+		"		const x = s.char_code_at(i) - 97
+		"		if seen.at_or_panic(x) == 0 {
+		"			n += 1
+		"		}
+		"		if x >= 0 && x < 8 {
+		"			seen.set(x, 1)
+		"		}
+		"	}
+		"	if flags.at_or(n - 3, true) {
+		"		n += 100
+		"	}
+		"	if parts.at_or_panic(1) > 1.0 {
+		"		n += 1000
+		"	}
+		"	return n * 10 + seen.at_or(20, 7)
+		"}
+		"pub func main = () {}",
+	)
+}
+
+pub func test_only_arguments_no_call_can_change_are_built_in_place = (ref Tester t) {
+	t.expect_compiles(
+		"import System
+		"
+		"var total = 10
+		"func show = (int n, out bool) {
+		"	Console.write(\"\\{n} \")
+		"	return n > 3
+		"}
+		"func bump = (int n, out bool) {
+		"	total += n
+		"	return n > 0
+		"}
+		"func decode = (string s, out int) {
+		"	var a = 0
+		"	var b = 1
+		"	for i of 0..s.length {
+		"		var v = 0
+		"		if s.char_code_at(i) != 48 {
+		"			v = b
+		"		}
+		"		if i > 0 && (s.char_code_at(i - 1) == 49 || (s.char_code_at(i - 1) == 50 && s.char_code_at(i) <= 54)) {
+		"			v += a
+		"		}
+		"		a = b
+		"		b = v
+		"	}
+		"	return b
+		"}
+		"func sums = (int a, int b, out int) {
+		"	if a > 0 && (show(a - b) || show((a + b) * 2 - 1)) {
+		"		return 1
+		"	}
+		"	return 0
+		"}
+		"func by_ref = (ref int a, out int) {
+		"	if a > 0 && (show(a - 1) || show(a + 1)) {
+		"		return 1
+		"	}
+		"	return 0
+		"}
+		"func global = (int a, out int) {
+		"	if a > 0 && (show(total - 1) && bump(a) && show(total + 1)) {
+		"		return 1
+		"	}
+		"	return 0
+		"}
+		"pub func main = () {}",
+	)
+}

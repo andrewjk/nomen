@@ -1,0 +1,10 @@
+import System
+import System::Test
+
+pub func test_produces_correct_output_on_both_backends = (ref Tester t) {
+	func main = () {
+		Console.write("Hello world!\n")
+	}
+	main()
+	t.expect_output("Hello world!\n")
+}

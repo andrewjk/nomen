@@ -1,0 +1,25 @@
+import System
+import System::Test
+
+// behavioral: both select paths compute exact results on both backends
+pub func test_behavioral_both_select_paths_compute_exact_results_on_both = (ref Tester tester) {
+	func pick = (int base, int other, int n, bool t) {
+		var acc = 0
+		var i = 0
+		while i < n; i += 1 {
+			if t {
+				acc += base + i
+			} else {
+				acc += other + i
+			}
+		}
+		Console.write("\{acc} ")
+	}
+
+	func main = () {
+		pick(10, 100, 3, true)
+		pick(10, 100, 3, false)
+	}
+	main()
+	tester.expect_output("33 303 ")
+}

@@ -1,0 +1,27 @@
+import System
+import System::Test
+
+pub var found = 5
+
+func collect = (int n, ref List<int> found) {
+	found.push(n)
+}
+
+func twice = (int found, out int) => found * 2
+
+func bump = (ref int found) {
+	found += 1
+}
+
+func program = () {
+	var list = List<int>()
+	collect(3, ref list)
+	bump(ref found)
+	Console.write_line("\{list.length} \{twice(4)} \{twice(found)} \{found}")
+}
+
+// Whether another file's global has been checked yet depends on the order the files are joined in.
+pub func test_a_parameter_shadows_a_global_declared_above_it = (ref Tester t) {
+	t.expect_output("1 8 12 6\n")
+	program()
+}

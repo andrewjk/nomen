@@ -1,0 +1,63 @@
+import System
+import System::Test
+
+// a json_skip_ws-shaped leaf keeps its pointers and locals in registers
+pub func test_a_json_skip_ws_shaped_leaf_keeps_its_pointers_and_locals_in = (ref Tester t) {
+	func skip_ws = (string s, ref int pos, int len) {
+		while pos < len {
+			var int i = pos
+			if i < 0 || i >= s.length {
+				return
+			}
+			var int code = s.at(i) as int
+			if code == 32 || code == 9 || code == 10 || code == 13 {
+				pos = i + 1
+			} else {
+				return
+			}
+		}
+	}
+
+	var p = 0
+	skip_ws("   x", ref p, 4)
+	Console.write("\{p}")
+	t.expect_output("3")
+}
+
+pub func test_behavioral_leaf_slot_registers_and_string_scans_both_backends = (ref Tester tester) {
+	func skip_ws = (string s, ref int pos, int len) {
+		while pos < len {
+			var int i = pos
+			if i < 0 || i >= s.length {
+				return
+			}
+			var int code = s.at(i) as int
+			if code == 32 || code == 9 || code == 10 || code == 13 {
+				pos = i + 1
+			} else {
+				return
+			}
+		}
+	}
+
+	func count_words = (string s, out int) {
+		var n = 0
+		var p = 0
+		while p < s.length {
+			skip_ws(s, ref p, s.length)
+			if p < 0 || p >= s.length {
+				return n
+			}
+			n += 1
+			while p < s.length && (s.at(p) as int) != 32 {
+				p += 1
+			}
+		}
+		return n
+	}
+
+	var p = 0
+	skip_ws(" \t\n x", ref p, 6)
+	Console.write("\{p} \{count_words("  the quick  brown fox ")}")
+	tester.expect_output("4 4")
+}

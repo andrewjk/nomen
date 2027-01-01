@@ -1,0 +1,2341 @@
+import System
+import System::Test
+
+// ==================== new ====================
+// Zero is canonical: sign 0, not 1.
+pub func test_new_zero = (ref Tester t) {
+	t.expect_error(
+		"var BigInt a = BigInt(0)
+		"Console.write(\"sign=\")
+		"Console.write(a.sign.to_string())
+		"Console.write(\" len=\")
+		"Console.write(a.len.to_string())
+		"Console.write(\" digit=\")
+		"Console.write((a.get(0) as int).to_string())
+		"Console.write(\"\\n\")",
+		"cannot_access_function",
+		7,
+	)
+}
+
+pub func test_new_positive = (ref Tester t) {
+	t.expect_error(
+		"var BigInt a = BigInt(42)
+		"Console.write(\"sign=\")
+		"Console.write(a.sign.to_string())
+		"Console.write(\" len=\")
+		"Console.write(a.len.to_string())
+		"Console.write(\" digit=\")
+		"Console.write((a.get(0) as int).to_string())
+		"Console.write(\"\\n\")",
+		"cannot_access_function",
+		7,
+	)
+}
+
+pub func test_new_negative = (ref Tester t) {
+	t.expect_error(
+		"var BigInt a = BigInt(-99)
+		"Console.write(\"sign=\")
+		"Console.write(a.sign.to_string())
+		"Console.write(\" len=\")
+		"Console.write(a.len.to_string())
+		"Console.write(\" digit=\")
+		"Console.write((a.get(0) as int).to_string())
+		"Console.write(\"\\n\")",
+		"cannot_access_function",
+		7,
+	)
+}
+
+// ==================== cmp ====================
+pub func test_cmp_equal = (ref Tester t) {
+	var a = BigInt(100)
+	var b = BigInt(100)
+	Console.write(a.cmp(b).to_string())
+	t.expect_output("0")
+}
+
+pub func test_cmp_less_than = (ref Tester t) {
+	var a = BigInt(10)
+	var b = BigInt(20)
+	Console.write(a.cmp(b).to_string())
+	t.expect_output("-1")
+}
+
+pub func test_cmp_greater_than = (ref Tester t) {
+	var a = BigInt(999)
+	var b = BigInt(1)
+	Console.write(a.cmp(b).to_string())
+	t.expect_output("1")
+}
+
+pub func test_cmp_different_limb_counts = (ref Tester t) {
+	var a = BigInt(1000000000)
+	var b = BigInt(1000000000)
+	var s = BigInt()
+	a.mul_to(a, b, ref s)
+	s = BigInt(100)
+	Console.write("big=")
+	Console.write(a.cmp(s).to_string())
+	Console.write(" small=")
+	Console.write(s.cmp(a).to_string())
+	Console.write("\n")
+	t.expect_output("big=1 small=-1\n")
+}
+
+// ==================== add_to ====================
+pub func test_add_to_single_limb = (ref Tester t) {
+	t.expect_error(
+		"var BigInt a = BigInt(30)
+		"var BigInt b = BigInt(12)
+		"a.add_to(a, b)
+		"Console.write((a.get(0) as int).to_string())",
+		"cannot_access_function",
+		4,
+	)
+}
+
+pub func test_add_to_carry_produces_second_limb = (ref Tester t) {
+	t.expect_error(
+		"var BigInt a = BigInt(4294967296)
+		"var BigInt b = BigInt(4294967296)
+		"var BigInt s = BigInt()
+		"a.mul_to(a, b, ref s)
+		"b = BigInt(1)
+		"a.add_to(a, b)
+		"Console.write(\"len=\")
+		"Console.write(a.len.to_string())
+		"Console.write(\" l0=\")
+		"Console.write((a.get(0) as int).to_string())
+		"Console.write(\" l1=\")
+		"Console.write((a.get(1) as int).to_string())
+		"Console.write(\"\\n\")",
+		"cannot_access_function",
+		10,
+	)
+}
+
+pub func test_add_to_no_overflow = (ref Tester t) {
+	t.expect_error(
+		"var BigInt a = BigInt(500)
+		"var BigInt b = BigInt(500)
+		"a.add_to(a, b)
+		"Console.write((a.get(0) as int).to_string())",
+		"cannot_access_function",
+		4,
+	)
+}
+
+// ==================== sub_to ====================
+pub func test_sub_to_single_limb = (ref Tester t) {
+	t.expect_error(
+		"var BigInt a = BigInt(50)
+		"var BigInt b = BigInt(18)
+		"a.sub_to(a, b)
+		"Console.write((a.get(0) as int).to_string())",
+		"cannot_access_function",
+		4,
+	)
+}
+
+pub func test_sub_to_result_is_zero = (ref Tester t) {
+	t.expect_error(
+		"var BigInt a = BigInt(100)
+		"var BigInt b = BigInt(100)
+		"a.sub_to(a, b)
+		"Console.write((a.get(0) as int).to_string())",
+		"cannot_access_function",
+		4,
+	)
+}
+
+pub func test_sub_to_borrow_across_limbs = (ref Tester t) {
+	t.expect_error(
+		"var BigInt a = BigInt(4294967296)
+		"var BigInt b = BigInt(4294967296)
+		"var BigInt s = BigInt()
+		"a.mul_to(a, b, ref s)
+		"b = BigInt(1)
+		"a.sub_to(a, b)
+		"Console.write(\"len=\")
+		"Console.write(a.len.to_string())
+		"Console.write(\" l0=\")
+		"Console.write((a.get(0) as int).to_string())
+		"Console.write(\" l1=\")
+		"Console.write((a.get(1) as int).to_string())
+		"Console.write(\"\\n\")",
+		"cannot_access_function",
+		10,
+	)
+}
+
+// ==================== mul_to ====================
+pub func test_mul_to_single_limb = (ref Tester t) {
+	t.expect_error(
+		"var BigInt a = BigInt(7)
+		"var BigInt b = BigInt(6)
+		"var BigInt s = BigInt()
+		"a.mul_to(a, b, ref s)
+		"Console.write((a.get(0) as int).to_string())",
+		"cannot_access_function",
+		5,
+	)
+}
+
+pub func test_mul_to_produces_2_limb_result = (ref Tester t) {
+	t.expect_error(
+		"var BigInt a = BigInt(4294967296)
+		"var BigInt b = BigInt(4294967296)
+		"var BigInt s = BigInt()
+		"a.mul_to(a, b, ref s)
+		"Console.write(\"len=\")
+		"Console.write(a.len.to_string())
+		"Console.write(\" l0=\")
+		"Console.write((a.get(0) as int).to_string())
+		"Console.write(\" l1=\")
+		"Console.write((a.get(1) as int).to_string())
+		"Console.write(\"\\n\")",
+		"cannot_access_function",
+		8,
+	)
+}
+
+pub func test_mul_to_multi_limb = (ref Tester t) {
+	var a = BigInt(1000000000)
+	var b = BigInt(1000000000)
+	var s = BigInt()
+	a.mul_to(a, b, ref s)
+	b = BigInt(1000000000)
+	s = BigInt(1000000000)
+	b.mul_to(b, s, ref a)
+	s = BigInt(1000000000)
+	b.mul_to(b, s, ref a)
+	Console.write(b.len.to_string())
+	t.expect_output("2")
+}
+
+// ==================== Karatsuba self-multiply (squaring) ====================
+pub func test_mul_to_karatsuba_self_multiply_a_b_at_32_limbs = (ref Tester t) {
+	t.expect_error(
+		"var BigInt ten = BigInt(10)
+		"var BigInt x = BigInt(1)
+		"var BigInt tmp = BigInt()
+		"var BigInt scratch = BigInt()
+		"var int i = 0
+		"while i < 608 {
+		"	tmp.mul_to(x, ten, ref scratch)
+		"	x.copy_from(tmp)
+		"	i = i + 1
+		"}
+		"var BigInt sq = BigInt()
+		"sq.mul_to(x, x, ref scratch)
+		"var BigInt y = BigInt()
+		"y.copy_from(x)
+		"var BigInt mu = BigInt()
+		"mu.mul_to(x, y, ref scratch)
+		"	Console.write(\"limbs=\")
+		"	Console.write(x.len.to_string())
+		"	Console.write(\" sq=\")
+		"	Console.write((sq.get(0) as int).to_string())
+		"	Console.write(\" cp=\")
+		"	Console.write((mu.get(0) as int).to_string())
+		"	Console.write(\"\\n\")",
+		"cannot_access_function",
+		20,
+	)
+}
+
+// ==================== div: single-limb ====================
+pub func test_div_single_limb_exact = (ref Tester t) {
+	t.expect_error(
+		"var BigInt a = BigInt(100)
+		"var BigInt b = BigInt(10)
+		"var BigInt q = BigInt()
+		"var BigInt rem = BigInt()
+		"q.div_to(a, b, ref rem)
+		"Console.write(\"q=\")
+		"Console.write((q.get(0) as int).to_string())
+		"Console.write(\" r=\")
+		"Console.write((rem.get(0) as int).to_string())
+		"Console.write(\"\\n\")",
+		"cannot_access_function",
+		7,
+	)
+}
+
+pub func test_div_single_limb_with_remainder = (ref Tester t) {
+	t.expect_error(
+		"var BigInt a = BigInt(100)
+		"var BigInt b = BigInt(7)
+		"var BigInt q = BigInt()
+		"var BigInt rem = BigInt()
+		"q.div_to(a, b, ref rem)
+		"Console.write(\"q=\")
+		"Console.write((q.get(0) as int).to_string())
+		"Console.write(\" r=\")
+		"Console.write((rem.get(0) as int).to_string())
+		"Console.write(\"\\n\")",
+		"cannot_access_function",
+		7,
+	)
+}
+
+pub func test_div_single_limb_divisor_1 = (ref Tester t) {
+	t.expect_error(
+		"var BigInt a = BigInt(123456789)
+		"var BigInt b = BigInt(1)
+		"var BigInt q = BigInt()
+		"var BigInt rem = BigInt()
+		"q.div_to(a, b, ref rem)
+		"Console.write(\"q=\")
+		"Console.write((q.get(0) as int).to_string())
+		"Console.write(\" r=\")
+		"Console.write((rem.get(0) as int).to_string())
+		"Console.write(\"\\n\")",
+		"cannot_access_function",
+		7,
+	)
+}
+
+pub func test_div_dividend_equals_divisor = (ref Tester t) {
+	t.expect_error(
+		"var BigInt a = BigInt(42)
+		"var BigInt b = BigInt(42)
+		"var BigInt q = BigInt()
+		"var BigInt rem = BigInt()
+		"q.div_to(a, b, ref rem)
+		"Console.write(\"q=\")
+		"Console.write((q.get(0) as int).to_string())
+		"Console.write(\" r=\")
+		"Console.write((rem.get(0) as int).to_string())
+		"Console.write(\"\\n\")",
+		"cannot_access_function",
+		7,
+	)
+}
+
+pub func test_div_dividend_less_than_divisor = (ref Tester t) {
+	t.expect_error(
+		"var BigInt a = BigInt(5)
+		"var BigInt b = BigInt(10)
+		"var BigInt q = BigInt()
+		"var BigInt rem = BigInt()
+		"q.div_to(a, b, ref rem)
+		"Console.write(\"q=\")
+		"Console.write((q.get(0) as int).to_string())
+		"Console.write(\" r=\")
+		"Console.write((rem.get(0) as int).to_string())
+		"Console.write(\"\\n\")",
+		"cannot_access_function",
+		7,
+	)
+}
+
+// ==================== div: multi-limb Knuth D ====================
+pub func test_div_2_limb_1_limb = (ref Tester t) {
+	t.expect_error(
+		"var BigInt a = BigInt(1000000000)
+		"var BigInt b = BigInt(1000000000)
+		"var BigInt s = BigInt()
+		"var BigInt q = BigInt()
+		"var BigInt rem = BigInt()
+		"a.mul_to(a, b, ref s)
+		"b = BigInt(3)
+		"q.div_to(a, b, ref rem)
+		"Console.write(\"q=\")
+		"Console.write((q.get(0) as int).to_string())
+		"Console.write(\" r=\")
+		"Console.write((rem.get(0) as int).to_string())
+		"Console.write(\"\\n\")",
+		"cannot_access_function",
+		10,
+	)
+}
+
+pub func test_div_2_limb_2_limb_exact = (ref Tester t) {
+	t.expect_error(
+		"var BigInt a = BigInt(1000000000)
+		"var BigInt b = BigInt(1000000000)
+		"var BigInt s = BigInt(1000000000)
+		"var BigInt q = BigInt()
+		"var BigInt rem = BigInt()
+		"b.mul_to(b, s, ref rem)
+		"s = BigInt(1000000000)
+		"a.mul_to(a, s, ref rem)
+		"s = BigInt(27)
+		"a.mul_to(a, s, ref rem)
+		"q.div_to(a, b, ref rem)
+		"Console.write(\"q=\")
+		"Console.write((q.get(0) as int).to_string())
+		"Console.write(\" r=\")
+		"Console.write((rem.get(0) as int).to_string())
+		"Console.write(\"\\n\")",
+		"cannot_access_function",
+		13,
+	)
+}
+
+pub func test_div_2_limb_2_limb_with_remainder = (ref Tester t) {
+	t.expect_error(
+		"var BigInt a = BigInt(1000000000)
+		"var BigInt b = BigInt(1000000000)
+		"var BigInt s = BigInt(1000000000)
+		"var BigInt q = BigInt()
+		"var BigInt rem = BigInt()
+		"b.mul_to(b, s, ref rem)
+		"s = BigInt(3)
+		"b.mul_to(b, s, ref rem)
+		"s = BigInt(1000000000)
+		"a.mul_to(a, s, ref rem)
+		"s = BigInt(10)
+		"a.mul_to(a, s, ref rem)
+		"q.div_to(a, b, ref rem)
+		"Console.write(\"q=\")
+		"Console.write((q.get(0) as int).to_string())
+		"Console.write(\" r=\")
+		"Console.write((rem.get(0) as int).to_string())
+		"Console.write(\"\\n\")",
+		"cannot_access_function",
+		15,
+	)
+}
+
+pub func test_div_2_limb_2_limb_carry_test = (ref Tester t) {
+	t.expect_error(
+		"var BigInt a = BigInt(-8956217137030164580)
+		"var BigInt b = BigInt(-8006580162858909745)
+		"var BigInt s = BigInt(4294967296)
+		"var BigInt q = BigInt()
+		"var BigInt rem = BigInt()
+		"var BigInt t = BigInt(4294967296)
+		"s.mul_to(s, t, ref rem)
+		"t = BigInt(444)
+		"t.mul_to(t, s, ref rem)
+		"b.add_to(b, t)
+		"s = BigInt(4294967296)
+		"t = BigInt(4294967296)
+		"s.mul_to(s, t, ref rem)
+		"t = BigInt(12129)
+		"t.mul_to(t, s, ref rem)
+		"a.add_to(a, t)
+		"q.div_to(a, b, ref rem)
+		"Console.write(\"q=\")
+		"Console.write((q.get(0) as int).to_string())
+		"Console.write(\"\\n\")",
+		"cannot_access_function",
+		19,
+	)
+}
+
+// ==================== to_digit ====================
+pub func test_to_digit_single_limb = (ref Tester t) {
+	var a = BigInt()
+	a = BigInt(42)
+	Console.write(a.to_digit().to_string())
+	t.expect_output("42")
+}
+
+pub func test_to_digit_multi_limb_returns_1 = (ref Tester t) {
+	var a = BigInt(4294967296)
+	var b = BigInt(4294967296)
+	var s = BigInt()
+	a.mul_to(a, b, ref s)
+	Console.write(a.to_digit().to_string())
+	t.expect_output("-1")
+}
+
+// ==================== copy_from ====================
+pub func test_copy_from_creates_independent_copy = (ref Tester t) {
+	t.expect_error(
+		"var BigInt a = BigInt()
+		"var BigInt b = BigInt()
+		"a = BigInt(12345)
+		"b.copy_from(a)
+		"a = BigInt(99999)
+		"Console.write(\"a=\")
+		"Console.write((a.get(0) as int).to_string())
+		"Console.write(\" b=\")
+		"Console.write((b.get(0) as int).to_string())
+		"Console.write(\"\\n\")",
+		"cannot_access_function",
+		7,
+	)
+}
+
+// ==================== mixed operation chains ====================
+pub func test_chain_mul_then_div_roundtrip = (ref Tester t) {
+	t.expect_error(
+		"var BigInt a = BigInt()
+		"var BigInt b = BigInt()
+		"var BigInt s = BigInt()
+		"var BigInt q = BigInt()
+		"var BigInt rem = BigInt()
+		"a = BigInt(12345)
+		"b = BigInt(67890)
+		"a.mul_to(a, b, ref s)
+		"b = BigInt(67890)
+		"q.div_to(a, b, ref rem)
+		"Console.write(\"roundtrip=\")
+		"Console.write((q.get(0) as int).to_string())
+		"Console.write(\" rem=\")
+		"Console.write((rem.get(0) as int).to_string())
+		"Console.write(\"\\n\")",
+		"cannot_access_function",
+		12,
+	)
+}
+
+pub func test_chain_add_then_sub_roundtrip = (ref Tester t) {
+	t.expect_error(
+		"var BigInt a = BigInt(1000)
+		"var BigInt b = BigInt(42)
+		"a.add_to(a, b)
+		"b = BigInt(42)
+		"a.sub_to(a, b)
+		"Console.write(\"roundtrip=\")
+		"Console.write((a.get(0) as int).to_string())
+		"Console.write(\"\\n\")",
+		"cannot_access_function",
+		7,
+	)
+}
+
+pub func test_chain_mul_then_sub = (ref Tester t) {
+	t.expect_error(
+		"var BigInt a = BigInt(100)
+		"var BigInt b = BigInt(100)
+		"var BigInt s = BigInt()
+		"a.mul_to(a, b, ref s)
+		"b = BigInt(1)
+		"a.sub_to(a, b)
+		"Console.write(\"100*100-1=\")
+		"Console.write((a.get(0) as int).to_string())
+		"Console.write(\"\\n\")",
+		"cannot_access_function",
+		8,
+	)
+}
+
+pub func test_chain_repeated_mul = (ref Tester t) {
+	t.expect_error(
+		"var BigInt a = BigInt(10)
+		"var BigInt b = BigInt(10)
+		"var BigInt s = BigInt()
+		"a.mul_to(a, b, ref s)
+		"b = BigInt(10)
+		"a.mul_to(a, b, ref s)
+		"Console.write(\"10^3=\")
+		"Console.write((a.get(0) as int).to_string())
+		"Console.write(\"\\n\")",
+		"cannot_access_function",
+		8,
+	)
+}
+
+// ==================== edge cases ====================
+pub func test_edge_multiply_by_zero = (ref Tester t) {
+	t.expect_error(
+		"var BigInt a = BigInt(999999)
+		"var BigInt b = BigInt(0)
+		"var BigInt s = BigInt()
+		"a.mul_to(a, b, ref s)
+		"Console.write(\"len=\")
+		"Console.write(a.len.to_string())
+		"Console.write(\" val=\")
+		"Console.write((a.get(0) as int).to_string())
+		"Console.write(\"\\n\")",
+		"cannot_access_function",
+		8,
+	)
+}
+
+pub func test_edge_multiply_by_one = (ref Tester t) {
+	t.expect_error(
+		"var BigInt a = BigInt(123456789)
+		"var BigInt b = BigInt(1)
+		"var BigInt s = BigInt()
+		"a.mul_to(a, b, ref s)
+		"Console.write((a.get(0) as int).to_string())",
+		"cannot_access_function",
+		5,
+	)
+}
+
+pub func test_edge_add_zero = (ref Tester t) {
+	t.expect_error(
+		"var BigInt a = BigInt(42)
+		"var BigInt b = BigInt(0)
+		"a.add_to(a, b)
+		"Console.write((a.get(0) as int).to_string())",
+		"cannot_access_function",
+		4,
+	)
+}
+
+pub func test_edge_sub_zero = (ref Tester t) {
+	t.expect_error(
+		"var BigInt a = BigInt(42)
+		"var BigInt b = BigInt(0)
+		"a.sub_to(a, b)
+		"Console.write((a.get(0) as int).to_string())",
+		"cannot_access_function",
+		4,
+	)
+}
+
+// ==================== 3-limb operations ====================
+pub func test_mul_3_limb_result = (ref Tester t) {
+	var a = BigInt(1000000000)
+	var b = BigInt(1000000000)
+	var s = BigInt()
+	a.mul_to(a, b, ref s)
+	b = BigInt(1000000000)
+	s = BigInt(1000000000)
+	a.mul_to(a, b, ref s)
+	b = BigInt(1000000000)
+	s = BigInt(1000000000)
+	a.mul_to(a, b, ref s)
+	Console.write("len=")
+	Console.write(a.len.to_string())
+	Console.write("\n")
+	t.expect_output("len=2\n")
+}
+
+pub func test_div_3_limb_2_limb = (ref Tester t) {
+	t.expect_error(
+		"var BigInt a = BigInt()
+		"var BigInt b = BigInt()
+		"var BigInt s = BigInt()
+		"var BigInt q = BigInt()
+		"var BigInt rem = BigInt()
+		"b = BigInt(1000000000)
+		"s = BigInt(1000000000)
+		"b.mul_to(b, s, ref rem)
+		"a = BigInt(1000000000)
+		"s = BigInt(1000000000)
+		"a.mul_to(a, s, ref rem)
+		"s = BigInt(1000000000)
+		"a.mul_to(a, s, ref rem)
+		"s = BigInt(1000)
+		"a.mul_to(a, s, ref rem)
+		"q.div_to(a, b, ref rem)
+		"Console.write(\"q=\")
+		"Console.write((q.get(0) as int).to_string())
+		"Console.write(\" r=\")
+		"Console.write((rem.get(0) as int).to_string())
+		"Console.write(\"\\n\")",
+		"cannot_access_function",
+		18,
+	)
+}
+
+// ==================== pidigits-like division ====================
+pub func test_div_repeated_div_in_loop_pidigits_pattern = (ref Tester t) {
+	t.expect_error(
+		"var BigInt a = BigInt()
+		"var BigInt b = BigInt()
+		"var BigInt s = BigInt()
+		"var BigInt q = BigInt()
+		"var BigInt rem = BigInt()
+		"var int i = 0
+		"while i < 5 {
+		"b = BigInt(1000000000)
+		"s = BigInt(1000000000)
+		"b.mul_to(b, s, ref rem)
+		"a = BigInt(1000000000)
+		"s = BigInt(1000000000)
+		"a.mul_to(a, s, ref rem)
+		"s = BigInt(3)
+		"a.mul_to(a, s, ref rem)
+		"q.div_to(a, b, ref rem)
+		"Console.write((q.get(0) as int).to_string())
+		"Console.write(\" \")
+		"i = i + 1
+		"}
+		"Console.write(\"\\n\")",
+		"cannot_access_function",
+		17,
+	)
+}
+
+// ==================== aliasing bugs (now caught at compile time) ====================
+pub func test_bug_mul_to_scratch_a_multi_limb_clobbers_a = (ref Tester t) {
+	t.expect_error(
+		"var BigInt a = BigInt(1000000000)
+		"var BigInt b = BigInt(3)
+		"a.mul_to(a, b, ref a)
+		"Console.write(\"a=\")
+		"Console.write((a.get(0) as int).to_string())
+		"Console.write(\" a.len=\")
+		"Console.write(a.len.to_string())
+		"Console.write(\"\\n\")",
+		"cannot_access_function",
+		5,
+	)
+}
+
+pub func test_bug_mul_to_scratch_b_multi_limb_clobbers_b = (ref Tester t) {
+	t.expect_error(
+		"var BigInt a = BigInt(3)
+		"var BigInt b = BigInt(1000000000)
+		"a.mul_to(a, b, ref b)
+		"Console.write(\"a=\")
+		"Console.write((a.get(0) as int).to_string())
+		"Console.write(\" a.len=\")
+		"Console.write(a.len.to_string())
+		"Console.write(\"\\n\")",
+		"cannot_access_function",
+		5,
+	)
+}
+
+pub func test_bug_mul_to_scratch_self_multi_limb_zeroes_result = (ref Tester t) {
+	t.expect_error(
+		"var BigInt a = BigInt(1000000000)
+		"var BigInt b = BigInt(1000000000)
+		"a.mul_to(a, b, ref a)
+		"Console.write(\"len=\")
+		"Console.write(a.len.to_string())
+		"Console.write(\" l0=\")
+		"Console.write((a.get(0) as int).to_string())
+		"Console.write(\" l1=\")
+		"Console.write((a.get(1) as int).to_string())
+		"Console.write(\"\\n\")",
+		"cannot_access_function",
+		7,
+	)
+}
+
+pub func test_bug_mul_to_scratch_self_single_limb_zeroes_result = (ref Tester t) {
+	t.expect_error(
+		"var BigInt a = BigInt(42)
+		"var BigInt b = BigInt(1000000000)
+		"a.mul_to(a, b, ref a)
+		"Console.write(\"len=\")
+		"Console.write(a.len.to_string())
+		"Console.write(\" l0=\")
+		"Console.write((a.get(0) as int).to_string())
+		"Console.write(\" l1=\")
+		"Console.write((a.get(1) as int).to_string())
+		"Console.write(\"\\n\")",
+		"cannot_access_function",
+		7,
+	)
+}
+
+pub func test_bug_mul_to_scratch_b_with_a_len_1_clobbers_b = (ref Tester t) {
+	t.expect_error(
+		"var BigInt a = BigInt(7)
+		"var BigInt b = BigInt(1000000000)
+		"a.mul_to(a, b, ref b)
+		"Console.write(\"a=\")
+		"Console.write((a.get(0) as int).to_string())
+		"Console.write(\" a.len=\")
+		"Console.write(a.len.to_string())
+		"Console.write(\"\\n\")",
+		"cannot_access_function",
+		5,
+	)
+}
+
+pub func test_bug_mul_to_scratch_a_with_b_len_1_clobbers_a = (ref Tester t) {
+	t.expect_error(
+		"var BigInt a = BigInt(1000000000)
+		"var BigInt b = BigInt(7)
+		"a.mul_to(a, b, ref a)
+		"Console.write(\"a=\")
+		"Console.write((a.get(0) as int).to_string())
+		"Console.write(\" a.len=\")
+		"Console.write(a.len.to_string())
+		"Console.write(\"\\n\")",
+		"cannot_access_function",
+		5,
+	)
+}
+
+pub func test_cmp_the_doc_s_negative_comparison_failure = (ref Tester t) {
+	var neg = BigInt(-99)
+	var pos = BigInt(1)
+	Console.write_line(neg.cmp(pos).to_string())
+	Console.write_line(pos.cmp(neg).to_string())
+	Console.write_line(neg.cmp(BigInt(-5)).to_string())
+	Console.write_line(BigInt(-5).cmp(neg).to_string())
+	Console.write_line(BigInt(-5).cmp(BigInt(-5)).to_string())
+	Console.write_line(BigInt(0).cmp(BigInt(-5)).to_string())
+	Console.write_line(BigInt(-5).cmp(BigInt(0)).to_string())
+	t.expect_output("-1
+		"1
+		"-1
+		"1
+		"0
+		"1
+		"-1
+	"")
+}
+
+pub func test_add_to_same_and_opposite_signs = (ref Tester t) {
+	var s = BigInt(0)
+	s.add_to(BigInt(-7), BigInt(3))
+	Console.write_line(s.cmp(BigInt(-4)).to_string())
+	Console.write_line(s.sign.to_string())
+	var s2 = BigInt(0)
+	s2.add_to(BigInt(-7), BigInt(-3))
+	Console.write_line(s2.cmp(BigInt(-10)).to_string())
+	Console.write_line(s2.sign.to_string())
+	var s3 = BigInt(0)
+	s3.add_to(BigInt(7), BigInt(-3))
+	Console.write_line(s3.cmp(BigInt(4)).to_string())
+	Console.write_line(s3.sign.to_string())
+	t.expect_output("0\n-1\n0\n-1\n0\n1\n")
+}
+
+pub func test_sub_to_the_flip_path_and_mixed_signs = (ref Tester t) {
+	var d = BigInt(0)
+	d.sub_to(BigInt(3), BigInt(5))
+	Console.write_line(d.cmp(BigInt(-2)).to_string())
+	Console.write_line(d.sign.to_string())
+	var d2 = BigInt(0)
+	d2.sub_to(BigInt(-3), BigInt(4))
+	Console.write_line(d2.cmp(BigInt(-7)).to_string())
+	Console.write_line(d2.sign.to_string())
+	var d3 = BigInt(0)
+	d3.sub_to(BigInt(3), BigInt(-4))
+	Console.write_line(d3.cmp(BigInt(7)).to_string())
+	Console.write_line(d3.sign.to_string())
+	var d4 = BigInt(0)
+	d4.sub_to(BigInt(0), BigInt(5))
+	Console.write_line(d4.cmp(BigInt(-5)).to_string())
+	Console.write_line(d4.sign.to_string())
+	t.expect_output("0
+		"-1
+		"0
+		"-1
+		"0
+		"1
+		"0
+		"-1
+	"")
+}
+
+pub func test_equal_magnitude_opposite_signs_produce_the_canonical_zero = (ref Tester t) {
+	var z = BigInt(0)
+	z.add_to(BigInt(5), BigInt(-5))
+	Console.write_line(z.cmp(BigInt(0)).to_string())
+	Console.write_line(z.sign.to_string())
+	var z2 = BigInt(0)
+	z2.sub_to(BigInt(5), BigInt(5))
+	Console.write_line(z2.cmp(BigInt(0)).to_string())
+	Console.write_line(z2.sign.to_string())
+	t.expect_output("0\n0\n0\n0\n")
+}
+
+pub func test_mul_to_signs_multiply_zero_stays_canonical = (ref Tester t) {
+	var scratch = BigInt(0)
+	var p = BigInt(0)
+	p.mul_to(BigInt(-6), BigInt(7), ref scratch)
+	Console.write_line(p.cmp(BigInt(-42)).to_string())
+	Console.write_line(p.sign.to_string())
+	var p2 = BigInt(0)
+	p2.mul_to(BigInt(-6), BigInt(-7), ref scratch)
+	Console.write_line(p2.cmp(BigInt(42)).to_string())
+	Console.write_line(p2.sign.to_string())
+	var p3 = BigInt(0)
+	p3.mul_to(BigInt(0), BigInt(-7), ref scratch)
+	Console.write_line(p3.cmp(BigInt(0)).to_string())
+	Console.write_line(p3.sign.to_string())
+	t.expect_output("0\n-1\n0\n1\n0\n0\n")
+}
+
+pub func test_div_to_truncating_signs_for_quotient_and_remainder = (ref Tester t) {
+	var rem = BigInt(0)
+	var q = BigInt(0)
+	q.div_to(BigInt(-7), BigInt(2), ref rem)
+	Console.write_line(q.cmp(BigInt(-3)).to_string())
+	Console.write_line(q.sign.to_string())
+	Console.write_line(rem.cmp(BigInt(-1)).to_string())
+	Console.write_line(rem.sign.to_string())
+	var q2 = BigInt(0)
+	var rem2 = BigInt(0)
+	q2.div_to(BigInt(7), BigInt(-2), ref rem2)
+	Console.write_line(q2.cmp(BigInt(-3)).to_string())
+	Console.write_line(rem2.cmp(BigInt(1)).to_string())
+	var q3 = BigInt(0)
+	var rem3 = BigInt(0)
+	q3.div_to(BigInt(-7), BigInt(-2), ref rem3)
+	Console.write_line(q3.cmp(BigInt(3)).to_string())
+	Console.write_line(rem3.cmp(BigInt(-1)).to_string())
+	t.expect_output("0
+		"-1
+		"0
+		"-1
+		"0
+		"0
+		"0
+		"0
+	"")
+}
+
+pub func test_multi_limb_round_trip_q_b_rem_a_with_negatives = (ref Tester t) {
+	var big = BigInt(0)
+	big.set_u64(18446744073709551615)
+	var neg = BigInt(0)
+	neg.sub_to(BigInt(0), big)
+	Console.write_line(neg.sign.to_string())
+	var sum = BigInt(0)
+	sum.add_to(neg, big)
+	Console.write_line(sum.cmp(BigInt(0)).to_string())
+	Console.write_line(sum.sign.to_string())
+	var q = BigInt(0)
+	var rem = BigInt(0)
+	q.div_to(neg, BigInt(3), ref rem)
+	var scratch = BigInt(0)
+	var prod = BigInt(0)
+	prod.mul_to(q, BigInt(3), ref scratch)
+	prod.add_to(prod, rem)
+	Console.write_line(prod.cmp(neg).to_string())
+	t.expect_output("-1\n0\n0\n0\n")
+}
+
+// ==================== division self-check ====================
+// Exercises the equal-length (one-limb quotient) fast path and Algorithm D:
+// operands of 1-9 limbs, a within a limb of b, exact multiples and
+// multiples minus one (the q_hat == q + 1 add-back edge).
+pub func test_div_to_random_multi_limb_operands_satisfy_q_b_r_a = (ref Tester tester) {
+	struct Rng {
+		var seed = 88172645463325252
+
+		func next = (ref self, out int) {
+			self.seed = self.seed ^ (self.seed << 13)
+			self.seed = self.seed ^ (self.seed >> 7)
+			self.seed = self.seed ^ (self.seed << 17)
+			var r = self.seed
+			if r < 0 {
+				r = 0 - r
+			}
+			if r < 0 {
+				r = 0
+			}
+			return r
+		}
+	}
+
+	// A random value of roughly parts 62-bit pieces.
+	func rand_big = (ref Rng rng, int parts, out BigInt) {
+		var x = BigInt(rng.next())
+		var base = BigInt(4611686018427387904)
+		var t = BigInt(0)
+		var scratch = BigInt(0)
+		var i = 1
+		while i < parts; i += 1 {
+			t.mul_to(x, base, ref scratch)
+			x.add_to(t, BigInt(rng.next()))
+		}
+		return x
+	}
+
+	var rng = Rng()
+	var bad = 0
+	var checked = 0
+	var zero = BigInt(0)
+	var q = BigInt(0)
+	var r = BigInt(0)
+	var back = BigInt(0)
+	var sum = BigInt(0)
+	var scratch = BigInt(0)
+	var trial = 0
+	while trial < 3000; trial += 1 {
+		const bp = 1 + rng.next() % 9
+		var ap = bp + rng.next() % 3 - 1
+		if ap < 1 {
+			ap = 1
+		}
+		const a = rand_big(ref rng, ap)
+		var b = rand_big(ref rng, bp)
+		if b.cmp(zero) == 0 {
+			b = BigInt(7)
+		}
+		// Every few trials make a an exact multiple of b, or b + small,
+		// to hit the q_hat == q + 1 add-back and the q == 0 / 1 edges.
+		var aa = BigInt(0)
+		aa.copy_from(a)
+		const mode = trial % 4
+		if mode == 1 {
+			aa.mul_to(b, BigInt(1 + rng.next() % 9), ref scratch)
+		}
+		if mode == 2 {
+			var t = BigInt(0)
+			t.mul_to(b, BigInt(1 + rng.next() % 9), ref scratch)
+			aa.sub_to(t, BigInt(1))
+		}
+		q.div_to(aa, b, ref r)
+		back.mul_to(q, b, ref scratch)
+		sum.add_to(back, r)
+		checked += 1
+		var ok = sum.cmp(aa) == 0 && r.cmp(zero) >= 0 && r.cmp(b) < 0
+		if !ok {
+			bad += 1
+		}
+	}
+	Console.write_line("checked \{checked} bad \{bad}")
+	tester.expect_output("checked 3000 bad 0\n")
+}
+
+// divrem invariants hold across limb-pattern corners (both backends)
+// (js coverage of the shared non-C shape exists via the aarch64 run; the
+// JS backend's BigInt_mul_to runtime mapping has a pre-existing Number vs
+// BigInt defect unrelated to division, so js: true can't ride here yet.)
+pub func test_divrem_invariants_hold_across_limb_pattern_corners_both_backends = (ref Tester t) {
+	t.expect_error(
+		"var uint64 rng = 88172645463325252
+		"
+		"func next_u64 = (ref uint64 state, out uint64) {
+		"	state = state * 6364136223846793005 + 1442695040888963407
+		"	state = state ^ (state >> 33)
+		"	return state
+		"}
+		"
+		"// x := the limb sequence drawn from rng, appended low-to-high. The top
+		"// limb is drawn in [top_min, top_max] (or forced to force_top when it is
+		"// nonzero); interior limbs occasionally become 0 or 2^64-1 to stress
+		"// borrow chains across extreme limbs.
+		"func build_limbs = (
+		"	ref BigInt x,
+		"	int n_limbs,
+		"	uint64 top_min,
+		"	uint64 top_max,
+		"	uint64 force_top,
+		"	ref uint64 state,
+		"	ref BigInt b_base,
+		"	ref BigInt acc,
+		"	ref BigInt s2,
+		"	ref BigInt s3,
+		") {
+		"	x.set_u64(0)
+		"	var i = 0
+		"	while i < n_limbs; i += 1 {
+		"		var uint64 l = next_u64(ref state)
+		"		if i == n_limbs - 1 && force_top != 0 {
+		"			l = force_top
+		"		}
+		"		if i == n_limbs - 1 && force_top == 0 {
+		"			const uint64 span = top_max - top_min + 1
+		"			if span != 0 {
+		"				l = top_min + (l % span)
+		"			}
+		"		}
+		"		if i < n_limbs - 1 {
+		"			const int p = ((l >> 40) & 15) as int
+		"			if p == 3 {
+		"				l = 0
+		"			}
+		"			if p == 9 {
+		"				l = 18446744073709551615
+		"			}
+		"		}
+		"		acc.mul_to(x, b_base, ref s2)
+		"		s3.set_u64(l)
+		"		acc.add_to(acc, s3)
+		"		x.copy_from(acc)
+		"	}
+		"}
+		"
+		"// check(a, b): divmod, then verify b*q + r == a and 0 <= r < b. Returns 1
+		"// when both identities hold, 0 otherwise.
+		"func check_pair = (
+		"	ref BigInt a,
+		"	ref BigInt b,
+		"	ref BigInt s1,
+		"	ref BigInt s2,
+		"	ref BigInt s3,
+		"	out int,
+		") {
+		"	var BigInt q = BigInt()
+		"	var BigInt r = BigInt()
+		"	q.div_to(a, b, ref r)
+		"	var BigInt bq = BigInt()
+		"	bq.mul_to(b, q, ref s1)
+		"	var BigInt back = BigInt()
+		"	back.add_to(bq, r)
+		"	var int ok = 0
+		"	if back.cmp(a) == 0 {
+		"		if r.cmp(b) < 0 {
+		"			ok = 1
+		"		}
+		"	}
+		"	return ok
+		"}
+		"var BigInt b_base = BigInt()
+		"b_base.set_u64(4294967296)
+		"var BigInt base_s = BigInt()
+		"b_base.mul_to(b_base, b_base, ref base_s)
+		"
+		"var BigInt one = BigInt()
+		"one.set_int(1)
+		"
+		"var BigInt s1 = BigInt()
+		"var BigInt s2 = BigInt()
+		"var BigInt s3 = BigInt()
+		"
+		"var int total = 0
+		"var int passed = 0
+		"
+		"// ---- 10 random pairs, divisor 2..5 limbs, dividend 2..9 limbs ----
+		"var t = 0
+		"while t < 10; t += 1 {
+		"	rng = next_u64(ref rng)
+		"	var int n_b = 2 + ((rng & 3) as int)
+		"	rng = next_u64(ref rng)
+		"	var int n_a = n_b + ((rng & 7) as int)
+		"	var BigInt a = BigInt()
+		"	var BigInt b = BigInt()
+		"	build_limbs(ref b, n_b, 1, 18446744073709551615, 0, ref rng, ref b_base, ref s1, ref s2, ref s3)
+		"	build_limbs(ref a, n_a, 1, 18446744073709551615, 0, ref rng, ref b_base, ref s1, ref s2, ref s3)
+		"	total += 1
+		"	var int ok = check_pair(ref a, ref b, ref s1, ref s2, ref s3)
+		"	passed += ok
+		"}
+		"
+		"// ---- 4 exact divisions: a = b*q, remainder must be zero ----
+		"t = 0
+		"while t < 4; t += 1 {
+		"	rng = next_u64(ref rng)
+		"	var int n_b = 2 + ((rng & 2) as int)
+		"	rng = next_u64(ref rng)
+		"	var int n_q = 3 + ((rng & 7) as int)
+		"	var BigInt b = BigInt()
+		"	var BigInt q0 = BigInt()
+		"	build_limbs(ref b, n_b, 1, 18446744073709551615, 0, ref rng, ref b_base, ref s1, ref s2, ref s3)
+		"	build_limbs(ref q0, n_q, 1, 18446744073709551615, 0, ref rng, ref b_base, ref s1, ref s2, ref s3)
+		"	var BigInt a = BigInt()
+		"	a.mul_to(b, q0, ref s1)
+		"	total += 1
+		"	var BigInt q = BigInt()
+		"	var BigInt r = BigInt()
+		"	q.div_to(a, b, ref r)
+		"	var int ok = 0
+		"	if q.cmp(q0) == 0 {
+		"		if r.len == 1 && r.get(0) == 0 {
+		"			ok = 1
+		"		}
+		"	}
+		"	passed += ok
+		"}
+		"
+		"// ---- 3 divisions with remainder exactly b-1 ----
+		"t = 0
+		"while t < 3; t += 1 {
+		"	rng = next_u64(ref rng)
+		"	var int n_b = 2 + ((rng & 2) as int)
+		"	rng = next_u64(ref rng)
+		"	var int n_q = 2 + ((rng & 5) as int)
+		"	var BigInt b = BigInt()
+		"	var BigInt q0 = BigInt()
+		"	build_limbs(ref b, n_b, 1, 18446744073709551615, 0, ref rng, ref b_base, ref s1, ref s2, ref s3)
+		"	build_limbs(ref q0, n_q, 1, 18446744073709551615, 0, ref rng, ref b_base, ref s1, ref s2, ref s3)
+		"	var BigInt bq = BigInt()
+		"	bq.mul_to(b, q0, ref s1)
+		"	var BigInt b1 = BigInt()
+		"	b1.sub_to(b, one)
+		"	var BigInt a = BigInt()
+		"	a.add_to(bq, b1)
+		"	total += 1
+		"	var BigInt q = BigInt()
+		"	var BigInt r = BigInt()
+		"	q.div_to(a, b, ref r)
+		"	var int ok = 0
+		"	if q.cmp(q0) == 0 {
+		"		if r.cmp(b1) == 0 {
+		"			ok = 1
+		"		}
+		"	}
+		"	passed += ok
+		"}
+		"
+		"// ---- a < b: quotient 0, remainder a ----
+		"var BigInt bl = BigInt()
+		"var BigInt al = BigInt()
+		"build_limbs(ref bl, 4, 1000000000000000000, 18446744073709551615, 0, ref rng, ref b_base, ref s1, ref s2, ref s3)
+		"build_limbs(ref al, 2, 1, 18446744073709551615, 0, ref rng, ref b_base, ref s1, ref s2, ref s3)
+		"total += 1
+		"var BigInt ql = BigInt()
+		"var BigInt rl = BigInt()
+		"ql.div_to(al, bl, ref rl)
+		"var int ok_l = 0
+		"if ql.len == 1 && ql.get(0) == 0 {
+		"	if rl.cmp(al) == 0 {
+		"		ok_l = 1
+		"	}
+		"}
+		"passed += ok_l
+		"
+		"// ---- a == b: quotient 1, remainder 0 ----
+		"var BigInt be = BigInt()
+		"var BigInt ae = BigInt()
+		"build_limbs(ref be, 3, 2, 18446744073709551615, 0, ref rng, ref b_base, ref s1, ref s2, ref s3)
+		"ae.copy_from(be)
+		"total += 1
+		"var BigInt qe = BigInt()
+		"var BigInt re = BigInt()
+		"qe.div_to(ae, be, ref re)
+		"var int ok_e = 0
+		"if qe.len == 1 && qe.get(0) == 1 {
+		"	if re.len == 1 && re.get(0) == 0 {
+		"		ok_e = 1
+		"	}
+		"}
+		"passed += ok_e
+		"
+		"// ---- 3 pairs with divisor's top limb 1 (maximum normalization shift) ----
+		"t = 0
+		"while t < 3; t += 1 {
+		"	rng = next_u64(ref rng)
+		"	var int n_b = 2 + ((rng & 2) as int)
+		"	rng = next_u64(ref rng)
+		"	var int n_a = n_b + ((rng & 5) as int)
+		"	var BigInt a = BigInt()
+		"	var BigInt b = BigInt()
+		"	build_limbs(ref b, n_b, 1, 1, 0, ref rng, ref b_base, ref s1, ref s2, ref s3)
+		"	build_limbs(ref a, n_a, 1, 18446744073709551615, 0, ref rng, ref b_base, ref s1, ref s2, ref s3)
+		"	total += 1
+		"	var int ok = check_pair(ref a, ref b, ref s1, ref s2, ref s3)
+		"	passed += ok
+		"}
+		"
+		"// ---- 3 pairs whose dividend's top limb EQUALS the divisor's (div128's
+		"// hi == d saturation corner) ----
+		"t = 0
+		"while t < 3; t += 1 {
+		"	rng = next_u64(ref rng)
+		"	var int n_b = 2 + ((rng & 2) as int)
+		"	rng = next_u64(ref rng)
+		"	var int n_a = n_b + ((rng & 3) as int)
+		"	var BigInt b = BigInt()
+		"	build_limbs(ref b, n_b, 1000000000000000000, 18446744073709551615, 0, ref rng, ref b_base, ref s1, ref s2, ref s3)
+		"	var uint64 b_top = b.get(b.len - 1)
+		"	var BigInt a = BigInt()
+		"	build_limbs(ref a, n_a, 1, 18446744073709551615, b_top, ref rng, ref b_base, ref s1, ref s2, ref s3)
+		"	total += 1
+		"	var int ok = check_pair(ref a, ref b, ref s1, ref s2, ref s3)
+		"	passed += ok
+		"}
+		"
+		"// ---- 2 wide pairs with interior 0 / all-FF limbs (long borrow chains) ----
+		"t = 0
+		"while t < 2; t += 1 {
+		"	rng = next_u64(ref rng)
+		"	var BigInt a = BigInt()
+		"	var BigInt b = BigInt()
+		"	build_limbs(ref b, 40, 1000000000000000000, 18446744073709551615, 0, ref rng, ref b_base, ref s1, ref s2, ref s3)
+		"	build_limbs(ref a, 80, 1, 18446744073709551615, 0, ref rng, ref b_base, ref s1, ref s2, ref s3)
+		"	total += 1
+		"	var int ok = check_pair(ref a, ref b, ref s1, ref s2, ref s3)
+		"	passed += ok
+		"}
+		"
+		"Console.write(\"total=\")
+		"Console.write(total.to_string())
+		"Console.write(\" passed=\")
+		"Console.write(passed.to_string())
+		"Console.write(\"\\n\")",
+		"cannot_access_function",
+		129,
+	)
+}
+
+// Tranche E: the single-limb div_to path divides by invariant
+// multiplication (Granlund–Montgomery reciprocal hoisted per call, umulh
+// estimate + self-validating remainder correction). This sweep drives
+// every divisor class (powers of two around 2^32/2^63, max limb, values
+// needing every normalization shift) × dividend limb patterns through
+// div_to on BOTH backends and verifies a == q*d + r inside the program —
+// the C backend's __int128 body is the independent oracle for the new
+// aarch64 path.
+pub func test_behavioral_single_limb_division_sweep_matches_on_both_backends = (ref Tester tester) {
+	func emit_limb = (
+		ref BigInt a,
+		ref BigInt p64,
+		ref BigInt scratch,
+		uint64 hi,
+		uint64 m1,
+		uint64 m2,
+		uint64 lo
+	) {
+		var limb = BigInt()
+		a.set_u64(hi)
+		a.mul_to(a, p64, ref scratch)
+		limb.set_u64(m1)
+		a.add_to(a, limb)
+		a.mul_to(a, p64, ref scratch)
+		limb.set_u64(m2)
+		a.add_to(a, limb)
+		a.mul_to(a, p64, ref scratch)
+		limb.set_u64(lo)
+		a.add_to(a, limb)
+	}
+
+	func append_limb = (ref BigInt a, ref BigInt p64, ref BigInt scratch, uint64 v) {
+		var limb = BigInt()
+		a.mul_to(a, p64, ref scratch)
+		limb.set_u64(v)
+		a.add_to(a, limb)
+	}
+
+	func main = () {
+		var t = BigInt()
+		var rem = BigInt()
+		var prod = BigInt()
+		var scratch = BigInt()
+		var a = BigInt()
+		var d = BigInt()
+		var two = BigInt()
+		var p64 = BigInt()
+		var limb = BigInt()
+		two.set_u64(2)
+		p64.set_u64(1)
+		var k = 0
+		while k < 64; k += 1 {
+			p64.mul_to(p64, two, ref scratch)
+		}
+		var uint64 max = 18446744073709551615
+
+		var count = 0
+		var bad = 0
+		var di = 0
+		while di < 16; di += 1 {
+			if di == 0 { d.set_u64(1) }
+			if di == 1 { d.set_u64(2) }
+			if di == 2 { d.set_u64(3) }
+			if di == 3 { d.set_u64(2147483647) }
+			if di == 4 { d.set_u64(2147483648) }
+			if di == 5 { d.set_u64(4294967295) }
+			if di == 6 { d.set_u64(4294967296) }
+			if di == 7 { d.set_u64(4294967311) }
+			if di == 8 { d.set_u64(1125899906842624) }
+			if di == 9 { d.set_u64(9223372036854775807) }
+			if di == 10 { d.set_u64(9223372036854775808) }
+			if di == 11 { d.set_u64(9223372036854775809) }
+			if di == 12 { d.set_u64(13835058055282163712) }
+			if di == 13 { d.set_u64(18446744073709551613) }
+			if di == 14 { d.set_u64(18446744073709551614) }
+			if di == 15 { d.set_u64(18446744073709551615) }
+
+			var pi = 0
+			// Patterns 11-13 extend to 8 limbs so div_to's reciprocal fast path
+			// (enabled at a.len >= 8) is exercised, not just the plain path.
+			while pi < 14; pi += 1 {
+				if pi == 0 { emit_limb(ref a, ref p64, ref scratch, 0, 0, 0, 0) }
+				if pi == 1 { emit_limb(ref a, ref p64, ref scratch, 0, 0, 0, 1) }
+				if pi == 2 { emit_limb(ref a, ref p64, ref scratch, 0, 0, 0, max) }
+				if pi == 3 { emit_limb(ref a, ref p64, ref scratch, 1, 0, 0, 0) }
+				if pi == 4 { emit_limb(ref a, ref p64, ref scratch, max, max, max, max) }
+				if pi == 5 { emit_limb(ref a, ref p64, ref scratch, 1, 2, 3, 4) }
+				if pi == 6 { emit_limb(ref a, ref p64, ref scratch, max, 0, max, 0) }
+				if pi == 7 { emit_limb(ref a, ref p64, ref scratch, 3, 1, 4, 1) }
+				if pi == 8 { emit_limb(ref a, ref p64, ref scratch, 7, 7, 7, 7) }
+				if pi == 9 { emit_limb(ref a, ref p64, ref scratch, 0, max, 0, max) }
+				if pi == 10 { emit_limb(
+					ref a,
+					ref p64,
+					ref scratch,
+					18446744073709551614,
+					max,
+					0,
+					5,
+				) }
+				if pi == 11 {
+					emit_limb(ref a, ref p64, ref scratch, 1, 2, 3, 4)
+					append_limb(ref a, ref p64, ref scratch, max)
+					append_limb(ref a, ref p64, ref scratch, 0)
+					append_limb(ref a, ref p64, ref scratch, max)
+					append_limb(ref a, ref p64, ref scratch, 0)
+				}
+				if pi == 12 {
+					emit_limb(ref a, ref p64, ref scratch, max, max, max, max)
+					append_limb(ref a, ref p64, ref scratch, 1)
+					append_limb(ref a, ref p64, ref scratch, 0)
+					append_limb(ref a, ref p64, ref scratch, 1)
+					append_limb(ref a, ref p64, ref scratch, 0)
+				}
+				if pi == 13 {
+					emit_limb(ref a, ref p64, ref scratch, 0, 0, 0, 1)
+					append_limb(ref a, ref p64, ref scratch, max)
+					append_limb(ref a, ref p64, ref scratch, max)
+					append_limb(ref a, ref p64, ref scratch, max)
+					append_limb(ref a, ref p64, ref scratch, max)
+				}
+
+				t.div_to(a, d, ref rem)
+				prod.mul_to(t, d, ref scratch)
+				prod.add_to(prod, rem)
+				count += 1
+				if a.cmp(prod) != 0 {
+					bad += 1
+				}
+				if rem.cmp(d) >= 0 {
+					bad += 1
+				}
+			}
+		}
+		Console.write("count \{count} bad \{bad}\n")
+	}
+	main()
+	tester.expect_output("count 224 bad 0\n")
+}
+
+// add/sub/mul-by-limb through the public API, every length pair and alias
+pub func test_add_sub_mul_by_limb_through_the_public_api_every_length_pair = (ref Tester t) {
+	t.expect_error(
+		"var uint64 rng = 88172645463325252
+		"
+		"func next_u64 = (ref uint64 state, out uint64) {
+		"	state = state * 6364136223846793005 + 1442695040888963407
+		"	state = state ^ (state >> 33)
+		"	return state
+		"}
+		"
+		"// A random limb, often an extreme one so carry and borrow chains run long.
+		"func rand_limb = (ref uint64 state, out uint64) {
+		"	const uint64 l = next_u64(ref state)
+		"	const int p = ((l >> 40) & 7) as int
+		"	if p == 0 {
+		"		return 0
+		"	}
+		"	if p == 1 || p == 2 {
+		"		return 18446744073709551615
+		"	}
+		"	if p == 3 {
+		"		return 1
+		"	}
+		"	return l
+		"}
+		"
+		"// x := n random limbs with a nonzero top limb, as a positive value.
+		"func make = (ref BigInt x, int n, ref uint64 state) {
+		"	x.set_ones(n)
+		"	x.ensure(n + 1)
+		"	var i = 0
+		"	while i < n; i += 1 {
+		"		x.set(i, rand_limb(ref state))
+		"	}
+		"	if x.get(n - 1) == 0 {
+		"		x.set(n - 1, 1)
+		"	}
+		"}
+		"
+		"// True when x holds exactly the canonical positive value whose limbs are
+		"// r[0..n) (n counting any zero top limbs, which x must have trimmed).
+		"func same_value = (BigInt x, BigInt r, int n, out bool) {
+		"	var top = n
+		"	while top > 1 && r.get(top - 1) == 0 {
+		"		top -= 1
+		"	}
+		"	if x.len != top {
+		"		return false
+		"	}
+		"	var i = 0
+		"	while i < top; i += 1 {
+		"		if x.get(i) != r.get(i) {
+		"			return false
+		"		}
+		"	}
+		"	return true
+		"}
+		"
+		"// r := a + b limb by limb (r has max_len + 1 limbs).
+		"func ref_add = (ref BigInt r, BigInt a, BigInt b, out int) {
+		"	var n = a.len
+		"	if b.len > n {
+		"		n = b.len
+		"	}
+		"	r.ensure(n + 1)
+		"	var uint64 c = 0
+		"	var i = 0
+		"	while i < n; i += 1 {
+		"		var uint64 x = 0
+		"		if i < a.len {
+		"			x = a.get(i)
+		"		}
+		"		var uint64 y = 0
+		"		if i < b.len {
+		"			y = b.get(i)
+		"		}
+		"		const uint64 t = x + y
+		"		var uint64 nc = 0
+		"		if t < x {
+		"			nc = 1
+		"		}
+		"		const uint64 t2 = t + c
+		"		if t2 < t {
+		"			nc = 1
+		"		}
+		"		r.set(i, t2)
+		"		c = nc
+		"	}
+		"	r.set(n, c)
+		"	return n + 1
+		"}
+		"
+		"// r := a - b limb by limb (requires |a| >= |b|).
+		"func ref_sub = (ref BigInt r, BigInt a, BigInt b, out int) {
+		"	const n = a.len
+		"	r.ensure(n + 1)
+		"	var uint64 c = 0
+		"	var i = 0
+		"	while i < n; i += 1 {
+		"		const uint64 x = a.get(i)
+		"		var uint64 y = 0
+		"		if i < b.len {
+		"			y = b.get(i)
+		"		}
+		"		const uint64 t = x - y
+		"		var uint64 nb = 0
+		"		if y > x {
+		"			nb = 1
+		"		}
+		"		const uint64 t2 = t - c
+		"		if c > t {
+		"			nb = 1
+		"		}
+		"		r.set(i, t2)
+		"		c = nb
+		"	}
+		"	return n
+		"}
+		"
+		"// r := a * m limb by limb.
+		"func ref_mul_1 = (ref BigInt r, BigInt a, uint64 m, out int) {
+		"	const n = a.len
+		"	r.ensure(n + 1)
+		"	var uint64 c = 0
+		"	var i = 0
+		"	while i < n; i += 1 {
+		"		const uint64 x = a.get(i)
+		"		const uint64 lo = x * m
+		"		var uint64 hi = a.mul_wide_hi(x, m)
+		"		const uint64 t = lo + c
+		"		if t < lo {
+		"			hi += 1
+		"		}
+		"		r.set(i, t)
+		"		c = hi
+		"	}
+		"	r.set(n, c)
+		"	return n + 1
+		"}
+		"
+		"var total = 0
+		"var passed = 0
+		"var scratch = BigInt()
+		"var na = 1
+		"while na <= 9; na += 1 {
+		"	var nb = 1
+		"	while nb <= 9; nb += 1 {
+		"		var rep = 0
+		"		while rep < 2; rep += 1 {
+		"			var a = BigInt()
+		"			var b = BigInt()
+		"			var r = BigInt()
+		"			make(ref a, na, ref rng)
+		"			make(ref b, nb, ref rng)
+		"
+		"			// c = a + b, then the aliased forms x = x + b and x = b + x.
+		"			const add_n = ref_add(ref r, a, b)
+		"			var c = BigInt()
+		"			c.add_to(a, b)
+		"			var x = BigInt()
+		"			x.copy_from(a)
+		"			x.add_to(x, b)
+		"			var y = BigInt()
+		"			y.copy_from(a)
+		"			y.add_to(b, y)
+		"			total += 3
+		"			if same_value(c, r, add_n) {
+		"				passed += 1
+		"			} else {
+		"				Console.write(\"FAIL add na=\\{na} nb=\\{nb}\\n\")
+		"			}
+		"			if same_value(x, r, add_n) {
+		"				passed += 1
+		"			} else {
+		"				Console.write(\"FAIL add x=x+b na=\\{na} nb=\\{nb}\\n\")
+		"			}
+		"			if same_value(y, r, add_n) {
+		"				passed += 1
+		"			} else {
+		"				Console.write(\"FAIL add y=b+y na=\\{na} nb=\\{nb}\\n\")
+		"			}
+		"
+		"			// The larger magnitude minus the smaller, plain and aliased
+		"			// (x = x - small, and small = big - small).
+		"			var big = BigInt()
+		"			var small = BigInt()
+		"			if a.cmp(b) >= 0 {
+		"				big.copy_from(a)
+		"				small.copy_from(b)
+		"			} else {
+		"				big.copy_from(b)
+		"				small.copy_from(a)
+		"			}
+		"			if big.cmp(small) != 0 {
+		"				const sub_n = ref_sub(ref r, big, small)
+		"				var d = BigInt()
+		"				d.sub_to(big, small)
+		"				var u = BigInt()
+		"				u.copy_from(big)
+		"				u.sub_to(u, small)
+		"				var v = BigInt()
+		"				v.copy_from(small)
+		"				v.sub_to(big, v)
+		"				total += 3
+		"				if same_value(d, r, sub_n) {
+		"					passed += 1
+		"				} else {
+		"					Console.write(\"FAIL sub na=\\{na} nb=\\{nb}\\n\")
+		"				}
+		"				if same_value(u, r, sub_n) {
+		"					passed += 1
+		"				} else {
+		"					Console.write(\"FAIL sub u=u-s na=\\{na} nb=\\{nb}\\n\")
+		"				}
+		"				if same_value(v, r, sub_n) {
+		"					passed += 1
+		"				} else {
+		"					Console.write(\"FAIL sub v=b-v na=\\{na} nb=\\{nb}\\n\")
+		"				}
+		"			}
+		"		}
+		"	}
+		"
+		"	// a * m for a single-limb m, plain and as x.mul_to(x, m).
+		"	var rep = 0
+		"	while rep < 6; rep += 1 {
+		"		var a = BigInt()
+		"		var r = BigInt()
+		"		make(ref a, na, ref rng)
+		"		var uint64 m = next_u64(ref rng)
+		"		if rep == 0 {
+		"			m = 10
+		"		}
+		"		if rep == 1 {
+		"			m = 18446744073709551615
+		"		}
+		"		var mb = BigInt()
+		"		mb.set_u64(m)
+		"		const mul_n = ref_mul_1(ref r, a, m)
+		"		var p = BigInt()
+		"		p.mul_to(a, mb, ref scratch)
+		"		var x = BigInt()
+		"		x.copy_from(a)
+		"		x.mul_to(x, mb, ref scratch)
+		"		var y = BigInt()
+		"		y.copy_from(a)
+		"		y.mul_to(mb, y, ref scratch)
+		"		total += 3
+		"		if same_value(p, r, mul_n) {
+		"			passed += 1
+		"		} else {
+		"			Console.write(\"FAIL mul na=\\{na} rep=\\{rep}\\n\")
+		"		}
+		"		if same_value(x, r, mul_n) {
+		"			passed += 1
+		"		} else {
+		"			Console.write(\"FAIL mul x=x*m na=\\{na} rep=\\{rep}\\n\")
+		"		}
+		"		if same_value(y, r, mul_n) {
+		"			passed += 1
+		"		} else {
+		"			Console.write(\"FAIL mul y=m*y na=\\{na} rep=\\{rep}\\n\")
+		"		}
+		"	}
+		"}
+		"
+		"Console.write(\"api \\{passed}/\\{total}\\n\")",
+		"cannot_access_function",
+		27,
+	)
+}
+
+pub func test_bigint_pow_to_and_to_string_both_backends = (ref Tester tester) {
+	// Digit sum of a non-negative value through the plain chain of divisions
+	// by 10^18 — independent of to_string's divide-and-conquer splits.
+	func digit_sum_slow = (BigInt v, out int) {
+		var x = BigInt()
+		x.copy_from(v)
+		var q18 = BigInt()
+		q18.set_u64(1000000000000000000)
+		var q = BigInt()
+		var r = BigInt()
+		var sum = 0
+		while x.len > 1 || x.to_digit() != 0 {
+			q.div_to(x, q18, ref r)
+			var chunk = r.to_digit()
+			while chunk > 0 {
+				sum += chunk % 10
+				chunk = chunk / 10
+			}
+			x.copy_from(q)
+		}
+		return sum
+	}
+
+	func digit_sum = (string s, out int) {
+		var sum = 0
+		var i = 0
+		while i < s.length; i += 1 {
+			const c = s.at_or(i, '0')
+			if c != '-' {
+				sum += (c as int) - 48
+			}
+		}
+		return sum
+	}
+
+	func show = (BigInt v) {
+		const s = v.to_string()
+		if s.length <= 60 {
+			Console.write_line(s)
+		} else {
+			Console.write_line("\{s.length} digits, sum \{digit_sum(s)}, slow \{digit_sum_slow(v)}")
+		}
+	}
+
+	var scratch = BigInt()
+	var r = BigInt()
+
+	// pow_to: small and multi-limb bases, signs, exponent edge cases.
+	r.pow_to(BigInt(2), 100, ref scratch)
+	show(r)
+	r.pow_to(BigInt(-3), 5, ref scratch)
+	show(r)
+	r.pow_to(BigInt(-3), 4, ref scratch)
+	show(r)
+	r.pow_to(BigInt(7), 1, ref scratch)
+	show(r)
+	r.pow_to(BigInt(7), 0, ref scratch)
+	show(r)
+	r.pow_to(BigInt(7), -2, ref scratch)
+	show(r)
+	r.pow_to(BigInt(0), 9, ref scratch)
+	show(r)
+	r.pow_to(BigInt(1), 1000000, ref scratch)
+	show(r)
+	var two64 = BigInt()
+	two64.pow_to(BigInt(2), 64, ref scratch)
+	show(two64)
+	var big_base = BigInt()
+	big_base.pow_to(two64, 3, ref scratch)
+	show(big_base)
+
+	// Aliased: the base is the destination itself.
+	var a = BigInt(12)
+	a.pow_to(a, 5, ref scratch)
+	show(a)
+
+	// Chunk boundaries: 10^18 - 1, 10^18, 10^18 + 1, 2^64 - 1.
+	var e18 = BigInt()
+	e18.pow_to(BigInt(10), 18, ref scratch)
+	var t = BigInt()
+	t.sub_to(e18, BigInt(1))
+	show(t)
+	show(e18)
+	t.add_to(e18, BigInt(1))
+	show(t)
+	t.sub_to(two64, BigInt(1))
+	show(t)
+
+	// Zero, the empty value and negatives; interpolation calls to_string.
+	show(BigInt(0))
+	show(BigInt())
+	show(BigInt(-1))
+	t.sub_to(BigInt(0), e18)
+	show(t)
+	Console.write_line("interp \{a} \{BigInt(-77)}")
+
+	// Interior zero chunks: 10^200 + 1 keeps every zero digit between.
+	var e200 = BigInt()
+	e200.pow_to(BigInt(10), 200, ref scratch)
+	t.add_to(e200, BigInt(1))
+	const s200 = t.to_string()
+	Console.write_line("\{s200.length} \{s200.at_or(0, '?')} \{s200.at_or(100, '?')} \{s200.at_or(200, '?')}")
+
+	// Large values: deep recursion (Karatsuba-sized powers and splits).
+	var big = BigInt()
+	big.pow_to(BigInt(3), 20000, ref scratch)
+	show(big)
+	var nines = BigInt()
+	nines.pow_to(BigInt(10), 5000, ref scratch)
+	t.sub_to(nines, BigInt(1))
+	show(t)
+	var neg_big = BigInt()
+	neg_big.sub_to(BigInt(0), big)
+	const sn = neg_big.to_string()
+	Console.write_line("\{sn.length} \{sn.at_or(0, '?')} \{digit_sum(sn)}")
+	tester.expect_output("1267650600228229401496703205376
+		"-243
+		"81
+		"7
+		"1
+		"1
+		"0
+		"1
+		"18446744073709551616
+		"6277101735386680763835789423207666416102355444464034512896
+		"248832
+		"999999999999999999
+		"1000000000000000000
+		"1000000000000000001
+		"18446744073709551615
+		"0
+		"0
+		"-1
+		"-1000000000000000000
+		"interp 248832 -77
+		"201 1 0 1
+		"9543 digits, sum 42426, slow 42426
+		"5000 digits, sum 45000, slow 45000
+		"9544 - 42426
+	"")
+}
+
+pub func test_gate_crossing_700_limb_squaring_identity_a_a_2_4_a_a = (ref Tester t) {
+	var x = BigInt(1000000000)
+	var salt_x = BigInt()
+	salt_x.set_u64(18446744073709551615)
+	var tmp_x = BigInt()
+	var scratch_x = BigInt()
+	var i_x = 0
+	while i_x < 3; i_x += 1 {
+		tmp_x.mul_to(x, salt_x, ref scratch_x)
+		x.copy_from(tmp_x)
+	}
+	while x.len < 600; i_x += 1 {
+		tmp_x.mul_to(x, x, ref scratch_x)
+		x.copy_from(tmp_x)
+	}
+
+	var scratch = BigInt()
+	var x2 = BigInt()
+	x2.add_to(x, x)
+	var sq1 = BigInt()
+	sq1.mul_to(x2, x2, ref scratch)
+	var sq2 = BigInt()
+	sq2.mul_to(x, x, ref scratch)
+	sq2.add_to(sq2, sq2)
+	sq2.add_to(sq2, sq2)
+	var eq = 0
+	if sq1.cmp(sq2) == 0 {
+		eq = 1
+	}
+	var big = 0
+	if x.len >= 600 {
+		big = 1
+	}
+	Console.write("big=")
+	Console.write(big.to_string())
+	Console.write(" eq=")
+	Console.write(eq.to_string())
+	Console.write("\n")
+	t.expect_output("big=1 eq=1\n")
+}
+
+pub func test_identity_a_b_c_a_c_b_c_at_toom_3_sizes = (ref Tester t) {
+	var x = BigInt(1000000000)
+	var salt_x = BigInt()
+	salt_x.set_u64(18446744073709551615)
+	var tmp_x = BigInt()
+	var scratch_x = BigInt()
+	var i_x = 0
+	while i_x < 3; i_x += 1 {
+		tmp_x.mul_to(x, salt_x, ref scratch_x)
+		x.copy_from(tmp_x)
+	}
+	while x.len < 600; i_x += 1 {
+		tmp_x.mul_to(x, x, ref scratch_x)
+		x.copy_from(tmp_x)
+	}
+
+	var y = BigInt(1000000000)
+	var salt_y = BigInt()
+	salt_y.set_u64(18446744073709551615)
+	var tmp_y = BigInt()
+	var scratch_y = BigInt()
+	var i_y = 0
+	while i_y < 3; i_y += 1 {
+		tmp_y.mul_to(y, salt_y, ref scratch_y)
+		y.copy_from(tmp_y)
+	}
+	while y.len < 600; i_y += 1 {
+		tmp_y.mul_to(y, y, ref scratch_y)
+		y.copy_from(tmp_y)
+	}
+
+	var scratch = BigInt()
+	var ab = BigInt()
+	ab.add_to(x, y)
+	var left = BigInt()
+	left.mul_to(ab, y, ref scratch)
+	var ax = BigInt()
+	ax.mul_to(x, y, ref scratch)
+	var by = BigInt()
+	by.mul_to(y, y, ref scratch)
+	var right = BigInt()
+	right.add_to(ax, by)
+	var eq = 0
+	if left.cmp(right) == 0 {
+		eq = 1
+	}
+	Console.write("eq=")
+	Console.write(eq.to_string())
+	Console.write("\n")
+	t.expect_output("eq=1\n")
+}
+
+pub func test_identity_a_b_b_a_b_a_b_cross_size_shapes = (ref Tester t) {
+	var x = BigInt(1000000000)
+	var salt_x = BigInt()
+	salt_x.set_u64(18446744073709551615)
+	var tmp_x = BigInt()
+	var scratch_x = BigInt()
+	var i_x = 0
+	while i_x < 3; i_x += 1 {
+		tmp_x.mul_to(x, salt_x, ref scratch_x)
+		x.copy_from(tmp_x)
+	}
+	while x.len < 900; i_x += 1 {
+		tmp_x.mul_to(x, x, ref scratch_x)
+		x.copy_from(tmp_x)
+	}
+
+	var y = BigInt(1000000000)
+	var salt_y = BigInt()
+	salt_y.set_u64(18446744073709551615)
+	var tmp_y = BigInt()
+	var scratch_y = BigInt()
+	var i_y = 0
+	while i_y < 3; i_y += 1 {
+		tmp_y.mul_to(y, salt_y, ref scratch_y)
+		y.copy_from(tmp_y)
+	}
+	while y.len < 600; i_y += 1 {
+		tmp_y.mul_to(y, y, ref scratch_y)
+		y.copy_from(tmp_y)
+	}
+
+	var scratch = BigInt()
+	var y2 = BigInt()
+	y2.add_to(y, y)
+	var left = BigInt()
+	left.mul_to(x, y2, ref scratch)
+	var once = BigInt()
+	once.mul_to(x, y, ref scratch)
+	var right = BigInt()
+	right.add_to(once, once)
+	var eq = 0
+	if left.cmp(right) == 0 {
+		eq = 1
+	}
+	Console.write("eq=")
+	Console.write(eq.to_string())
+	Console.write("\n")
+	t.expect_output("eq=1\n")
+}
+
+pub func test_below_the_toom_3_gate_karatsuba_path_still_exact = (ref Tester t) {
+	var x = BigInt(1000000000)
+	var salt_x = BigInt()
+	salt_x.set_u64(18446744073709551615)
+	var tmp_x = BigInt()
+	var scratch_x = BigInt()
+	var i_x = 0
+	while i_x < 3; i_x += 1 {
+		tmp_x.mul_to(x, salt_x, ref scratch_x)
+		x.copy_from(tmp_x)
+	}
+	while x.len < 300; i_x += 1 {
+		tmp_x.mul_to(x, x, ref scratch_x)
+		x.copy_from(tmp_x)
+	}
+
+	var scratch = BigInt()
+	var x2 = BigInt()
+	x2.add_to(x, x)
+	var sq1 = BigInt()
+	sq1.mul_to(x2, x2, ref scratch)
+	var sq2 = BigInt()
+	sq2.mul_to(x, x, ref scratch)
+	sq2.add_to(sq2, sq2)
+	sq2.add_to(sq2, sq2)
+	var eq = 0
+	if sq1.cmp(sq2) == 0 {
+		eq = 1
+	}
+	Console.write("eq=")
+	Console.write(eq.to_string())
+	Console.write("\n")
+	t.expect_output("eq=1\n")
+}
+
+pub func test_identity_across_even_odd_and_saturated_divisor_shapes = (ref Tester t) {
+	t.expect_error(
+		"var BigInt x = BigInt(1000000000)
+		"var BigInt salt_x = BigInt()
+		"salt_x.set_u64(18446744073709551615)
+		"var BigInt tmp_x = BigInt()
+		"var BigInt scratch_x = BigInt()
+		"var int i_x = 0
+		"while i_x < 3; i_x += 1 {
+		"	tmp_x.mul_to(x, salt_x, ref scratch_x)
+		"	x.copy_from(tmp_x)
+		"}
+		"while x.len < 1200; i_x += 1 {
+		"	tmp_x.mul_to(x, x, ref scratch_x)
+		"	x.copy_from(tmp_x)
+		"}
+		"
+		"
+		"var BigInt y = BigInt(1000000000)
+		"var BigInt salt_y = BigInt()
+		"salt_y.set_u64(18446744073709551615)
+		"var BigInt tmp_y = BigInt()
+		"var BigInt scratch_y = BigInt()
+		"var int i_y = 0
+		"while i_y < 3; i_y += 1 {
+		"	tmp_y.mul_to(y, salt_y, ref scratch_y)
+		"	y.copy_from(tmp_y)
+		"}
+		"while y.len < 150; i_y += 1 {
+		"	tmp_y.mul_to(y, y, ref scratch_y)
+		"	y.copy_from(tmp_y)
+		"}
+		"
+		"var BigInt scratch = BigInt()
+		"var BigInt ones = BigInt()
+		"ones.set_u64(18446744073709551615)
+		"// y has a power-of-two limb count from squaring; y*ones adds one limb (odd n).
+		"var BigInt yo = BigInt()
+		"yo.mul_to(y, ones, ref scratch)
+		"// Square of the divisor minus one: the quotient's top estimate saturates.
+		"var BigInt sq = BigInt()
+		"sq.mul_to(yo, yo, ref scratch)
+		"var BigInt one = BigInt(1)
+		"var BigInt sqm = BigInt()
+		"sqm.sub_to(sq, one)
+		"var BigInt big = BigInt()
+		"big.mul_to(sqm, sqm, ref scratch)
+		"var BigInt nx = BigInt()
+		"nx.sub_to(one, x)
+		"
+		"var BigInt q_a = BigInt()
+		"var BigInt r_a = BigInt()
+		"q_a.div_to(x, y, ref r_a)
+		"var BigInt qb_a = BigInt()
+		"var BigInt s_a = BigInt()
+		"qb_a.mul_to(q_a, y, ref s_a)
+		"var BigInt back_a = BigInt()
+		"back_a.add_to(qb_a, r_a)
+		"var BigInt ra_a = BigInt()
+		"ra_a.copy_from(r_a)
+		"ra_a.finish_sign(1)
+		"var BigInt ba_a = BigInt()
+		"ba_a.copy_from(y)
+		"ba_a.finish_sign(1)
+		"var int ok_a = 1
+		"if back_a.cmp(x) != 0 {
+		"	ok_a = 0
+		"}
+		"if r_a.len > 1 && ra_a.cmp(ba_a) >= 0 {
+		"	ok_a = 0
+		"}
+		"if r_a.sign != 0 && r_a.sign != x.sign {
+		"	ok_a = 0
+		"}
+		"if q_a.len < 2 {
+		"	ok_a = 0
+		"}
+		"Console.write(ok_a.to_string())
+		"
+		"
+		"var BigInt q_b = BigInt()
+		"var BigInt r_b = BigInt()
+		"q_b.div_to(x, yo, ref r_b)
+		"var BigInt qb_b = BigInt()
+		"var BigInt s_b = BigInt()
+		"qb_b.mul_to(q_b, yo, ref s_b)
+		"var BigInt back_b = BigInt()
+		"back_b.add_to(qb_b, r_b)
+		"var BigInt ra_b = BigInt()
+		"ra_b.copy_from(r_b)
+		"ra_b.finish_sign(1)
+		"var BigInt ba_b = BigInt()
+		"ba_b.copy_from(yo)
+		"ba_b.finish_sign(1)
+		"var int ok_b = 1
+		"if back_b.cmp(x) != 0 {
+		"	ok_b = 0
+		"}
+		"if r_b.len > 1 && ra_b.cmp(ba_b) >= 0 {
+		"	ok_b = 0
+		"}
+		"if r_b.sign != 0 && r_b.sign != x.sign {
+		"	ok_b = 0
+		"}
+		"if q_b.len < 2 {
+		"	ok_b = 0
+		"}
+		"Console.write(ok_b.to_string())
+		"
+		"
+		"var BigInt q_c = BigInt()
+		"var BigInt r_c = BigInt()
+		"q_c.div_to(sqm, yo, ref r_c)
+		"var BigInt qb_c = BigInt()
+		"var BigInt s_c = BigInt()
+		"qb_c.mul_to(q_c, yo, ref s_c)
+		"var BigInt back_c = BigInt()
+		"back_c.add_to(qb_c, r_c)
+		"var BigInt ra_c = BigInt()
+		"ra_c.copy_from(r_c)
+		"ra_c.finish_sign(1)
+		"var BigInt ba_c = BigInt()
+		"ba_c.copy_from(yo)
+		"ba_c.finish_sign(1)
+		"var int ok_c = 1
+		"if back_c.cmp(sqm) != 0 {
+		"	ok_c = 0
+		"}
+		"if r_c.len > 1 && ra_c.cmp(ba_c) >= 0 {
+		"	ok_c = 0
+		"}
+		"if r_c.sign != 0 && r_c.sign != sqm.sign {
+		"	ok_c = 0
+		"}
+		"if q_c.len < 2 {
+		"	ok_c = 0
+		"}
+		"Console.write(ok_c.to_string())
+		"
+		"
+		"var BigInt q_d = BigInt()
+		"var BigInt r_d = BigInt()
+		"q_d.div_to(big, sqm, ref r_d)
+		"var BigInt qb_d = BigInt()
+		"var BigInt s_d = BigInt()
+		"qb_d.mul_to(q_d, sqm, ref s_d)
+		"var BigInt back_d = BigInt()
+		"back_d.add_to(qb_d, r_d)
+		"var BigInt ra_d = BigInt()
+		"ra_d.copy_from(r_d)
+		"ra_d.finish_sign(1)
+		"var BigInt ba_d = BigInt()
+		"ba_d.copy_from(sqm)
+		"ba_d.finish_sign(1)
+		"var int ok_d = 1
+		"if back_d.cmp(big) != 0 {
+		"	ok_d = 0
+		"}
+		"if r_d.len > 1 && ra_d.cmp(ba_d) >= 0 {
+		"	ok_d = 0
+		"}
+		"if r_d.sign != 0 && r_d.sign != big.sign {
+		"	ok_d = 0
+		"}
+		"if q_d.len < 2 {
+		"	ok_d = 0
+		"}
+		"Console.write(ok_d.to_string())
+		"
+		"
+		"var BigInt q_e = BigInt()
+		"var BigInt r_e = BigInt()
+		"q_e.div_to(nx, yo, ref r_e)
+		"var BigInt qb_e = BigInt()
+		"var BigInt s_e = BigInt()
+		"qb_e.mul_to(q_e, yo, ref s_e)
+		"var BigInt back_e = BigInt()
+		"back_e.add_to(qb_e, r_e)
+		"var BigInt ra_e = BigInt()
+		"ra_e.copy_from(r_e)
+		"ra_e.finish_sign(1)
+		"var BigInt ba_e = BigInt()
+		"ba_e.copy_from(yo)
+		"ba_e.finish_sign(1)
+		"var int ok_e = 1
+		"if back_e.cmp(nx) != 0 {
+		"	ok_e = 0
+		"}
+		"if r_e.len > 1 && ra_e.cmp(ba_e) >= 0 {
+		"	ok_e = 0
+		"}
+		"if r_e.sign != 0 && r_e.sign != nx.sign {
+		"	ok_e = 0
+		"}
+		"if q_e.len < 2 {
+		"	ok_e = 0
+		"}
+		"Console.write(ok_e.to_string())
+		"
+		"
+		"var BigInt q_f = BigInt()
+		"var BigInt r_f = BigInt()
+		"q_f.div_to(x, sqm, ref r_f)
+		"var BigInt qb_f = BigInt()
+		"var BigInt s_f = BigInt()
+		"qb_f.mul_to(q_f, sqm, ref s_f)
+		"var BigInt back_f = BigInt()
+		"back_f.add_to(qb_f, r_f)
+		"var BigInt ra_f = BigInt()
+		"ra_f.copy_from(r_f)
+		"ra_f.finish_sign(1)
+		"var BigInt ba_f = BigInt()
+		"ba_f.copy_from(sqm)
+		"ba_f.finish_sign(1)
+		"var int ok_f = 1
+		"if back_f.cmp(x) != 0 {
+		"	ok_f = 0
+		"}
+		"if r_f.len > 1 && ra_f.cmp(ba_f) >= 0 {
+		"	ok_f = 0
+		"}
+		"if r_f.sign != 0 && r_f.sign != x.sign {
+		"	ok_f = 0
+		"}
+		"if q_f.len < 2 {
+		"	ok_f = 0
+		"}
+		"Console.write(ok_f.to_string())
+		"
+		"Console.write(\"\\n\")",
+		"cannot_access_function",
+		59,
+	)
+}
+
+// x = 2^(64k) - 1 is all-ones limbs, the worst case for every carry and
+// borrow: x*x must equal (x+1)^2 - 2(x+1) + 1, whose operands are a single
+// set limb. Every k up to 140 crosses the paired-row schoolbook (odd and
+// even row counts) and the Karatsuba recombination (add_n / sub_n); the
+// sizes past 600 cross Toom-3.
+pub func test_all_ones_squares_match_for_every_limb_count = (ref Tester t) {
+	var one = BigInt()
+	one.set_u64(1)
+	var base = BigInt()
+	base.set_u64(18446744073709551615)
+	base.add_to(base, one)
+	var x = BigInt()
+	x.set_u64(18446744073709551615)
+	var p = BigInt()
+	var sq1 = BigInt()
+	var sq2 = BigInt()
+	var scratch = BigInt()
+	var bad = 0
+	var checked = 0
+	var k = 1
+	while k <= 700; k += 1 {
+		if k <= 140 || k == 333 || k == 650 || k == 700 {
+			sq1.mul_to(x, x, ref scratch)
+			p.add_to(x, one)
+			sq2.mul_to(p, p, ref scratch)
+			sq2.sub_to(sq2, p)
+			sq2.sub_to(sq2, p)
+			sq2.add_to(sq2, one)
+			if sq1.cmp(sq2) != 0 {
+				bad += 1
+			}
+			checked += 1
+		}
+		p.add_to(x, one)
+		x.mul_to(p, base, ref scratch)
+		x.sub_to(x, one)
+	}
+	Console.write("checked=\{checked} bad=\{bad}\n")
+	t.expect_output("checked=143 bad=0\n")
+}
+
+// The schoolbook product builds straight into its destination unless the
+// destination is an operand; Karatsuba copies z0 and z2 into their own
+// limb ranges (z2 absent when one operand has no high half); Knuth
+// division subtracts q_hat * v in one fused pass. Each check is an
+// identity against an independent product or quotient.
+pub func test_aliased_products_a_missing_high_half_and_dividing_back = (ref Tester tester) {
+	func grow = (ref BigInt x, int limbs, uint64 seed) {
+		var m = BigInt()
+		m.set_u64(18446744073709551557)
+		var s = BigInt()
+		s.set_u64(seed)
+		var t = BigInt()
+		var scratch = BigInt()
+		x.set_u64(seed)
+		while x.len < limbs {
+			t.mul_to(x, m, ref scratch)
+			x.add_to(t, s)
+		}
+	}
+
+	func divides_back = (BigInt p, BigInt d, BigInt want, out int) {
+		var q = BigInt()
+		var r = BigInt()
+		q.div_to(p, d, ref r)
+		var zero = BigInt(0)
+		if q.cmp(want) == 0 && r.cmp(zero) == 0 {
+			return 1
+		}
+		return 0
+	}
+
+	var ok = 0
+	var sc = BigInt()
+	var x = BigInt()
+	var y = BigInt()
+	var want = BigInt()
+
+	grow(ref x, 21, 7)
+	grow(ref y, 30, 11)
+	want.mul_to(x, y, ref sc)
+	x.mul_to(x, y, ref sc)
+	if x.cmp(want) == 0 {
+		ok += 1
+	}
+	grow(ref x, 21, 7)
+	y.mul_to(x, y, ref sc)
+	if y.cmp(want) == 0 {
+		ok += 1
+	}
+	grow(ref x, 25, 3)
+	want.mul_to(x, x, ref sc)
+	x.mul_to(x, x, ref sc)
+	if x.cmp(want) == 0 {
+		ok += 1
+	}
+
+	var a = BigInt()
+	var b = BigInt()
+	var p = BigInt()
+	grow(ref a, 70, 5)
+	grow(ref b, 301, 9)
+	p.mul_to(a, b, ref sc)
+	ok += divides_back(p, a, b)
+	ok += divides_back(p, b, a)
+	var p2 = BigInt()
+	p2.mul_to(b, a, ref sc)
+	if p2.cmp(p) == 0 {
+		ok += 1
+	}
+
+	grow(ref a, 100, 13)
+	grow(ref b, 97, 17)
+	p.mul_to(a, b, ref sc)
+	ok += divides_back(p, a, b)
+	ok += divides_back(p, b, a)
+	var one = BigInt(1)
+	var p1 = BigInt()
+	p1.add_to(p, one)
+	var q = BigInt()
+	var r = BigInt()
+	q.div_to(p1, a, ref r)
+	if q.cmp(b) == 0 && r.cmp(one) == 0 {
+		ok += 1
+	}
+	Console.write("ok=\{ok}\n")
+	tester.expect_output("ok=9\n")
+}

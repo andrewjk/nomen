@@ -1,0 +1,3801 @@
+import System
+import System::Test
+
+pub func test_a_ref_parameter = (ref Tester t) {
+	t.expect_error(
+		"func w = (int[] xs, ref int i, int n, bool c, out int) {
+		"	if i >= 0 && i < xs.length {
+		"		i = n
+		"		return xs.at(i)
+		"	}
+		"	return 0
+		"}",
+		"parameter_constraint_not_verified",
+		4,
+	)
+}
+
+// a ref parameter
+pub func test_a_ref_parameter_2 = (ref Tester t) {
+	t.expect_error(
+		"func w = (int[] xs, ref int i, int n, bool c, out int) {
+		"	if i >= 0 && i < xs.length {
+		"		i += n
+		"		return xs.at(i)
+		"	}
+		"	return 0
+		"}",
+		"parameter_constraint_not_verified",
+		4,
+	)
+}
+
+// a ref parameter
+pub func test_a_ref_parameter_3 = (ref Tester t) {
+	t.expect_error(
+		"func w = (int[] xs, ref int i, int n, bool c, out int) {
+		"	if i >= 0 && i < xs.length {
+		"		if c { i = n }
+		"		return xs.at(i)
+		"	}
+		"	return 0
+		"}",
+		"parameter_constraint_not_verified",
+		4,
+	)
+}
+
+// a ref parameter
+pub func test_a_ref_parameter_4 = (ref Tester t) {
+	t.expect_compiles(
+		"func w = (int[] xs, ref int i, int n, bool c, out int) {
+		"	if i >= 0 && i < xs.length {
+		"		if n >= 0 && n < xs.length { i = n }
+		"		return xs.at(i)
+		"	}
+		"	return 0
+		"}",
+	)
+}
+
+pub func test_a_ref_parameter_that_a_loop_changes = (ref Tester t) {
+	t.expect_error(
+		"func w = (int[] xs, ref int i, int n, bool c, out int) {
+		"	if i >= 0 && i < xs.length {
+		"		for k of 0 .. n {
+		"			Console.write(\"\\{xs.at(i)}\")
+		"			i += 1
+		"		}
+		"		return xs.at(i)
+		"	}
+		"	return 0
+		"}",
+		"parameter_constraint_not_verified",
+		4,
+	)
+}
+
+// a ref parameter that a loop changes
+pub func test_a_ref_parameter_that_a_loop_changes_2 = (ref Tester t) {
+	t.expect_compiles(
+		"func sum = (int[] xs, ref int i: i >= 0, out int) {
+		"	var total = 0
+		"	while i < xs.length {
+		"		total += xs.at(i)
+		"		i += 1
+		"	}
+		"	return total
+		"}",
+	)
+}
+
+pub func test_a_field_of_a_ref_parameter = (ref Tester t) {
+	t.expect_error(
+		"struct P {
+		"	var int i
+		"}
+		"func w = (ref P p, int[] xs, int n, out int) {
+		"	if p.i >= 0 && p.i < xs.length {
+		"		p.i = n
+		"		return xs.at(p.i)
+		"	}
+		"	return 0
+		"}",
+		"parameter_constraint_not_verified",
+		7,
+	)
+}
+
+// a field of a ref parameter
+pub func test_a_field_of_a_ref_parameter_2 = (ref Tester t) {
+	t.expect_error(
+		"struct P {
+		"	var int i
+		"}
+		"func w = (ref P p, int[] xs, int n, out int) {
+		"	if p.i >= 0 && p.i < xs.length {
+		"		const old = mv p.i swap n
+		"		return xs.at(p.i)
+		"	}
+		"	return 0
+		"}",
+		"parameter_constraint_not_verified",
+		7,
+	)
+}
+
+// a field of a ref parameter
+pub func test_a_field_of_a_ref_parameter_3 = (ref Tester t) {
+	t.expect_compiles(
+		"struct P {
+		"	var int i
+		"}
+		"func w = (ref P p, int[] xs, int n, out int) {
+		"	if p.i >= 0 && p.i < xs.length {
+		"
+		"		return xs.at(p.i)
+		"	}
+		"	return 0
+		"}",
+	)
+}
+
+pub func test_an_element_by_ref = (ref Tester t) {
+	t.expect_error(
+		"func w = (ref List<int> list, int[] xs, int n) {
+		"	for ref v of list {
+		"		if v >= 0 && v < xs.length {
+		"			v = n
+		"			Console.write(\"\\{xs.at(v)}\")
+		"		}
+		"	}
+		"}",
+		"parameter_constraint_not_verified",
+		5,
+	)
+}
+
+// an element, by ref
+pub func test_an_element_by_ref_2 = (ref Tester t) {
+	t.expect_compiles(
+		"func w = (ref List<int> list, int[] xs, int n) {
+		"	for ref v of list {
+		"		if v >= 0 && v < xs.length {
+		"
+		"			Console.write(\"\\{xs.at(v)}\")
+		"		}
+		"	}
+		"}",
+	)
+}
+
+pub func test_null_checks = (ref Tester t) {
+	t.expect_error(
+		"func w = (ref int? x, out int) {
+		"	if x != null {
+		"		x = null
+		"		return x
+		"	}
+		"	return 0
+		"}",
+		"variable_may_be_null",
+		4,
+	)
+}
+
+// null checks
+pub func test_null_checks_2 = (ref Tester t) {
+	t.expect_compiles(
+		"func w = (ref int? x, out int) {
+		"	if x != null {
+		"		x = 3
+		"		return x
+		"	}
+		"	return 0
+		"}",
+	)
+}
+
+pub func test_its_initial_value = (ref Tester t) {
+	t.expect_error(
+		"func f = (int n) {
+		"var int x: x > 5 = n
+		"}",
+		"constraint_not_verified",
+		2,
+	)
+}
+
+// its initial value
+pub func test_its_initial_value_2 = (ref Tester t) {
+	t.expect_error(
+		"func f = (int n) {
+		"const int x: x > 5 = n
+		"}",
+		"constraint_not_verified",
+		2,
+	)
+}
+
+// its initial value
+pub func test_its_initial_value_3 = (ref Tester t) {
+	t.expect_error(
+		"func f = (int n) {
+		"const k = 2
+		"var int x: x > 5 = k
+		"}",
+		"constraint_not_satisfied",
+		3,
+	)
+}
+
+// its initial value
+pub func test_its_initial_value_4 = (ref Tester t) {
+	t.expect_error(
+		"func f = (int n) {
+		"var int x: x > 5 = 1 + 1
+		"}",
+		"constraint_not_satisfied",
+		2,
+	)
+}
+
+// its initial value
+pub func test_its_initial_value_5 = (ref Tester t) {
+	t.expect_error(
+		"func f = (int n) {
+		"var float x: x > 0.0 = -1.5
+		"}",
+		"constraint_not_satisfied",
+		2,
+	)
+}
+
+// its initial value
+pub func test_its_initial_value_6 = (ref Tester t) {
+	t.expect_compiles(
+		"func f = (int n) {
+		"var int x: x > 5 = 3 + 3
+		"}",
+	)
+}
+
+// its initial value
+pub func test_its_initial_value_7 = (ref Tester t) {
+	t.expect_compiles(
+		"func f = (int n) {
+		"if n > 5 { var int x: x > 5 = n }
+		"}",
+	)
+}
+
+// its initial value
+pub func test_its_initial_value_8 = (ref Tester t) {
+	t.expect_compiles(
+		"func f = (int n) {
+		"for i of 0 .. n { const int x: x >= 0 = i }
+		"}",
+	)
+}
+
+pub func test_an_assignment = (ref Tester t) {
+	t.expect_error(
+		"func f = (int n) {
+		"var int x: x > 5 = 10
+		"x = n
+		"}",
+		"constraint_not_verified",
+		3,
+	)
+}
+
+// an assignment
+pub func test_an_assignment_2 = (ref Tester t) {
+	t.expect_error(
+		"func f = (int n) {
+		"var int x: x > 5 = 10
+		"x = -2
+		"}",
+		"constraint_not_satisfied",
+		3,
+	)
+}
+
+// an assignment
+pub func test_an_assignment_3 = (ref Tester t) {
+	t.expect_error(
+		"func f = (int n) {
+		"var int x: x > 5 = 10
+		"if n > 4 { x = n }
+		"}",
+		"constraint_not_verified",
+		3,
+	)
+}
+
+// an assignment
+pub func test_an_assignment_4 = (ref Tester t) {
+	t.expect_compiles(
+		"func f = (int n) {
+		"var int x: x > 5 = 10
+		"if n > 5 { x = n }
+		"}",
+	)
+}
+
+// an assignment
+pub func test_an_assignment_5 = (ref Tester t) {
+	t.expect_compiles(
+		"func f = (int n) {
+		"var int x: x >= 0 = 10
+		"while x > 0 { x -= 1 }
+		"}",
+	)
+}
+
+// an assignment
+pub func test_an_assignment_6 = (ref Tester t) {
+	t.expect_error(
+		"func f = (int n) {
+		"var int x: x < 5 = 0
+		"while x < 100 { x = x + 1 }
+		"}",
+		"constraint_not_verified",
+		3,
+	)
+}
+
+pub func test_a_compound_assignment_is_about_the_result_not_the_amount = (ref Tester t) {
+	t.expect_compiles(
+		"func f = (int n) {
+		"var int x: x > 5 = 10
+		"x += 1
+		"}",
+	)
+}
+
+// a compound assignment is about the result, not the amount
+pub func test_a_compound_assignment_is_about_the_result_not_the_amount_2 = (ref Tester t) {
+	t.expect_error(
+		"func f = (int n) {
+		"var int x: x > 5 = 10
+		"x -= 20
+		"}",
+		"constraint_not_satisfied",
+		3,
+	)
+}
+
+// a compound assignment is about the result, not the amount
+pub func test_a_compound_assignment_is_about_the_result_not_the_amount_3 = (ref Tester t) {
+	t.expect_error(
+		"func f = (int n) {
+		"var int x: x > 5 = 10
+		"x += n
+		"}",
+		"constraint_not_verified",
+		3,
+	)
+}
+
+// a compound assignment is about the result, not the amount
+pub func test_a_compound_assignment_is_about_the_result_not_the_amount_4 = (ref Tester t) {
+	t.expect_error(
+		"func f = (int n) {
+		"var int x: x > 5 = 10
+		"x *= 0
+		"}",
+		"constraint_not_satisfied",
+		3,
+	)
+}
+
+pub func test_a_call_s_result_from_what_its_contract_promises = (ref Tester t) {
+	t.expect_compiles(
+		"func g = (out int: out > 5) {
+		"	return 9
+		"}
+		"func f = () {
+		"	var int x: x > 5 = g()
+		"	x = g()
+		"}",
+	)
+}
+
+// a call's result, from what its contract promises
+pub func test_a_call_s_result_from_what_its_contract_promises_2 = (ref Tester t) {
+	t.expect_error(
+		"func g = (out int) {
+		"	return 9
+		"}
+		"func f = () {
+		"	var int x: x > 5 = g()
+		"	x = g()
+		"}",
+		"constraint_not_verified",
+		5,
+	)
+}
+
+pub func test_a_swap_on_both_sides = (ref Tester t) {
+	t.expect_error(
+		"func f = (int n) {
+		"var int x: x > 5 = 10
+		"const old = mv x swap 1
+		"}",
+		"constraint_not_satisfied",
+		3,
+	)
+}
+
+// a swap, on both sides
+pub func test_a_swap_on_both_sides_2 = (ref Tester t) {
+	t.expect_error(
+		"func f = (int n) {
+		"var int x: x > 5 = 10
+		"const old = mv x swap n
+		"}",
+		"constraint_not_verified",
+		3,
+	)
+}
+
+// a swap, on both sides
+pub func test_a_swap_on_both_sides_3 = (ref Tester t) {
+	t.expect_compiles(
+		"func f = (int n) {
+		"var int x: x > 5 = 10
+		"const old = mv x swap 7
+		"}",
+	)
+}
+
+// a swap, on both sides
+pub func test_a_swap_on_both_sides_4 = (ref Tester t) {
+	t.expect_compiles(
+		"func f = (int n) {
+		"var int x: x > 5 = 10
+		"var y = 20
+		"x = y swap 3
+		"}",
+	)
+}
+
+// a swap, on both sides
+pub func test_a_swap_on_both_sides_5 = (ref Tester t) {
+	t.expect_error(
+		"func f = (int n) {
+		"var int x: x > 5 = 10
+		"var y = 2
+		"x = y swap 3
+		"}",
+		"constraint_not_satisfied",
+		4,
+	)
+}
+
+pub func test_each_arm_from_what_the_arm_knows = (ref Tester t) {
+	t.expect_compiles(
+		"func f = (int n) {
+		"var int x: x > 5 = 10
+		"x = if n > 5 -> n else -> 7
+		"}",
+	)
+}
+
+// each arm, from what the arm knows
+pub func test_each_arm_from_what_the_arm_knows_2 = (ref Tester t) {
+	t.expect_error(
+		"func f = (int n) {
+		"var int x: x > 5 = 10
+		"x = if n > 5 -> n else -> 3
+		"}",
+		"constraint_not_verified",
+		3,
+	)
+}
+
+// each arm, from what the arm knows
+pub func test_each_arm_from_what_the_arm_knows_3 = (ref Tester t) {
+	t.expect_error(
+		"func f = (int n) {
+		"var int x: x > 5 = 10
+		"x = if n > 4 -> n else -> 7
+		"}",
+		"constraint_not_verified",
+		3,
+	)
+}
+
+// each arm, from what the arm knows
+pub func test_each_arm_from_what_the_arm_knows_4 = (ref Tester t) {
+	t.expect_compiles(
+		"func f = (int n) {
+		"var int x: x > 5 = 10
+		"x = switch { case n > 6 -> n - 1 case _ -> 8 }
+		"}",
+	)
+}
+
+// each arm, from what the arm knows
+pub func test_each_arm_from_what_the_arm_knows_5 = (ref Tester t) {
+	t.expect_error(
+		"func f = (int n) {
+		"var int x: x > 5 = 10
+		"x = switch { case n > 5 -> n - 1 case _ -> 8 }
+		"}",
+		"constraint_not_verified",
+		3,
+	)
+}
+
+// each arm, from what the arm knows
+pub func test_each_arm_from_what_the_arm_knows_6 = (ref Tester t) {
+	t.expect_error(
+		"func f = (int n) {
+		"var int x: x > 5 = 10
+		"x = match n { case 1 -> 10 case _ -> 2 }
+		"}",
+		"constraint_not_verified",
+		3,
+	)
+}
+
+// each arm, from what the arm knows
+pub func test_each_arm_from_what_the_arm_knows_7 = (ref Tester t) {
+	t.expect_compiles(
+		"func f = (int n) {
+		"var int x: x > 5 = if n > 5 -> n else -> 7
+		"}",
+	)
+}
+
+// each arm, from what the arm knows
+pub func test_each_arm_from_what_the_arm_knows_8 = (ref Tester t) {
+	t.expect_error(
+		"func f = (int n) {
+		"var int x: x > 5 = if n > 5 -> n else -> 3
+		"}",
+		"constraint_not_verified",
+		2,
+	)
+}
+
+pub func test_null_has_nothing_to_prove = (ref Tester t) {
+	t.expect_compiles(
+		"func f = (int n) {
+		"var int? x: x > 5 = null
+		"x = null
+		"x = 7
+		"}",
+	)
+}
+
+// null has nothing to prove
+pub func test_null_has_nothing_to_prove_2 = (ref Tester t) {
+	t.expect_error(
+		"func f = (int n) {
+		"var int? x: x > 5 = null
+		"x = 3
+		"}",
+		"constraint_not_satisfied",
+		3,
+	)
+}
+
+pub func test_strings_chars_bools_and_enums = (ref Tester t) {
+	t.expect_compiles(
+		"func f = (int n) {
+		"var string x: x.length > 0 = \"a\"
+		"x = \"bc\"
+		"}",
+	)
+}
+
+// strings, chars, bools and enums
+pub func test_strings_chars_bools_and_enums_2 = (ref Tester t) {
+	t.expect_error(
+		"func f = (int n) {
+		"var string x: x.length > 0 = \"a\"
+		"x = \"\"
+		"}",
+		"constraint_not_satisfied",
+		3,
+	)
+}
+
+// strings, chars, bools and enums
+pub func test_strings_chars_bools_and_enums_3 = (ref Tester t) {
+	t.expect_compiles(
+		"func f = (int n) {
+		"var string x: x == \"r\" || x == \"w\" = \"r\"
+		"x = \"w\"
+		"}",
+	)
+}
+
+// strings, chars, bools and enums
+pub func test_strings_chars_bools_and_enums_4 = (ref Tester t) {
+	t.expect_error(
+		"func f = (int n) {
+		"var string x: x == \"r\" || x == \"w\" = \"r\"
+		"x = \"q\"
+		"}",
+		"constraint_not_satisfied",
+		3,
+	)
+}
+
+// strings, chars, bools and enums
+pub func test_strings_chars_bools_and_enums_5 = (ref Tester t) {
+	t.expect_error(
+		"func f = (int n) {
+		"var char x: x != 'a' = 'b'
+		"x = 'a'
+		"}",
+		"constraint_not_satisfied",
+		3,
+	)
+}
+
+// strings, chars, bools and enums
+pub func test_strings_chars_bools_and_enums_6 = (ref Tester t) {
+	t.expect_error(
+		"func f = (int n) {
+		"var bool x: x == true = true
+		"x = false
+		"}",
+		"constraint_not_satisfied",
+		3,
+	)
+}
+
+// strings, chars, bools and enums
+pub func test_strings_chars_bools_and_enums_7 = (ref Tester t) {
+	t.expect_compiles(
+		"enum Color {
+		"	case red
+		"	case blue
+		"}
+		"func f = () {
+		"	var Color x: x == Color.red = .red
+		"	x = Color.red
+		"}",
+	)
+}
+
+// strings, chars, bools and enums
+pub func test_strings_chars_bools_and_enums_8 = (ref Tester t) {
+	t.expect_error(
+		"enum Color {
+		"	case red
+		"	case blue
+		"}
+		"func f = () {
+		"	var Color x: x == Color.red = .red
+		"	x = .blue
+		"}",
+		"constraint_not_satisfied",
+		7,
+	)
+}
+
+pub func test_a_global_and_a_captured_variable = (ref Tester t) {
+	t.expect_error(
+		"import System
+		"var int x: x > 5 = 10
+		"func f = (int n) {
+		"	x = n
+		"}
+		"pub func main = () {
+		"	f(3)
+		"}",
+		"constraint_not_verified",
+		4,
+	)
+}
+
+// a global, and a captured variable
+pub func test_a_global_and_a_captured_variable_2 = (ref Tester t) {
+	t.expect_error(
+		"import System
+		"var int x: x > 5 = 10
+		"func f = (int n) {
+		"	x += n
+		"}
+		"pub func main = () {
+		"	f(3)
+		"}",
+		"constraint_not_verified",
+		4,
+	)
+}
+
+// a global, and a captured variable
+pub func test_a_global_and_a_captured_variable_3 = (ref Tester t) {
+	t.expect_compiles(
+		"import System
+		"var int x: x > 5 = 10
+		"func f = (int n) {
+		"	if n > 5 { x = n }
+		"}
+		"pub func main = () {
+		"	f(3)
+		"}",
+	)
+}
+
+// a global, and a captured variable
+pub func test_a_global_and_a_captured_variable_4 = (ref Tester t) {
+	t.expect_error(
+		"func f = (int n) {
+		"var int x: x > 5 = 10
+		"const func () g = func () {
+		"x = n
+		"}
+		"g()
+		"}",
+		"constraint_not_verified",
+		4,
+	)
+}
+
+pub func test_a_name_that_is_hidden_where_the_write_is_doesn_t_stand_in_for_it = (ref Tester t) {
+	t.expect_compiles(
+		"func f = (int n) {
+		"const low = 5
+		"var int x: x > low = 10
+		"if n > low { x = n }
+		"}",
+	)
+}
+
+// a name that is hidden where the write is doesn't stand in for it
+pub func test_a_name_that_is_hidden_where_the_write_is_doesn_t_stand_in_for_it_2 = (ref Tester t) {
+	t.expect_error(
+		"func f = (int n) {
+		"const low = 5
+		"var int x: x > low = 10
+		"if n > 0 {
+		"const low = n - 1
+		"x = n
+		"}
+		"}",
+		"constraint_not_verified",
+		6,
+	)
+}
+
+pub func test_a_part_of_a_constrained_struct = (ref Tester t) {
+	t.expect_error(
+		"struct P {
+		"	var int a
+		"	var int b
+		"}
+		"func f = (ref P x: x.a > 0, int n) {
+		"	x.a = -1
+		"}",
+		"constraint_not_satisfied",
+		6,
+	)
+}
+
+// a part of a constrained struct
+pub func test_a_part_of_a_constrained_struct_2 = (ref Tester t) {
+	t.expect_error(
+		"struct P {
+		"	var int a
+		"	var int b
+		"}
+		"func f = (ref P x: x.a > 0, int n) {
+		"	x.a = n
+		"}",
+		"constraint_not_verified",
+		6,
+	)
+}
+
+// a part of a constrained struct
+pub func test_a_part_of_a_constrained_struct_3 = (ref Tester t) {
+	t.expect_compiles(
+		"struct P {
+		"	var int a
+		"	var int b
+		"}
+		"func f = (ref P x: x.a > 0, int n) {
+		"	x.a = 2
+		"	x.b = n
+		"}",
+	)
+}
+
+pub func test_from_outside_and_inside_the_struct = (ref Tester t) {
+	t.expect_error(
+		"struct S {
+		"	var int x: x > 0
+		"}
+		"func f = (ref S s, int n) {
+		"	s.x = 0
+		"}",
+		"constraint_not_satisfied",
+		5,
+	)
+}
+
+// from outside and inside the struct
+pub func test_from_outside_and_inside_the_struct_2 = (ref Tester t) {
+	t.expect_error(
+		"struct S {
+		"	var int x: x > 0
+		"}
+		"func f = (ref S s, int n) {
+		"	s.x = n
+		"}",
+		"constraint_not_verified",
+		5,
+	)
+}
+
+// from outside and inside the struct
+pub func test_from_outside_and_inside_the_struct_3 = (ref Tester t) {
+	t.expect_error(
+		"struct S {
+		"	var int x: x > 0
+		"}
+		"func f = (ref S s, int n) {
+		"	s.x -= 5
+		"}",
+		"constraint_not_verified",
+		5,
+	)
+}
+
+// from outside and inside the struct
+pub func test_from_outside_and_inside_the_struct_4 = (ref Tester t) {
+	t.expect_compiles(
+		"struct S {
+		"	var int x: x > 0
+		"}
+		"func f = (ref S s, int n) {
+		"	if n > 0 { s.x = n }
+		"}",
+	)
+}
+
+// from outside and inside the struct
+pub func test_from_outside_and_inside_the_struct_5 = (ref Tester t) {
+	t.expect_compiles(
+		"struct S {
+		"	var int x: x > 0
+		"}
+		"func f = (ref S s, int n) {
+		"	if s.x > 5 { s.x -= 5 }
+		"}",
+	)
+}
+
+// from outside and inside the struct
+pub func test_from_outside_and_inside_the_struct_6 = (ref Tester t) {
+	t.expect_error(
+		"struct S {
+		"	var int x: x > 0
+		"}
+		"func f = (ref S s, int n) {
+		"	const old = mv s.x swap -3
+		"}",
+		"constraint_not_satisfied",
+		5,
+	)
+}
+
+// from outside and inside the struct
+pub func test_from_outside_and_inside_the_struct_7 = (ref Tester t) {
+	t.expect_compiles(
+		"struct S {
+		"	var int x: x > 0
+		"}
+		"func f = (ref S s, int n) {
+		"	const old = mv s.x swap 3
+		"}",
+	)
+}
+
+// from outside and inside the struct
+pub func test_from_outside_and_inside_the_struct_8 = (ref Tester t) {
+	t.expect_error(
+		"struct S {
+		"	var int x: x > 0
+		"	func #init = (ref self, int n) {
+		"		self.x = n
+		"	}
+		"}",
+		"constraint_not_verified",
+		3,
+	)
+}
+
+// from outside and inside the struct
+pub func test_from_outside_and_inside_the_struct_9 = (ref Tester t) {
+	t.expect_compiles(
+		"struct S {
+		"	var int x: x > 0
+		"	func #init = (ref self, int n) {
+		"		self.x = if n > 0 -> n else -> 1
+		"	}
+		"}",
+	)
+}
+
+pub func test_in_a_generic_struct = (ref Tester t) {
+	t.expect_error(
+		"struct S<T> {
+		"	var T v
+		"	var int x: x >= 0
+		"}
+		"func f = (int n) {
+		"	var s = S<int>(1, 2)
+		"	s.x = n
+		"}",
+		"constraint_not_verified",
+		7,
+	)
+}
+
+// in a generic struct
+pub func test_in_a_generic_struct_2 = (ref Tester t) {
+	t.expect_compiles(
+		"struct S<T> {
+		"	var T v
+		"	var int x: x >= 0
+		"}
+		"func f = (int n) {
+		"	var s = S<int>(1, 2)
+		"	s.x = 3
+		"}",
+	)
+}
+
+pub func test_against_its_owner_s_other_fields_not_the_writer_s_locals = (ref Tester t) {
+	t.expect_compiles(
+		"struct S {
+		"	var int lo
+		"	var int x: x >= lo
+		"}
+		"func f = (ref S s, int n) {
+		"	const lo = 100
+		"	if n >= s.lo { s.x = n }
+		"}",
+	)
+}
+
+// against its owner's other fields, not the writer's locals
+pub func test_against_its_owner_s_other_fields_not_the_writer_s_locals_2 = (ref Tester t) {
+	t.expect_error(
+		"struct S {
+		"	var int lo
+		"	var int x: x >= lo
+		"}
+		"func f = (ref S s, int n) {
+		"	const lo = 0
+		"	s.x = 50
+		"}",
+		"constraint_not_verified",
+		7,
+	)
+}
+
+// against its owner's other fields, not the writer's locals
+pub func test_against_its_owner_s_other_fields_not_the_writer_s_locals_3 = (ref Tester t) {
+	t.expect_compiles(
+		"struct S {
+		"	var int lo
+		"	var int x: x >= lo
+		"}
+		"func f = (ref S s, int n) {
+		"	s.x = if n >= s.lo -> n else -> s.lo
+		"}",
+	)
+}
+
+pub func test_a_default_with_other_fields_around_it = (ref Tester t) {
+	t.expect_error(
+		"struct Config {
+		"	var int retries: retries >= 0 = 3
+		"	var int x: x > 0 = 0
+		"	var int other = 7
+		"}",
+		"constraint_not_satisfied",
+		3,
+	)
+}
+
+// a default, with other fields around it
+pub func test_a_default_with_other_fields_around_it_2 = (ref Tester t) {
+	t.expect_compiles(
+		"struct Config {
+		"	var int retries: retries >= 0 = 3
+		"	var int x: x > 0 = 1
+		"	var int other = 7
+		"}",
+	)
+}
+
+// a default, with other fields around it
+pub func test_a_default_with_other_fields_around_it_3 = (ref Tester t) {
+	t.expect_error(
+		"struct C {
+		"	var int lo = 9
+		"	var int x: x >= lo = 5
+		"}",
+		"constraint_not_satisfied",
+		3,
+	)
+}
+
+// a default, with other fields around it
+pub func test_a_default_with_other_fields_around_it_4 = (ref Tester t) {
+	t.expect_compiles(
+		"struct C {
+		"	var int lo = 4
+		"	var int x: x >= lo = 5
+		"}",
+	)
+}
+
+pub func test_a_ref_parameter_s_constraint_holds_in_its_body = (ref Tester t) {
+	t.expect_error(
+		"func f = (ref int x: x > 5, int n) {
+		"	x = n
+		"}",
+		"constraint_not_verified",
+		2,
+	)
+}
+
+// a ref parameter's constraint holds in its body
+pub func test_a_ref_parameter_s_constraint_holds_in_its_body_2 = (ref Tester t) {
+	t.expect_error(
+		"func f = (ref int x: x > 5, int n) {
+		"	x = 1
+		"}",
+		"constraint_not_satisfied",
+		2,
+	)
+}
+
+// a ref parameter's constraint holds in its body
+pub func test_a_ref_parameter_s_constraint_holds_in_its_body_3 = (ref Tester t) {
+	t.expect_compiles(
+		"func f = (ref int x: x > 5, int n) {
+		"	x = 6
+		"}",
+	)
+}
+
+pub func test_a_ref_argument_keeps_its_own_constraint = (ref Tester t) {
+	t.expect_error(
+		"struct S {
+		"	var int x: x > 5
+		"}
+		"func w = (ref int y) {
+		"}
+		"func f = (ref S s) {
+		"	var int x: x > 5 = 10
+		"	w(ref x)
+		"}",
+		"constraint_not_verified",
+		8,
+	)
+}
+
+// a ref argument keeps its own constraint
+pub func test_a_ref_argument_keeps_its_own_constraint_2 = (ref Tester t) {
+	t.expect_error(
+		"struct S {
+		"	var int x: x > 5
+		"}
+		"func w = (ref int y: y > 4) {
+		"}
+		"func f = (ref S s) {
+		"	var int x: x > 5 = 10
+		"	w(ref x)
+		"}",
+		"constraint_not_verified",
+		8,
+	)
+}
+
+// a ref argument keeps its own constraint
+pub func test_a_ref_argument_keeps_its_own_constraint_3 = (ref Tester t) {
+	t.expect_compiles(
+		"struct S {
+		"	var int x: x > 5
+		"}
+		"func w = (ref int y: y > 5) {
+		"}
+		"func f = (ref S s) {
+		"	var int x: x > 5 = 10
+		"	w(ref x)
+		"}",
+	)
+}
+
+// a ref argument keeps its own constraint
+pub func test_a_ref_argument_keeps_its_own_constraint_4 = (ref Tester t) {
+	t.expect_compiles(
+		"struct S {
+		"	var int x: x > 5
+		"}
+		"func w = (ref int y: y > 9 && y < 100) {
+		"}
+		"func f = (ref S s) {
+		"	var int x: x > 5 = 10
+		"	w(ref x)
+		"}",
+	)
+}
+
+// a ref argument keeps its own constraint
+pub func test_a_ref_argument_keeps_its_own_constraint_5 = (ref Tester t) {
+	t.expect_error(
+		"struct S {
+		"	var int x: x > 5
+		"}
+		"func w = (ref int y) {
+		"}
+		"func f = (ref S s) {
+		"	var int x: x > 5 = 10
+		"	w(ref s.x)
+		"}",
+		"constraint_not_verified",
+		8,
+	)
+}
+
+pub func test_a_proven_number_can_be_passed_to_a_constrained_ref_parameter = (ref Tester t) {
+	t.expect_compiles(
+		"func bump = (ref int y, out int) {
+		"	y = 0
+		"	return 1
+		"}
+		"func w = (ref int y: y > 5, int k) {
+		"}
+		"func f = (int n) {
+		"	var x = n
+		"	if x > 5 { w(ref x, 1) }
+		"}",
+	)
+}
+
+// a proven number can be passed to a constrained ref parameter
+pub func test_a_proven_number_can_be_passed_to_a_constrained_ref_parameter_2 = (ref Tester t) {
+	t.expect_error(
+		"func bump = (ref int y, out int) {
+		"	y = 0
+		"	return 1
+		"}
+		"func w = (ref int y: y > 5, int k) {
+		"}
+		"func f = (int n) {
+		"	var x = n
+		"	w(ref x, 1)
+		"}",
+		"parameter_constraint_not_verified",
+		9,
+	)
+}
+
+// a proven number can be passed to a constrained ref parameter
+pub func test_a_proven_number_can_be_passed_to_a_constrained_ref_parameter_3 = (ref Tester t) {
+	t.expect_error(
+		"func bump = (ref int y, out int) {
+		"	y = 0
+		"	return 1
+		"}
+		"func w = (ref int y: y > 5, int k) {
+		"}
+		"func f = (int n) {
+		"	var x = n
+		"	x = 6
+		"	w(ref x, bump(ref x))
+		"}",
+		"parameter_constraint_not_verified",
+		10,
+	)
+}
+
+pub func test_is_an_error_where_it_is_declared = (ref Tester t) {
+	t.expect_error(
+		"func w = (int? x: x != null) {
+		"}",
+		"constraint_not_supported",
+		1,
+	)
+}
+
+// is an error where it is declared
+pub func test_is_an_error_where_it_is_declared_2 = (ref Tester t) {
+	t.expect_error(
+		"func w = (string x: x.starts_with(\"a\")) {
+		"}",
+		"constraint_not_supported",
+		1,
+	)
+}
+
+pub func test_arithmetic_is_fine_and_so_are_parentheses_and = (ref Tester t) {
+	t.expect_compiles(
+		"func w = (int x: x * 2 < 10 && x + 1 > 0 && x - 1 < 9 && x / 2 < 4) {
+		"}",
+	)
+}
+
+// arithmetic is fine, and so are parentheses and '!'
+pub func test_arithmetic_is_fine_and_so_are_parentheses_and_2 = (ref Tester t) {
+	t.expect_compiles(
+		"func w = (int x: (x > 5)) {
+		"}
+		"func f = () {
+		"	w(6)
+		"}",
+	)
+}
+
+// arithmetic is fine, and so are parentheses and '!'
+pub func test_arithmetic_is_fine_and_so_are_parentheses_and_3 = (ref Tester t) {
+	t.expect_error(
+		"func w = (int x: (x > 5)) {
+		"}
+		"func f = () {
+		"	w(5)
+		"}",
+		"parameter_constraint_not_satisfied",
+		4,
+	)
+}
+
+// arithmetic is fine, and so are parentheses and '!'
+pub func test_arithmetic_is_fine_and_so_are_parentheses_and_4 = (ref Tester t) {
+	t.expect_compiles(
+		"func w = (int x: !(x > 5)) {
+		"}
+		"func f = () {
+		"	w(5)
+		"}",
+	)
+}
+
+// arithmetic is fine, and so are parentheses and '!'
+pub func test_arithmetic_is_fine_and_so_are_parentheses_and_5 = (ref Tester t) {
+	t.expect_error(
+		"func w = (int x: !(x > 5)) {
+		"}
+		"func f = () {
+		"	w(6)
+		"}",
+		"parameter_constraint_not_satisfied",
+		4,
+	)
+}
+
+// arithmetic is fine, and so are parentheses and '!'
+pub func test_arithmetic_is_fine_and_so_are_parentheses_and_6 = (ref Tester t) {
+	t.expect_compiles(
+		"func w = (int x: !(x < 0 || x > 5)) {
+		"}
+		"func f = () {
+		"	w(3)
+		"}",
+	)
+}
+
+// arithmetic is fine, and so are parentheses and '!'
+pub func test_arithmetic_is_fine_and_so_are_parentheses_and_7 = (ref Tester t) {
+	t.expect_error(
+		"func w = (int x: !(x < 0 || x > 5)) {
+		"}
+		"func f = () {
+		"	w(6)
+		"}",
+		"parameter_constraint_not_satisfied",
+		4,
+	)
+}
+
+// arithmetic is fine, and so are parentheses and '!'
+pub func test_arithmetic_is_fine_and_so_are_parentheses_and_8 = (ref Tester t) {
+	t.expect_compiles(
+		"func w = (int x: (x > 5 && x < 9) || x == 0) {
+		"}
+		"func f = () {
+		"	w(0)
+		"}",
+	)
+}
+
+// arithmetic is fine, and so are parentheses and '!'
+pub func test_arithmetic_is_fine_and_so_are_parentheses_and_9 = (ref Tester t) {
+	t.expect_compiles(
+		"func w = (int x: x < 0xFF) {
+		"}
+		"func f = () {
+		"	w(3)
+		"}",
+	)
+}
+
+pub func test_a_negated_constraint_is_known_in_the_body = (ref Tester t) {
+	t.expect_compiles(
+		"func at = (int[] xs, int i: !(i < 0 || i >= xs.length), out int) {
+		"	return xs.at(i)
+		"}",
+	)
+}
+
+pub func test_integer_division_drops_the_remainder = (ref Tester t) {
+	t.expect_compiles(
+		"func w = (int x: x / 2 == 2) {
+		"}
+		"func f = () {
+		"	w(5)
+		"}",
+	)
+}
+
+// integer division drops the remainder
+pub func test_integer_division_drops_the_remainder_2 = (ref Tester t) {
+	t.expect_error(
+		"func w = (int x: x / 2 != 2) {
+		"}
+		"func f = () {
+		"	w(5)
+		"}",
+		"parameter_constraint_not_satisfied",
+		4,
+	)
+}
+
+// integer division drops the remainder
+pub func test_integer_division_drops_the_remainder_3 = (ref Tester t) {
+	t.expect_error(
+		"func w = (float x: x / 2.0 == 2.5) {
+		"}
+		"func f = () {
+		"	w(5.0)
+		"}",
+		"parameter_constraint_not_verified",
+		4,
+	)
+}
+
+pub func test_the_trait_has_to_declare_the_constraint = (ref Tester t) {
+	t.expect_error(
+		"trait HasX {
+		"	var int x
+		"}
+		"struct Q: HasX {
+		"	var int x: x >= 0
+		"}
+		"func neg = (ref HasX h) {
+		"	h.x = -1
+		"}
+		"pub func main = () {
+		"	var q = Q(1)
+		"	neg(ref q)
+		"}",
+		"trait_field_constraint",
+		4,
+	)
+}
+
+pub func test_a_function_given_the_trait = (ref Tester t) {
+	t.expect_error(
+		"trait HasX {
+		"	var int x: x >= 0
+		"}
+		"struct Q: HasX {
+		"	var int x: x >= 0
+		"}
+		"func neg = (ref HasX h) {
+		"	h.x = -1
+		"}
+		"pub func main = () {
+		"	var q = Q(1)
+		"	neg(ref q)
+		"}",
+		"constraint_not_satisfied",
+		8,
+	)
+}
+
+pub func test_a_default_method = (ref Tester t) {
+	t.expect_error(
+		"trait HasX {
+		"	var int x: x >= 0
+		"	func neg = (ref self) {
+		"		self.x = -1
+		"	}
+		"}
+		"struct Q: HasX {
+		"	var int x: x >= 0
+		"}
+		"pub func main = () {
+		"	var q = Q(1)
+		"	q.neg()
+		"}",
+		"constraint_not_satisfied",
+		4,
+	)
+}
+
+pub func test_valid_both_declare_it_and_the_write_keeps_it = (ref Tester t) {
+	t.expect_compiles(
+		"trait HasX {
+		"	var int x: x >= 0
+		"	var int y
+		"}
+		"struct Q: HasX {
+		"	var int x: x >= 0
+		"	var int y
+		"}
+		"func pos = (ref HasX h, int n) {
+		"	h.x = 1
+		"	h.y = -1
+		"	if n >= 0 {
+		"		h.x = n
+		"	}
+		"}
+		"pub func main = () {
+		"	var q = Q(1, 2)
+		"	pos(ref q, 5)
+		"	Console.write_line(\"\\{q.x} \\{q.y}\")
+		"}",
+	)
+}
+
+pub func test_valid_clamping_in_the_last_arm = (ref Tester t) {
+	t.expect_compiles(
+		"func clamp = (int n, out int) {
+		"	var int x: x <= 100 = 1
+		"	switch {
+		"		case n > 100 {
+		"			x = 100
+		"		}
+		"		case _ {
+		"			x = n
+		"		}
+		"	}
+		"	x = switch {
+		"		case n > 100 -> 100
+		"		case n < 0 -> 0
+		"		case _ -> n
+		"	}
+		"	return x
+		"}
+		"pub func main = () {
+		"	Console.write_line(\"\\{clamp(500)} \\{clamp(5)} \\{clamp(-5)}\")
+		"}",
+	)
+}
+
+pub func test_not_once_a_later_condition_has_changed_the_value = (ref Tester t) {
+	t.expect_error(
+		"func bump = (ref int n, out bool) {
+		"	n += 1000
+		"	return false
+		"}
+		"pub func main = () {
+		"	var n = 5
+		"	var int x: x <= 100 = 1
+		"	switch {
+		"		case n > 100 {
+		"			x = 100
+		"		}
+		"		case bump(ref n) {
+		"			x = 2
+		"		}
+		"		case _ {
+		"			x = n
+		"		}
+		"	}
+		"	Console.write_line(\"\\{x}\")
+		"}",
+		"constraint_not_verified",
+		16,
+	)
+}
+
+pub func test_is_checked_by_a_write_to_either_field = (ref Tester t) {
+	t.expect_error(
+		"struct Range {
+		"	var int lo
+		"	var int hi: hi >= lo
+		"
+		"}
+		"func f = (ref Range r, int n) {
+		"	r.lo = n
+		"}",
+		"constraint_not_verified",
+		7,
+	)
+}
+
+// is checked by a write to either field
+pub func test_is_checked_by_a_write_to_either_field_2 = (ref Tester t) {
+	t.expect_error(
+		"struct Range {
+		"	var int lo
+		"	var int hi: hi >= lo
+		"
+		"}
+		"func f = (ref Range r, int n) {
+		"	r.lo += 1
+		"}",
+		"constraint_not_verified",
+		7,
+	)
+}
+
+// is checked by a write to either field
+pub func test_is_checked_by_a_write_to_either_field_3 = (ref Tester t) {
+	t.expect_compiles(
+		"struct Range {
+		"	var int lo
+		"	var int hi: hi >= lo
+		"
+		"}
+		"func f = (ref Range r, int n) {
+		"	if n <= r.hi { r.lo = n }
+		"}",
+	)
+}
+
+// is checked by a write to either field
+pub func test_is_checked_by_a_write_to_either_field_4 = (ref Tester t) {
+	t.expect_compiles(
+		"struct Range {
+		"	var int lo
+		"	var int hi: hi >= lo
+		"
+		"}
+		"func f = (ref Range r, int n) {
+		"	if r.lo < r.hi { r.lo += 1 }
+		"}",
+	)
+}
+
+// is checked by a write to either field
+pub func test_is_checked_by_a_write_to_either_field_5 = (ref Tester t) {
+	t.expect_compiles(
+		"struct Range {
+		"	var int lo
+		"	var int hi: hi >= lo
+		"
+		"}
+		"func f = (ref Range r, int n) {
+		"	if n >= 0 { r = Range(0, n) }
+		"}",
+	)
+}
+
+pub func test_is_checked_in_the_struct_s_own_methods = (ref Tester t) {
+	t.expect_error(
+		"struct Range {
+		"	var int lo
+		"	var int hi: hi >= lo
+		"	func up = (ref self) { self.lo += 1 }
+		"}
+		"func f = (ref Range r, int n) {
+		"
+		"}",
+		"constraint_not_verified",
+		4,
+	)
+}
+
+pub func test_is_checked_for_a_ref_argument = (ref Tester t) {
+	t.expect_error(
+		"struct Range {
+		"	var int lo
+		"	var int hi: hi >= lo
+		"}
+		"func bump = (ref int n) { n += 100 }
+		"func f = (ref Range r) { bump(ref r.lo) }",
+		"constraint_not_verified",
+		6,
+	)
+}
+
+pub func test_knows_what_a_new_value_was_given = (ref Tester t) {
+	t.expect_compiles(
+		"struct Range {
+		"	var int lo
+		"	var int hi: hi >= lo
+		"
+		"}
+		"func f = (ref Range r, int n) {
+		"	var q = Range(1, 5)
+		"q.hi = 50
+		"q.lo = 3
+		"q.lo = 50
+		"}",
+	)
+}
+
+// knows what a new value was given
+pub func test_knows_what_a_new_value_was_given_2 = (ref Tester t) {
+	t.expect_error(
+		"struct Range {
+		"	var int lo
+		"	var int hi: hi >= lo
+		"
+		"}
+		"func f = (ref Range r, int n) {
+		"	var q = Range(1, 5)
+		"q.lo = 10
+		"}",
+		"constraint_not_satisfied",
+		8,
+	)
+}
+
+// knows what a new value was given
+pub func test_knows_what_a_new_value_was_given_3 = (ref Tester t) {
+	t.expect_error(
+		"struct Range {
+		"	var int lo
+		"	var int hi: hi >= lo
+		"
+		"}
+		"func f = (ref Range r, int n) {
+		"	var k = 9
+		"var q = Range(1, k)
+		"k = 100
+		"q.lo = k
+		"}",
+		"constraint_not_satisfied",
+		10,
+	)
+}
+
+pub func test_covers_a_part_of_the_field_it_names = (ref Tester t) {
+	t.expect_error(
+		"struct P { var int i }
+		"struct R {
+		"	var P p
+		"	var int hi: hi > p.i
+		"}
+		"func f = (ref R r, int n) { r.p.i = n }",
+		"constraint_not_verified",
+		6,
+	)
+}
+
+// covers a part of the field it names
+pub func test_covers_a_part_of_the_field_it_names_2 = (ref Tester t) {
+	t.expect_compiles(
+		"struct P { var int i }
+		"struct R {
+		"	var P p
+		"	var int hi: hi > p.i
+		"}
+		"func f = (ref R r, int n) { if n < r.hi { r.p.i = n } }",
+	)
+}
+
+pub func test_covers_a_method_on_the_field_it_names = (ref Tester t) {
+	t.expect_compiles(
+		"mv struct Cursor {
+		"	mv List<int> xs
+		"	var int pos: pos >= 0 && pos <= xs.length = 0
+		"	func f = (ref self, int n) { self.xs.push(n) }
+		"}",
+	)
+}
+
+// covers a method on the field it names
+pub func test_covers_a_method_on_the_field_it_names_2 = (ref Tester t) {
+	t.expect_error(
+		"mv struct Cursor {
+		"	mv List<int> xs
+		"	var int pos: pos >= 0 && pos <= xs.length = 0
+		"	func f = (ref self, int n) { _ = self.xs.pop() }
+		"}",
+		"constraint_not_verified",
+		4,
+	)
+}
+
+// covers a method on the field it names
+pub func test_covers_a_method_on_the_field_it_names_3 = (ref Tester t) {
+	t.expect_compiles(
+		"mv struct Cursor {
+		"	mv List<int> xs
+		"	var int pos: pos >= 0 && pos <= xs.length = 0
+		"	func f = (ref self, int n) { self.pos = 0
+		"self.xs.clear() }
+		"}",
+	)
+}
+
+pub func test_waits_in_init_until_the_constrained_field_has_its_value = (ref Tester t) {
+	t.expect_compiles(
+		"struct Range {
+		"	var int lo
+		"	var int hi: hi >= lo
+		"	func #init = (ref self) { self.lo = 1
+		"self.hi = 5 }
+		"}",
+	)
+}
+
+// waits in #init until the constrained field has its value
+pub func test_waits_in_init_until_the_constrained_field_has_its_value_2 = (ref Tester t) {
+	t.expect_error(
+		"struct Range {
+		"	var int lo
+		"	var int hi: hi >= lo
+		"	func #init = (ref self) { self.lo = 1
+		"self.hi = 5
+		"self.lo = 9 }
+		"}",
+		"constraint_not_satisfied",
+		4,
+	)
+}
+
+pub func test_is_checked_in_init_by_whichever_write_comes_last = (ref Tester t) {
+	t.expect_compiles(
+		"struct Range {
+		"	var int lo: lo >= 0
+		"	var int hi: hi >= lo
+		"
+		"	func #init = (ref self, bool b, int n) {
+		"self.hi = 9
+		"self.lo = 3
+		"	}
+		"}
+		"func look = (Range r) { Console.write(\"\\{r.hi}\") }",
+	)
+}
+
+// is checked in #init by whichever write comes last
+pub func test_is_checked_in_init_by_whichever_write_comes_last_2 = (ref Tester t) {
+	t.expect_error(
+		"struct Range {
+		"	var int lo: lo >= 0
+		"	var int hi: hi >= lo
+		"
+		"	func #init = (ref self, bool b, int n) {
+		"self.hi = 2
+		"self.lo = 3
+		"	}
+		"}
+		"func look = (Range r) { Console.write(\"\\{r.hi}\") }",
+		"constraint_not_satisfied",
+		5,
+	)
+}
+
+// is checked in #init by whichever write comes last
+pub func test_is_checked_in_init_by_whichever_write_comes_last_3 = (ref Tester t) {
+	t.expect_compiles(
+		"struct Three {
+		"	var int a
+		"	var int b
+		"	var int hi: hi >= a && hi >= b
+		"	func #init = (ref self) {
+		"		self.a = 1
+		"		self.hi = 5
+		"		self.b = 4
+		"	}
+		"}",
+	)
+}
+
+// is checked in #init by whichever write comes last
+pub func test_is_checked_in_init_by_whichever_write_comes_last_4 = (ref Tester t) {
+	t.expect_error(
+		"struct Three {
+		"	var int a
+		"	var int b
+		"	var int hi: hi >= a && hi >= b
+		"	func #init = (ref self) {
+		"		self.a = 1
+		"		self.hi = 5
+		"		self.b = 7
+		"	}
+		"}",
+		"constraint_not_satisfied",
+		5,
+	)
+}
+
+pub func test_each_branch_of_init_has_its_own_order = (ref Tester t) {
+	t.expect_compiles(
+		"struct Range {
+		"	var int lo: lo >= 0
+		"	var int hi: hi >= lo
+		"
+		"	func #init = (ref self, bool b, int n) {
+		"if b { self.lo = 1
+		"self.hi = 2 } else { self.hi = 9
+		"self.lo = 3 }
+		"	}
+		"}
+		"func look = (Range r) { Console.write(\"\\{r.hi}\") }",
+	)
+}
+
+// each branch of #init has its own order
+pub func test_each_branch_of_init_has_its_own_order_2 = (ref Tester t) {
+	t.expect_compiles(
+		"struct Range {
+		"	var int lo: lo >= 0
+		"	var int hi: hi >= lo
+		"
+		"	func #init = (ref self, bool b, int n) {
+		"if b { self.hi = 9
+		"self.lo = 3 } else { self.lo = 1
+		"self.hi = 2 }
+		"	}
+		"}
+		"func look = (Range r) { Console.write(\"\\{r.hi}\") }",
+	)
+}
+
+// each branch of #init has its own order
+pub func test_each_branch_of_init_has_its_own_order_3 = (ref Tester t) {
+	t.expect_error(
+		"struct Range {
+		"	var int lo: lo >= 0
+		"	var int hi: hi >= lo
+		"
+		"	func #init = (ref self, bool b, int n) {
+		"if b { self.lo = 1
+		"self.hi = 2 } else { self.hi = 2
+		"self.lo = 3 }
+		"	}
+		"}
+		"func look = (Range r) { Console.write(\"\\{r.hi}\") }",
+		"constraint_not_verified",
+		5,
+	)
+}
+
+// each branch of #init has its own order
+pub func test_each_branch_of_init_has_its_own_order_4 = (ref Tester t) {
+	t.expect_compiles(
+		"struct Range {
+		"	var int lo: lo >= 0
+		"	var int hi: hi >= lo
+		"
+		"	func #init = (ref self, bool b, int n) {
+		"if b { self.lo = 1
+		"self.hi = 2
+		"return }
+		"self.hi = 9
+		"self.lo = 3
+		"	}
+		"}
+		"func look = (Range r) { Console.write(\"\\{r.hi}\") }",
+	)
+}
+
+// each branch of #init has its own order
+pub func test_each_branch_of_init_has_its_own_order_5 = (ref Tester t) {
+	t.expect_error(
+		"struct Range {
+		"	var int lo: lo >= 0
+		"	var int hi: hi >= lo
+		"
+		"	func #init = (ref self, bool b, int n) {
+		"if b { self.lo = 1
+		"self.hi = 2
+		"return }
+		"self.hi = 2
+		"self.lo = 3
+		"	}
+		"}
+		"func look = (Range r) { Console.write(\"\\{r.hi}\") }",
+		"constraint_not_satisfied",
+		5,
+	)
+}
+
+// each branch of #init has its own order
+pub func test_each_branch_of_init_has_its_own_order_6 = (ref Tester t) {
+	t.expect_error(
+		"struct Range {
+		"	var int lo: lo >= 0
+		"	var int hi: hi >= lo
+		"
+		"	func #init = (ref self, bool b, int n) {
+		"if b { self.hi = 1 } else { self.hi = 7 }
+		"self.lo = 5
+		"	}
+		"}
+		"func look = (Range r) { Console.write(\"\\{r.hi}\") }",
+		"constraint_not_verified",
+		5,
+	)
+}
+
+// each branch of #init has its own order
+pub func test_each_branch_of_init_has_its_own_order_7 = (ref Tester t) {
+	t.expect_compiles(
+		"struct Range {
+		"	var int lo: lo >= 0
+		"	var int hi: hi >= lo
+		"
+		"	func #init = (ref self, bool b, int n) {
+		"switch {
+		"				case n == 0 { self.lo = 1
+		"self.hi = 2 }
+		"				case n == 1 { self.hi = 9
+		"self.lo = 3 }
+		"				case _ { self.hi = 4
+		"self.lo = 3 }
+		"			}
+		"	}
+		"}
+		"func look = (Range r) { Console.write(\"\\{r.hi}\") }",
+	)
+}
+
+// each branch of #init has its own order
+pub func test_each_branch_of_init_has_its_own_order_8 = (ref Tester t) {
+	t.expect_error(
+		"struct Range {
+		"	var int lo: lo >= 0
+		"	var int hi: hi >= lo
+		"
+		"	func #init = (ref self, bool b, int n) {
+		"switch {
+		"				case n == 0 { self.lo = 1
+		"self.hi = 2 }
+		"				case n == 1 { self.hi = 9
+		"self.lo = 3 }
+		"				case _ { self.hi = 2
+		"self.lo = 3 }
+		"			}
+		"	}
+		"}
+		"func look = (Range r) { Console.write(\"\\{r.hi}\") }",
+		"constraint_not_verified",
+		5,
+	)
+}
+
+pub func test_nothing_that_takes_it_as_a_fact_runs_between_the_two_writes = (ref Tester t) {
+	t.expect_error(
+		"struct Range {
+		"	var int lo: lo >= 0
+		"	var int hi: hi >= lo
+		"	func show = (self) { Console.write(\"\\{self.hi}\") }
+		"	func #init = (ref self, bool b, int n) {
+		"self.hi = -5
+		"self.show()
+		"self.hi = 9
+		"self.lo = 0
+		"	}
+		"}
+		"func look = (Range r) { Console.write(\"\\{r.hi}\") }",
+		"constraint_not_verified",
+		7,
+	)
+}
+
+// nothing that takes it as a fact runs between the two writes
+pub func test_nothing_that_takes_it_as_a_fact_runs_between_the_two_writes_2 = (ref Tester t) {
+	t.expect_error(
+		"struct Range {
+		"	var int lo: lo >= 0
+		"	var int hi: hi >= lo
+		"
+		"	func #init = (ref self, bool b, int n) {
+		"self.hi = 9
+		"look(self)
+		"self.lo = 0
+		"	}
+		"}
+		"func look = (Range r) { Console.write(\"\\{r.hi}\") }",
+		"constraint_not_verified",
+		7,
+	)
+}
+
+// nothing that takes it as a fact runs between the two writes
+pub func test_nothing_that_takes_it_as_a_fact_runs_between_the_two_writes_3 = (ref Tester t) {
+	t.expect_compiles(
+		"struct Range {
+		"	var int lo: lo >= 0
+		"	var int hi: hi >= lo
+		"	func show = (self) { Console.write(\"\\{self.hi}\") }
+		"	func #init = (ref self, bool b, int n) {
+		"self.hi = 9
+		"self.lo = 0
+		"self.show()
+		"	}
+		"}
+		"func look = (Range r) { Console.write(\"\\{r.hi}\") }",
+	)
+}
+
+// nothing that takes it as a fact runs between the two writes
+pub func test_nothing_that_takes_it_as_a_fact_runs_between_the_two_writes_4 = (ref Tester t) {
+	t.expect_error(
+		"struct Range {
+		"	var int lo: lo >= 0
+		"	var int hi: hi >= lo
+		"	func zero = (ref self) { self.lo = 0 }
+		"	func #init = (ref self, bool b, int n) {
+		"self.hi = -5
+		"self.zero()
+		"	}
+		"}
+		"func look = (Range r) { Console.write(\"\\{r.hi}\") }",
+		"constraint_not_verified",
+		7,
+	)
+}
+
+// nothing that takes it as a fact runs between the two writes
+pub func test_nothing_that_takes_it_as_a_fact_runs_between_the_two_writes_5 = (ref Tester t) {
+	t.expect_compiles(
+		"struct Range {
+		"	var int lo: lo >= 0
+		"	var int hi: hi >= lo
+		"	func reset = (ref self) {
+		"self.lo = 0
+		"self.hi = 5
+		"}
+		"	func #init = (ref self, bool b, int n) {
+		"self.reset()
+		"	}
+		"}
+		"func look = (Range r) { Console.write(\"\\{r.hi}\") }",
+	)
+}
+
+pub func test_a_bound_on_one_field_isn_t_one_on_another = (ref Tester t) {
+	t.expect_error(
+		"struct Pair {
+		"	var int i
+		"	var int j
+		"}
+		"func f = (Pair s, ref List<int> xs, List<int> ys, int b, out int) {
+		"	if s.i >= 1 && s.j <= b && b < xs.length { return xs.at(b) }
+		"	return 0
+		"}",
+		"parameter_constraint_not_verified",
+		6,
+	)
+}
+
+// a bound on one field isn't one on another
+pub func test_a_bound_on_one_field_isn_t_one_on_another_2 = (ref Tester t) {
+	t.expect_compiles(
+		"struct Pair {
+		"	var int i
+		"	var int j
+		"}
+		"func f = (Pair s, ref List<int> xs, List<int> ys, int b, out int) {
+		"	if s.j >= 1 && s.j <= b && b < xs.length { return xs.at(b) }
+		"	return 0
+		"}",
+	)
+}
+
+// a bound on one field isn't one on another
+pub func test_a_bound_on_one_field_isn_t_one_on_another_3 = (ref Tester t) {
+	t.expect_error(
+		"struct Pair {
+		"	var int i
+		"	var int j
+		"}
+		"func f = (Pair s, ref List<int> xs, List<int> ys, int b, out int) {
+		"	if s.i < xs.length && s.j >= 1 { return xs.at(s.j - 1) }
+		"	return 0
+		"}",
+		"parameter_constraint_not_verified",
+		6,
+	)
+}
+
+// a bound on one field isn't one on another
+pub func test_a_bound_on_one_field_isn_t_one_on_another_4 = (ref Tester t) {
+	t.expect_compiles(
+		"struct Pair {
+		"	var int i
+		"	var int j
+		"}
+		"func f = (Pair s, ref List<int> xs, List<int> ys, int b, out int) {
+		"	if s.j < xs.length && s.j >= 1 { return xs.at(s.j - 1) }
+		"	return 0
+		"}",
+	)
+}
+
+// a bound on one field isn't one on another
+pub func test_a_bound_on_one_field_isn_t_one_on_another_5 = (ref Tester t) {
+	t.expect_error(
+		"struct Pair {
+		"	var int i
+		"	var int j
+		"}
+		"func f = (Pair s, ref List<int> xs, List<int> ys, int b, out int) {
+		"	if s.i > 0 { return 10 / s.j }
+		"	return 0
+		"}",
+		"parameter_constraint_not_verified",
+		6,
+	)
+}
+
+// a bound on one field isn't one on another
+pub func test_a_bound_on_one_field_isn_t_one_on_another_6 = (ref Tester t) {
+	t.expect_compiles(
+		"struct Pair {
+		"	var int i
+		"	var int j
+		"}
+		"func f = (Pair s, ref List<int> xs, List<int> ys, int b, out int) {
+		"	if s.j > 0 { return 10 / s.j }
+		"	return 0
+		"}",
+	)
+}
+
+// a bound on one field isn't one on another
+pub func test_a_bound_on_one_field_isn_t_one_on_another_7 = (ref Tester t) {
+	t.expect_error(
+		"struct Pair {
+		"	var int i
+		"	var int j
+		"}
+		"func f = (Pair s, ref List<int> xs, List<int> ys, int b, out int) {
+		"	const p = Pair(1, b)
+		"if b < xs.length { return xs.at(b) }
+		"	return 0
+		"}",
+		"parameter_constraint_not_verified",
+		7,
+	)
+}
+
+// a bound on one field isn't one on another
+pub func test_a_bound_on_one_field_isn_t_one_on_another_8 = (ref Tester t) {
+	t.expect_error(
+		"struct Pair {
+		"	var int i
+		"	var int j
+		"}
+		"func f = (Pair s, ref List<int> xs, List<int> ys, int b, out int) {
+		"	const p = Pair(1, b)
+		"if p.j >= 4 && p.j - 4 < ys.length {
+		"	xs.clear()
+		"	return xs.at(p.j - 4)
+		"}
+		"	return 0
+		"}",
+		"parameter_constraint_not_satisfied",
+		9,
+	)
+}
+
+pub func test_xs_length_i_xs_length_return_0_return_xs_at_i = (ref Tester t) {
+	t.expect_compiles(
+		"import System
+		"var g = 0
+		"func bump = (out bool) {
+		"	g = 3
+		"	return true
+		"}
+		"func f = (int[] xs, int i, bool c, out int) {
+		"	if i < 0 || i > xs.length || i == xs.length { return 0 }
+		"return xs.at(i)
+		"	return 0
+		"}
+		"pub func main = () {}",
+	)
+}
+
+// makes the other strict: if i >= 0 && i <= xs.length && i != xs.length { return xs.at(i) }
+pub func test_makes_the_other_strict_if_i_0_i_xs_length_i_xs_length_return_xs = (ref Tester t) {
+	t.expect_compiles(
+		"import System
+		"var g = 0
+		"func bump = (out bool) {
+		"	g = 3
+		"	return true
+		"}
+		"func f = (int[] xs, int i, bool c, out int) {
+		"	if i >= 0 && i <= xs.length && i != xs.length { return xs.at(i) }
+		"	return 0
+		"}
+		"pub func main = () {}",
+	)
+}
+
+// makes the other strict: if i != xs.length && i >= 0 && i <= xs.length { return xs.at(i) }
+pub func test_makes_the_other_strict_if_i_xs_length_i_0_i_xs_length_return_xs = (ref Tester t) {
+	t.expect_compiles(
+		"import System
+		"var g = 0
+		"func bump = (out bool) {
+		"	g = 3
+		"	return true
+		"}
+		"func f = (int[] xs, int i, bool c, out int) {
+		"	if i != xs.length && i >= 0 && i <= xs.length { return xs.at(i) }
+		"	return 0
+		"}
+		"pub func main = () {}",
+	)
+}
+
+// makes the other strict: if i >= 0 && xs.length >= i && xs.length != i { return xs.at(i) }
+pub func test_makes_the_other_strict_if_i_0_xs_length_i_xs_length_i_return_xs = (ref Tester t) {
+	t.expect_compiles(
+		"import System
+		"var g = 0
+		"func bump = (out bool) {
+		"	g = 3
+		"	return true
+		"}
+		"func f = (int[] xs, int i, bool c, out int) {
+		"	if i >= 0 && xs.length >= i && xs.length != i { return xs.at(i) }
+		"	return 0
+		"}
+		"pub func main = () {}",
+	)
+}
+
+pub func test_a_field_plus_a_number_is_bounded_unless_it_could_wrap = (ref Tester t) {
+	t.expect_compiles(
+		"struct P {
+		"	var int max: max >= 0 && max <= 1000
+		"	var int i: i >= 0 && i <= max
+		"}
+		"func f = (P p, int[] xs, out int) {
+		"	if p.i + 1 < xs.length { return xs.at(p.i) }
+		"	return 0
+		"}",
+	)
+}
+
+// a field plus a number is bounded, unless it could wrap
+pub func test_a_field_plus_a_number_is_bounded_unless_it_could_wrap_2 = (ref Tester t) {
+	t.expect_compiles(
+		"struct P {
+		"	var int max: max >= 0 && max <= 1000
+		"	var int i: i >= 0 && i <= max
+		"}
+		"func f = (P p, int[] xs, out int) {
+		"	if xs.length > p.i + 1 { return xs.at(p.i) }
+		"	return 0
+		"}",
+	)
+}
+
+// a field plus a number is bounded, unless it could wrap
+pub func test_a_field_plus_a_number_is_bounded_unless_it_could_wrap_3 = (ref Tester t) {
+	t.expect_error(
+		"struct P {
+		"	var int max: max >= 0 && max <= 1000
+		"	var int i: i >= 0 && i <= max
+		"}
+		"func f = (P p, int[] xs, out int) {
+		"	if p.i - 1 < xs.length { return xs.at(p.i) }
+		"	return 0
+		"}",
+		"parameter_constraint_not_verified",
+		6,
+	)
+}
+
+// a field plus a number is bounded, unless it could wrap
+pub func test_a_field_plus_a_number_is_bounded_unless_it_could_wrap_4 = (ref Tester t) {
+	t.expect_error(
+		"struct P {
+		"	var int max: max >= 0 && max <= 1000
+		"	var int i: i >= 0
+		"}
+		"func f = (P p, int[] xs, out int) {
+		"	if p.i + 1 < xs.length { return xs.at(p.i) }
+		"	return 0
+		"}",
+		"parameter_constraint_not_verified",
+		6,
+	)
+}
+
+// a field plus a number is bounded, unless it could wrap
+pub func test_a_field_plus_a_number_is_bounded_unless_it_could_wrap_5 = (ref Tester t) {
+	t.expect_error(
+		"struct P {
+		"	var int max: max >= 0 && max <= 1000
+		"	var int8 i: i >= 0
+		"}
+		"func f = (P p, int[] xs, out int) {
+		"	if p.i + 1 < 5 && xs.length > 5 { return xs.at(p.i) }
+		"	return 0
+		"}",
+		"parameter_constraint_not_verified",
+		6,
+	)
+}
+
+pub func test_lengths_can_be_compared_with_an_offset_on_either_side = (ref Tester t) {
+	t.expect_compiles(
+		"func f = (int[] a, int[] b) { if a.length - 2 >= b.length - 1 { return } }",
+	)
+}
+
+pub func test_a_field_that_equals_a_number_is_bounded_by_it = (ref Tester t) {
+	t.expect_compiles(
+		"struct P { var int i }
+		"func f = (P p, int[] xs, out int) {
+		"	if p.i == 3 && xs.length > 3 { return xs.at(p.i) }
+		"	return 0
+		"}",
+	)
+}
+
+// a field that equals a number is bounded by it
+pub func test_a_field_that_equals_a_number_is_bounded_by_it_2 = (ref Tester t) {
+	t.expect_compiles(
+		"struct P { var int i }
+		"func f = (P p, int[] xs, out int) {
+		"	if 3 == p.i && xs.length > 3 { return xs.at(p.i) }
+		"	return 0
+		"}",
+	)
+}
+
+// a field that equals a number is bounded by it
+pub func test_a_field_that_equals_a_number_is_bounded_by_it_3 = (ref Tester t) {
+	t.expect_error(
+		"struct P { var int i }
+		"func f = (P p, int[] xs, out int) {
+		"	if p.i == 3 && xs.length >= 3 { return xs.at(p.i) }
+		"	return 0
+		"}",
+		"parameter_constraint_not_verified",
+		3,
+	)
+}
+
+// a field that equals a number is bounded by it
+pub func test_a_field_that_equals_a_number_is_bounded_by_it_4 = (ref Tester t) {
+	t.expect_error(
+		"struct P { var int i }
+		"func f = (P p, int[] xs, out int) {
+		"	if p.i != 3 && xs.length > 3 { return xs.at(p.i) }
+		"	return 0
+		"}",
+		"parameter_constraint_not_verified",
+		3,
+	)
+}
+
+pub func test_for_a_field_by_its_own_constraint = (ref Tester t) {
+	t.expect_compiles(
+		"mv struct Cursor {
+		"	mv List<int> xs
+		"	var int pos: pos >= 0 && pos <= xs.length = 0
+		"	func next = (ref self, out int) {
+		"		if self.pos == self.xs.length { return 0 }
+		"		const n = self.xs.at(self.pos)
+		"self.pos += 1
+		"return n
+		"	}
+		"}",
+	)
+}
+
+// for a field, by its own constraint
+pub func test_for_a_field_by_its_own_constraint_2 = (ref Tester t) {
+	t.expect_error(
+		"mv struct Cursor {
+		"	mv List<int> xs
+		"	var int pos: pos >= 0 && pos <= xs.length = 0
+		"	func next = (ref self, out int) {
+		"		if self.pos == self.xs.length { return 0 }
+		"		self.pos += 1
+		"return self.xs.at(self.pos)
+		"	}
+		"}",
+		"parameter_constraint_not_verified",
+		7,
+	)
+}
+
+// not from less than that: if i >= 0 && i != xs.length { return xs.at(i) }
+pub func test_not_from_less_than_that_if_i_0_i_xs_length_return_xs_at_i = (ref Tester t) {
+	t.expect_error(
+		"import System
+		"var g = 0
+		"func bump = (out bool) {
+		"	g = 3
+		"	return true
+		"}
+		"func f = (int[] xs, int i, bool c, out int) {
+		"	if i >= 0 && i != xs.length { return xs.at(i) }
+		"	return 0
+		"}
+		"pub func main = () {}",
+		"parameter_constraint_not_verified",
+		8,
+	)
+}
+
+// not from less than that: if i >= 0 && i <= xs.length && (i != xs.length || c) { return xs.at(i) }
+pub func test_not_from_less_than_that_if_i_0_i_xs_length_i_xs_length_c_return = (ref Tester t) {
+	t.expect_error(
+		"import System
+		"var g = 0
+		"func bump = (out bool) {
+		"	g = 3
+		"	return true
+		"}
+		"func f = (int[] xs, int i, bool c, out int) {
+		"	if i >= 0 && i <= xs.length && (i != xs.length || c) { return xs.at(i) }
+		"	return 0
+		"}
+		"pub func main = () {}",
+		"parameter_constraint_not_verified",
+		8,
+	)
+}
+
+// not from less than that: if g != xs.length && bump() && g >= 0 && g <= xs.length { return xs.at(g) }
+pub func test_not_from_less_than_that_if_g_xs_length_bump_g_0_g_xs_length = (ref Tester t) {
+	t.expect_error(
+		"import System
+		"var g = 0
+		"func bump = (out bool) {
+		"	g = 3
+		"	return true
+		"}
+		"func f = (int[] xs, int i, bool c, out int) {
+		"	if g != xs.length && bump() && g >= 0 && g <= xs.length { return xs.at(g) }
+		"	return 0
+		"}
+		"pub func main = () {}",
+		"parameter_constraint_not_verified",
+		8,
+	)
+}
+
+// can be called when the constraint will hold: if self.pos < self.xs.length { _ = self.xs.pop() }
+pub func test_can_be_called_when_the_constraint_will_hold_if_self_pos_self_xs = (ref Tester t) {
+	t.expect_compiles(
+		"mv struct Cursor {
+		"	mv List<int> xs
+		"	var int pos: pos >= 0 && pos <= xs.length = 0
+		"	func jump = (ref self, out int) {
+		"		self.pos = self.xs.length
+		"		return 0
+		"	}
+		"	func f = (ref self, List<int> ys, int n) {
+		"		if self.pos < self.xs.length { _ = self.xs.pop() }
+		"	}
+		"}
+		"func take = (ref List<int> a, out: a.length -= 1) { _ = a.pop() }
+		"func shrink = (ref List<int> a) { _ = a.pop() }",
+	)
+}
+
+// can be called when the constraint will hold: while self.pos < self.xs.length { _ = self.xs.pop() }
+pub func test_can_be_called_when_the_constraint_will_hold_while_self_pos_self = (ref Tester t) {
+	t.expect_compiles(
+		"mv struct Cursor {
+		"	mv List<int> xs
+		"	var int pos: pos >= 0 && pos <= xs.length = 0
+		"	func jump = (ref self, out int) {
+		"		self.pos = self.xs.length
+		"		return 0
+		"	}
+		"	func f = (ref self, List<int> ys, int n) {
+		"		while self.pos < self.xs.length { _ = self.xs.pop() }
+		"	}
+		"}
+		"func take = (ref List<int> a, out: a.length -= 1) { _ = a.pop() }
+		"func shrink = (ref List<int> a) { _ = a.pop() }",
+	)
+}
+
+// can be called when the constraint will hold: if self.pos <= self.xs.length - 1 { _ = self.xs.pop() }
+pub func test_can_be_called_when_the_constraint_will_hold_if_self_pos_self_xs_2 = (ref Tester t) {
+	t.expect_compiles(
+		"mv struct Cursor {
+		"	mv List<int> xs
+		"	var int pos: pos >= 0 && pos <= xs.length = 0
+		"	func jump = (ref self, out int) {
+		"		self.pos = self.xs.length
+		"		return 0
+		"	}
+		"	func f = (ref self, List<int> ys, int n) {
+		"		if self.pos <= self.xs.length - 1 { _ = self.xs.pop() }
+		"	}
+		"}
+		"func take = (ref List<int> a, out: a.length -= 1) { _ = a.pop() }
+		"func shrink = (ref List<int> a) { _ = a.pop() }",
+	)
+}
+
+// can be called when the constraint will hold: if self.pos == 0 { self.xs.clear() }
+pub func test_can_be_called_when_the_constraint_will_hold_if_self_pos_0_self = (ref Tester t) {
+	t.expect_compiles(
+		"mv struct Cursor {
+		"	mv List<int> xs
+		"	var int pos: pos >= 0 && pos <= xs.length = 0
+		"	func jump = (ref self, out int) {
+		"		self.pos = self.xs.length
+		"		return 0
+		"	}
+		"	func f = (ref self, List<int> ys, int n) {
+		"		if self.pos == 0 { self.xs.clear() }
+		"	}
+		"}
+		"func take = (ref List<int> a, out: a.length -= 1) { _ = a.pop() }
+		"func shrink = (ref List<int> a) { _ = a.pop() }",
+	)
+}
+
+pub func test_can_be_called_when_the_constraint_will_hold_self_xs_push_n = (ref Tester t) {
+	t.expect_compiles(
+		"mv struct Cursor {
+		"	mv List<int> xs
+		"	var int pos: pos >= 0 && pos <= xs.length = 0
+		"	func jump = (ref self, out int) {
+		"		self.pos = self.xs.length
+		"		return 0
+		"	}
+		"	func f = (ref self, List<int> ys, int n) {
+		"		self.xs.push(n)
+		"	}
+		"}
+		"func take = (ref List<int> a, out: a.length -= 1) { _ = a.pop() }
+		"func shrink = (ref List<int> a) { _ = a.pop() }",
+	)
+}
+
+pub func test_self_pos_1_self_xs_pop_self_xs_pop = (ref Tester t) {
+	t.expect_compiles(
+		"mv struct Cursor {
+		"	mv List<int> xs
+		"	var int pos: pos >= 0 && pos <= xs.length = 0
+		"	func jump = (ref self, out int) {
+		"		self.pos = self.xs.length
+		"		return 0
+		"	}
+		"	func f = (ref self, List<int> ys, int n) {
+		"		if self.xs.length > self.pos + 1 {
+		"_ = self.xs.pop()
+		"_ = self.xs.pop()
+		"}
+		"	}
+		"}
+		"func take = (ref List<int> a, out: a.length -= 1) { _ = a.pop() }
+		"func shrink = (ref List<int> a) { _ = a.pop() }",
+	)
+}
+
+// can be called when the constraint will hold: if self.pos < self.xs.length { take(ref self.xs) }
+pub func test_can_be_called_when_the_constraint_will_hold_if_self_pos_self_xs_6 = (ref Tester t) {
+	t.expect_compiles(
+		"mv struct Cursor {
+		"	mv List<int> xs
+		"	var int pos: pos >= 0 && pos <= xs.length = 0
+		"	func jump = (ref self, out int) {
+		"		self.pos = self.xs.length
+		"		return 0
+		"	}
+		"	func f = (ref self, List<int> ys, int n) {
+		"		if self.pos < self.xs.length { take(ref self.xs) }
+		"	}
+		"}
+		"func take = (ref List<int> a, out: a.length -= 1) { _ = a.pop() }
+		"func shrink = (ref List<int> a) { _ = a.pop() }",
+	)
+}
+
+pub func test_can_t_when_it_might_not_self_xs_pop = (ref Tester t) {
+	t.expect_error(
+		"mv struct Cursor {
+		"	mv List<int> xs
+		"	var int pos: pos >= 0 && pos <= xs.length = 0
+		"	func jump = (ref self, out int) {
+		"		self.pos = self.xs.length
+		"		return 0
+		"	}
+		"	func f = (ref self, List<int> ys, int n) {
+		"		_ = self.xs.pop()
+		"	}
+		"}
+		"func take = (ref List<int> a, out: a.length -= 1) { _ = a.pop() }
+		"func shrink = (ref List<int> a) { _ = a.pop() }",
+		"constraint_not_verified",
+		9,
+	)
+}
+
+// can't when it might not: if self.pos <= self.xs.length { _ = self.xs.pop() }
+pub func test_can_t_when_it_might_not_if_self_pos_self_xs_length_self_xs_pop = (ref Tester t) {
+	t.expect_error(
+		"mv struct Cursor {
+		"	mv List<int> xs
+		"	var int pos: pos >= 0 && pos <= xs.length = 0
+		"	func jump = (ref self, out int) {
+		"		self.pos = self.xs.length
+		"		return 0
+		"	}
+		"	func f = (ref self, List<int> ys, int n) {
+		"		if self.pos <= self.xs.length { _ = self.xs.pop() }
+		"	}
+		"}
+		"func take = (ref List<int> a, out: a.length -= 1) { _ = a.pop() }
+		"func shrink = (ref List<int> a) { _ = a.pop() }",
+		"constraint_not_verified",
+		9,
+	)
+}
+
+// can't when it might not: if self.pos < ys.length { _ = self.xs.pop() }
+pub func test_can_t_when_it_might_not_if_self_pos_ys_length_self_xs_pop = (ref Tester t) {
+	t.expect_error(
+		"mv struct Cursor {
+		"	mv List<int> xs
+		"	var int pos: pos >= 0 && pos <= xs.length = 0
+		"	func jump = (ref self, out int) {
+		"		self.pos = self.xs.length
+		"		return 0
+		"	}
+		"	func f = (ref self, List<int> ys, int n) {
+		"		if self.pos < ys.length { _ = self.xs.pop() }
+		"	}
+		"}
+		"func take = (ref List<int> a, out: a.length -= 1) { _ = a.pop() }
+		"func shrink = (ref List<int> a) { _ = a.pop() }",
+		"constraint_not_verified",
+		9,
+	)
+}
+
+// can't when it might not: if self.pos < self.xs.length { for i of 0..n { _ = self.xs.pop() } }
+pub func test_can_t_when_it_might_not_if_self_pos_self_xs_length_for_i_of_0_n = (ref Tester t) {
+	t.expect_error(
+		"mv struct Cursor {
+		"	mv List<int> xs
+		"	var int pos: pos >= 0 && pos <= xs.length = 0
+		"	func jump = (ref self, out int) {
+		"		self.pos = self.xs.length
+		"		return 0
+		"	}
+		"	func f = (ref self, List<int> ys, int n) {
+		"		if self.pos < self.xs.length { for i of 0..n { _ = self.xs.pop() } }
+		"	}
+		"}
+		"func take = (ref List<int> a, out: a.length -= 1) { _ = a.pop() }
+		"func shrink = (ref List<int> a) { _ = a.pop() }",
+		"constraint_not_verified",
+		9,
+	)
+}
+
+// can't when it might not: if self.pos < self.xs.length { _ = self.xs.remove_at_or_panic(self.jump()) }
+pub func test_can_t_when_it_might_not_if_self_pos_self_xs_length_self_xs = (ref Tester t) {
+	t.expect_error(
+		"mv struct Cursor {
+		"	mv List<int> xs
+		"	var int pos: pos >= 0 && pos <= xs.length = 0
+		"	func jump = (ref self, out int) {
+		"		self.pos = self.xs.length
+		"		return 0
+		"	}
+		"	func f = (ref self, List<int> ys, int n) {
+		"		if self.pos < self.xs.length { _ = self.xs.remove_at_or_panic(self.jump()) }
+		"	}
+		"}
+		"func take = (ref List<int> a, out: a.length -= 1) { _ = a.pop() }
+		"func shrink = (ref List<int> a) { _ = a.pop() }",
+		"constraint_not_verified",
+		9,
+	)
+}
+
+pub func test_can_t_when_it_might_not_if_self_pos_1_self_xs_clear = (ref Tester t) {
+	t.expect_error(
+		"mv struct Cursor {
+		"	mv List<int> xs
+		"	var int pos: pos >= 0 && pos <= xs.length = 0
+		"	func jump = (ref self, out int) {
+		"		self.pos = self.xs.length
+		"		return 0
+		"	}
+		"	func f = (ref self, List<int> ys, int n) {
+		"		if self.pos == 1 { self.xs.clear() }
+		"	}
+		"}
+		"func take = (ref List<int> a, out: a.length -= 1) { _ = a.pop() }
+		"func shrink = (ref List<int> a) { _ = a.pop() }",
+		"constraint_not_satisfied",
+		9,
+	)
+}
+
+pub func test_can_t_when_it_might_not_take_ref_self_xs = (ref Tester t) {
+	t.expect_error(
+		"mv struct Cursor {
+		"	mv List<int> xs
+		"	var int pos: pos >= 0 && pos <= xs.length = 0
+		"	func jump = (ref self, out int) {
+		"		self.pos = self.xs.length
+		"		return 0
+		"	}
+		"	func f = (ref self, List<int> ys, int n) {
+		"		take(ref self.xs)
+		"	}
+		"}
+		"func take = (ref List<int> a, out: a.length -= 1) { _ = a.pop() }
+		"func shrink = (ref List<int> a) { _ = a.pop() }",
+		"constraint_not_verified",
+		9,
+	)
+}
+
+// can't when it might not: if self.pos < self.xs.length { shrink(ref self.xs) }
+pub func test_can_t_when_it_might_not_if_self_pos_self_xs_length_shrink_ref = (ref Tester t) {
+	t.expect_error(
+		"mv struct Cursor {
+		"	mv List<int> xs
+		"	var int pos: pos >= 0 && pos <= xs.length = 0
+		"	func jump = (ref self, out int) {
+		"		self.pos = self.xs.length
+		"		return 0
+		"	}
+		"	func f = (ref self, List<int> ys, int n) {
+		"		if self.pos < self.xs.length { shrink(ref self.xs) }
+		"	}
+		"}
+		"func take = (ref List<int> a, out: a.length -= 1) { _ = a.pop() }
+		"func shrink = (ref List<int> a) { _ = a.pop() }",
+		"constraint_not_verified",
+		9,
+	)
+}
+
+pub func test_can_t_when_it_might_not_self_xs_clear = (ref Tester t) {
+	t.expect_error(
+		"mv struct Cursor {
+		"	mv List<int> xs
+		"	var int pos: pos >= 0 && pos <= xs.length = 0
+		"	func jump = (ref self, out int) {
+		"		self.pos = self.xs.length
+		"		return 0
+		"	}
+		"	func f = (ref self, List<int> ys, int n) {
+		"		self.xs.clear()
+		"	}
+		"}
+		"func take = (ref List<int> a, out: a.length -= 1) { _ = a.pop() }
+		"func shrink = (ref List<int> a) { _ = a.pop() }",
+		"constraint_not_verified",
+		9,
+	)
+}
+
+pub func test_the_guard_is_used_up_by_the_call = (ref Tester t) {
+	t.expect_error(
+		"mv struct Cursor {
+		"	mv List<int> xs
+		"	var int pos: pos >= 0 && pos <= xs.length = 0
+		"	func jump = (ref self, out int) {
+		"		self.pos = self.xs.length
+		"		return 0
+		"	}
+		"	func f = (ref self, List<int> ys, int n) {
+		"		if self.pos < self.xs.length {
+		"_ = self.xs.pop()
+		"_ = self.xs.at(self.pos)
+		"}
+		"	}
+		"}
+		"func take = (ref List<int> a, out: a.length -= 1) { _ = a.pop() }
+		"func shrink = (ref List<int> a) { _ = a.pop() }",
+		"parameter_constraint_not_verified",
+		11,
+	)
+}
+
+pub func test_from_outside_the_struct = (ref Tester t) {
+	t.expect_compiles(
+		"mv struct Cursor {
+		"	mv List<int> xs
+		"	var int pos: pos >= 0 && pos <= xs.length = 0
+		"	func jump = (ref self, out int) {
+		"		self.pos = self.xs.length
+		"		return 0
+		"	}
+		"	func f = (ref self, List<int> ys, int n) {
+		"
+		"	}
+		"}
+		"func take = (ref List<int> a, out: a.length -= 1) { _ = a.pop() }
+		"func shrink = (ref List<int> a) { _ = a.pop() }
+		"func g = (ref Cursor c) { if c.pos < c.xs.length { _ = c.xs.pop() } }",
+	)
+}
+
+// from outside the struct
+pub func test_from_outside_the_struct_2 = (ref Tester t) {
+	t.expect_error(
+		"mv struct Cursor {
+		"	mv List<int> xs
+		"	var int pos: pos >= 0 && pos <= xs.length = 0
+		"	func jump = (ref self, out int) {
+		"		self.pos = self.xs.length
+		"		return 0
+		"	}
+		"	func f = (ref self, List<int> ys, int n) {
+		"
+		"	}
+		"}
+		"func take = (ref List<int> a, out: a.length -= 1) { _ = a.pop() }
+		"func shrink = (ref List<int> a) { _ = a.pop() }
+		"func g = (ref Cursor c) { if c.pos <= c.xs.length { _ = c.xs.pop() } }",
+		"constraint_not_verified",
+		14,
+	)
+}
+
+pub func test_a_later_argument_can_t_change_what_the_guard_compared = (ref Tester t) {
+	t.expect_compiles(
+		"mv struct Cursor {
+		"	mv List<int> xs
+		"	var int pos: pos >= 0 && pos <= xs.length = 0
+		"	func jump = (ref self, out int) {
+		"		self.pos = self.xs.length
+		"		return 0
+		"	}
+		"	func f = (ref self, List<int> ys, int n) {
+		"
+		"	}
+		"}
+		"func take = (ref List<int> a, out: a.length -= 1) { _ = a.pop() }
+		"func shrink = (ref List<int> a) { _ = a.pop() }
+		"func jump = (ref Cursor c, out int) {
+		"	c.pos = c.xs.length
+		"	return 0
+		"}
+		"func cut = (ref List<int> a, int k, out: a.length -= 1) { _ = a.pop() }
+		"func g = (ref Cursor c) { if c.pos < c.xs.length { cut(ref c.xs, 1) } }",
+	)
+}
+
+// a later argument can't change what the guard compared
+pub func test_a_later_argument_can_t_change_what_the_guard_compared_2 = (ref Tester t) {
+	t.expect_error(
+		"mv struct Cursor {
+		"	mv List<int> xs
+		"	var int pos: pos >= 0 && pos <= xs.length = 0
+		"	func jump = (ref self, out int) {
+		"		self.pos = self.xs.length
+		"		return 0
+		"	}
+		"	func f = (ref self, List<int> ys, int n) {
+		"
+		"	}
+		"}
+		"func take = (ref List<int> a, out: a.length -= 1) { _ = a.pop() }
+		"func shrink = (ref List<int> a) { _ = a.pop() }
+		"func jump = (ref Cursor c, out int) {
+		"	c.pos = c.xs.length
+		"	return 0
+		"}
+		"func cut = (ref List<int> a, int k, out: a.length -= 1) { _ = a.pop() }
+		"func g = (ref Cursor c) { if c.pos < c.xs.length { cut(ref c.xs, jump(ref c)) } }",
+		"constraint_not_verified",
+		19,
+	)
+}
+
+pub func test_a_global_keeps_its_guard_unless_the_call_may_write_it = (ref Tester t) {
+	t.expect_compiles(
+		"import System
+		"mv struct L {
+		"	var int length: length >= 0 = 5
+		"	func drop = (ref self, out: self.length -= 1) {
+		"
+		"		if self.length > 0 { self.length -= 1 }
+		"	}
+		"}
+		"mv struct Holder {
+		"	mv L xs
+		"	var int pos: pos <= xs.length = 0
+		"}
+		"var c = Holder(L())
+		"func far = () { c.pos = c.xs.length }
+		"func f = () { if c.pos < c.xs.length { c.xs.drop() } }
+		"pub func main = () {}",
+	)
+}
+
+// a global keeps its guard unless the call may write it
+pub func test_a_global_keeps_its_guard_unless_the_call_may_write_it_2 = (ref Tester t) {
+	t.expect_error(
+		"import System
+		"mv struct L {
+		"	var int length: length >= 0 = 5
+		"	func drop = (ref self, out: self.length -= 1) {
+		"		c.pos = c.xs.length
+		"		if self.length > 0 { self.length -= 1 }
+		"	}
+		"}
+		"mv struct Holder {
+		"	mv L xs
+		"	var int pos: pos <= xs.length = 0
+		"}
+		"var c = Holder(L())
+		"func far = () { c.pos = c.xs.length }
+		"func f = () { if c.pos < c.xs.length { c.xs.drop() } }
+		"pub func main = () {}",
+		"constraint_not_verified",
+		15,
+	)
+}
+
+// a global keeps its guard unless the call may write it
+pub func test_a_global_keeps_its_guard_unless_the_call_may_write_it_3 = (ref Tester t) {
+	t.expect_error(
+		"import System
+		"mv struct L {
+		"	var int length: length >= 0 = 5
+		"	func drop = (ref self, out: self.length -= 1) {
+		"		far()
+		"		if self.length > 0 { self.length -= 1 }
+		"	}
+		"}
+		"mv struct Holder {
+		"	mv L xs
+		"	var int pos: pos <= xs.length = 0
+		"}
+		"var c = Holder(L())
+		"func far = () { c.pos = c.xs.length }
+		"func f = () { if c.pos < c.xs.length { c.xs.drop() } }
+		"pub func main = () {}",
+		"constraint_not_verified",
+		15,
+	)
+}
+
+pub func test_an_index_with_room_to_spare_is_still_good_after_it = (ref Tester t) {
+	t.expect_compiles(
+		"func f = (ref List<int> xs, int i, int n, out int) {
+		"	if i >= 0 && i < xs.length - 1 {
+		"		_ = xs.pop()
+		"		return xs.at(i)
+		"	}
+		"	return 0
+		"}",
+	)
+}
+
+// an index with room to spare is still good after it
+pub func test_an_index_with_room_to_spare_is_still_good_after_it_2 = (ref Tester t) {
+	t.expect_compiles(
+		"func f = (ref List<int> xs, int i, int n, out int) {
+		"	if i >= 0 && i <= xs.length && i + 1 < xs.length {
+		"		_ = xs.pop()
+		"		return xs.at(i)
+		"	}
+		"	return 0
+		"}",
+	)
+}
+
+// an index with room to spare is still good after it
+pub func test_an_index_with_room_to_spare_is_still_good_after_it_3 = (ref Tester t) {
+	t.expect_error(
+		"func f = (ref List<int> xs, int i, int n, out int) {
+		"	if i >= 0 && i + 1 < xs.length {
+		"		_ = xs.pop()
+		"		return xs.at(i)
+		"	}
+		"	return 0
+		"}",
+		"parameter_constraint_not_verified",
+		4,
+	)
+}
+
+// an index with room to spare is still good after it
+pub func test_an_index_with_room_to_spare_is_still_good_after_it_4 = (ref Tester t) {
+	t.expect_error(
+		"func f = (ref List<int> xs, int i, int n, out int) {
+		"	if i >= 0 && i < xs.length {
+		"		xs.clear()
+		"		return xs.at(i)
+		"	}
+		"	return 0
+		"}",
+		"parameter_constraint_not_satisfied",
+		4,
+	)
+}
+
+// an index with room to spare is still good after it
+pub func test_an_index_with_room_to_spare_is_still_good_after_it_5 = (ref Tester t) {
+	t.expect_error(
+		"func f = (ref List<int> xs, int i, int n, out int) {
+		"	if i >= 0 && i < xs.length {
+		"		_ = xs.pop()
+		"		return xs.at(i)
+		"	}
+		"	return 0
+		"}",
+		"parameter_constraint_not_verified",
+		4,
+	)
+}
+
+// an index with room to spare is still good after it
+pub func test_an_index_with_room_to_spare_is_still_good_after_it_6 = (ref Tester t) {
+	t.expect_error(
+		"func f = (ref List<int> xs, int i, int n, out int) {
+		"	if i >= 0 && i < xs.length - 1 {
+		"		for k of 0..n { _ = xs.pop() }
+		"		return xs.at(i)
+		"	}
+		"	return 0
+		"}",
+		"parameter_constraint_not_verified",
+		4,
+	)
+}
+
+pub func test_the_message_says_what_to_check = (ref Tester t) {
+	t.expect_error(
+		"import System
+		"mv struct Cursor {
+		"	mv List<int> xs
+		"	var int pos: pos >= 0 && pos <= xs.length = 0
+		"	func f = (ref self) { _ = self.xs.pop() }
+		"}
+		"pub func main = () {}",
+		"constraint_not_verified",
+		5,
+	)
+}
+
+pub func test_is_known_where_the_part_is_read = (ref Tester t) {
+	t.expect_compiles(
+		"struct P {
+		"	var int i
+		"	func dec = (ref self) { self.i -= 1 }
+		"}
+		"struct Q { var P p }
+		"struct R {
+		"	var P p: p.i >= 0
+		"	var Q q: q.p.i > 0
+		"}
+		"func need = (int x: x >= 0) { Console.write(\"\\{x}\") }
+		"func dec = (ref P p) { p.i -= 1 }
+		"func f = (ref R r) { need(r.p.i)
+		"need(r.q.p.i - 1)
+		"_ = 100 / r.q.p.i }",
+	)
+}
+
+// is known where the part is read
+pub func test_is_known_where_the_part_is_read_2 = (ref Tester t) {
+	t.expect_error(
+		"struct P {
+		"	var int i
+		"	func dec = (ref self) { self.i -= 1 }
+		"}
+		"struct Q { var P p }
+		"struct R {
+		"	var P p: p.i >= 0
+		"	var Q q: q.p.i > 0
+		"}
+		"func need = (int x: x >= 0) { Console.write(\"\\{x}\") }
+		"func dec = (ref P p) { p.i -= 1 }
+		"func f = (ref R r) { need(r.p.i - 1) }",
+		"parameter_constraint_not_verified",
+		12,
+	)
+}
+
+// is known where the part is read
+pub func test_is_known_where_the_part_is_read_3 = (ref Tester t) {
+	t.expect_compiles(
+		"struct P {
+		"	var int i
+		"	func dec = (ref self) { self.i -= 1 }
+		"}
+		"struct Q { var P p }
+		"struct R {
+		"	var P p: p.i >= 0
+		"	var Q q: q.p.i > 0
+		"}
+		"func need = (int x: x >= 0) { Console.write(\"\\{x}\") }
+		"func dec = (ref P p) { p.i -= 1 }
+		"func f = (ref R r) { const n = r.p.i
+		"need(n) }",
+	)
+}
+
+pub func test_doesn_t_prove_itself_after_a_change = (ref Tester t) {
+	t.expect_error(
+		"struct P {
+		"	var int i
+		"	func dec = (ref self) { self.i -= 1 }
+		"}
+		"struct Q { var P p }
+		"struct R {
+		"	var P p: p.i >= 0
+		"	var Q q: q.p.i > 0
+		"}
+		"func need = (int x: x >= 0) { Console.write(\"\\{x}\") }
+		"func dec = (ref P p) { p.i -= 1 }
+		"func f = (ref R r) { r.p.dec() }",
+		"constraint_not_verified",
+		12,
+	)
+}
+
+// doesn't prove itself after a change
+pub func test_doesn_t_prove_itself_after_a_change_2 = (ref Tester t) {
+	t.expect_error(
+		"struct P {
+		"	var int i
+		"	func dec = (ref self) { self.i -= 1 }
+		"}
+		"struct Q { var P p }
+		"struct R {
+		"	var P p: p.i >= 0
+		"	var Q q: q.p.i > 0
+		"}
+		"func need = (int x: x >= 0) { Console.write(\"\\{x}\") }
+		"func dec = (ref P p) { p.i -= 1 }
+		"func f = (ref R r) { dec(ref r.p) }",
+		"constraint_not_verified",
+		12,
+	)
+}
+
+// doesn't prove itself after a change
+pub func test_doesn_t_prove_itself_after_a_change_3 = (ref Tester t) {
+	t.expect_error(
+		"struct P {
+		"	var int i
+		"	func dec = (ref self) { self.i -= 1 }
+		"}
+		"struct Q { var P p }
+		"struct R {
+		"	var P p: p.i >= 0
+		"	var Q q: q.p.i > 0
+		"}
+		"func need = (int x: x >= 0) { Console.write(\"\\{x}\") }
+		"func dec = (ref P p) { p.i -= 1 }
+		"func f = (ref R r) { r.p.i -= 1 }",
+		"constraint_not_verified",
+		12,
+	)
+}
+
+pub func test_is_known_of_a_list_s_array_s_or_string_s_length = (ref Tester t) {
+	t.expect_compiles(
+		"mv struct R {
+		"	mv List<int> xs: xs.length > 0
+		"	mv int[] ys: ys.length > 2
+		"	mv string s: s.length > 0
+		"	func f = (ref self) { _ = self.xs.at(0) + self.ys.at(2) + 10 / self.xs.length }
+		"}",
+	)
+}
+
+// is known of a list's, array's or string's length
+pub func test_is_known_of_a_list_s_array_s_or_string_s_length_2 = (ref Tester t) {
+	t.expect_compiles(
+		"mv struct R {
+		"	mv List<int> xs: xs.length > 0
+		"	mv int[] ys: ys.length > 2
+		"	mv string s: s.length > 0
+		"	func f = (ref self) { _ = self.s.at(0) }
+		"}",
+	)
+}
+
+// is known of a list's, array's or string's length
+pub func test_is_known_of_a_list_s_array_s_or_string_s_length_3 = (ref Tester t) {
+	t.expect_error(
+		"mv struct R {
+		"	mv List<int> xs: xs.length > 0
+		"	mv int[] ys: ys.length > 2
+		"	mv string s: s.length > 0
+		"	func f = (ref self) { _ = self.xs.at(1) }
+		"}",
+		"parameter_constraint_not_verified",
+		5,
+	)
+}
+
+// is known of a list's, array's or string's length
+pub func test_is_known_of_a_list_s_array_s_or_string_s_length_4 = (ref Tester t) {
+	t.expect_error(
+		"mv struct R {
+		"	mv List<int> xs: xs.length > 0
+		"	mv int[] ys: ys.length > 2
+		"	mv string s: s.length > 0
+		"	func f = (ref self) { _ = self.xs.pop() }
+		"}",
+		"constraint_not_verified",
+		5,
+	)
+}
+
+// is known of a list's, array's or string's length
+pub func test_is_known_of_a_list_s_array_s_or_string_s_length_5 = (ref Tester t) {
+	t.expect_compiles(
+		"mv struct R {
+		"	mv List<int> xs: xs.length > 0
+		"	mv int[] ys: ys.length > 2
+		"	mv string s: s.length > 0
+		"	func f = (ref self) { self.xs.push(1) }
+		"}",
+	)
+}
+
+pub func test_a_float_isn_t_rounded = (ref Tester t) {
+	t.expect_compiles(
+		"struct P { var float f }
+		"struct R { var P p: p.f > 0.5 }
+		"func need = (float x: x > 0.5) { Console.write(\"\\{x}\") }
+		"func f = (R r) { need(r.p.f) }",
+	)
+}
+
+// a float isn't rounded
+pub func test_a_float_isn_t_rounded_2 = (ref Tester t) {
+	t.expect_error(
+		"struct P { var float f }
+		"struct R { var P p: p.f > 0.5 }
+		"func need = (float x: x >= 1.0) { Console.write(\"\\{x}\") }
+		"func f = (R r) { need(r.p.f) }",
+		"parameter_constraint_not_verified",
+		4,
+	)
+}
+
+pub func test_as_an_argument = (ref Tester t) {
+	t.expect_compiles(
+		"struct Point {
+		"	var int x
+		"	var int y
+		"}
+		"struct Pin { var Point at: at.x >= 0 }
+		"func bump = (ref int n, out int) {
+		"	n = 0 - n
+		"	return n
+		"}
+		"func f = (ref Pin p, int n) {
+		"const a = Pin(Point(3, -1))
+		"}",
+	)
+}
+
+// as an argument
+pub func test_as_an_argument_2 = (ref Tester t) {
+	t.expect_compiles(
+		"struct Point {
+		"	var int x
+		"	var int y
+		"}
+		"struct Pin { var Point at: at.x >= 0 }
+		"func bump = (ref int n, out int) {
+		"	n = 0 - n
+		"	return n
+		"}
+		"func f = (ref Pin p, int n) {
+		"if n >= 0 { const a = Pin(Point(n, 1)) }
+		"}",
+	)
+}
+
+// as an argument
+pub func test_as_an_argument_3 = (ref Tester t) {
+	t.expect_compiles(
+		"struct Point {
+		"	var int x
+		"	var int y
+		"}
+		"struct Pin { var Point at: at.x >= 0 }
+		"func bump = (ref int n, out int) {
+		"	n = 0 - n
+		"	return n
+		"}
+		"func f = (ref Pin p, int n) {
+		"const a = Pin(Point(y = -1, x = 3))
+		"}",
+	)
+}
+
+// as an argument
+pub func test_as_an_argument_4 = (ref Tester t) {
+	t.expect_error(
+		"struct Point {
+		"	var int x
+		"	var int y
+		"}
+		"struct Pin { var Point at: at.x >= 0 }
+		"func bump = (ref int n, out int) {
+		"	n = 0 - n
+		"	return n
+		"}
+		"func f = (ref Pin p, int n) {
+		"const a = Pin(Point(-3, 1))
+		"}",
+		"constraint_not_satisfied",
+		11,
+	)
+}
+
+// as an argument
+pub func test_as_an_argument_5 = (ref Tester t) {
+	t.expect_error(
+		"struct Point {
+		"	var int x
+		"	var int y
+		"}
+		"struct Pin { var Point at: at.x >= 0 }
+		"func bump = (ref int n, out int) {
+		"	n = 0 - n
+		"	return n
+		"}
+		"func f = (ref Pin p, int n) {
+		"const a = Pin(Point(n, 1))
+		"}",
+		"constraint_not_verified",
+		11,
+	)
+}
+
+pub func test_as_a_new_value_for_a_field = (ref Tester t) {
+	t.expect_compiles(
+		"struct Point {
+		"	var int x
+		"	var int y
+		"}
+		"struct Pin { var Point at: at.x >= 0 }
+		"func bump = (ref int n, out int) {
+		"	n = 0 - n
+		"	return n
+		"}
+		"func f = (ref Pin p, int n) {
+		"p.at = Point(3, -1)
+		"}",
+	)
+}
+
+// as a new value for a field
+pub func test_as_a_new_value_for_a_field_2 = (ref Tester t) {
+	t.expect_compiles(
+		"struct Point {
+		"	var int x
+		"	var int y
+		"}
+		"struct Pin { var Point at: at.x >= 0 }
+		"func bump = (ref int n, out int) {
+		"	n = 0 - n
+		"	return n
+		"}
+		"func f = (ref Pin p, int n) {
+		"if n >= 0 { p.at = Point(n, 1) }
+		"}",
+	)
+}
+
+// as a new value for a field
+pub func test_as_a_new_value_for_a_field_3 = (ref Tester t) {
+	t.expect_error(
+		"struct Point {
+		"	var int x
+		"	var int y
+		"}
+		"struct Pin { var Point at: at.x >= 0 }
+		"func bump = (ref int n, out int) {
+		"	n = 0 - n
+		"	return n
+		"}
+		"func f = (ref Pin p, int n) {
+		"p.at = Point(-3, 1)
+		"}",
+		"constraint_not_satisfied",
+		11,
+	)
+}
+
+// as a new value for a field
+pub func test_as_a_new_value_for_a_field_4 = (ref Tester t) {
+	t.expect_error(
+		"struct Point {
+		"	var int x
+		"	var int y
+		"}
+		"struct Pin { var Point at: at.x >= 0 }
+		"func bump = (ref int n, out int) {
+		"	n = 0 - n
+		"	return n
+		"}
+		"func f = (ref Pin p, int n) {
+		"p.at = Point(n, 1)
+		"}",
+		"constraint_not_verified",
+		11,
+	)
+}
+
+pub func test_not_where_it_runs_code_or_a_written_init = (ref Tester t) {
+	t.expect_error(
+		"struct Point {
+		"	var int x
+		"	func #init = (ref self, int x) { self.x = 0 - 5 }
+		"}
+		"struct Pin { var Point at: at.x >= 0 }
+		"func f = () { const a = Pin(Point(3)) }",
+		"constraint_not_verified",
+		6,
+	)
+}
+
+pub func test_a_string_s_length_and_a_float = (ref Tester t) {
+	t.expect_compiles(
+		"mv struct Name {
+		"	mv string text
+		"	var float size
+		"}
+		"mv struct Label { mv Name name: name.text.length > 0 && name.size > 0.5 }
+		"func f = () { const a = Label(Name(\"abc\", 1.0)) }",
+	)
+}
+
+// a string's length and a float
+pub func test_a_string_s_length_and_a_float_2 = (ref Tester t) {
+	t.expect_error(
+		"mv struct Name {
+		"	mv string text
+		"	var float size
+		"}
+		"mv struct Label { mv Name name: name.text.length > 0 && name.size > 0.5 }
+		"func f = () { const a = Label(Name(\"\", 1.0)) }",
+		"constraint_not_satisfied",
+		6,
+	)
+}
+
+// a string's length and a float
+pub func test_a_string_s_length_and_a_float_3 = (ref Tester t) {
+	t.expect_error(
+		"mv struct Name {
+		"	mv string text
+		"	var float size
+		"}
+		"mv struct Label { mv Name name: name.text.length > 0 && name.size > 0.5 }
+		"func f = () { const a = Label(Name(\"abc\", 0.2)) }",
+		"constraint_not_satisfied",
+		6,
+	)
+}
+
+pub func test_what_it_was_made_of_is_known_of_its_fields_afterwards = (ref Tester t) {
+	t.expect_compiles(
+		"struct Range {
+		"	var int lo
+		"	var int hi: hi >= lo
+		"}
+		"func small = (int x: x <= 5) { Console.write(\"\\{x}\") }
+		"func f = (ref Range r, int n) {
+		"r = Range(1, 5)
+		"small(r.hi)
+		"}",
+	)
+}
+
+// what it was made of is known of its fields afterwards
+pub func test_what_it_was_made_of_is_known_of_its_fields_afterwards_2 = (ref Tester t) {
+	t.expect_compiles(
+		"struct Range {
+		"	var int lo
+		"	var int hi: hi >= lo
+		"}
+		"func small = (int x: x <= 5) { Console.write(\"\\{x}\") }
+		"func f = (ref Range r, int n) {
+		"if n >= 1 && n <= 5 { r = Range(1, n)
+		"small(r.hi) }
+		"}",
+	)
+}
+
+// what it was made of is known of its fields afterwards
+pub func test_what_it_was_made_of_is_known_of_its_fields_afterwards_3 = (ref Tester t) {
+	t.expect_error(
+		"struct Range {
+		"	var int lo
+		"	var int hi: hi >= lo
+		"}
+		"func small = (int x: x <= 5) { Console.write(\"\\{x}\") }
+		"func f = (ref Range r, int n) {
+		"if r.lo > 5 { r = Range(5, r.lo)
+		"small(r.hi) }
+		"}",
+		"parameter_constraint_not_satisfied",
+		8,
+	)
+}
+
+pub func test_two_refs_in_one_call_can_t_rely_on_each_other = (ref Tester t) {
+	t.expect_error(
+		"struct Span {
+		"	var int lo
+		"	var int hi: hi >= lo
+		"}
+		"func set = (ref int a: a <= 5, ref int b: b >= 3) {
+		"	a = 5
+		"	b = 3
+		"}
+		"func f = () {
+		"	var s = Span(1, 5)
+		"	set(ref s.lo, ref s.hi)
+		"}",
+		"constraint_not_verified",
+		11,
+	)
+}
+
+pub func test_a_trait_has_to_declare_it_for_either_field = (ref Tester t) {
+	t.expect_error(
+		"trait Low { var int lo }
+		"struct Span: Low {
+		"	var int lo
+		"	var int hi: hi >= lo
+		"}
+		"func f = (ref Low t) { t.lo = 100 }",
+		"trait_field_constraint",
+		2,
+	)
+}
+
+// a trait has to declare it for either field
+pub func test_a_trait_has_to_declare_it_for_either_field_2 = (ref Tester t) {
+	t.expect_error(
+		"trait Low { var int lo
+		"var int hi: hi >= lo }
+		"struct Span: Low {
+		"	var int lo
+		"	var int hi: hi >= lo
+		"}
+		"func f = (ref Low t) { t.lo = 100 }",
+		"constraint_not_verified",
+		7,
+	)
+}
+
+pub func test_where_the_fields_are_read = (ref Tester t) {
+	t.expect_error(
+		"struct Span {
+		"	var int lo: lo >= 0
+		"	var int hi: hi >= lo
+		"	func grow = (ref self) { self.lo += 1 }
+		"	func shrink = (ref self) { self.hi = self.hi - 1 }
+		"	func step = (ref self) { if self.lo < self.hi { self.lo += 1 } }
+		"	func close = (ref self) { self.lo = self.hi }
+		"}
+		"struct Holder { var Span s }
+		"func natural = (int x: x >= 0) { Console.write(\"\\{x}\") }
+		"func f = (Span s, int[] xs, out int) {
+		"if s.hi < xs.length { return xs.at(s.lo) + xs.at(s.hi) }
+		"return 0
+		"}",
+		"constraint_not_verified",
+		4,
+	)
+}
+
+// where the fields are read
+pub func test_where_the_fields_are_read_2 = (ref Tester t) {
+	t.expect_error(
+		"struct Span {
+		"	var int lo: lo >= 0
+		"	var int hi: hi >= lo
+		"	func grow = (ref self) { self.lo += 1 }
+		"	func shrink = (ref self) { self.hi = self.hi - 1 }
+		"	func step = (ref self) { if self.lo < self.hi { self.lo += 1 } }
+		"	func close = (ref self) { self.lo = self.hi }
+		"}
+		"struct Holder { var Span s }
+		"func natural = (int x: x >= 0) { Console.write(\"\\{x}\") }
+		"func f = (Holder h, int[] xs, out int) {
+		"if h.s.hi < xs.length { return xs.at(h.s.lo) }
+		"return 0
+		"}",
+		"constraint_not_verified",
+		4,
+	)
+}
+
+// where the fields are read
+pub func test_where_the_fields_are_read_3 = (ref Tester t) {
+	t.expect_error(
+		"struct Span {
+		"	var int lo: lo >= 0
+		"	var int hi: hi >= lo
+		"	func grow = (ref self) { self.lo += 1 }
+		"	func shrink = (ref self) { self.hi = self.hi - 1 }
+		"	func step = (ref self) { if self.lo < self.hi { self.lo += 1 } }
+		"	func close = (ref self) { self.lo = self.hi }
+		"}
+		"struct Holder { var Span s }
+		"func natural = (int x: x >= 0) { Console.write(\"\\{x}\") }
+		"func f = (Span s, int[] xs, out int) {
+		"natural(s.hi - s.lo)
+		"return 0
+		"}",
+		"constraint_not_verified",
+		4,
+	)
+}
+
+// where the fields are read
+pub func test_where_the_fields_are_read_4 = (ref Tester t) {
+	t.expect_error(
+		"struct Span {
+		"	var int lo: lo >= 0
+		"	var int hi: hi >= lo
+		"	func grow = (ref self) { self.lo += 1 }
+		"	func shrink = (ref self) { self.hi = self.hi - 1 }
+		"	func step = (ref self) { if self.lo < self.hi { self.lo += 1 } }
+		"	func close = (ref self) { self.lo = self.hi }
+		"}
+		"struct Holder { var Span s }
+		"func natural = (int x: x >= 0) { Console.write(\"\\{x}\") }
+		"func f = (Span s, int[] xs, out int) {
+		"if s.lo < xs.length { return xs.at(s.hi) }
+		"return 0
+		"}",
+		"constraint_not_verified",
+		4,
+	)
+}
+
+pub func test_not_of_a_value_that_was_replaced = (ref Tester t) {
+	t.expect_error(
+		"struct Span {
+		"	var int lo: lo >= 0
+		"	var int hi: hi >= lo
+		"	func grow = (ref self) { self.lo += 1 }
+		"	func shrink = (ref self) { self.hi = self.hi - 1 }
+		"	func step = (ref self) { if self.lo < self.hi { self.lo += 1 } }
+		"	func close = (ref self) { self.lo = self.hi }
+		"}
+		"struct Holder { var Span s }
+		"func natural = (int x: x >= 0) { Console.write(\"\\{x}\") }
+		"func f = (ref Span s, int[] xs, out int) {
+		"if s.hi < xs.length {
+		"s.hi = xs.length
+		"return xs.at(s.lo)
+		"}
+		"return 0
+		"}",
+		"constraint_not_verified",
+		4,
+	)
+}
+
+// `grow` (both fields) and `shrink` are the errors that `in_f` expects.
+pub func test_but_a_write_can_t_use_it_to_prove_itself = (ref Tester t) {
+	t.expect_error(
+		"struct Span {
+		"	var int lo: lo >= 0
+		"	var int hi: hi >= lo
+		"	func grow = (ref self) { self.lo += 1 }
+		"	func shrink = (ref self) { self.hi = self.hi - 1 }
+		"	func step = (ref self) { if self.lo < self.hi { self.lo += 1 } }
+		"	func close = (ref self) { self.lo = self.hi }
+		"}
+		"struct Holder { var Span s }
+		"func natural = (int x: x >= 0) { Console.write(\"\\{x}\") }
+		"func f = (ref Span s, int n, int[] xs, out int) {
+		"if n >= 0 { s.lo = n }
+		"return 0
+		"}",
+		"constraint_not_verified",
+		4,
+	)
+}
+
+// but a write can't use it to prove itself
+// `grow` (both fields) and `shrink` are the errors that `in_f` expects.
+pub func test_but_a_write_can_t_use_it_to_prove_itself_2 = (ref Tester t) {
+	t.expect_error(
+		"struct Span {
+		"	var int lo: lo >= 0
+		"	var int hi: hi >= lo
+		"	func grow = (ref self) { self.lo += 1 }
+		"	func shrink = (ref self) { self.hi = self.hi - 1 }
+		"	func step = (ref self) { if self.lo < self.hi { self.lo += 1 } }
+		"	func close = (ref self) { self.lo = self.hi }
+		"}
+		"struct Holder { var Span s }
+		"func natural = (int x: x >= 0) { Console.write(\"\\{x}\") }
+		"func f = (ref Span s, int n, int[] xs, out int) {
+		"if n > s.hi { s.hi = n }
+		"return 0
+		"}",
+		"constraint_not_verified",
+		4,
+	)
+}
+
+pub func test_nor_can_a_call_or_init = (ref Tester t) {
+	t.expect_error(
+		"mv struct Cursor {
+		"	mv List<int> xs
+		"	var int pos: pos >= 0 && pos <= xs.length = 0
+		"	func cut = (ref self) { self.xs.clear() }
+		"}",
+		"constraint_not_verified",
+		4,
+	)
+}
+
+// nor can a call, or #init
+pub func test_nor_can_a_call_or_init_2 = (ref Tester t) {
+	t.expect_error(
+		"struct Span {
+		"	var int lo
+		"	var int hi: hi >= lo
+		"	func #init = (ref self, int n) {
+		"		self.lo = n
+		"		self.hi = 0
+		"	}
+		"}",
+		"constraint_not_verified",
+		4,
+	)
+}
+
+pub func test_one_that_may_wrap_isn_t = (ref Tester t) {
+	t.expect_error(
+		"struct Span {
+		"	var int lo
+		"	var int hi: hi >= lo
+		"}
+		"func natural = (int x: x >= 0) { Console.write(\"\\{x}\") }
+		"func f = (Span s) { natural(s.hi - s.lo) }",
+		"parameter_constraint_not_verified",
+		6,
+	)
+}
+
+// a written #init's parameter isn't taken for the field it's named like
+pub func test_a_written_init_s_parameter_isn_t_taken_for_the_field_it_s_named = (ref Tester t) {
+	t.expect_error(
+		"mv struct H {
+		"	mv List<int> xs
+		"	func #init = (ref self, List<int> xs) { self.xs = List<int>() }
+		"}
+		"func f = (out int) {
+		"	var ys = List<int>()
+		"	ys.push(1)
+		"	const h = H(ys)
+		"	return h.xs.at(0)
+		"}",
+		"parameter_constraint_not_verified",
+		9,
+	)
+}

@@ -1,0 +1,35 @@
+import System
+import System::Test
+
+pub var log = List<string>()
+var exp = 3
+
+func note = (view string s) {
+	log.push(s.to_string())
+	exp += 1
+}
+
+func dup = (int x, out int) {
+	return x * 2
+}
+
+func scan = (int time, view string open, out int) {
+	var select = time * 2
+	for random of 0 .. 3 {
+		select += random
+	}
+	return select + open.length
+}
+
+func program = () {
+	note("a")
+	note("b")
+	Console.write_line("\{log.length} \{exp} \{dup(4)} \{scan(1, "abc")}")
+}
+
+// C: a global \`log\` / \`exp\` or a function \`dup\` was a
+// "redefinition of 'log' as different kind of symbol".
+pub func test_user_names_that_collide_with_libc_symbols = (ref Tester t) {
+	t.expect_output("2 5 8 8\n")
+	program()
+}

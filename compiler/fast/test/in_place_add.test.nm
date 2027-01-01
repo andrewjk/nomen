@@ -1,0 +1,132 @@
+import System
+import System::Test
+
+pub func test_linkedlist_add_moves_the_produced_value_into_the_node_slot = (ref Tester t) {
+	mv struct Rec {
+		mv name = ""
+		var n = 0
+	}
+
+	func make = (int i, out Rec) {
+		var r = Rec()
+		r.name = "v" + i.to_string()
+		r.n = i
+		return r
+	}
+
+	func main = () {
+
+		var l = LinkedList<Rec>()
+		l.add(make(1))
+		l.add(make(2))
+		var donor = make(3)
+		l.add(mv donor)
+		Console.write(l.count.to_string())
+		Console.write(" ")
+		Console.write(l.at_or_panic(2).n.to_string())
+		Console.write("\n")
+
+	}
+	main()
+	t.expect_output("3 3\n")
+}
+
+// Map.set's insert path moves the produced value into the value slot
+pub func test_map_set_s_insert_path_moves_the_produced_value_into_the_value = (ref Tester t) {
+	mv struct Rec {
+		mv name = ""
+		var n = 0
+	}
+
+	func make = (int i, out Rec) {
+		var r = Rec()
+		r.name = "v" + i.to_string()
+		r.n = i
+		return r
+	}
+
+	func main = () {
+
+		var m = Map<int, Rec>()
+		m.set(1, make(1))
+		m.set(2, make(2))
+		Console.write(m.length.to_string())
+		Console.write(" ")
+		Console.write(m.has(2).to_string())
+		Console.write("\n")
+
+	}
+	main()
+	t.expect_output("2 true\n")
+}
+
+// string elements keep the deep-copying store (the pair arrives by value)
+pub func test_string_elements_keep_the_deep_copying_store_the_pair_arrives_by = (ref Tester t) {
+	func make = (int i, out string) {
+		return "v" + i.to_string()
+	}
+
+	func main = () {
+		var s = Set<string>()
+		s.add(make(1))
+		s.add(make(2))
+		var l = LinkedList<string>()
+		l.add(make(3))
+		var m = Map<int, string>()
+		m.set(1, make(4))
+		Console.write(s.length.to_string() + " " + l.count.to_string() + " " + m.length.to_string() + "\n")
+	}
+	main()
+	t.expect_output("2 1 1\n")
+}
+
+pub func test_scalar_elements_keep_the_plain_store = (ref Tester t) {
+	func seed = (int i, out int) {
+		return i * 10
+	}
+
+	func main = () {
+		var l = LinkedList<int>()
+		l.add(seed(1))
+		l.add(seed(2))
+		var m = Map<int, int>()
+		m.set(1, seed(3))
+		Console.write(l.count.to_string() + " " + m.length.to_string() + "\n")
+	}
+	main()
+	t.expect_output("2 1\n")
+}
+
+// the emitted add/push/store_in_slab bodies take; the string mono copies
+pub func test_the_emitted_add_push_store_in_slab_bodies_take_the_string_mono = (ref Tester t) {
+	t.expect_compiles(
+		"import System
+		"
+		"mv struct Rec {
+		"	mv name = \"\"
+		"	var int n = 0
+		"}
+		"
+		"func make = (int i, out Rec) {
+		"	var r = Rec()
+		"	r.name = \"v\" + i.to_string()
+		"	r.n = i
+		"	return r
+		"}
+		"
+		"pub func main = (Init init) {
+		"	var l = LinkedList<Rec>()
+		"	l.add(make(1))
+		"	var ls = LinkedList<string>()
+		"	ls.add(\"s\")
+		"	var xs = List<Rec>()
+		"	var d = make(2)
+		"	xs.push(mv d)
+		"	var sl = StableList<Rec>()
+		"	var d2 = make(3)
+		"	sl.push(mv d2)
+		"	var m = Map<int, Rec>()
+		"	m.set(1, make(4))
+		"}",
+	)
+}

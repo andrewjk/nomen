@@ -1,0 +1,377 @@
+import System
+import System::Test
+
+pub func test_push_at_under_a_loop_range_length = (ref Tester t) {
+	var xs = StableList<int>()
+	xs.push(10)
+	xs.push(20)
+	xs.push(30)
+	var sum = 0
+	for i of 0 .. xs.length {
+		sum = sum + xs.at(i)
+	}
+	Console.write("\{sum} \{xs.length}")
+	t.expect_output("60 3")
+}
+
+pub func test_string_elements_survive_growth_and_iterate = (ref Tester t) {
+	var names = StableList<string>()
+	var i = 0
+	while i < 40; i += 1 {
+		names.push("xy")
+	}
+	var string first = names.at_or_panic(0)
+	var total = 0
+	for s of names {
+		total = total + s.length
+	}
+	Console.write("\{first} \{total} \{names.length}")
+	t.expect_output("xy 80 40")
+}
+
+pub func test_copy_is_independent_of_the_source = (ref Tester t) {
+	var a = StableList<int>()
+	a.push(1)
+	a.push(2)
+	var StableList<int> b = a.copy()
+	b.push(3)
+	Console.write("\{a.length} \{b.length}")
+	t.expect_output("2 3")
+}
+
+// a #destroy-over-handle element read survives 40 pushes, destroyed once
+// The read is a pure borrow (the slot keeps sole ownership). Growth
+// reallocs the slot array mid-loop; the borrow holds the slot's bytes,
+// so it stays valid. At scope exit the list destroys every slot once —
+// 41 D's, and none for `r` itself.
+pub func test_a_destroy_over_handle_element_read_survives_40_pushes_destroyed = (ref Tester t) {
+	mv struct Res {
+		var uint64 handle
+
+		func #destroy = (ref self) {
+			Console.write("D")
+		}
+	}
+
+	var items = StableList<Res>()
+	items.push(Res(7))
+	var Res r = items.at_or_panic(0)
+	var uint64 k = 0
+	while k < 40; k += 1 {
+		items.push(Res(k + 1))
+	}
+	Console.write("\{r.handle}!")
+	t.expect_output("7!DDDDDDDDDDDDDDDDDDDDDDDDDDDDDDDDDDDDDDDDD")
+}
+
+// a Box element mutated through a borrow keeps the mutation after pushes
+// The Goose demo shape: the borrow holds the heap instance's pointer,
+// so the write lands in the instance even after 99 pushes.
+pub func test_a_box_element_mutated_through_a_borrow_keeps_the_mutation_after = (ref Tester t) {
+	mv struct Widget {
+		var weight = 0
+	}
+
+	var StableList<Box<Widget>> ws = StableList<Box<Widget>>()
+	ws.push(Box<Widget>(Widget()))
+	var Box<Widget> first = ws.at_or_panic(0)
+	var i = 1
+	while i < 100; i += 1 {
+		ws.push(Box<Widget>(Widget()))
+	}
+	first.weight = 99
+	Console.write("\{first.weight}!")
+	t.expect_output("99!")
+}
+
+pub func test_push_while_an_element_borrow_is_live_checks_clean = (ref Tester t) {
+	mv struct Res {
+		var uint64 handle
+
+		func #destroy = (ref self) {
+			Console.write("D")
+		}
+	}
+
+	func main = () {
+		var items = StableList<Res>()
+		items.push(Res(7))
+		var Res r = items.at_or_panic(0)
+		var uint64 k = 0
+		while k < 40; k += 1 {
+			items.push(Res(k))
+		}
+		Console.write("\{r.handle}")
+	}
+	main()
+	t.expect_output("7DDDDDDDDDDDDDDDDDDDDDDDDDDDDDDDDDDDDDDDDD")
+}
+
+// a slot alias (ref T x = sl.at(i)) survives pushes and writes through
+// The interior-address borrow: `ref Cell c` binds the SLOT itself,
+// the push exemption keeps it alive across 40 pushes, and the write
+// lands in the list (the slot address never moves).
+pub func test_a_slot_alias_ref_t_x_sl_at_i_survives_pushes_and_writes_through = (ref Tester t) {
+	mv struct Cell {
+		var int value
+	}
+
+	var cells = StableList<Cell>()
+	cells.push(Cell(1))
+	if cells.length > 0 {
+		ref Cell c = cells.at(0)
+		var k = 0
+		while k < 40; k += 1 {
+			cells.push(Cell(k))
+		}
+		c.value = 99
+	}
+	Console.write("\{cells.at_or_panic(0).value}!")
+	t.expect_output("99!")
+}
+
+// 300 elements: chunk 0 and several directory chunks, the last part filled.
+// Chunk 0 is reclaimed by the field destroy (constructed-slot guard),
+// the directory chunk through the cap=filled view — every element
+// destroyed exactly once, no uninitialized-slot walks.
+pub func test_300_elements_across_a_chunk_boundary_destroy_exactly_once = (ref Tester t) {
+	mv struct Res {
+		var uint64 handle
+
+		func #destroy = (ref self) {
+			Console.write("D")
+		}
+	}
+
+	var items = StableList<Res>()
+	items.push(Res(7))
+	var Res r = items.at_or_panic(0)
+	var uint64 k = 0
+	while k < 299; k += 1 {
+		items.push(Res(k + 1))
+	}
+	Console.write("\{r.handle}!")
+	t.expect_output("7!DDDDDDDDDDDDDDDDDDDDDDDDDDDDDDDDDDDDDDDDDDDDDDDDDDDDDDDDDDDDDDDDDDDDDDDDDDDDDDDDDDDDDDDDDDDDDDDDDDDDDDDDDDDDDDDDDDDDDDDDDDDDDDDDDDDDDDDDDDDDDDDDDDDDDDDDDDDDDDDDDDDDDDDDDDDDDDDDDDDDDDDDDDDDDDDDDDDDDDDDDDDDDDDDDDDDDDDDDDDDDDDDDDDDDDDDDDDDDDDDDDDDDDDDDDDDDDDDDDDDDDDDDDDDDDDDDDDDDDDDDDDDDDDDDDDDDDDDDDDD")
+}
+
+pub func test_strings_across_a_chunk_boundary_iterate_and_read = (ref Tester t) {
+	var names = StableList<string>()
+	var i = 0
+	while i < 300; i += 1 {
+		names.push("xy")
+	}
+	var string first = names.at_or_panic(0)
+	var total = 0
+	for s of names {
+		total = total + s.length
+	}
+	Console.write("\{first} \{total} \{names.length}")
+	t.expect_output("xy 600 300")
+}
+
+// Past chunk 0 the element load is a raw tail path: a
+// float element must come back in d0 (it used to land in x0 only, so
+// aarch64 read garbage), and a 3-word struct through the sret buffer.
+pub func test_floats_and_structs_past_chunk_0_read_back = (ref Tester t) {
+	struct Q {
+		pub var int a
+		pub var int b
+		pub var int c
+	}
+
+	var fl = StableList<float>()
+	var qs = StableList<Q>()
+	var i = 0
+	while i < 300; i += 1 {
+		fl.push((i as float) * 0.5)
+		qs.push(Q(i, i * 2, i * 3))
+	}
+	var fs = 0.0
+	var qt = 0
+	for f of fl {
+		fs += f
+	}
+	for q of qs {
+		qt += q.a + q.b + q.c
+	}
+	Console.write("\{fs} \{fl.at_or(290, 0.0)} \{qt} \{qs.at_or(299, Q(0, 0, 0)).c}")
+	t.expect_output("22425.0 145.0 269100 897")
+}
+
+// plain List.push still invalidates element borrows (exemption is type-scoped)
+pub func test_plain_list_push_still_invalidates_element_borrows_exemption_is = (ref Tester t) {
+	t.expect_error(
+		"import System
+		"
+		"mv struct Res {
+		"	var uint64 handle
+		"
+		"	func #destroy = (ref self) {
+		"		Console.write(\"D\")
+		"	}
+		"}
+		"
+		"pub func main = () {
+		"	var List<Res> items = List<Res>()
+		"	items.push(Res(7))
+		"	var Res r = items.at_or_panic(0)
+		"	items.push(Res(1))
+		"	Console.write(\"\\{r.handle}\")
+		"}",
+		"borrow_invalidated_mutation",
+		16,
+	)
+}
+
+pub func test_moving_the_read_into_an_mv_parameter_is_rejected = (ref Tester t) {
+	t.expect_error(
+		"import System
+		"
+		"mv struct Res {
+		"	var uint64 handle
+		"
+		"	func #destroy = (ref self) {
+		"		Console.write(\"D\")
+		"	}
+		"}
+		"
+		"func take = (mv Res t, out int) {
+		"	return 0
+		"}
+		"
+		"pub func main = () {
+		"	var StableList<Res> items = StableList<Res>()
+		"	items.push(Res(7))
+		"	var Res r = items.at_or_panic(0)
+		"	var int n = take(mv r)
+		"	Console.write(\"\\{n}\")
+		"}",
+		"borrows_payload_still",
+		19,
+	)
+}
+
+pub func test_a_borrow_cannot_escape_by_being_returned = (ref Tester t) {
+	t.expect_error(
+		"import System
+		"
+		"mv struct Res {
+		"	var uint64 handle
+		"
+		"	func #destroy = (ref self) {
+		"		Console.write(\"D\")
+		"	}
+		"}
+		"
+		"func steal = (ref StableList<Res> items, out Res) {
+		"	var Res r = items.at_or_panic(0)
+		"	return r
+		"}
+		"
+		"pub func main = () {
+		"	var StableList<Res> items = StableList<Res>()
+		"	items.push(Res(7))
+		"	var Res stolen = steal(ref items)
+		"	Console.write(\"\\{stolen.handle}\")
+		"}",
+		"cannot_copy_owning_value",
+		13,
+	)
+}
+
+pub func test_ref_iteration_over_a_stablelist_is_allowed = (ref Tester t) {
+	var xs = StableList<int>()
+	xs.push(1)
+	for ref x of xs {
+		Console.write("\{x}")
+	}
+	t.expect_output("1")
+}
+
+pub func test_truncate_destroys_the_tail_and_push_reuses_the_zeroed_slot = (ref Tester t) {
+	var xs = StableList<string>()
+	xs.push("a")
+	xs.push("b")
+	xs.push("c")
+	if xs.length > 1 {
+		xs.truncate(1)
+	}
+	Console.write("len=\{xs.length} first=\{xs.at_or_panic(0)}")
+	xs.push("z")
+	Console.write(" len=\{xs.length} tail=\{xs.at_or_panic(1)}")
+	if xs.length > 0 {
+		xs.set(0, "q")
+	}
+	Console.write(" first=\{xs.at_or_panic(0)}")
+	t.expect_output("len=1 first=a len=2 tail=z first=q")
+}
+
+// 300 elements end partway through a tail slab (256 to 511). Truncating to
+// 260 destroys the 40 tail slots but keeps the slab, the next push
+// lands in the retained slab's slot 4 (fresh-slot store over the
+// zeroed slot), and set(260, …) is the tail replace path.
+pub func test_truncate_and_set_cross_the_chunk_boundary_tail_slab_retained = (ref Tester t) {
+	var ys = StableList<int>()
+	var i = 0
+	while i < 300; i += 1 {
+		ys.push(i)
+	}
+	if ys.length > 260 {
+		ys.truncate(260)
+	}
+	Console.write("len=\{ys.length} at259=\{ys.at_or_panic(259)}")
+	ys.push(999)
+	if ys.length > 260 {
+		ys.set(260, 777)
+	}
+	Console.write(" at260=\{ys.at_or_panic(260)} at259=\{ys.at_or_panic(259)}")
+	t.expect_output("len=260 at259=259 at260=777 at259=259")
+}
+
+pub func test_an_element_with_no_copy_story_is_rejected = (ref Tester t) {
+	t.expect_error(
+		"import System
+		"
+		"trait Animal {
+		"	pub func speak = (self, out string)
+		"}
+		"
+		"mv struct Dog : Animal {
+		"	pub func speak = (self, out string) {
+		"		return \"woof\"
+		"	}
+		"}
+		"
+		"mv struct Pen {
+		"	mv pets = Map<string, Animal>()
+		"}
+		"
+		"pub func main = () {
+		"	var p = StableList<Pen>()
+		"	var q = p.copy()
+		"}",
+		"copy_shares_elements",
+		19,
+	)
+}
+
+pub func test_copyable_elements_get_their_own_copies = (ref Tester tester) {
+	mv struct Tag {
+		mv name = "x".copy()
+		mv xs = List<string>()
+	}
+
+	func main = () {
+		var p = StableList<Tag>()
+		var t = Tag()
+		t.name = "hello".copy()
+		t.xs.push("a".copy())
+		p.push(mv t)
+		var q = p.copy()
+		if q.length > 0 {
+			Console.write("\{q.length} \{q.at(0).name} \{q.at(0).xs.length}")
+		}
+	}
+	main()
+	tester.expect_output("1 hello 1")
+}

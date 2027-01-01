@@ -113,6 +113,8 @@ changed back on its own; the ones that need a decision come first.
 - A missing key's zeros have to fit the type's constraints for `Map.get` to be used at all.
 - A lambda that takes something that can't be copied can't be written as an argument of a function that keeps it: it has
   to be in a variable first.
+- The arguments of a call that gives back a part of what it is given (`ref out`, `out view`) have to be in the order of
+  its parameters, if they are named and finding them does something.
 
 ## Looser
 
@@ -151,7 +153,6 @@ changed back on its own; the ones that need a decision come first.
 - `--arch` is `aarch64` if it isn't given. Through C, dividing by 0 and -1 and making a whole number of a float that is too
   big give what an arm64 processor gives.
 - Type names in messages and `META` are written `List<int>`, not `List_int`.
-- `a += b` reads `a` after `b` has run.
 - Variables that a `for mv` with a `break` leaves behind are freed in another order.
 - A global that nothing uses isn't evaluated if its value only makes something of the library (`List<int>()`).
 - Memory that globals have isn't freed at exit. A `#destroy` of the program's own is run, from the top global down.
@@ -184,6 +185,12 @@ source, so:
 - `check --fix` makes the changes that move something last. One is undone if it leads to an error about the name it moves.
   "Insert 'mv'" and "Leave out the 'mv'" are offered for calls too.
 - `--trace`, `--fast-math`, `--audit` with `--arch js` and other platforms are refused.
+
+- `test --arch c` and `test --arch js` run the tests that way. A test whose program ends before the test does has failed.
+- The tests in a folder of a package without a `src` beside it are about the package itself: they don't get `../src`.
+- `Tester` has five more: `expect_output(text)` and `expect_exit(code)` for what a test prints and how it ends, and
+  `expect_compiles(source)`, `expect_warning(source, code, line)` and `expect_no_warnings(source)` next to
+  `expect_error(source, code, line)`. A source that starts with an `import` is a whole program.
 
 ### In an editor
 

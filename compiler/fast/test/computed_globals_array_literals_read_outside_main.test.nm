@@ -1,0 +1,46 @@
+import System
+import System::Test
+
+mv struct Rec { mv string name }
+struct Pt { var int x }
+func t = (mv out string) { return "a" + "b" }
+var ys = [1, 2, 3]
+var fs = [1.5, 2.5]
+var ws = ["a" + "b", "c"]
+const ks = ["k", t()]
+const ns = [t().length, 2]
+var ps = [Pt(1), Pt(2)]
+var rs = [Rec("r"), Rec("s" + "t")]
+var int[2] fixed = [4, 5]
+func sum = (int[] vs, out int) {
+	var t = 0
+	for v of vs { t += v }
+	return t
+}
+func bump = (ref int n) { n += 10 }
+func show = () {
+	Console.write("\{ys.length} \{ys.at_or(1, 0)} \{ys.at(2)} \{sum(ys)} \{fs.at(1)} \{ws.at_or(0, "?")} \{ks.at(1)} \{ns.at(0)} \{ps.at(1).x} \{rs.at(1).name} ")
+	for w of ws { Console.write(w) }
+	for i of 0..ys.length { Console.write("\{ys.at(i)}") }
+	Console.write("\n")
+}
+func program = () {
+	show()
+	ys.set(1, 9)
+	ws = ["q", "r" + "s"]
+	ps.set(0, Pt(8))
+	fixed.set(0, 6)
+	show()
+	ys = [7, 8, 9]
+	show()
+	const c = ys.copy()
+	Console.write("\{fixed.at(0)} \{c.at(0)} \{ps.at(0).x}")
+}
+
+pub func test_array_literals_read_outside_main = (ref Tester tester) {
+	tester.expect_output("3 2 3 6 2.5 ab ab 2 2 st abc123
+		"3 9 3 13 2.5 q ab 2 2 st qrs193
+		"3 8 9 24 2.5 q ab 2 2 st qrs789
+	"6 7 8")
+program()
+}

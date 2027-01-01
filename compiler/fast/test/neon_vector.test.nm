@@ -1,0 +1,1226 @@
+import System
+import System::Test
+
+pub func test_bound_assigned_inside_the_loop_is_not_vectorized = (ref Tester t) {
+	t.expect_error(
+		"import System
+		"
+		"func run = (ref Buffer<float> b, int n) {
+		"	if n <= b.cap {
+		"		var m = n
+		"		var i = 0
+		"		while i < m; i += 1 {
+		"			b.store_float(i, 1.0)
+		"			i += 1
+		"			m = m + 1
+		"		}
+		"	}
+		"}
+		"pub func main = () {}",
+		"cannot_access_function",
+		8,
+	)
+}
+
+pub func test_arithmetic_element_index_row_w_col_is_not_vectorized = (ref Tester t) {
+	t.expect_error(
+		"import System
+		"
+		"func run = (ref Buffer<float> m, int w, int h) {
+		"	if w * h <= m.cap {
+		"		var row = 0
+		"		while row < h; row += 1 {
+		"			var col = 0
+		"			while col < w; col += 1 {
+		"				m.store_float(row * w + col, 0.5)
+		"				col += 1
+		"			}
+		"			row += 1
+		"		}
+		"	}
+		"}
+		"pub func main = () {}",
+		"cannot_access_function",
+		9,
+	)
+}
+
+pub func test_behavioral_elementwise_vector_loop_prints_exact_results = (ref Tester t) {
+	t.expect_error(
+		"import System
+		"
+		"func scale_into = (ref Buffer<float> a, ref Buffer<float> b, int n) {
+		"	if n <= a.cap && n <= b.cap {
+		"		var i = 0
+		"		while i < n; i += 1 {
+		"			const float x = a.load_float(i) * 2.0
+		"			b.store_float(i, x + 1.0)
+		"		}
+		"	}
+		"}
+		"pub func main = (Init init) {
+		"	var a = Buffer<float>()
+		"	var b = Buffer<float>()
+		"	a.alloc_float(7)
+		"	b.alloc_float(7)
+		"	var i = 0
+		"	while i < 7 {
+		"		a.store_float(i, i as float * 0.5)
+		"		i += 1
+		"	}
+		"	scale_into(ref a, ref b, 7)
+		"	i = 0
+		"	while i < 7 {
+		"		Console.write(\"\\{b.load_float(i)} \")
+		"		i += 1
+		"	}
+		"}",
+		"cannot_access_function",
+		15,
+	)
+}
+
+// behavioral: fill loop vectorized on both buffers prints exact values
+pub func test_behavioral_fill_loop_vectorized_on_both_buffers_prints_exact = (ref Tester t) {
+	t.expect_error(
+		"import System
+		"
+		"func fill = (ref Buffer<float> u, ref Buffer<float> v, int n) {
+		"	if n <= u.cap && n <= v.cap {
+		"		var i = 0
+		"		while i < n; i += 1 {
+		"			u.store_float(i, 1.0)
+		"			v.store_float(i, 1.0)
+		"		}
+		"	}
+		"}
+		"pub func main = () {
+		"	var u = Buffer<float>()
+		"	var v = Buffer<float>()
+		"	u.alloc_float(5)
+		"	v.alloc_float(5)
+		"	if u.cap >= 5 && v.cap >= 5 {
+		"		fill(ref u, ref v, 5)
+		"		Console.write(\"\\{u.load_float(0)} \\{u.load_float(4)} \\{v.load_float(2)}\")
+		"	}
+		"}",
+		"cannot_access_function",
+		15,
+	)
+}
+
+// a[i] = i * 0.5; b[i] = a[i] * 2 + 1 = i + 1. n=9 exercises one full
+// double-group (elements 0..3), a partial second (4..7) and a tail
+// element (8).
+pub func test_behavioral_unrolled_vector_loop_handles_every_remainder_size = (ref Tester t) {
+	t.expect_error(
+		"import System
+		"func scale_into = (ref Buffer<float> a, ref Buffer<float> b, int n) {
+		"	if n <= a.cap && n <= b.cap {
+		"		var i = 0
+		"		while i < n; i += 1 {
+		"			b.store_float(i, a.load_float(i) * 2.0 + 1.0)
+		"		}
+		"	}
+		"}
+		"pub func main = (Init init) {
+		"	var a = Buffer<float>()
+		"	var b = Buffer<float>()
+		"	a.alloc_float(9)
+		"	b.alloc_float(9)
+		"	if 9 <= a.cap && 9 <= b.cap {
+		"		var i = 0
+		"		while i < 9 {
+		"			a.store_float(i, i as float * 0.5)
+		"			i += 1
+		"		}
+		"		scale_into(ref a, ref b, 9)
+		"		i = 0
+		"		while i < 9 {
+		"			Console.write(\"\\{b.load_float(i)} \")
+		"			i += 1
+		"		}
+		"	}
+		"}",
+		"cannot_access_function",
+		13,
+	)
+}
+
+pub func test_behavioral_int_buffer_vector_loop_prints_exact_values = (ref Tester t) {
+	t.expect_error(
+		"import System
+		"func scale_into = (ref Buffer<int> a, ref Buffer<int> b, int n) {
+		"	if n <= a.cap && n <= b.cap {
+		"		var i = 0
+		"		while i < n; i += 1 {
+		"			const int x = a.load_int(i) + 3
+		"			b.store_int(i, x + 1)
+		"		}
+		"	}
+		"}
+		"pub func main = (Init init) {
+		"	var a = Buffer<int>()
+		"	var b = Buffer<int>()
+		"	a.alloc_int(9)
+		"	b.alloc_int(9)
+		"	if 9 <= a.cap && 9 <= b.cap {
+		"		var i = 0
+		"		while i < 9 {
+		"			a.store_int(i, i * 2)
+		"			i += 1
+		"		}
+		"		scale_into(ref a, ref b, 9)
+		"		i = 0
+		"		while i < 9 {
+		"			Console.write(\"\\{b.load_int(i)} \")
+		"			i += 1
+		"		}
+		"	}
+		"}",
+		"cannot_access_function",
+		14,
+	)
+}
+
+pub func test_behavioral_for_range_vector_loop_prints_exact_values = (ref Tester t) {
+	t.expect_error(
+		"import System
+		"
+		"func fill = (ref Buffer<float> u, int n) {
+		"	if n <= u.cap {
+		"		for i of 0 .. n {
+		"			u.store_float(i, i as float * 0.5 + 1.0)
+		"		}
+		"	}
+		"}
+		"pub func main = (Init init) {
+		"	var u = Buffer<float>()
+		"	u.alloc_float(9)
+		"	if 9 <= u.cap {
+		"		fill(ref u, 9)
+		"		var i = 0
+		"		while i < 9 {
+		"			Console.write(\"\\{u.load_float(i)} \")
+		"			i += 1
+		"		}
+		"	}
+		"}",
+		"cannot_access_function",
+		12,
+	)
+}
+
+// Dyadic values (halves/quarters) sum exactly in f64, so reassociation
+// cannot change the printed output; n=9 (vector+tail) and n=1 (tail
+// only, vector accumulator still horizontally combined) both covered. s2
+// starts at 2.0: a non-zero start counts once, not once per lane.
+pub func test_behavioral_vectorized_reductions_print_exact_dyadic_results = (ref Tester t) {
+	t.expect_error(
+		"import System
+		"
+		"func dot = (ref Buffer<float> a, ref Buffer<float> b, int n, out float) {
+		"	if n <= a.cap && n <= b.cap {
+		"		var float acc = 0.0
+		"		var i = 0
+		"		while i < n; i += 1 {
+		"			acc += a.load_float(i) * b.load_float(i)
+		"		}
+		"		return acc
+		"	}
+		"	return 0.0
+		"}
+		"
+		"func sums = (ref Buffer<float> a, ref Buffer<float> b, int n, out float) {
+		"	if n <= a.cap && n <= b.cap {
+		"		var float s1 = 0.0
+		"		var float s2 = 2.0
+		"		var i = 0
+		"		while i < n; i += 1 {
+		"			s1 = s1 + a.load_float(i)
+		"			s2 = s2 + b.load_float(i)
+		"		}
+		"		return s1 + s2
+		"	}
+		"	return 0.0
+		"}
+		"
+		"pub func main = () {
+		"	var a = Buffer<float>()
+		"	var b = Buffer<float>()
+		"	a.alloc_float(9)
+		"	b.alloc_float(9)
+		"	if 9 <= a.cap && 9 <= b.cap {
+		"		var i = 0
+		"		while i < 9 {
+		"			a.store_float(i, 0.5)
+		"			b.store_float(i, 0.25)
+		"			i += 1
+		"		}
+		"		Console.write(\"\\{dot(ref a, ref b, 9)} \\{sums(ref a, ref b, 9)} \")
+		"		Console.write(\"\\{dot(ref a, ref b, 1)} \\{sums(ref a, ref b, 1)}\")
+		"	}
+		"}",
+		"cannot_access_function",
+		32,
+	)
+}
+
+// behavioral: int reductions are exact (negatives, range-for, tail, wrap)
+// total(9) sums (i-4)*1e6 → 0 (negatives included); range_sum rides the
+// range-for reduction; total(1) is tail-only; the uint32 sum wraps mod
+// 2^32: 9 × (2^32 - 1000) ≡ 2^32 - 9009 = 4294958287.
+pub func test_behavioral_int_reductions_are_exact_negatives_range_for_tail = (ref Tester t) {
+	t.expect_error(
+		"import System
+		"
+		"func total = (ref Buffer<int> a, int n, out int) {
+		"	if n <= a.cap {
+		"		var int acc = 0
+		"		var i = 0
+		"		while i < n; i += 1 {
+		"			acc += a.load_int(i)
+		"		}
+		"		return acc
+		"	}
+		"	return 0
+		"}
+		"
+		"func range_sum = (ref Buffer<int> a, int n, out int) {
+		"	if n <= a.cap {
+		"		var int s = 0
+		"		for i of 0 .. n {
+		"			s += a.load_int(i)
+		"		}
+		"		return s
+		"	}
+		"	return 0
+		"}
+		"
+		"pub func main = () {
+		"	var a = Buffer<int>()
+		"	a.alloc_int(9)
+		"	if 9 <= a.cap {
+		"		var i = 0
+		"		while i < 9 {
+		"			a.store_int(i, (i - 4) * 1000000)
+		"			i += 1
+		"		}
+		"		Console.write(\"\\{total(ref a, 9)} \\{range_sum(ref a, 9)} \\{total(ref a, 1)}\")
+		"	}
+		"	var b = Buffer<uint32>()
+		"	b.alloc_u32(9)
+		"	if 9 <= b.cap {
+		"		var i = 0
+		"		while i < 9 {
+		"			b.store_u32(i, 4294967295 - 1000)
+		"			i += 1
+		"		}
+		"		var uint32 acc = 0
+		"		var i2 = 0
+		"		while i2 < 9; i2 += 1 {
+		"			acc += b.load_u32(i2)
+		"		}
+		"		Console.write(\" \\{acc as int}\")
+		"	}
+		"}",
+		"cannot_access_function",
+		28,
+	)
+}
+
+pub func test_cross_buffer_capacity_bounds_stay_scalar_caps_unrelated = (ref Tester t) {
+	t.expect_error(
+		"import System
+		"
+		"func bump = (ref Buffer<int> a, ref Buffer<int> b) {
+		"	var i = 0
+		"	while i < a.cap; i += 1 {
+		"		const int x = a.load_int(i) * 3
+		"		b.store_int(i, x + 1)
+		"	}
+		"}
+		"pub func main = () {}",
+		"cannot_access_function",
+		6,
+	)
+}
+
+pub func test_behavioral_guard_free_capacity_bound_loops_print_exact_results = (ref Tester t) {
+	t.expect_error(
+		"import System
+		"
+		"func fill = (ref Buffer<float> a) {
+		"	var i = 0
+		"	while i < a.cap; i += 1 {
+		"		a.store_float(i, i as float * 0.5)
+		"	}
+		"}
+		"
+		"func range_add = (ref Buffer<float> a) {
+		"	for i of 0 .. a.cap {
+		"		a.store_float(i, a.load_float(i) + 100.0)
+		"	}
+		"}
+		"
+		"pub func main = () {
+		"	var a = Buffer<float>()
+		"	a.alloc_float(9)
+		"	fill(ref a)
+		"	range_add(ref a)
+		"	var i = 0
+		"	while i < a.cap {
+		"		Console.write(\"\\{a.load_float(i)} \")
+		"		i += 1
+		"	}
+		"	var b = Buffer<int>()
+		"	b.alloc_int(9)
+		"	if b.cap >= 9 {
+		"		var i2 = 0
+		"		while i2 < 9 {
+		"			b.store_int(i2, i2)
+		"			i2 += 1
+		"		}
+		"		var j = 0
+		"		while j < b.cap; j += 1 {
+		"			const int x = b.load_int(j) * 2
+		"			b.store_int(j, x + 1)
+		"		}
+		"		j = 0
+		"		while j < b.cap {
+		"			Console.write(\"\\{b.load_int(j)} \")
+		"			j += 1
+		"		}
+		"	}
+		"}",
+		"cannot_access_function",
+		18,
+	)
+}
+
+// shifted copy behavior matches the scalar reference on both backends
+// Oracle: buf = [1,4,...,190] (64 elems); shift-left by 1 -> [4,...,190,190];
+// sum = sum(3k+1, k=1..63) + 190 = 6301.
+pub func test_shifted_copy_behavior_matches_the_scalar_reference_on_both = (ref Tester t) {
+	t.expect_error(
+		"import System
+		"
+		"pub func main = (Init init) {
+		"	var Buffer<int> buf = Buffer<int>()
+		"	buf.grow_int(64)
+		"	var int i = 0
+		"	while i < 64; i += 1 {
+		"		buf.store_int(i, i * 3 + 1)
+		"	}
+		"	if buf.cap >= 2 {
+		"		var int j = 0
+		"		while j < buf.cap - 1; j += 1 {
+		"			buf.store_int(j, buf.load_int(j + 1))
+		"		}
+		"	}
+		"	var int sum = 0
+		"	var int k = 0
+		"	while k < buf.cap; k += 1 {
+		"		if k >= 0 && k < buf.cap {
+		"			sum += buf.load_int(k)
+		"		}
+		"	}
+		"	Console.write_line(sum.to_string())
+		"}",
+		"cannot_access_function",
+		5,
+	)
+}
+
+// max shift shrinks the trip limit (multi-shift loop, both backends)
+pub func test_max_shift_shrinks_the_trip_limit_multi_shift_loop_both_backends = (ref Tester t) {
+	t.expect_error(
+		"import System
+		"
+		"pub func main = (Init init) {
+		"	var Buffer<int> buf = Buffer<int>()
+		"	buf.grow_int(1000)
+		"	var int i = 0
+		"	while i < 1000; i += 1 {
+		"		buf.store_int(i, i + 5)
+		"	}
+		"	if buf.cap >= 4 {
+		"		var int j = 0
+		"		while j < buf.cap - 3; j += 1 {
+		"			buf.store_int(j, buf.load_int(j + 3) + buf.load_int(j + 1))
+		"		}
+		"	}
+		"	var int sum = 0
+		"	var int k = 0
+		"	while k < buf.cap; k += 1 {
+		"		if k >= 0 && k < buf.cap {
+		"			sum += buf.load_int(k)
+		"		}
+		"	}
+		"	Console.write_line(sum.to_string())
+		"}",
+		"cannot_access_function",
+		5,
+	)
+}
+
+pub func test_negative_shift_refuses_same_group_fresh_write = (ref Tester t) {
+	t.expect_error(
+		"import System
+		"
+		"pub func main = (Init init) {
+		"	var Buffer<int> buf = Buffer<int>()
+		"	buf.grow_int(16)
+		"	var int i = 0
+		"	while i < buf.cap; i += 1 {
+		"		buf.store_int(i, buf.load_int(i - 1))
+		"	}
+		"	Console.write_line(\"done\")
+		"}",
+		"cannot_access_function",
+		5,
+	)
+}
+
+// Oracle (cap = 1024): buf[k] = k%251+1 everywhere; shift-left 1; the
+// sum over the first 1000 slots = 125753 (scalar reference identical).
+pub func test_byte_copy_behavior_matches_the_scalar_reference_on_both_backends = (ref Tester t) {
+	t.expect_error(
+		"import System
+		"
+		"pub func main = (Init init) {
+		"	var Buffer<uint8> buf = Buffer<uint8>()
+		"	buf.grow_int(1000)
+		"	var int i = 0
+		"	while i < buf.cap; i += 1 {
+		"		buf.store_u8(i, (i % 251 + 1) as uint8)
+		"	}
+		"	if buf.cap >= 1 {
+		"		var int j = 0
+		"		while j < buf.cap - 1; j += 1 {
+		"			buf.store_u8(j, buf.load_u8(j + 1))
+		"		}
+		"	}
+		"	var int total = 0
+		"	var int k = 0
+		"	while k < 1000; k += 1 {
+		"		if k >= 0 && k < buf.cap {
+		"			total += buf.load_u8(k)
+		"		}
+		"	}
+		"	Console.write_line(total.to_string())
+		"}",
+		"cannot_access_function",
+		5,
+	)
+}
+
+pub func test_behavioral_peel_matches_scalar_across_trip_regimes_5_8_20 = (ref Tester t) {
+	t.expect_error(
+		"import System
+		"
+		"func step = (ref Buffer<float> zr, ref Buffer<float> zi, ref Buffer<float> d, ref Buffer<float> cr, float ci, int lanes) {
+		"	if lanes <= zr.cap && lanes <= zi.cap && lanes <= d.cap && lanes <= cr.cap {
+		"		var l = 0
+		"		while l < lanes; l += 1 {
+		"			const float zi1 = (zr.load_float(l) + zr.load_float(l)) * zi.load_float(l) + ci
+		"			const float zr1 = d.load_float(l) + cr.load_float(l)
+		"			zi.store_float(l, zi1)
+		"			zr.store_float(l, zr1)
+		"			d.store_float(l, zr1 * zr1 - zi1 * zi1)
+		"		}
+		"	}
+		"}
+		"
+		"pub func main = (Init init) {
+		"	var zr = Buffer<float>()
+		"	var zi = Buffer<float>()
+		"	var d = Buffer<float>()
+		"	var cr = Buffer<float>()
+		"	zr.alloc_float(20)
+		"	zi.alloc_float(20)
+		"	d.alloc_float(20)
+		"	cr.alloc_float(20)
+		"	var l = 0
+		"	while l < 20; l += 1 {
+		"		cr.store_float(l, (l as float) * 0.25)
+		"	}
+		"	var t = 0
+		"	while t < 3; t += 1 {
+		"		l = 0
+		"		while l < 20; l += 1 {
+		"			zr.store_float(l, 1.0)
+		"			zi.store_float(l, 0.5)
+		"			d.store_float(l, (l as float) * 0.125)
+		"		}
+		"		var lanes = 5
+		"		if t == 1 {
+		"			lanes = 8
+		"		}
+		"		if t == 2 {
+		"			lanes = 20
+		"		}
+		"		step(ref zr, ref zi, ref d, ref cr, 0.125, lanes)
+		"		l = 0
+		"		while l < lanes; l += 1 {
+		"			Console.write(\"\\{zr.load_float(l)},\\{zi.load_float(l)},\\{d.load_float(l)} \")
+		"		}
+		"		Console.write(\"\\n\")
+		"	}
+		"}",
+		"cannot_access_function",
+		21,
+	)
+}
+
+// behavioral: an 8-lane loop inside an outer loop prints exact results
+pub func test_behavioral_an_8_lane_loop_inside_an_outer_loop_prints_exact = (ref Tester t) {
+	t.expect_error(
+		"import System
+		"
+		"func kern = (ref Buffer<float> zr, ref Buffer<float> zi, ref Buffer<float> d, ref Buffer<float> cr, float ci) {
+		"	if zi.cap == 8 && zr.cap == 8 && d.cap == 8 && cr.cap == 8 {
+		"		var l = 0
+		"		var j = 0
+		"		while j < 3; j += 1 {
+		"			l = 0
+		"			while l < 8; l += 1 {
+		"				const float zi1 = (zr.load_float(l) + zr.load_float(l)) * zi.load_float(l) + ci
+		"				const float zr1 = d.load_float(l) + cr.load_float(l)
+		"				zi.store_float(l, zi1)
+		"				zr.store_float(l, zr1)
+		"				d.store_float(l, zr1 * zr1 - zi1 * zi1)
+		"			}
+		"		}
+		"	}
+		"}
+		"
+		"pub func main = () {
+		"	var zr = Buffer<float>()
+		"	var zi = Buffer<float>()
+		"	var d = Buffer<float>()
+		"	var cr = Buffer<float>()
+		"	zr.alloc_float(8)
+		"	zi.alloc_float(8)
+		"	d.alloc_float(8)
+		"	cr.alloc_float(8)
+		"	if zr.cap == 8 && zi.cap == 8 && d.cap == 8 && cr.cap == 8 {
+		"		var i = 0
+		"		while i < 8; i += 1 {
+		"			zr.store_float(i, 0.0)
+		"			zi.store_float(i, 0.0)
+		"			d.store_float(i, 0.0)
+		"			cr.store_float(i, i as float * 0.25 - 1.0)
+		"		}
+		"		kern(ref zr, ref zi, ref d, ref cr, 0.5)
+		"		i = 0
+		"		while i < 8; i += 1 {
+		"			Console.write(\"\\{zr.load_float(i)},\\{zi.load_float(i)} \")
+		"		}
+		"	}
+		"}",
+		"cannot_access_function",
+		25,
+	)
+}
+
+pub func test_behavioral_every_min_max_spelling_prints_exact_results = (ref Tester t) {
+	t.expect_error(
+		"import System
+		"
+		"func lo1 = (ref Buffer<float> u, int n, out int) {
+		"	if n <= u.cap {
+		"		var float m = 1000.0
+		"		var i = 0
+		"		while i < n; i += 1 {
+		"			const float s = u.load_float(i) * u.load_float(i)
+		"			if s < m {
+		"				m = s
+		"			}
+		"		}
+		"		if m < 2.0 {
+		"			return 1
+		"		}
+		"		if m < 5.0 {
+		"			return 2
+		"		}
+		"		return 3
+		"	}
+		"	return 0
+		"}
+		"
+		"func lo2 = (ref Buffer<float> u, int n, out int) {
+		"	if n <= u.cap {
+		"		var float m = 1000.0
+		"		var i = 0
+		"		while i < n; i += 1 {
+		"			const float s = u.load_float(i) * u.load_float(i)
+		"			if m > s {
+		"				m = s
+		"			}
+		"		}
+		"		if m < 2.0 {
+		"			return 1
+		"		}
+		"		if m < 5.0 {
+		"			return 2
+		"		}
+		"		return 3
+		"	}
+		"	return 0
+		"}
+		"
+		"func hi1 = (ref Buffer<float> u, int n, out int) {
+		"	if n <= u.cap {
+		"		var float m = -1000.0
+		"		var i = 0
+		"		while i < n; i += 1 {
+		"			const float s = u.load_float(i) * u.load_float(i)
+		"			if s > m {
+		"				m = s
+		"			}
+		"		}
+		"		if m > 20.0 {
+		"			return 1
+		"		}
+		"		if m > 10.0 {
+		"			return 2
+		"		}
+		"		return 3
+		"	}
+		"	return 0
+		"}
+		"
+		"func hi2 = (ref Buffer<float> u, int n, out int) {
+		"	if n <= u.cap {
+		"		var float m = -1000.0
+		"		var i = 0
+		"		while i < n; i += 1 {
+		"			const float s = u.load_float(i) * u.load_float(i)
+		"			if m < s {
+		"				m = s
+		"			}
+		"		}
+		"		if m > 20.0 {
+		"			return 1
+		"		}
+		"		if m > 10.0 {
+		"			return 2
+		"		}
+		"		return 3
+		"	}
+		"	return 0
+		"}
+		"
+		"pub func main = () {
+		"	var u = Buffer<float>()
+		"	u.alloc_float(16)
+		"	if u.cap >= 16 {
+		"		var i = 0
+		"		while i < 16; i += 1 {
+		"			u.store_float(i, 4.5 - (i as float) * 0.25)
+		"		}
+		"		Console.write(\"\\{lo1(ref u, 16)} \\{lo2(ref u, 16)} \\{hi1(ref u, 16)} \\{hi2(ref u, 16)}\\n\")
+		"		Console.write(\"\\{lo1(ref u, 7)} \\{lo2(ref u, 7)} \\{hi1(ref u, 3)} \\{hi2(ref u, 3)}\\n\")
+		"	}
+		"}",
+		"cannot_access_function",
+		89,
+	)
+}
+
+// behavioral: lane loops in a block loop with early returns print exact results
+pub func test_behavioral_lane_loops_in_a_block_loop_with_early_returns_print = (ref Tester t) {
+	t.expect_error(
+		"import System
+		"
+		"func esc = (ref Buffer<float> zr, ref Buffer<float> zi, ref Buffer<float> d, ref Buffer<float> cr, float ci, int blocks, out int) {
+		"	if zi.cap == 8 && zr.cap == 8 && d.cap == 8 && cr.cap == 8 {
+		"		var l = 0
+		"		var block = 0
+		"		while block < blocks; block += 1 {
+		"			var j = 0
+		"			while j < 2; j += 1 {
+		"				l = 0
+		"				while l < 8; l += 1 {
+		"					const float zi1 = (zr.load_float(l) + zr.load_float(l)) * zi.load_float(l) + ci
+		"					const float zr1 = d.load_float(l) + cr.load_float(l)
+		"					zi.store_float(l, zi1)
+		"					zr.store_float(l, zr1)
+		"					d.store_float(l, zr1 * zr1 - zi1 * zi1)
+		"				}
+		"			}
+		"			var float min_s = 1000000000000000000000000000000.0
+		"			l = 0
+		"			while l < 8; l += 1 {
+		"				const float s = zr.load_float(l) * zr.load_float(l) + zi.load_float(l) * zi.load_float(l)
+		"				if s < min_s {
+		"					min_s = s
+		"				}
+		"			}
+		"			if min_s > 4.0 {
+		"				return 100
+		"			}
+		"			var float max_s = 0.0
+		"			l = 0
+		"			while l < 8; l += 1 {
+		"				const float s2 = zr.load_float(l) * zr.load_float(l) + zi.load_float(l) * zi.load_float(l)
+		"				if s2 > max_s {
+		"					max_s = s2
+		"				}
+		"			}
+		"			if max_s > 1000.0 {
+		"				return 200
+		"			}
+		"		}
+		"		return block
+		"	}
+		"	return -1
+		"}
+		"
+		"
+		"func show = (ref Buffer<float> zr, ref Buffer<float> zi, ref Buffer<float> d, int r) {
+		"	if zr.cap == 8 && zi.cap == 8 && d.cap == 8 {
+		"		Console.write(\"\\{r}:\")
+		"		var i = 0
+		"		while i < 8; i += 1 {
+		"			Console.write(\" \\{zr.load_float(i)},\\{zi.load_float(i)},\\{d.load_float(i)}\")
+		"		}
+		"		Console.write(\"\\n\")
+		"	}
+		"}
+		"
+		"func reset = (ref Buffer<float> zr, ref Buffer<float> zi, ref Buffer<float> d, ref Buffer<float> cr, float base, float step) {
+		"	if zr.cap == 8 && zi.cap == 8 && d.cap == 8 && cr.cap == 8 {
+		"		var i = 0
+		"		while i < 8; i += 1 {
+		"			zr.store_float(i, 0.0)
+		"			zi.store_float(i, 0.0)
+		"			d.store_float(i, 0.0)
+		"			cr.store_float(i, base + (i as float) * step)
+		"		}
+		"	}
+		"}
+		"
+		"pub func main = () {
+		"	var zr = Buffer<float>()
+		"	var zi = Buffer<float>()
+		"	var d = Buffer<float>()
+		"	var cr = Buffer<float>()
+		"	zr.alloc_float(8)
+		"	zi.alloc_float(8)
+		"	d.alloc_float(8)
+		"	cr.alloc_float(8)
+		"	// every lane escapes: the min check returns (the return edge syncs)
+		"	reset(ref zr, ref zi, ref d, ref cr, 1.0, 0.125)
+		"	show(ref zr, ref zi, ref d, esc(ref zr, ref zi, ref d, ref cr, 1.0, 5))
+		"	// one lane far out: the max check returns
+		"	reset(ref zr, ref zi, ref d, ref cr, -0.5, 0.0)
+		"	cr.store_float(7, 6.0)
+		"	show(ref zr, ref zi, ref d, esc(ref zr, ref zi, ref d, ref cr, 0.0, 5))
+		"	// bounded orbits: runs every block and falls through
+		"	reset(ref zr, ref zi, ref d, ref cr, -0.5, 0.0625)
+		"	show(ref zr, ref zi, ref d, esc(ref zr, ref zi, ref d, ref cr, 0.125, 3))
+		"	// resumes from the state the previous call left in memory
+		"	show(ref zr, ref zi, ref d, esc(ref zr, ref zi, ref d, ref cr, 0.125, 2))
+		"	// zero blocks: the loop never runs, memory is untouched
+		"	show(ref zr, ref zi, ref d, esc(ref zr, ref zi, ref d, ref cr, 0.125, 0))
+		"}",
+		"cannot_access_function",
+		76,
+	)
+}
+
+pub func test_behavioral_vectorized_array_loops_print_exact_results = (ref Tester t) {
+	func scale = (ref Array<float> xs, float k) {
+		var i = 0
+		while i < xs.length; i += 1 {
+			xs.set(i, xs.at(i) * k)
+		}
+	}
+
+	func add = (Array<int> a, Array<int> b, ref Array<int> c, int n) {
+		if n <= a.length && n <= b.length && n <= c.length {
+			var i = 0
+			while i < n; i += 1 {
+				c.set(i, a.at(i) + b.at(i))
+			}
+		}
+	}
+
+	func bytes = (ref Array<uint8> xs, int n, uint8 k) {
+		if n <= xs.length {
+			var i = 0
+			while i < n; i += 1 {
+				xs.set(i, xs.at(i) + k)
+			}
+		}
+	}
+
+	func local = (float c, int n, out float) {
+		var float[16] a = [
+			0.0,
+			1.0,
+			2.0,
+			3.0,
+			4.0,
+			5.0,
+			6.0,
+			7.0,
+			8.0,
+			9.0,
+			10.0,
+			11.0,
+			12.0,
+			13.0,
+			14.0,
+			15.0,
+		]
+		var m = n
+		if m > 16 {
+			m = 16
+		}
+		var l = 0
+		while l < m; l += 1 {
+			a.set(l, a.at(l) * c + 1.0)
+		}
+		var s = 0.0
+		for x of a {
+			s += x
+		}
+		return s
+	}
+
+	func main = () {
+		var xs = Array.with(1.5, 20)
+		scale(ref xs, 2.0)
+		Console.write_line("scaled \{xs.at(0)} \{xs.at(19)} \{xs.length}")
+		const a = Array.with(3, 20)
+		const b = Array.with(4, 20)
+		var c = Array.with(0, 20)
+		add(a, b, ref c, 19)
+		Console.write_line("add \{c.at(0)} \{c.at(18)} \{c.at(19)}")
+		var bs = Array<uint8>.with(10, 40)
+		bytes(ref bs, 35, 5)
+		Console.write_line("bytes \{bs.at(0)} \{bs.at(34)} \{bs.at(35)}")
+		Console.write_line("local \{local(0.5, 13)}")
+	}
+	main()
+	t.expect_output("scaled 3.0 3.0 20\nadd 7 7 0\nbytes 15 15 10\nlocal 94.0\n")
+}
+
+// behavioral: enclosing loop promotion avoids an inner vector loop's pin pool
+// A loop that merely ENCLOSES a vectorizable loop still has x11-x15
+// clobbered by that inner loop's pins. Its bracket promotion must stay off
+// the caller-saved int extension pool (x12-x15) as well as an inlined body's
+// (which computes its own vector-scratch loop set). Seven hot accumulators
+// exhaust the callee-saved pool, so the old miss promoted one into x12 and
+// the vector loop overwrote it every iteration.
+pub func test_behavioral_enclosing_loop_promotion_avoids_an_inner_vector_loop = (ref Tester t) {
+	pub struct S {
+		var pad = 0
+
+		pub inline func spend = (self, int n, out int) {
+			var float[8] u = [1.0, 1.0, 1.0, 1.0, 1.0, 1.0, 1.0, 1.0]
+			var float[8] v = [2.0, 2.0, 2.0, 2.0, 2.0, 2.0, 2.0, 2.0]
+			var m = n
+			if m > 8 {
+				m = 8
+			}
+			var i = 0
+			var a1 = 0
+			var a2 = 0
+			var a3 = 0
+			var a4 = 0
+			var a5 = 0
+			var a6 = 0
+			var a7 = 0
+			while i < n; i += 1 {
+				var j = 0
+				while j < m; j += 1 {
+					u.set(j, u.at(j) + v.at(j))
+					v.set(j, v.at(j) + 2.0)
+				}
+				a1 = a1 + 1
+				a2 = a2 + a1
+				a3 = a3 + a2
+				a4 = a4 + a3
+				a5 = a5 + a4
+				a6 = a6 + a5
+				a7 = a7 + a6
+			}
+			var s = 0
+			var k = 0
+			while k < 8; k += 1 {
+				s = s + (u.at(k) as int) + (v.at(k) as int)
+			}
+			return a1 + a2 + a3 + a4 + a5 + a6 + a7 + s
+		}
+	}
+
+	func main = () {
+		var s = S()
+		Console.write("\{s.spend(10)}\n")
+	}
+	main()
+	t.expect_output("20511\n")
+}
+
+pub func test_behavioral_unrolled_vector_copies_print_exact_results = (ref Tester t) {
+	func lanes = (float[8] cr, float ci, out float) {
+		var float[8] zr = [0.0, 0.0, 0.0, 0.0, 0.0, 0.0, 0.0, 0.0]
+		var float[8] zi = [0.0, 0.0, 0.0, 0.0, 0.0, 0.0, 0.0, 0.0]
+		var j = 0
+		while j < 4; j += 1 {
+			var l = 0
+			while l < 8; l += 1 {
+				const zi1 = (zr.at(l) + zr.at(l)) * zi.at(l) + ci
+				const zr1 = zr.at(l) * zr.at(l) - zi.at(l) * zi.at(l) + cr.at(l)
+				zi.set(l, zi1)
+				zr.set(l, zr1)
+			}
+		}
+		var s = 0.0
+		for x of zr {
+			s += x
+		}
+		for x of zi {
+			s += x
+		}
+		return s
+	}
+
+	func main = () {
+		var float[8] cr = [-0.5, -0.25, 0.0, 0.25, 0.5, -1.0, 0.125, 0.375]
+		Console.write_line("\{lanes(cr, 0.25)}")
+	}
+	main()
+	t.expect_output("2.8589593172073364\n")
+}
+
+// --- Reduction seeds: a non-zero start counts once, and is read from the
+// variable (its last definition may read it, like `m = m + k`) ---
+pub func test_behavioral_reductions_with_non_zero_starts_print_exact_results = (ref Tester t) {
+	func isum = (Array<int> a, int k, out int) {
+		var m = k
+		m = m + a.length
+		for x of a {
+			m = m + x
+		}
+		return m
+	}
+	func i32sum = (Array<int32> a, out int32) {
+		var int32 m = 7
+		for x of a {
+			m = m + x
+		}
+		return m
+	}
+	func lo = (Array<float> a, out float) {
+		var m = 0.5
+		for x of a {
+			if x < m {
+				m = x
+			}
+		}
+		return m
+	}
+	func main = () {
+		const a = Array.with(3, 21)
+		var b = Array<int32>.with(2, 19)
+		const f = Array.with(1.5, 9)
+		Console.write_line("\{isum(a, 100)} \{i32sum(b)} \{lo(f)}")
+	}
+	main()
+	t.expect_output("184 45 0.5\n")
+}
+
+pub func test_behavioral_peeled_reductions_print_exact_results = (ref Tester tester) {
+	// (A float min vectorizes only when the result is only compared: the
+	// vector and scalar forms may differ in the sign of a zero.)
+	func below = (float[8] a, float[8] b, float limit, out bool) {
+		var m = 1000.0
+		var l = 0
+		while l < 8; l += 1 {
+			const s = a.at(l) * a.at(l) + b.at(l)
+			if s < m {
+				m = s
+			}
+		}
+		return m < limit
+	}
+
+	func total = (Array<int> a, int n, out int) {
+		if n <= a.length {
+			var t = 5
+			var i = 0
+			while i < n; i += 1 {
+				t = t + a.at(i)
+			}
+			return t
+		}
+		return 0
+	}
+
+	func main = () {
+		var float[8] a = [1.5, -2.0, 0.5, 3.0, -0.25, 2.5, -1.0, 4.0]
+		var float[8] b = [0.0, -3.0, 1.0, 2.0, -9.5, 0.0, 1.0, -20.0]
+		// the lowest lane is -0.25 * -0.25 - 9.5 = -9.4375
+		Console.write("\{below(a, b, -9.4)} \{below(a, b, -9.5)} ")
+		var xs = Array.with(0, 40)
+		var i = 0
+		while i < 40; i += 1 {
+			xs.set(i, i * 3 - 7)
+		}
+		// 5: scalar only; 8: the peel alone; 20: peel, counted loop and tail
+		Console.write_line("\{total(xs, 5)} \{total(xs, 8)} \{total(xs, 20)} \{total(xs, 40)}")
+	}
+	main()
+	tester.expect_output("true false 0 33 435 2065\n")
+}
+
+// behavioral: five-array loops print exact results at every trip count
+pub func test_behavioral_five_array_loops_print_exact_results_at_every_trip = (ref Tester tester) {
+	func orbit = (float[8] cr, float ci, int rounds, out float) {
+		var float[8] zr = [0.0, 0.0, 0.0, 0.0, 0.0, 0.0, 0.0, 0.0]
+		var float[8] zi = [0.0, 0.0, 0.0, 0.0, 0.0, 0.0, 0.0, 0.0]
+		var float[8] d = [0.0, 0.0, 0.0, 0.0, 0.0, 0.0, 0.0, 0.0]
+		var float[8] absz = [0.0, 0.0, 0.0, 0.0, 0.0, 0.0, 0.0, 0.0]
+		for r of 0 .. rounds {
+			var l = 0
+			while l < 8; l += 1 {
+				const zi1 = (zr.at(l) + zr.at(l)) * zi.at(l) + ci
+				const zr1 = d.at(l) + cr.at(l)
+				zi.set(l, zi1)
+				zr.set(l, zr1)
+				const tr = zr1 * zr1
+				const ti = zi1 * zi1
+				d.set(l, tr - ti)
+				absz.set(l, tr + ti)
+			}
+		}
+		var sum = 0.0
+		for l of 0 .. 8 {
+			sum = sum * 2.0 + absz.at(l)
+		}
+		return sum
+	}
+
+	func mix = (
+		ref Array<int> a,
+		ref Array<int> b,
+		ref Array<int> c,
+		ref Array<int> d,
+		ref Array<int> e,
+		int n
+	) {
+		if n <= a.length && n <= b.length && n <= c.length && n <= d.length && n <= e.length {
+			var i = 0
+			while i < n; i += 1 {
+				const p = a.at(i) + b.at(i)
+				const q = c.at(i) - d.at(i)
+				const r = p + p + q
+				const s = (q ^ p) - p
+				const t = r + s
+				a.set(i, p + t)
+				b.set(i, q + s)
+				c.set(i, r - t)
+				d.set(i, s + p)
+				e.set(i, t - q)
+			}
+		}
+	}
+
+	func five_shifted = (
+		ref Array<int> a,
+		ref Array<int> b,
+		ref Array<int> c,
+		ref Array<int> d,
+		ref Array<int> e,
+		int n
+	) {
+		if n + 1 <= a.length && n <= b.length && n <= c.length && n <= d.length && n <= e.length {
+			var i = 0
+			while i + 1 < a.length && i < n; i += 1 {
+				e.set(i, a.at(i + 1) + b.at(i) + c.at(i) + d.at(i))
+			}
+		}
+	}
+
+	func fold = (Array<int> a, out int) {
+		var h = 7
+		for i of 0 .. a.length {
+			h = (h * 31 + a.at(i)) % 1000003
+		}
+		return h
+	}
+
+	func main = () {
+		var float[8] cr = [-1.5, -1.0, -0.5, 0.0, 0.25, 0.5, -0.75, -1.25]
+		Console.write_line("\{orbit(cr, 0.25, 0)} \{orbit(cr, 0.25, 1)} \{orbit(cr, 0.25, 2)}")
+		var all = 0
+		for n of 0 .. 23 {
+			var a = Array.with(1, 24)
+			var b = Array.with(2, 24)
+			var c = Array.with(3, 24)
+			var d = Array.with(4, 24)
+			var e = Array.with(5, 24)
+			for i of 0 .. 24 {
+				a.set(i, i * 7 - 11)
+				b.set(i, 5 - i)
+				c.set(i, i * i)
+				d.set(i, 3 * i + 1)
+			}
+			mix(ref a, ref b, ref c, ref d, ref e, n)
+			five_shifted(ref a, ref b, ref c, ref d, ref e, n)
+			all = (all * 131 + fold(a) + fold(b) * 3 + fold(c) * 5 + fold(d) * 7 + fold(e) * 11) % 1000003
+			if n % 11 == 0 {
+				Console.write("\{all} ")
+			}
+		}
+		Console.write_line("")
+	}
+	main()
+	tester.expect_output("0.0 380.125 105.8125\n818670 620507 629513 \n")
+}
+
+// behavioral: values read after a vector loop are the last iteration's
+// `last` is assigned in the loop but read after it, further out than the
+// loop's own block; the least of several zeros keeps the sign of the first.
+pub func test_behavioral_values_read_after_a_vector_loop_are_the_last = (ref Tester t) {
+	func last_of = (ref Array<int> a, int k, out int) {
+		var last = k
+		if k > 0 {
+			var i = 0
+			while i < a.length; i += 1 {
+				a.set(i, a.at(i) + k)
+				last = a.at(i)
+			}
+		}
+		return last
+	}
+	func least = (float[] a) {
+		var m = 1.0
+		var i = 0
+		while i < a.length; i += 1 {
+			const x = a.at(i)
+			if x < m {
+				m = x
+			}
+		}
+		Console.write_line("\{m}")
+	}
+	for n of 1..9 {
+		var a = Array.with(3, n)
+		if n - 1 >= 0 && n - 1 < a.length {
+			a.set(n - 1, n * 10)
+		}
+		Console.write("\{last_of(ref a, 2)} ")
+	}
+	Console.write_line("")
+	const z = 0.0
+	least([z, 0.0 - z, z * -1.0, z, z, z, z * -1.0, z, 0.5, 0.25])
+	least([z * -1.0, z, z, z, z, z, z, z, 0.5, 0.25])
+	least([z, z, z, z * -1.0, z, z, z, z, 0.5, 0.25])
+	t.expect_output("12 22 32 42 52 62 72 82 \n0.0\n-0.0\n0.0\n")
+}

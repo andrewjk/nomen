@@ -1,0 +1,317 @@
+import System
+import System::Test
+
+pub func test_array = (ref Tester t) {
+	t.expect_error(
+		"import System
+		"
+		"var first = early()
+		"const xs = Array.with(1, 5)
+		"func early = (out int) {
+		"	return xs.at(0)
+		"}
+		"
+		"pub func main = () {
+		"}",
+		"parameter_constraint_not_verified",
+		6,
+	)
+}
+
+pub func test_list_through_helper = (ref Tester t) {
+	t.expect_error(
+		"import System
+		"
+		"var first = early()
+		"var List<int> xs = List<int>()
+		"func early = (out int) {
+		"	return helper()
+		"}
+		"func helper = (out int) {
+		"	return xs.length
+		"}
+		"
+		"pub func main = () {
+		"}",
+		"global_used_before_set",
+		3,
+	)
+}
+
+pub func test_method = (ref Tester t) {
+	t.expect_error(
+		"import System
+		"
+		"struct P {
+		"	var int k
+		"	func go = (self, out int) {
+		"		return self.k + later
+		"	}
+		"}
+		"var p = P(1)
+		"var first = p.go()
+		"var int later = one()
+		"func one = (out int) {
+		"	return 1
+		"}
+		"
+		"pub func main = () {
+		"}",
+		"global_used_before_set",
+		10,
+	)
+}
+
+pub func test_init = (ref Tester t) {
+	t.expect_error(
+		"import System
+		"
+		"struct P {
+		"	var int k
+		"	func #init = (ref self) {
+		"		self.k = later
+		"	}
+		"}
+		"var p = P()
+		"var int later = one()
+		"func one = (out int) {
+		"	return 1
+		"}
+		"
+		"pub func main = () {
+		"}",
+		"global_used_before_set",
+		9,
+	)
+}
+
+pub func test_passed = (ref Tester t) {
+	t.expect_error(
+		"import System
+		"
+		"func apply = (func (out int) f, out int) {
+		"	return f()
+		"}
+		"func early = (out int) {
+		"	return later
+		"}
+		"var first = apply(early)
+		"var int later = apply(() => 3)
+		"
+		"pub func main = () {
+		"}",
+		"global_used_before_set",
+		9,
+	)
+}
+
+pub func test_lambda_passed = (ref Tester t) {
+	t.expect_error(
+		"import System
+		"
+		"func apply = (func (out int) f, out int) {
+		"	return f()
+		"}
+		"var first = apply(() => early())
+		"var int later = apply(() => 3)
+		"func early = (out int) {
+		"	return later
+		"}
+		"
+		"pub func main = () {
+		"}",
+		"global_used_before_set",
+		6,
+	)
+}
+
+pub func test_to_string = (ref Tester t) {
+	t.expect_error(
+		"import System
+		"
+		"struct P {
+		"	var int k
+		"	func to_string = (self, out string) {
+		"		return \"\\{later}\"
+		"	}
+		"}
+		"var p = P(1)
+		"Console.write(\"\\{p}\")
+		"var int later = one()
+		"func one = (out int) {
+		"	return 1
+		"}
+		"
+		"pub func main = () {
+		"}",
+		"expected_declaration",
+		10,
+	)
+}
+
+pub func test_destroy = (ref Tester t) {
+	t.expect_error(
+		"import System
+		"
+		"struct P {
+		"	var int k
+		"	func #destroy = (ref self) {
+		"		Console.write(\"\\{later}\")
+		"	}
+		"}
+		"func make = () {
+		"	const p = P(1)
+		"}
+		"make()
+		"var int later = one()
+		"func one = (out int) {
+		"	return 1
+		"}
+		"
+		"pub func main = () {
+		"}",
+		"expected_declaration",
+		12,
+	)
+}
+
+pub func test_write = (ref Tester t) {
+	t.expect_error(
+		"import System
+		"
+		"func bump = () {
+		"	later += 1
+		"}
+		"bump()
+		"var int later = one()
+		"func one = (out int) {
+		"	return 1
+		"}
+		"
+		"pub func main = () {
+		"}",
+		"expected_declaration",
+		6,
+	)
+}
+
+pub func test_sort_lambda = (ref Tester t) {
+	t.expect_error(
+		"import System
+		"
+		"var List<int> ys = List<int>()
+		"ys.sort_by((a, b) => a * later - b)
+		"var int later = one()
+		"func one = (out int) {
+		"	return 1
+		"}
+		"
+		"pub func main = () {
+		"}",
+		"expected_declaration",
+		4,
+	)
+}
+
+pub func test_own = (ref Tester t) {
+	t.expect_error(
+		"import System
+		"
+		"var int b = b + one()
+		"func one = (out int) {
+		"	return 1
+		"}
+		"
+		"pub func main = () {
+		"}",
+		"global_used_before_set",
+		3,
+	)
+}
+
+pub func test_the_message_says_what_to_move = (ref Tester t) {
+	t.expect_error(
+		"import System
+		"
+		"var a = early()
+		"var int b = one()
+		"func one = (out int) {
+		"	return 1
+		"}
+		"func early = (out int) {
+		"	return b
+		"}
+		"
+		"pub func main = () {
+		"}",
+		"global_used_before_set",
+		3,
+	)
+}
+
+pub func test_held_not_called = (ref Tester t) {
+	t.expect_compiles(
+		"import System
+		"
+		"const f = early
+		"var int later = one()
+		"func one = (out int) {
+		"	return 1
+		"}
+		"func early = (out int) {
+		"	return later
+		"}
+		"
+		"pub func main = () {
+		"}",
+	)
+}
+
+pub func test_in_order = (ref Tester t) {
+	t.expect_compiles(
+		"import System
+		"
+		"var int later = one()
+		"func one = (out int) {
+		"	return 1
+		"}
+		"var first = early()
+		"func early = (out int) {
+		"	return later
+		"}
+		"
+		"pub func main = () {
+		"}",
+	)
+}
+
+pub func test_local_of_the_same_name = (ref Tester t) {
+	t.expect_compiles(
+		"import System
+		"
+		"var first = early()
+		"var int later = one()
+		"func one = (out int) {
+		"	return 1
+		"}
+		"func early = (out int) {
+		"	const later = 3
+		"	return later
+		"}
+		"
+		"pub func main = () {
+		"}",
+	)
+}
+
+pub func test_direct_ready = (ref Tester t) {
+	t.expect_compiles(
+		"import System
+		"
+		"var a = B + 1
+		"const B = 4
+		"
+		"pub func main = () {
+		"}",
+	)
+}

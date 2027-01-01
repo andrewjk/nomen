@@ -1,0 +1,37 @@
+import System
+import System::Test
+
+pub func test_inlined_scans_in_a_loop = (ref Tester t) {
+	func skip_blank = (string s, int from, out int) {
+		var i = from
+		while i < s.length {
+			const code = s.at_or(i, 'x') as int
+			if code != 32 {
+				break
+			}
+			i += 1
+		}
+		return i
+	}
+
+	const text = "  a   bb c    ddd  "
+	var words = 0
+	var letters = 0
+	var i = 0
+	while i < text.length {
+		i = skip_blank(text, i)
+		if i >= text.length {
+			break
+		}
+		words += 1
+		while i < text.length {
+			if text.at_or(i, ' ') == ' ' {
+				break
+			}
+			letters += 1
+			i += 1
+		}
+	}
+	Console.write_line("\{words} \{letters}")
+	t.expect_output("4 7\n")
+}

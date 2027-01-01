@@ -1,0 +1,343 @@
+import System
+import System::Test
+
+pub func test_addition = (ref Tester t) {
+	const x = 5 + 3
+	Console.write("\{x}")
+	t.expect_output("8")
+}
+
+pub func test_subtraction = (ref Tester t) {
+	const x = 10 - 3
+	Console.write("\{x}")
+	t.expect_output("7")
+}
+
+pub func test_multiplication = (ref Tester t) {
+	const x = 4 * 3
+	Console.write("\{x}")
+	t.expect_output("12")
+}
+
+pub func test_division = (ref Tester t) {
+	const x = 10 / 2
+	Console.write("\{x}")
+	t.expect_output("5")
+}
+
+pub func test_modulo = (ref Tester t) {
+	const x = 10 % 3
+	Console.write("\{x}")
+	t.expect_output("1")
+}
+
+pub func test_operator_precedence = (ref Tester t) {
+	const x = 1 + 2 * 3
+	Console.write("\{x}")
+	t.expect_output("7")
+}
+
+pub func test_grouped_precedence = (ref Tester t) {
+	const x = (1 + 2) * 3
+	Console.write("\{x}")
+	t.expect_output("9")
+}
+
+pub func test_negative_numbers_in_operations = (ref Tester t) {
+	const x = -5 + 3
+	Console.write("\{x}")
+	t.expect_output("-2")
+}
+
+pub func test_multiple_operations_in_expression = (ref Tester t) {
+	const x = 2 + 3 * 4 - 5 / 5
+	Console.write("\{x}")
+	t.expect_output("13")
+}
+
+pub func test_operations_with_variables = (ref Tester t) {
+	const a = 5
+	const b = 3
+	const c = a + b
+	Console.write("\{c}")
+	t.expect_output("8")
+}
+
+pub func test_operations_in_assignment = (ref Tester t) {
+	var x = 0
+	x = x + 1
+	Console.write("\{x}")
+	t.expect_output("1")
+}
+
+pub func test_compound_addition = (ref Tester t) {
+	var x = 5
+	x += 3
+	Console.write("\{x}")
+	t.expect_output("8")
+}
+
+pub func test_compound_subtraction = (ref Tester t) {
+	var x = 10
+	x -= 3
+	Console.write("\{x}")
+	t.expect_output("7")
+}
+
+pub func test_compound_multiplication = (ref Tester t) {
+	var x = 4
+	x *= 3
+	Console.write("\{x}")
+	t.expect_output("12")
+}
+
+pub func test_series_of_operations = (ref Tester t) {
+	const x = 1 + 2 - 3 + 4
+	Console.write("\{x}")
+	t.expect_output("4")
+}
+
+pub func test_operations_in_function_call = (ref Tester t) {
+	func add = (int a, int b, out int) {
+		return a + b
+	}
+
+	const result = add(5, 3)
+	Console.write("\{result}")
+	t.expect_output("8")
+}
+
+pub func test_operations_with_zero = (ref Tester t) {
+	const x = 5 + 0
+	Console.write("\{x}")
+	t.expect_output("5")
+}
+
+pub func test_large_number_operations = (ref Tester t) {
+	const x = 1000000 + 2000000
+	Console.write("\{x}")
+	t.expect_output("3000000")
+}
+
+pub func test_negate_a_variable = (ref Tester t) {
+	const d = 7
+	const int k = -d
+	Console.write("\{k}")
+	t.expect_output("-7")
+}
+
+pub func test_negate_in_a_comparison_k_d = (ref Tester t) {
+	const d = 5
+	const k = 3
+	var result = 0
+	if k != -d {
+		result = 1
+	}
+	Console.write("\{result}")
+	t.expect_output("1")
+}
+
+pub func test_subtraction_of_a_negation_a_d_does_not_reassociate = (ref Tester t) {
+	const a = 10
+	const d = 3
+	const int r = a - -d
+	Console.write("\{r}")
+	t.expect_output("13")
+}
+
+pub func test_negation_binds_tighter_than_binary_ops_a_b = (ref Tester t) {
+	const a = 4
+	const b = 5
+	const int r = a * -b
+	Console.write("\{r}")
+	t.expect_output("-20")
+}
+
+pub func test_negation_of_a_grouped_expression_a_b = (ref Tester t) {
+	const a = 2
+	const b = 3
+	const int r = -(a + b)
+	Console.write("\{r}")
+	t.expect_output("-5")
+}
+
+pub func test_negate_a_function_call_result = (ref Tester t) {
+	func five = (out int) {
+		return 5
+	}
+	const int r = -five()
+	Console.write("\{r}")
+	t.expect_output("-5")
+}
+
+pub func test_negate_a_field_access = (ref Tester t) {
+	mv struct Pt {
+		var int x
+	}
+	const p = Pt(7)
+	const int r = -p.x
+	Console.write("\{r}")
+	t.expect_output("-7")
+}
+
+pub func test_negating_a_non_numeric_type_is_an_error = (ref Tester t) {
+	t.expect_error(
+		"mv struct Pt {
+		"	var int x
+		"}
+		"const Pt p = Pt(1)
+		"const Pt q = -p",
+		"not_supported_yet",
+		5,
+	)
+}
+
+pub func test_comparison_with_both_true = (ref Tester t) {
+	const x = 5
+	var result = 0
+	if x > 3 && x < 7 {
+		result = 1
+	}
+	Console.write("\{result}")
+	t.expect_output("1")
+}
+
+pub func test_comparison_with_one_false = (ref Tester t) {
+	const x = 10
+	var result = 0
+	if x > 3 && x < 7 {
+		result = 1
+	}
+	Console.write("\{result}")
+	t.expect_output("0")
+}
+
+pub func test_comparison_with_both_false = (ref Tester t) {
+	const x = 2
+	var result = 0
+	if x > 3 || x < 1 {
+		result = 1
+	}
+	Console.write("\{result}")
+	t.expect_output("0")
+}
+
+pub func test_comparison_with_one_true = (ref Tester t) {
+	const x = 10
+	var result = 0
+	if x > 3 || x < 7 {
+		result = 1
+	}
+	Console.write("\{result}")
+	t.expect_output("1")
+}
+
+pub func test_chained_and = (ref Tester t) {
+	const x = 5
+	var result = 0
+	if x > 0 && x < 10 || x == 20 {
+		result = 1
+	}
+	Console.write("\{result}")
+	t.expect_output("1")
+}
+
+pub func test_equality_with = (ref Tester t) {
+	const x = 5
+	var result = 0
+	if x == 5 && x != 3 {
+		result = 1
+	}
+	Console.write("\{result}")
+	t.expect_output("1")
+}
+
+pub func test_and_with = (ref Tester t) {
+	const x = 5
+	var result = 0
+	if x >= 5 && x <= 5 {
+		result = 1
+	}
+	Console.write("\{result}")
+	t.expect_output("1")
+}
+
+pub func test_arithmetic_with_comparison_and = (ref Tester t) {
+	const x = 5
+	var result = 0
+	if x + 1 > 3 && x - 1 < 7 {
+		result = 1
+	}
+	Console.write("\{result}")
+	t.expect_output("1")
+}
+
+pub func test_type_mismatch_in_operation = (ref Tester t) {
+	t.expect_error(
+		"const x = 5 + \"hello\"",
+		"no_operator_for_type",
+		1,
+	)
+}
+
+pub func test_declaration_type_mismatch = (ref Tester t) {
+	t.expect_error(
+		"const int x = \"hello\" + \"world\"",
+		"type_mismatch",
+	)
+}
+
+pub func test_assignment_type_mismatch = (ref Tester t) {
+	t.expect_error(
+		"var int x
+		"x = \"hello\" + \"world\"",
+		"type_mismatch",
+	)
+}
+
+pub func test_division_by_zero = (ref Tester t) {
+	t.expect_error(
+		"const x = 5 / 0",
+		"parameter_constraint_not_satisfied",
+		1,
+	)
+}
+
+pub func test_modulo_by_zero = (ref Tester t) {
+	t.expect_error(
+		"const x = 5 % 0",
+		"parameter_constraint_not_satisfied",
+		1,
+	)
+}
+
+pub func test_undefined_variable_in_operation = (ref Tester t) {
+	t.expect_error(
+		"const x = undefined_var + 5",
+		"unknown_value",
+		1,
+	)
+}
+
+pub func test_invalid_operator = (ref Tester t) {
+	t.expect_error(
+		"const x = 5 @ 3",
+		"expected_token",
+		1,
+	)
+}
+
+pub func test_missing_operand = (ref Tester t) {
+	t.expect_error(
+		"const x = 5 +",
+		"expected_token",
+	)
+}
+
+pub func test_incomplete_expression = (ref Tester t) {
+	t.expect_error(
+		"const x = + 5",
+		"expected_token",
+		1,
+	)
+}

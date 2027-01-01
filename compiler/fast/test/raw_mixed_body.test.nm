@@ -1,0 +1,75 @@
+import System
+import System::Test
+
+pub func test_statements_around_a_use_c_block = (ref Tester t) {
+	t.expect_error(
+		"import System
+		"
+		"func half_raw = (int x, out int) {
+		"	#if META.arch == \"c\" {
+		"		#raw {
+		"			return x + 1;
+		"		}
+		"	}
+		"	#if META.arch == \"aarch64\" {
+		"		#raw(\"c\") {
+		"			return x + 1;
+		"		}
+		"	}
+		"	return x + 2
+		"}",
+		"raw_reserved",
+		10,
+	)
+}
+
+pub func test_inline_asm_around_a_use_c_block = (ref Tester t) {
+	t.expect_error(
+		"import System
+		"
+		"func both_raw = (int x, out int) {
+		"	#if META.arch == \"aarch64\" {
+		"		#raw(\"c\") {
+		"			return x + 1;
+		"		}
+		"	}
+		"	#if META.arch == \"aarch64\" {
+		"		#raw {
+		"			mov x0, x1
+		"		}
+		"	}
+		"}",
+		"raw_reserved",
+		5,
+	)
+}
+
+// A use_c block NESTED inside control flow is a different drop than the
+// whole-body replacement above: the body is emitted as assembly and
+// block-scope C has no inline splice, so the block itself never reaches
+// the companion (found building Window.run's resize stamping — the
+// stamping silently never ran on aarch64).
+pub func test_nested_use_c_block_inside_an_if = (ref Tester t) {
+	t.expect_error(
+		"import System
+		"
+		"func nested_raw = (bool flag, out int) {
+		"	var int n = 0
+		"	if flag {
+		"		#if META.arch == \"c\" {
+		"			#raw {
+		"				n = 1;
+		"			}
+		"		}
+		"		#if META.arch == \"aarch64\" {
+		"			#raw(\"c\") {
+		"				n = 1;
+		"			}
+		"		}
+		"	}
+		"	return n
+		"}",
+		"raw_reserved",
+		12,
+	)
+}

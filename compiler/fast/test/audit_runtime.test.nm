@@ -1,0 +1,19 @@
+import System
+import System::Test
+
+pub func test_a_non_audited_build_of_either_backend_calls_no_wrapper = (ref Tester t) {
+	mv struct Pair {
+		mv string name
+		pub func #init = (ref self, string n) {
+			self.name = n.copy()
+		}
+	}
+
+	func main = () {
+		var p = Pair("x")
+		p.name = p.name + "!"
+		Console.write_line(p.name)
+	}
+	main()
+	t.expect_output("x!\n")
+}

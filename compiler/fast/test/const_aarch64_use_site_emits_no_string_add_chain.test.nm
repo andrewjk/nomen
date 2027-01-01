@@ -1,0 +1,19 @@
+import System
+import System::Test
+
+pub const A = "abc"
+pub const B = A + "def"
+pub const C = B + "ghi"
+
+func use = (string s, out int) {
+	return s.length
+}
+
+func program = () {
+	Console.write_line(use(C).to_string())
+}
+
+pub func test_aarch64_use_site_emits_no_string_add_chain = (ref Tester t) {
+	t.expect_output("9\n")
+	program()
+}

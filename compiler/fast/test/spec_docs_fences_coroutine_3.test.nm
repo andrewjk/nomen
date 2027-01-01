@@ -1,0 +1,20 @@
+import System
+import System::Test
+
+func background = (uint64 n) {
+	Console.write_line("ran")
+}
+
+func program = () {
+	Coroutine.set_cooperative(true)
+	async {
+		Coroutine(background(0)).start()
+		// runs at the block's join, the next would-block wait
+	}
+}
+
+// Coroutine
+pub func test_coroutine_3 = (ref Tester t) {
+	t.expect_output("ran\n")
+	program()
+}

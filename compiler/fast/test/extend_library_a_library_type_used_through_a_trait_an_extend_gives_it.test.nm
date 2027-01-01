@@ -1,0 +1,28 @@
+import System
+import System::Test
+
+trait Shown {
+	func shown = (self, out string)
+}
+
+extend struct List<T> : Shown {
+	func shown = (self, out string) => "list of \{self.length}"
+}
+
+extend struct BigInt: Shown {
+	func shown = (self, out string) => "big \{self.to_string()}"
+}
+
+func show = (Shown s, out string) => s.shown()
+
+func program = () {
+	var xs = List<int>()
+	xs.push(4)
+	const b = BigInt(7)
+	Console.write_line("\{show(xs)} \{show(b)}")
+}
+
+pub func test_a_library_type_used_through_a_trait_an_extend_gives_it = (ref Tester t) {
+	t.expect_output("list of 1 big 7\n")
+	program()
+}

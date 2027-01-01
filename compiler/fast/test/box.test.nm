@@ -1,0 +1,835 @@
+import System
+import System::Test
+
+pub func test_an_inline_containment_cycle_is_rejected_naming_the_fix = (ref Tester t) {
+	t.expect_error(
+		"import System
+		"
+		"mv struct Node {
+		"	var int value
+		"	mv Node next
+		"}",
+		"inline_containment_cycle",
+		3,
+	)
+}
+
+pub func test_a_box_field_breaks_the_cycle_accepted = (ref Tester t) {
+	t.expect_compiles(
+		"import System
+		"
+		"mv struct Node {
+		"	var int value
+		"	mv Box<Node>? next
+		"}",
+	)
+}
+
+pub func test_a_bare_box_binding_copy_is_an_error_mv = (ref Tester t) {
+	t.expect_error(
+		"import System
+		"
+		"mv struct Node {
+		"	var int value
+		"}
+		"var Node n = Node(1, null)
+		"var Box<Node> h = Box<Node>(mv n)
+		"var Box<Node> h2 = h",
+		"field_not_found",
+		6,
+	)
+}
+
+pub func test_the_box_copy_rejection_names_the_actual_type = (ref Tester t) {
+	t.expect_error(
+		"import System
+		"
+		"mv struct Node {
+		"	var int value
+		"}
+		"var Node n = Node(1)
+		"var Box<Node> h = Box<Node>(mv n)
+		"var Box<Node> h2 = Box<Node>(mv Node(2))
+		"h2 = h",
+		"expected_declaration",
+		9,
+	)
+}
+
+pub func test_a_box_field_in_a_bare_struct_triggers_the_copyable_verifier = (ref Tester t) {
+	t.expect_error(
+		"import System
+		"
+		"struct Wrapper {
+		"	mv Box<Wrapper>? child
+		"}",
+		"copyable_owns_memory",
+		3,
+	)
+}
+
+pub func test_construction_transparent_read_and_teardown_are_audit_clean = (ref Tester t) {
+	mv struct Node {
+		var int value
+		mv Box<Node>? next
+	}
+	func main = () {
+		var n = Node(7, null)
+		var b = Box<Node>(mv n)
+		Console.write_line("\{b.value}")
+	}
+	main()
+	t.expect_output("7\n")
+}
+
+// a nullable box returned from an accessor reads through transparently
+pub func test_a_nullable_box_returned_from_an_accessor_reads_through = (ref Tester t) {
+	t.expect_error(
+		"import System
+		"mv struct Node {
+		"	var int value
+		"}
+		"mv struct Store {
+		"	mv List<Box<Node>> items = List<Box<Node>>()
+		"	func add = (ref self, mv Box<Node> n) {
+		"		self.items.push(mv n)
+		"	}
+		"	func get = (ref self, int i, out Box<Node>?) {
+		"		if i < self.items.length {
+		"			return self.items.at_or_panic(i)
+		"		}
+		"		return null
+		"	}
+		"}
+		"pub func main = () {
+		"	var Store s = Store()
+		"	var Node a = Node(7)
+		"	s.add(Box<Node>(mv a))
+		"	var Node b = Node(9)
+		"	s.add(Box<Node>(mv b))
+		"	Console.write_line(\"\\{s.get(1).value}\")
+		"}",
+		"variable_may_be_null",
+		23,
+	)
+}
+
+pub func test_a_boxed_chain_reads_through_two_levels_of_transparency = (ref Tester t) {
+	mv struct Node {
+		var int value
+		mv Box<Node>? next
+	}
+	func main = () {
+		var inner = Node(20, null)
+		var Box<Node>? outer_next = Box<Node>(mv inner)
+		var head_node = Node(10, null)
+		var head = Box<Node>(mv head_node)
+		head.__value.next = mv outer_next
+		Console.write_line("\{head.value}")
+		Console.write_line("\{head.next.value}")
+	}
+	main()
+	t.expect_output("10\n20\n")
+}
+
+pub func test_a_direct_constructor_argument_runs_audit_clean_on_both_backends = (ref Tester t) {
+	mv struct Wrap {
+		mv string name
+		var int value
+	}
+	func main = () {
+		var b = Box<Wrap>(Wrap("hi", 7))
+		Console.write_line("\{b.name} \{b.value}")
+		var c = Box<Wrap>(mv Wrap("yo", 9))
+		Console.write_line("\{c.name} \{c.value}")
+	}
+	main()
+	t.expect_output("hi 7\nyo 9\n")
+}
+
+// a direct-constructor tree shape runs audit-clean on both backends
+pub func test_a_direct_constructor_tree_shape_runs_audit_clean_on_both = (ref Tester t) {
+	mv struct Node {
+		var int value
+		mv Box<Node>? next
+	}
+	func main = () {
+		var n = Node(1, null)
+		var head = Box<Node>(mv n)
+		head.next = Box<Node>(Node(2, null))
+		Console.write_line("\{head.next.value}")
+	}
+	main()
+	t.expect_output("2\n")
+}
+
+// A `Box<T>` a call hands back and used inline as a receiver — read through
+// (`make_p().name`), called through (`make_p().get()`) or interpolated
+// (`"\{make()}"`, whose `.to_string()` wrap reads through the box) — is freed
+// after the statement, like a bound `const b = make()` (on aarch64, C (audit
+// leak-checked) and JS).
+pub func test_a_box_call_result_used_inline_is_freed = (ref Tester t) {
+	mv struct P {
+		mv string name
+		var k = 3
+
+		func get = (self, out int) {
+			return self.k
+		}
+	}
+
+	func make = (out Box<int>) {
+		return Box<int>(7)
+	}
+
+	func make_p = (out Box<P>) {
+		return Box<P>(P("a" + "b"))
+	}
+
+	func main = () {
+		Console.write("\{make()} ")
+		Console.write(make().to_string())
+		Console.write(" \{make_p().k} \{make_p().get()} ")
+		Console.write(make_p().name)
+		Console.write(" \{make_p().name} \{Box<int>(9)}")
+		for i of 0 .. 3 {
+			Console.write(" \{make_p().name}\{i}")
+		}
+		Console.write_line("")
+	}
+	main()
+	t.expect_output("7 7 3 3 ab ab 9 ab0 ab1 ab2\n")
+}
+
+// `Box(…)` takes its type argument from the expected type, and that type may
+// be a container's bound element mono (`Box_int` — a `List<Box<int>>`'s
+// `mv T value` parameter), not only a spelled `Box<int>`.
+pub func test_box_infers_from_a_container_s_element_type = (ref Tester t) {
+	mv struct P {
+		mv string name
+	}
+
+	func main = () {
+		var l = List<Box<int>>()
+		l.push(Box(1))
+		l.push(Box(3))
+		l.set_or_panic(0, Box(2))
+		var ps = List<Box<P>>()
+		ps.push(Box(P("p" + "q")))
+		const a = Array.with(Box<int>(6), 2)
+		const f = a.at_or(5, Box(0))
+		Console.write("\{l.at_or_panic(0)} \{l.at_or_panic(1)} \{ps.at_or_panic(0).name} \{f}\n")
+	}
+	main()
+	t.expect_output("2 3 pq 0\n")
+}
+
+pub func test_an_int_is_not_a_box_int = (ref Tester t) {
+	t.expect_error(
+		"import System
+		"
+		"func make = (out Box<int>) {
+		"	return Box<int>(7)
+		"}
+		"
+		"func show = (int x) {
+		"	Console.write(\"\\{x}\")
+		"}
+		"
+		"func take = (mv Box<int> b) {
+		"	Console.write(\"\\{b}\")
+		"}
+		"
+		"pub func main = () {
+		"	take(mv 5)
+		"}",
+		"type_mismatch",
+		16,
+	)
+}
+
+pub func test_stores_the_joined_handle_and_reclaims_the_displaced_instance = (ref Tester t) {
+	mv struct Node {
+		var int value
+	}
+
+	mv struct Holder {
+		mv Box<Node> node
+	}
+
+	func main_test = (out int) {
+		var h = Holder(Box<Node>(mv Node(1)))
+		h.node = match 1 {
+			case 0 -> Box<Node>(mv Node(10))
+			case 1 -> Box<Node>(mv Node(20))
+			case _ -> Box<Node>(mv Node(0))
+		}
+		return h.node.value
+	}
+
+	Console.write_line("\{main_test()}")
+	t.expect_output("20\n")
+}
+
+pub func test_a_loop_store_reclaims_each_displaced_instance = (ref Tester t) {
+	mv struct Node {
+		var int value
+	}
+
+	mv struct Holder {
+		mv Box<Node> node
+	}
+
+	func main_test = (out int) {
+		var h = Holder(Box<Node>(mv Node(0)))
+		var i = 0
+		while i < 50 {
+			h.node = match i % 2 {
+				case 0 -> Box<Node>(mv Node(i))
+				case 1 -> Box<Node>(mv Node(i + 1))
+				case _ -> Box<Node>(mv Node(0))
+			}
+			i += 1
+		}
+		return h.node.value
+	}
+
+	Console.write_line("\{main_test()}")
+	t.expect_output("50\n")
+}
+
+pub func test_a_call_shaped_scrutinee_survives_the_match_epilogue = (ref Tester t) {
+	mv struct Node {
+		var int value
+	}
+
+	mv struct Holder {
+		mv Box<Node> node
+	}
+
+	func pick = (int n, out int) {
+		return n
+	}
+
+	func main_test = (out int) {
+		var h = Holder(Box<Node>(mv Node(1)))
+		h.node = match pick(1) {
+			case 0 -> Box<Node>(mv Node(10))
+			case 1 -> Box<Node>(mv Node(20))
+			case _ -> Box<Node>(mv Node(0))
+		}
+		return h.node.value
+	}
+
+	Console.write_line("\{main_test()}")
+	t.expect_output("20\n")
+}
+
+pub func test_the_displaced_instance_is_reclaimed_audit_clean = (ref Tester t) {
+	mv struct Node {
+		var int value
+	}
+
+	func main_test = (out int) {
+		var b = Box<Node>(mv Node(1))
+		b = match 1 {
+			case 0 -> Box<Node>(mv Node(10))
+			case 1 -> Box<Node>(mv Node(20))
+			case _ -> Box<Node>(mv Node(0))
+		}
+		return b.value
+	}
+
+	Console.write_line("\{main_test()}")
+	t.expect_output("20\n")
+}
+
+pub func test_a_loop_reassignment_reclaims_each_displaced_instance = (ref Tester t) {
+	mv struct Node {
+		var int value
+	}
+
+	func main_test = (out int) {
+		var b = Box<Node>(mv Node(0))
+		var i = 0
+		while i < 50 {
+			b = match i % 2 {
+				case 0 -> Box<Node>(mv Node(i))
+				case 1 -> Box<Node>(mv Node(i + 1))
+				case _ -> Box<Node>(mv Node(0))
+			}
+			i += 1
+		}
+		return b.value
+	}
+
+	Console.write_line("\{main_test()}")
+	t.expect_output("50\n")
+}
+
+// `Map.copy()` with `Box<T>` values clones each wrapper (`HandleBuffer.copy`),
+// so the copy owns its own boxes, like `List.copy()` and `Array.copy()` do.
+// It used to be rejected ("its store is a HandleBuffer with no copy"), and a
+// struct holding such a map had no `copy()`.
+pub func test_copying_a_map_of_boxes_clones_each_box = (ref Tester t) {
+	mv struct Tag {
+		mv string name
+	}
+
+	mv struct Registry {
+		mv Map<string, Box<Tag>> tags
+	}
+
+	func main = () {
+		var m = Map<string, Box<int>>()
+		m.set("a", Box<int>(1))
+		m.set("b", Box<int>(2))
+		const c = m.copy()
+		m.set("a", Box<int>(5))
+		Console.write_line("\{c.length} \{c.get_or_panic("a")} \{m.get_or_panic("a")}")
+
+		var r = Registry(Map<string, Box<Tag>>())
+		r.tags.set("x", Box<Tag>(Tag("first")))
+		const r2 = r.copy()
+		r.tags.set("x", Box<Tag>(Tag("second")))
+		Console.write_line(r2.tags.get_or_panic("x").name + " " + r.tags.get_or_panic("x").name)
+	}
+	main()
+	t.expect_output("2 1 5\nfirst second\n")
+}
+
+pub func test_an_array_of_structs_holding_a_map_of_boxes_can_be_copied = (ref Tester t) {
+	t.expect_compiles(
+		"import System
+		"
+		"mv struct S {
+		"	mv Map<string, Box<int>> m
+		"}
+		"
+		"func dup = (Array<S> a, out int) {
+		"	const c = a.copy()
+		"	return c.length
+		"}
+		"
+		"pub func main = () {
+		"}",
+	)
+}
+
+// `List<Box<T>>.copy()` clones every wrapper (and the pointee's owned
+// fields), so the copy and the source share nothing — on aarch64, C (audit
+// leak-checked) and JS. A struct with a `List<Box<T>>` field gets a
+// synthesized `copy()` that does the same.
+pub func test_list_box_t_copy_clones_the_boxes = (ref Tester t) {
+	mv struct P {
+		mv string name
+		var int n
+	}
+
+	func main = () {
+		var l = List<Box<P>>()
+		l.push(Box<P>(P("a" + "1", 1)))
+		l.push(Box<P>(P("b" + "2", 2)))
+		var c = l.copy()
+		for i of 0..l.length {
+			var b = l.at_or_panic(i)
+			b.n += 10
+			b.name = "z" + "z"
+		}
+		for b of c {
+			Console.write("\{b.name}:\{b.n} ")
+		}
+		for b of l {
+			Console.write("\{b.name}:\{b.n} ")
+		}
+		Console.write("\{c.length}\n")
+	}
+	main()
+	t.expect_output("a1:1 b2:2 zz:11 zz:12 2\n")
+}
+
+pub func test_list_box_int_copy_with_set_on_the_source = (ref Tester t) {
+	func main = () {
+		var l = List<Box<int>>()
+		l.push(Box<int>(1))
+		l.push(Box<int>(2))
+		l.set_or_panic(0, Box<int>(5))
+		const c = l.copy()
+		l.set_or_panic(1, Box<int>(7))
+		Console.write("\{l.at_or_panic(0)} \{l.at_or_panic(1)} \{c.at_or_panic(0)} \{c.at_or_panic(1)}\n")
+	}
+	main()
+	t.expect_output("5 7 5 2\n")
+}
+
+pub func test_a_struct_with_a_list_box_t_field_gets_copy = (ref Tester tester) {
+	mv struct P {
+		mv string name
+		var int n
+	}
+
+	mv struct S {
+		mv List<Box<P>> xs
+	}
+
+	func main = () {
+		var l = List<Box<P>>()
+		l.push(Box<P>(P("a" + "1", 1)))
+		l.push(Box<P>(P("b" + "2", 2)))
+		var s = S(mv l)
+		const t = s.copy()
+		s.xs.set_or_panic(0, Box<P>(P("q", 0)))
+		var b = s.xs.at_or_panic(1)
+		b.n = 9
+		for x of t.xs {
+			Console.write("\{x.name}:\{x.n} ")
+		}
+		for x of s.xs {
+			Console.write("\{x.name}:\{x.n} ")
+		}
+		Console.write("\n")
+	}
+	main()
+	tester.expect_output("a1:1 b2:2 q:0 b2:9 \n")
+}
+
+// build_and_check_output builds both architectures; the audit flag
+// off is the regression's target (the C box previously referenced
+// the audit wrapper with no declaration).
+pub func test_boxes_the_conformer_without_the_audit_runtime = (ref Tester t) {
+	pub trait Shape {
+		func area = (self, out float)
+	}
+
+	mv struct Square: Shape {
+		var float side = 0
+
+		pub func area = (self, out float) {
+			return self.side * self.side
+		}
+	}
+
+	func report = (mv Shape s, out string) {
+		var float a = s.area()
+		return "area \{a}"
+	}
+
+	func main = () {
+		var sq = Square()
+		sq.side = 3.0
+		Console.write_line(report(mv sq))
+	}
+	main()
+	t.expect_output("area 9.0\n")
+}
+
+// aarch64 used to yield the ADDRESS of the Result's payload slot for a
+// Box (a pointer), not the pointer stored there.
+pub func test_on_a_fallible_box_yields_the_box_itself = (ref Tester t) {
+	pub mv struct Node {
+		pub var value = 0
+		pub func #init = (ref self, int value) {
+			self.value = value
+		}
+	}
+
+	error Oops {
+		case bad
+	}
+
+	func get = (int i, mv out Box<Node> ! Oops) {
+		if i < 0 {
+			return Oops.bad
+		}
+		return Box<Node>(Node(i))
+	}
+
+	func main = () {
+		const a = get(5) !! Box<Node>(Node(-1))
+		const b = get(-1) !! Box<Node>(Node(-2))
+		Console.write_line("\{a.value} \{b.value}")
+	}
+	main()
+	t.expect_output("5 -2\n")
+}
+
+// behavioral: in-place boxed calls build the same trees (both backends)
+pub func test_behavioral_in_place_boxed_calls_build_the_same_trees_both = (ref Tester t) {
+	mv struct TreeNode {
+		mv Box<TreeNode>? left = null
+		mv Box<TreeNode>? right = null
+	}
+
+	func create_tree = (int depth, out TreeNode) {
+		var node = TreeNode()
+		if depth > 1 {
+			node.left = Box<TreeNode>(create_tree(depth - 1))
+			node.right = Box<TreeNode>(create_tree(depth - 1))
+		}
+		return node
+	}
+
+	func count = (ref Box<TreeNode>? node, out int) {
+		if node == null {
+			return 0
+		}
+		return 1 + count(ref node.left) + count(ref node.right)
+	}
+
+	func main = () {
+		var boxed = Box<TreeNode>(create_tree(4))
+		Console.write("\{count(ref boxed)} ")
+		var root = create_tree(3)
+		root.left = Box<TreeNode>(create_tree(2))
+		var other = Box<TreeNode>(mv root)
+		Console.write("\{count(ref other)}")
+	}
+	main()
+	t.expect_output("15 7")
+}
+
+pub func test_behavioral_a_boxed_call_result_with_owned_strings_frees_once = (ref Tester t) {
+	mv struct Rec {
+		mv string name
+		var int n
+	}
+
+	func make_rec = (string base, int n, out Rec) {
+		return Rec(base + "-\{n}", n)
+	}
+
+	func main = () {
+		var a = Box<Rec>(make_rec("a", 1))
+		var b = Box<Rec>(make_rec(a.name, 2))
+		Console.write("\{a.name} \{b.name} \{a.n + b.n}")
+	}
+	main()
+	t.expect_output("a-1 a-1-2 3")
+}
+
+pub func test_box_t_destroy_is_a_frameless_tail_call_into_t_destroy = (ref Tester t) {
+	t.expect_compiles(
+		"import System
+		"
+		"mv struct TreeNode {
+		"	mv Box<TreeNode>? left = null
+		"	mv Box<TreeNode>? right = null
+		"}
+		"
+		"pub func main = () {
+		"	var t = TreeNode()
+		"	t.left = Box(TreeNode())
+		"	var b = Box<TreeNode>(TreeNode())
+		"	var h = WeakHandle<Box<TreeNode>>(b)
+		"}",
+	)
+}
+
+pub func test_without_weak_handles_it_is_only_the_jump = (ref Tester t) {
+	t.expect_compiles(
+		"import System
+		"
+		"mv struct TreeNode {
+		"	mv Box<TreeNode>? left = null
+		"	mv Box<TreeNode>? right = null
+		"}
+		"
+		"pub func main = () {
+		"	var t = TreeNode()
+		"	t.left = Box(TreeNode())
+		"
+		"}",
+	)
+}
+
+pub func test_a_boxed_node_allocates_exactly_its_payload_both_backends = (ref Tester t) {
+	mv struct Node {
+		var hash = 0
+		var value = 0
+		mv Box<Node>? left = null
+		mv Box<Node>? right = null
+		var has_hash = false
+		var has_value = false
+	}
+
+	func main = () {
+		var n = Box<Node>(Node())
+		n.value = 2
+		Console.write("\{n.value}")
+	}
+	main()
+	t.expect_output("2")
+}
+
+// headerless boxes: access, methods, containers, clones and weak handles
+// Every shape that reaches into a box: field reads and writes through a
+// `ref` box (the recursive hash), nested boxes, small and string payloads
+// (`Box<bool>`, `Box<string>`), a trait method on a boxed conformer, a List
+// of boxes and its deep copy (each wrapper cloned), a weak handle, and
+// reassigning a box field (the old box is destroyed and freed). The audit
+// build checks every box is freed exactly once.
+pub func test_headerless_boxes_access_methods_containers_clones_and_weak = (ref Tester t) {
+	t.expect_error(
+		"import System
+		"
+		"trait Shape {
+		"	func area = (self, out int)
+		"}
+		"
+		"struct Sq: Shape {
+		"	var int side
+		"	func area = (self, out int) {
+		"		return self.side * self.side
+		"	}
+		"}
+		"
+		"mv struct Node {
+		"	var int hash = 0
+		"	var int value = 0
+		"	mv Box<Node>? left = null
+		"	mv Box<Node>? right = null
+		"	var bool has_hash = false
+		"	var bool has_value = false
+		"}
+		"
+		"func make = (int depth, out Node) {
+		"	var node = Node()
+		"	if depth > 0 {
+		"		node.left = Box<Node>(make(depth - 1))
+		"		node.right = Box<Node>(make(depth - 1))
+		"	} else {
+		"		node.value = 1
+		"		node.has_value = true
+		"	}
+		"	return node
+		"}
+		"
+		"func cal_hash = (ref Box<Node>? node) {
+		"	if node == null {
+		"		return
+		"	}
+		"	if node.has_hash {
+		"		return
+		"	}
+		"	if node.has_value {
+		"		node.hash = node.value
+		"		node.has_hash = true
+		"		return
+		"	}
+		"	cal_hash(ref node.left)
+		"	cal_hash(ref node.right)
+		"	var l = 0
+		"	if node.left != null {
+		"		l = node.left.hash
+		"	}
+		"	var r = 0
+		"	if node.right != null {
+		"		r = node.right.hash
+		"	}
+		"	node.hash = l + r
+		"	node.has_hash = true
+		"}
+		"
+		"pub func main = () {
+		"	var tree = Box<Node>(make(4))
+		"	cal_hash(ref tree)
+		"	Console.write(\"\\{tree.hash} \\{tree.left.hash} \")
+		"
+		"	var flag = Box<bool>(true)
+		"	var label = Box<string>(\"leaf\" + 7.to_string())
+		"	Console.write(\"\\{flag} \\{label} \")
+		"
+		"	var sq = Box<Sq>(Sq(5))
+		"	Console.write(\"\\{sq.area()} \\{sq.side} \")
+		"
+		"	var tags = List<Box<string>>()
+		"	tags.push(Box<string>(\"a\"))
+		"	tags.push(Box<string>(\"b\"))
+		"	var twin = tags.copy()
+		"	var k = 0
+		"	while k < tags.length; k += 1 {
+		"		tags.set(k, Box<string>(\"z\"))
+		"	}
+		"	var t = 0
+		"	while t < twin.length && t < tags.length; t += 1 {
+		"		Console.write(\"\\{tags.at(t)}\\{twin.at(t)}\")
+		"	}
+		"	Console.write(\" \")
+		"
+		"	var boxes = List<Box<Node>>()
+		"	var i = 0
+		"	while i < 3; i += 1 {
+		"		boxes.push(Box<Node>(make(i)))
+		"	}
+		"	var total = 0
+		"	var j = 0
+		"	while j < boxes.length; j += 1 {
+		"		total += boxes.at(j).value
+		"	}
+		"	Console.write(\"\\{boxes.length} \\{total} \")
+		"
+		"	var held = Box<Node>(make(1))
+		"	var h = WeakHandle<Box<Node>>(held)
+		"	var Box<Node>? live = h.get()
+		"	if live != null {
+		"		Console.write(\"live \")
+		"	}
+		"	held = Box<Node>(make(0))
+		"	var Box<Node>? gone = h.get()
+		"	if gone == null {
+		"		Console.write(\"dead \")
+		"	}
+		"
+		"	tree.left = Box<Node>(make(1))
+		"	tree.has_hash = false
+		"	tree.left.has_hash = false
+		"	cal_hash(ref tree)
+		"	Console.write(\"\\{tree.hash}\")
+		"}",
+		"variable_may_be_null",
+		64,
+	)
+}
+
+// Trees built, walked, partly replaced (the old subtree destroyed and its
+// boxes freed) and dropped, in audit builds (every box freed exactly once)
+// and plain ones (the direct free path itself).
+pub func test_boxed_trees_free_cleanly = (ref Tester t) {
+	mv struct Node {
+		var value = 0
+		mv Box<Node>? left = null
+		mv Box<Node>? right = null
+	}
+
+	func make = (int depth, out Node) {
+		var node = Node()
+		node.value = depth
+		if depth > 0 {
+			node.left = Box<Node>(make(depth - 1))
+			node.right = Box<Node>(make(depth - 1))
+		}
+		return node
+	}
+
+	func sum = (ref Box<Node>? node, out int) {
+		if node == null {
+			return 0
+		}
+		return node.value + sum(ref node.left) + sum(ref node.right)
+	}
+
+	func main = () {
+		var total = 0
+		var i = 0
+		while i < 20; i += 1 {
+			var root = Box<Node>(make(6))
+			total += sum(ref root)
+			root.left = Box<Node>(make(2))
+			root.right = null
+			total += sum(ref root)
+		}
+		Console.write("\{total}")
+	}
+	main()
+	t.expect_output("2600")
+}

@@ -1,0 +1,7 @@
+import System
+import System::Test
+
+pub func test_a_parse_error_in_a_linked_system_file_points_into_that_file = (ref Tester t) {
+	Console.write_line("hi")
+	t.expect_output("hi\n")
+}

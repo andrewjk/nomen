@@ -1,0 +1,1419 @@
+import System
+import System::Test
+
+pub func test_end_to_end_escape_runs_decode_identically_on_both_backends = (ref Tester t) {
+	func main = () {
+		var a = "\\{code}"
+		var b = "a\\"
+		var c = "\\[x]"
+		var e = "a\\nb"
+		var f = "line1\nline2"
+		var nl = '\n'
+		var bs = '\\'
+		Console.write("a=[" + a + "]\n")
+		Console.write("b=[" + b + "]\n")
+		Console.write("c=[" + c + "]\n")
+		Console.write("e=[" + e + "]\n")
+		Console.write("f=[" + f + "]\n")
+		Console.write("nl=\{nl as int} bs=\{bs as int}\n")
+		Console.write("done\n")
+	}
+	main()
+	t.expect_output("a=[\\{code}]
+		"b=[a\\]
+		"c=[\\[x]]
+		"e=[a\\nb]
+		"f=[line1
+		"line2]
+		"nl=10 bs=92
+		"done
+	"")
+}
+
+// The emitters re-encode `\xHH` as 3-digit octal (capped at 3 digits in
+// both C and GAS, so the encoding is self-terminating). Without it,
+// `"\x01AMP"` decoded as `\x01A` + `MP` (0x1A, 'M', 'P') — length 3.
+pub func test_x01amp_decodes_as_0x01_a_m_p_both_backends = (ref Tester t) {
+	func main = () {
+		const blob = "\x01AMP"
+		Console.write("\{blob.length} \{blob.at(1) as int} \{blob.at(2) as int} \{blob.at(3) as int}\n")
+	}
+	main()
+	t.expect_output("4 65 77 80\n")
+}
+
+pub func test_a_and_v_reach_the_program_as_bytes_7_and_11_all_backends = (ref Tester t) {
+	func main = () {
+		const s = "\a\v\\x41"
+		Console.write("\{s.length} \{s.at(0) as int} \{s.at(1) as int} \{s.at(3) as int}\n")
+	}
+	main()
+	t.expect_output("6 7 11 120\n")
+}
+
+pub func test_a_line_break_inside_a_call_s_string_argument = (ref Tester t) {
+	t.expect_error(
+		"Console.write_line(\"a b
+		"  c d\")",
+		"unmatched_bracket",
+		1,
+	)
+}
+
+pub func test_multiline_strings_still_parse = (ref Tester t) {
+	t.expect_compiles(
+		"const m =
+		"	\"one
+		"	\"two
+		"	\"three
+		"const n = \"a
+		"	\"b\" + \"c\"",
+	)
+}
+
+// a static method returning a match of string literals keeps the length
+// String-slot bugs the HttpServer library work turned up on aarch64.
+// The `return match` join slot was sized from function_return_type, which
+// a struct method's body builds without — an 8-byte slot took the arms'
+// (ptr, len) pair, and the length half landed in the next slot over.
+pub func test_a_static_method_returning_a_match_of_string_literals_keeps_the = (ref Tester t) {
+	struct Codes {
+		var x = 0
+
+		pub func name = (int code, out string) {
+			return match code {
+				case 200 -> "OK"
+				case 201 -> "Created"
+				case _ -> ""
+			}
+		}
+	}
+
+	func main = () {
+		const a = Codes.name(201)
+		const b = Codes.name(999)
+		Console.write_line("[\{a}] \{a.length} [\{b}] \{b.length}")
+	}
+	main()
+	t.expect_output("[Created] 7 [] 0\n")
+}
+
+// a literal local a branch reassigns from a method call is freed only when owned
+// `b = other.substring(...)` on one branch: the force-heap scan missed
+// the method call (its result type sits on the call node), so `b` kept
+// its rodata initializer and the scope-exit free reclaimed it on the
+// path that skipped the branch — an abort on aarch64.
+pub func test_a_literal_local_a_branch_reassigns_from_a_method_call_is_freed = (ref Tester t) {
+	mv struct One {
+		pub var mv string b
+	}
+
+	func show = (bool c, string other) {
+		var b = ""
+		if c {
+			b = other.substring(0, 2)
+		}
+		Console.write_line("[\{b}]")
+	}
+
+	func make = (bool c, string other, out One) {
+		var b = ""
+		if c {
+			b = other.substring(0, 2)
+		}
+		return One(mv b)
+	}
+
+	func main = () {
+		show(false, "abc")
+		show(true, "abc")
+		const x = make(false, "abc")
+		const y = make(true, "abc")
+		Console.write_line("[\{x.b}][\{y.b}]")
+	}
+	main()
+	t.expect_output("[]\n[ab]\n[][ab]\n")
+}
+
+// two functions with a same-named literal local each get their own owns-flag
+// The string owns-flags were name-keyed and never reset per function: the
+// second function's \`b\` reused the first one's frame offset — never
+// zeroed there, and outside its smaller frame (over the saved x29/x30).
+pub func test_two_functions_with_a_same_named_literal_local_each_get_their = (ref Tester t) {
+	mv struct Pair {
+		pub var mv string a
+		pub var mv string b
+	}
+
+	func first = (out Pair) {
+		var a = "x"
+		var b = ""
+		var c = "padding"
+		var d = "more padding"
+		Console.write_line("\{c}\{d}")
+		return Pair(mv a, mv b)
+	}
+
+	func second = (bool split, out Pair) {
+		var b = ""
+		if split {
+			b = "abc".substring(0, 2)
+		}
+		return Pair("k", mv b)
+	}
+
+	func main = () {
+		const p = first()
+		const q = second(false)
+		const r = second(true)
+		Console.write_line("[\{p.a}][\{q.b}][\{r.b}]")
+	}
+	main()
+	t.expect_output("paddingmore padding\n[x][][ab]\n")
+}
+
+// The C backend freed call receivers (`make().to_lowercase()`) but not
+// operator ones: `(name ?? "")` and `(a + b)` each build a fresh string
+// that nobody freed after the method consumed it.
+pub func test_a_string_operator_expression_used_as_a_method_receiver_is_freed = (ref Tester t) {
+	func find = (string name, out string?) {
+		if name == "a" {
+			return "Close".copy()
+		}
+		return null
+	}
+
+	func main = () {
+		const x = "ab"
+		const y = "CD"
+		const string? name = "Named"
+		const a = (find("a") ?? "").to_lowercase()
+		const b = (find("b") ?? "").to_lowercase()
+		const c = (x + y).to_lowercase()
+		const d = (name ?? "none").to_uppercase()
+		const e = (find("a") ?? "").contains("los")
+		Console.write_line("\{a}|\{b}|\{c}|\{d}|\{e}")
+	}
+	main()
+	t.expect_output("close||abcd|NAMED|true\n")
+}
+
+pub func test_repeat_variable_with_int_variable_count = (ref Tester t) {
+	var s = "ab"
+	var n = 4
+	var string r = s * n
+	Console.write(r)
+	t.expect_output("abababab")
+}
+
+pub func test_repeat_with_computed_count = (ref Tester t) {
+	var s = "xyz"
+	var a = 1
+	var b = 2
+	var string r = s * (a + b)
+	Console.write(r)
+	t.expect_output("xyzxyzxyz")
+}
+
+pub func test_repeat_reassigned_in_a_loop = (ref Tester t) {
+	var s = ""
+	var j = 0
+	while j < 3 {
+		var string piece = "x" * (j + 1)
+		s = s + piece
+		j = j + 1
+	}
+	Console.write(s)
+	t.expect_output("xxxxxx")
+}
+
+pub func test_repeat_result_used_in_concat = (ref Tester t) {
+	var s = "a"
+	var n = 3
+	var string r = s * n + "!"
+	Console.write(r)
+	t.expect_output("aaa!")
+}
+
+pub func test_replace_all_is_non_overlapping_left_to_right = (ref Tester t) {
+	Console.write("aaaa".replace_all("aa", "b") + "\n")
+	Console.write("hello".replace_all("l", "L") + "\n")
+	Console.write("abc".replace_all("z", "q") + "\n")
+	t.expect_output("bb\nheLLo\nabc\n")
+}
+
+pub func test_replace_first_stops_after_one = (ref Tester t) {
+	Console.write("aaaa".replace_first("aa", "b") + "\n")
+	Console.write("abc".replace_first("z", "q") + "\n")
+	t.expect_output("baa\nabc\n")
+}
+
+pub func test_edge_cases_empty_needle_empty_replacement_empty_text = (ref Tester t) {
+	Console.write("aaa".replace_all("", "b") + "\n")
+	Console.write("aaa".replace_first("", "b") + "\n")
+	Console.write("hello".replace_all("l", "") + "\n")
+	Console.write("hello".replace_first("l", "") + "\n")
+	Console.write("hi".replace_all("i", "iii") + "\n")
+	Console.write("".replace_all("a", "b") + "E\n")
+	Console.write("hi".replace_all("hello", "b") + "\n")
+	Console.write("end".replace_all("nd", "ND") + "\n")
+	t.expect_output("aaa
+		"aaa
+		"heo
+		"helo
+		"hiii
+		"E
+		"hi
+		"eND
+	"")
+}
+
+pub func test_view_needle_and_replacement_pass_straight_in = (ref Tester t) {
+	var csv = "a,b,c"
+	if csv.length == 5 {
+		Console.write(csv.replace_all(csv.slice(1, 2), ";") + "\n")
+		Console.write(csv.replace_all(",", csv.slice(2, 3)) + "\n")
+		Console.write(csv.replace_first(csv.slice(1, 2), csv.slice(2, 3)) + "\n")
+	}
+	t.expect_output("a;b;c\nabbbc\nabb,c\n")
+}
+
+pub func test_method = (ref Tester tester) {
+	mv struct Tag {
+		mv text = "t".copy()
+	}
+
+	mv struct Pet {
+		mv label = "x".copy()
+		mv tag = Tag()
+
+		func name = (self, out string) {
+			return self.label
+		}
+
+		func tag_text = (self, out string) {
+			return self.tag.text
+		}
+
+		func label_ref = (self, ref out string) {
+			return self.label
+		}
+
+		func tag_ref = (self, ref out Tag) {
+			return self.tag
+		}
+	}
+
+	func pet_name = (Pet p, out string) {
+		return p.label
+	}
+
+	func fresh_name = (out string) {
+		var p = Pet()
+		p.label = "local".copy()
+		return p.label
+	}
+
+	func main = () {
+		var p = Pet()
+		p.label = "rex".copy()
+		const n = p.name()
+		p.label = "max".copy()
+		Console.write_line(n + " " + p.label)
+	}
+	main()
+	tester.expect_output("rex max\n")
+}
+
+pub func test_param = (ref Tester tester) {
+	mv struct Tag {
+		mv text = "t".copy()
+	}
+
+	mv struct Pet {
+		mv label = "x".copy()
+		mv tag = Tag()
+
+		func name = (self, out string) {
+			return self.label
+		}
+
+		func tag_text = (self, out string) {
+			return self.tag.text
+		}
+
+		func label_ref = (self, ref out string) {
+			return self.label
+		}
+
+		func tag_ref = (self, ref out Tag) {
+			return self.tag
+		}
+	}
+
+	func pet_name = (Pet p, out string) {
+		return p.label
+	}
+
+	func fresh_name = (out string) {
+		var p = Pet()
+		p.label = "local".copy()
+		return p.label
+	}
+
+	func main = () {
+		var p = Pet()
+		p.label = "rex".copy()
+		Console.write_line(pet_name(p))
+	}
+	main()
+	tester.expect_output("rex\n")
+}
+
+pub func test_nested = (ref Tester tester) {
+	mv struct Tag {
+		mv text = "t".copy()
+	}
+
+	mv struct Pet {
+		mv label = "x".copy()
+		mv tag = Tag()
+
+		func name = (self, out string) {
+			return self.label
+		}
+
+		func tag_text = (self, out string) {
+			return self.tag.text
+		}
+
+		func label_ref = (self, ref out string) {
+			return self.label
+		}
+
+		func tag_ref = (self, ref out Tag) {
+			return self.tag
+		}
+	}
+
+	func pet_name = (Pet p, out string) {
+		return p.label
+	}
+
+	func fresh_name = (out string) {
+		var p = Pet()
+		p.label = "local".copy()
+		return p.label
+	}
+
+	func main = () {
+		var p = Pet()
+		p.tag.text = "nested".copy()
+		Console.write_line(p.tag_text())
+	}
+	main()
+	tester.expect_output("nested\n")
+}
+
+pub func test_local = (ref Tester tester) {
+	mv struct Tag {
+		mv text = "t".copy()
+	}
+
+	mv struct Pet {
+		mv label = "x".copy()
+		mv tag = Tag()
+
+		func name = (self, out string) {
+			return self.label
+		}
+
+		func tag_text = (self, out string) {
+			return self.tag.text
+		}
+
+		func label_ref = (self, ref out string) {
+			return self.label
+		}
+
+		func tag_ref = (self, ref out Tag) {
+			return self.tag
+		}
+	}
+
+	func pet_name = (Pet p, out string) {
+		return p.label
+	}
+
+	func fresh_name = (out string) {
+		var p = Pet()
+		p.label = "local".copy()
+		return p.label
+	}
+
+	func main = () {
+		Console.write_line(fresh_name())
+	}
+	main()
+	tester.expect_output("local\n")
+}
+
+pub func test_ref_out = (ref Tester tester) {
+	mv struct Tag {
+		mv text = "t".copy()
+	}
+
+	mv struct Pet {
+		mv label = "x".copy()
+		mv tag = Tag()
+
+		func name = (self, out string) {
+			return self.label
+		}
+
+		func tag_text = (self, out string) {
+			return self.tag.text
+		}
+
+		func label_ref = (self, ref out string) {
+			return self.label
+		}
+
+		func tag_ref = (self, ref out Tag) {
+			return self.tag
+		}
+	}
+
+	func pet_name = (Pet p, out string) {
+		return p.label
+	}
+
+	func fresh_name = (out string) {
+		var p = Pet()
+		p.label = "local".copy()
+		return p.label
+	}
+
+	func main = () {
+		var p = Pet()
+		p.label = "rex".copy()
+		const n = p.label_ref()
+		const t = p.tag_ref()
+		Console.write_line(n + " " + t.text)
+	}
+	main()
+	tester.expect_output("rex t\n")
+}
+
+pub func test_loop = (ref Tester tester) {
+	mv struct Tag {
+		mv text = "t".copy()
+	}
+
+	mv struct Pet {
+		mv label = "x".copy()
+		mv tag = Tag()
+
+		func name = (self, out string) {
+			return self.label
+		}
+
+		func tag_text = (self, out string) {
+			return self.tag.text
+		}
+
+		func label_ref = (self, ref out string) {
+			return self.label
+		}
+
+		func tag_ref = (self, ref out Tag) {
+			return self.tag
+		}
+	}
+
+	func pet_name = (Pet p, out string) {
+		return p.label
+	}
+
+	func fresh_name = (out string) {
+		var p = Pet()
+		p.label = "local".copy()
+		return p.label
+	}
+
+	func main = () {
+		var p = Pet()
+		var i = 0
+		while i < 3; i += 1 {
+			Console.write(p.name())
+		}
+		Console.write_line("")
+	}
+	main()
+	tester.expect_output("xxx\n")
+}
+
+pub func test_an_owning_return_slot_still_can_t_take_a_field = (ref Tester t) {
+	t.expect_error(
+		"import System
+		"
+		"mv struct Pet {
+		"	mv label = \"x\".copy()
+		"
+		"	func take = (self, mv out string) {
+		"		return self.label
+		"	}
+		"}",
+		"cannot_copy_string",
+		7,
+	)
+}
+
+// An owning struct is never copied implicitly — not into a local, not out of
+// a parameter, and not out of a plain `out` either: `.copy()` is spelled.
+pub func test_a_plain_out_struct_field_return_needs_copy = (ref Tester t) {
+	t.expect_error(
+		"import System
+		"
+		"mv struct Tag {
+		"	mv text = \"t\".copy()
+		"}
+		"
+		"mv struct Pet {
+		"	mv tag = Tag()
+		"
+		"	func tag_of = (self, out Tag) {
+		"		return self.tag
+		"	}
+		"}",
+		"cannot_copy_owning_value",
+		11,
+	)
+}
+
+// a plain out struct field return needs .copy()
+// An owning struct is never copied implicitly — not into a local, not out of
+// a parameter, and not out of a plain `out` either: `.copy()` is spelled.
+pub func test_a_plain_out_struct_field_return_needs_copy_2 = (ref Tester t) {
+	t.expect_compiles(
+		"import System
+		"
+		"mv struct Tag {
+		"	mv text = \"t\".copy()
+		"}
+		"
+		"mv struct Pet {
+		"	mv tag = Tag()
+		"
+		"	func tag_of = (self, out Tag) {
+		"		return self.tag.copy()
+		"	}
+		"}",
+	)
+}
+
+pub func test_a_ref_out_return_lends_the_field = (ref Tester t) {
+	t.expect_compiles(
+		"import System
+		"
+		"mv struct Pet {
+		"	mv label = \"x\".copy()
+		"
+		"	func name = (self, ref out string) {
+		"		return self.label
+		"	}
+		"}",
+	)
+}
+
+pub func test_bound_and_freed = (ref Tester t) {
+	func name = (out string) {
+		return "rex"
+	}
+
+	func empty = (out string) {
+		return ""
+	}
+
+	mv struct Pet {
+		mv label = "x".copy()
+	}
+
+	func main = () {
+		const n = name()
+		Console.write_line(n)
+	}
+	main()
+	t.expect_output("rex\n")
+}
+
+pub func test_called_in_a_loop = (ref Tester t) {
+	func name = (out string) {
+		return "rex"
+	}
+
+	func empty = (out string) {
+		return ""
+	}
+
+	mv struct Pet {
+		mv label = "x".copy()
+	}
+
+	func main = () {
+		var i = 0
+		while i < 3; i += 1 {
+			Console.write(name())
+		}
+		Console.write_line("")
+	}
+	main()
+	t.expect_output("rexrexrex\n")
+}
+
+pub func test_concatenated = (ref Tester t) {
+	func name = (out string) {
+		return "rex"
+	}
+
+	func empty = (out string) {
+		return ""
+	}
+
+	mv struct Pet {
+		mv label = "x".copy()
+	}
+
+	func main = () {
+		const n = name() + "!"
+		Console.write_line(n)
+	}
+	main()
+	t.expect_output("rex!\n")
+}
+
+pub func test_written_with_set = (ref Tester t) {
+	func name = (out string) {
+		return "rex"
+	}
+
+	func empty = (out string) {
+		return ""
+	}
+
+	mv struct Pet {
+		mv label = "x".copy()
+	}
+
+	func main = () {
+		var n = name()
+		if n.length > 0 {
+			n.set(0, 'R')
+		}
+		Console.write_line(n + " " + name())
+	}
+	main()
+	t.expect_output("Rex rex\n")
+}
+
+pub func test_stored_in_a_field = (ref Tester t) {
+	func name = (out string) {
+		return "rex"
+	}
+
+	func empty = (out string) {
+		return ""
+	}
+
+	mv struct Pet {
+		mv label = "x".copy()
+	}
+
+	func main = () {
+		var p = Pet()
+		p.label = name()
+		Console.write_line(p.label)
+	}
+	main()
+	t.expect_output("rex\n")
+}
+
+pub func test_reassigned = (ref Tester t) {
+	func name = (out string) {
+		return "rex"
+	}
+
+	func empty = (out string) {
+		return ""
+	}
+
+	mv struct Pet {
+		mv label = "x".copy()
+	}
+
+	func main = () {
+		var n = name()
+		n = "other".copy()
+		Console.write_line(n)
+	}
+	main()
+	t.expect_output("other\n")
+}
+
+pub func test_empty = (ref Tester t) {
+	func name = (out string) {
+		return "rex"
+	}
+
+	func empty = (out string) {
+		return ""
+	}
+
+	mv struct Pet {
+		mv label = "x".copy()
+	}
+
+	func main = () {
+		const e = empty()
+		Console.write_line("[\{e}]")
+	}
+	main()
+	t.expect_output("[]\n")
+}
+
+pub func test_pushed_to_a_list = (ref Tester t) {
+	func name = (out string) {
+		return "rex"
+	}
+
+	func empty = (out string) {
+		return ""
+	}
+
+	mv struct Pet {
+		mv label = "x".copy()
+	}
+
+	func main = () {
+		var xs = List<string>()
+		xs.push(name())
+		xs.push(name())
+		const second = xs.at_or(1, "-")
+		Console.write_line("\{xs.length} " + second)
+	}
+	main()
+	t.expect_output("2 rex\n")
+}
+
+pub func test_index_of_and_index_of_from = (ref Tester t) {
+	var int a = "hello".index_of("l")
+	var int b = "hello".index_of("z")
+	var int c = "hello".index_of("")
+	var int d = "hello".index_of_from("l", 3)
+	var int e = "hello".index_of_from("l", 4)
+	var int f = "hello".index_of_from("h", -2)
+	var int g = "hello".index_of_from("", 9)
+	var int h = "hello".index_of_from("hello", 1)
+	Console.write("\{a} \{b} \{c} \{d}\n")
+	Console.write("\{e} \{f} \{g} \{h}\n")
+	t.expect_output("2 -1 0 3\n-1 0 5 -1\n")
+}
+
+pub func test_last_index_of_and_last_index_of_from = (ref Tester t) {
+	const s = "a/b/c/d"
+	const path = "dir/sub/file.txt"
+	Console.write_line("\{s.last_index_of("/")} \{s.last_index_of("x")} \{s.last_index_of("")} \{s.last_index_of("a/b/c/d")} \{s.last_index_of("a/b/c/d/")}")
+	Console.write_line("\{s.last_index_of_from("/", 4)} \{s.last_index_of_from("/", 3)} \{s.last_index_of_from("/", 0)} \{s.last_index_of_from("a", -5)} \{s.last_index_of_from("d", 99)}")
+	Console.write_line("\{"aaa".last_index_of("aa")} \{path.substring(path.last_index_of("/") + 1, path.length)}")
+	t.expect_output("5 -1 7 0 -1\n3 3 -1 0 6\n1 file.txt\n")
+}
+
+pub func test_split = (ref Tester t) {
+	pub func show = (List<string> parts, out string) {
+		var sb = StringBuilder()
+		sb.append("\{parts.length}:")
+		for p of parts {
+			sb.append("[\{p}]")
+		}
+		return sb.to_string()
+	}
+
+	func main = () {
+		Console.write_line(show("a,b,,c".split(",").to_list()))
+		Console.write_line(show("".split(",").to_list()))
+		Console.write_line(show("a,".split(",").to_list()))
+		Console.write_line(show("one::two::three".split("::").to_list()))
+		Console.write_line(show("abc".split("").to_list()))
+		const kv = "k=v".split("=").to_list()
+		Console.write_line("\{kv.at_or(0, "")} -> \{kv.at_or(1, "")}")
+		for word of "the quick fox".split(" ") {
+			Console.write_line(word.to_string())
+		}
+	}
+	main()
+	t.expect_output("4:[a][b][][c]
+		"1:[]
+		"2:[a][]
+		"3:[one][two][three]
+		"1:[abc]
+		"k -> v
+		"the
+		"quick
+		"fox
+	"")
+}
+
+pub func test_repeat = (ref Tester t) {
+	func bar = (int n, out string) {
+		return "=".repeat(n)
+	}
+
+	func main = () {
+		Console.write_line("[\{"ab".repeat(3)}]")
+		Console.write_line("[\{"ab".repeat(0)}]")
+		Console.write_line("[\{"".repeat(4)}]")
+		Console.write_line("[\{"x".repeat(-2)}]")
+		Console.write_line("[\{bar(5)}]")
+		const word = "na"
+		Console.write_line(word.repeat(4) + " batman")
+	}
+	main()
+	t.expect_output("[ababab]\n[]\n[]\n[]\n[=====]\nnananana batman\n")
+}
+
+pub func test_contains_starts_with_ends_with = (ref Tester t) {
+	var bool a = "hello".contains("ell")
+	var bool b = "hello".contains("z")
+	var bool c = "".contains("")
+	var bool d = "hello".starts_with("he")
+	var bool e = "hello".starts_with("hello")
+	var bool f = "hello".starts_with("hellox")
+	var bool g = "hello".ends_with("lo")
+	var bool h = "hello".ends_with("hello")
+	var bool i = "hello".ends_with("xhello")
+	var bool j = "".starts_with("")
+	Console.write("\{a} \{b} \{c} \{d} \{e}\n")
+	Console.write("\{f} \{g} \{h} \{i} \{j}\n")
+	t.expect_output("true false true true true\nfalse true true false true\n")
+}
+
+// `char_code_at` carries `at`'s constraint: out-of-bounds reads are
+// unrepresentable (literal indexes are compile errors; dynamic ones
+// must be proven by flow facts). In-bounds reads return the byte.
+pub func test_char_code_at_is_bounds_constrained = (ref Tester t) {
+	var int a = "Abc".char_code_at(0)
+	var int b = "Abc".char_code_at(2)
+	var int e = "Abc".char_code_at(1)
+	Console.write("\{a} \{b} \{e}\n")
+	t.expect_output("65 99 98\n")
+}
+
+pub func test_char_code_at_or_falls_back_char_code_at_or_panic_reads = (ref Tester t) {
+	var int a = "Abc".char_code_at_or(0, -1)
+	var int b = "Abc".char_code_at_or(3, -1)
+	var int c = "Abc".char_code_at_or(-2, -1)
+	var int d = "Abc".char_code_at_or_panic(1)
+	Console.write("\{a} \{b} \{c} \{d}\n")
+	t.expect_output("65 -1 -1 98\n")
+}
+
+pub func test_substring_clamps_its_bounds = (ref Tester t) {
+	Console.write("[" + "hello".substring(1, 3) + "]\n")
+	Console.write("[" + "hello".substring(0, 99) + "]\n")
+	Console.write("[" + "hello".substring(99, 100) + "]\n")
+	Console.write("[" + "hello".substring(-5, 2) + "]\n")
+	Console.write("[" + "hello".substring(3, 1) + "]\n")
+	Console.write("[" + "hello".substring(2, 2) + "]\n")
+	t.expect_output("[el]\n[hello]\n[]\n[he]\n[]\n[]\n")
+}
+
+pub func test_trim_trim_start_trim_end = (ref Tester tester) {
+	Console.write("[" + "  hi  ".trim() + "]\n")
+	Console.write("[" + "\t\n hi \n\t".trim() + "]\n")
+	Console.write("[" + "   ".trim() + "]\n")
+	Console.write("[" + "hi".trim() + "]\n")
+	Console.write("[" + "  hi".trim_start() + "]\n")
+	Console.write("[" + "hi  ".trim_end() + "]\n")
+	Console.write("[" + "  hi  ".trim_start() + "]\n")
+	Console.write("[" + "  hi  ".trim_end() + "]\n")
+	tester.expect_output("[hi]
+		"[hi]
+		"[]
+		"[hi]
+		"[hi]
+		"[hi]
+		"[hi  ]
+		"[  hi]
+	"")
+}
+
+pub func test_to_lowercase_and_to_uppercase_are_ascii_only = (ref Tester t) {
+	Console.write("MiXeD 123!".to_lowercase() + "\n")
+	Console.write("MiXeD 123!".to_uppercase() + "\n")
+	Console.write("caf\xC3\xA9".to_uppercase() + "\n")
+	Console.write("caf\xC3\xA9".to_lowercase() + "\n")
+	t.expect_output("mixed 123!\nMIXED 123!\nCAFé\ncafé\n")
+}
+
+pub func test_for_of_over_a_string_parameter = (ref Tester t) {
+	func join_words = (string[] words, out string) {
+		var acc = ""
+		for w of words {
+			acc = acc + w
+		}
+		return acc
+	}
+
+	func main = () {
+		var string[3] items = ["a", "b", "c"]
+		Console.write("joined=\{join_words(items)}\n")
+		Console.write("literal=\{join_words(["x", "y", "z"])}\n")
+	}
+	main()
+	t.expect_output("joined=abc\nliteral=xyz\n")
+}
+
+pub func test_collect_string_elements_into_a_list = (ref Tester t) {
+	t.expect_error(
+		"import System
+		"
+		"func collect = (string[] protocols, out List<string>) {
+		"	var list = List<string>()
+		"	for p of protocols {
+		"		list.push(mv p)
+		"	}
+		"	return list
+		"}
+		"
+		"pub func main = (Init init) {
+		"	var string[3] ps = [\"http\", \"https\", \"irc\"]
+		"	var res = collect(ps)
+		"	Console.write(\"n=\\{res.length}\\n\")
+		"	for i of 0 .. res.length {
+		"		Console.write(\"item=\\{res.at(i)}\\n\")
+		"	}
+		"}",
+		"borrows_payload_still",
+		6,
+	)
+}
+
+pub func test_items_length_on_a_string_parameter = (ref Tester t) {
+	func sum_lengths = (string[] items, out int) {
+		var total = 0
+		var i = 0
+		while i < items.length; i += 1 {
+			total += items.at_or_panic(i).length
+		}
+		return total
+	}
+
+	func main = () {
+		var total = sum_lengths(["abc", "de"])
+		Console.write("total=\{total}\n")
+	}
+	main()
+	t.expect_output("total=5\n")
+}
+
+pub func test_int_parameter_length_drives_a_for_loop = (ref Tester t) {
+	func sum = (int[] values, out int) {
+		var total = 0
+		for v of values {
+			total += v
+		}
+		return total
+	}
+
+	func main = () {
+		Console.write("sum=\{sum([10, 20, 30])}\n")
+	}
+	main()
+	t.expect_output("sum=60\n")
+}
+
+pub func test_mv_struct_with_a_string_field_checks_clean_and_lints = (ref Tester t) {
+	t.expect_compiles(
+		"mv struct Person {
+		"	pub mv string name
+		"}
+		"
+		"pub func main = () {
+		"	var p = Person(\"alice\")
+		"	var q = p.copy()
+		"	Console.write_line(q.name)
+		"}",
+	)
+}
+
+pub func test_string_defaulted_fields_check_clean = (ref Tester t) {
+	t.expect_compiles(
+		"mv struct Item {
+		"	mv string label
+		"	mv string tag = \"none\"
+		"	var int weight
+		"}
+		"
+		"pub func main = () {
+		"	var i = Item(\"bolt\", 5)
+		"	var j = i.copy()
+		"	Console.write_line(j.label)
+		"}",
+	)
+}
+
+pub func test_a_genuine_field_copy_into_an_mv_parameter_is_still_rejected = (ref Tester t) {
+	t.expect_error(
+		"mv struct Group {
+		"	mv List<int> items
+		"}
+		"
+		"pub func main = () {
+		"	var a = Group(List<int>())
+		"	var b = Group(a.items)
+		"}",
+		"cannot_copy_owning_value",
+		7,
+	)
+}
+
+// Every branch yields a literal, so the join variable holds rodata: the
+// return must hand the caller an owned copy (the caller frees it).
+pub func test_an_all_literal_string_join_bound_and_returned_is_copied_out_once = (ref Tester t) {
+	func label = (int n, out string) {
+		const label = if n == 0 -> "zero" else -> "x"
+		return label
+	}
+
+	func kind = (int n, out string) {
+		const kind = match n {
+			case 0 -> "none"
+			case 1 -> "one"
+			case _ -> "many"
+		}
+		return kind
+	}
+
+	func mixed = (int n, out string) {
+		const text = if n == 0 -> "zero" else -> "n\{n}"
+		return text
+	}
+
+	Console.write_line(label(0) + " " + label(1))
+	Console.write_line(kind(0) + " " + kind(1) + " " + kind(5))
+	Console.write_line(mixed(0) + " " + mixed(7))
+	t.expect_output("zero x\nnone one many\nzero n7\n")
+}
+
+pub func test_copies_returns_fields_and_concatenation_keep_every_byte = (ref Tester t) {
+	func show = (view string s) {
+		var codes = ""
+		for i of 0 .. s.length {
+			codes = codes + "\{s.char_code_at_or(i, -1)} "
+		}
+		Console.write_line(codes)
+	}
+
+	mv struct Box {
+		mv string s
+	}
+
+	mv enum Tagged {
+		case some(string value)
+		case empty
+	}
+
+	error ParseError {
+		case bad
+	}
+
+	func make = (mv out string) {
+		return "a\x00b"
+	}
+
+	func parse = (view string s, mv out string ! ParseError) {
+		return s.to_string()
+	}
+
+	func main = () {
+
+		const a = "a\x00b"
+		show(a)
+		const b = a.copy()
+		show(b)
+		show(make())
+		const box = Box(a.to_string())
+		show(box.s)
+		show(a + "c")
+		const tagged = Tagged.some(a.to_string())
+		match tagged {
+			case .some(v) -> show(v)
+			case .empty -> Console.write_line("empty")
+		}
+		match parse(a) {
+			case .ok(v) -> show(v)
+			case .fail(e) -> Console.write_line("fail")
+		}
+
+	}
+	main()
+	t.expect_output("97 0 98 
+		"97 0 98 
+		"97 0 98 
+		"97 0 98 
+		"97 0 98 99 
+		"97 0 98 
+		"97 0 98 
+	"")
+}
+
+pub func test_containers_and_channels_keep_every_byte = (ref Tester t) {
+	func show = (view string s) {
+		var codes = ""
+		for i of 0 .. s.length {
+			codes = codes + "\{s.char_code_at_or(i, -1)} "
+		}
+		Console.write_line(codes)
+	}
+
+	mv struct Box {
+		mv string s
+	}
+
+	mv enum Tagged {
+		case some(string value)
+		case empty
+	}
+
+	error ParseError {
+		case bad
+	}
+
+	func make = (mv out string) {
+		return "a\x00b"
+	}
+
+	func parse = (view string s, mv out string ! ParseError) {
+		return s.to_string()
+	}
+
+	func main = () {
+
+		const a = "a\x00b"
+		var list = ["x", "y"]
+		list.set(1, a.to_string())
+		for x of list {
+			show(x)
+		}
+		var Array<string> filled = Array.with(a.to_string(), 2)
+		for x of filled {
+			show(x)
+		}
+		var ch = Channel<string>()
+		ch.send(a.to_string())
+		show(ch.receive() !! "")
+
+	}
+	main()
+	t.expect_output("120 \n97 0 98 \n97 0 98 \n97 0 98 \n97 0 98 \n")
+}
+
+// returns_string_borrow stamps borrow vs owned string returns (aarch64 gather)
+pub func test_returns_string_borrow_stamps_borrow_vs_owned_string_returns = (ref Tester t) {
+	pub func echo = (string s, out string) { return s }
+
+	pub func shout = (string s, out string) { return s + "!" }
+
+	pub func pick = (int c, out string) {
+		if c > 0 {
+			return "yes"
+		}
+		return "no"
+	}
+
+	mv struct Named {
+		mv string name
+		pub func get = (self, out string) { return self.name.copy() }
+		pub func render = (self, out string) { return "<" + self.name + ">" }
+	}
+
+	func main = () {
+		Console.write("\{echo("hi")}")
+	}
+	main()
+	t.expect_output("hi")
+}
+
+pub func test_the_c_gather_stamps_every_string_returning_function_as_owned = (ref Tester t) {
+	pub func echo = (string s, out string) { return s }
+
+	func main = () {
+		Console.write("\{echo("hi")}")
+	}
+	main()
+	t.expect_output("hi")
+}
+
+// container borrow returns are owned (normalized at the return site), ref out accessors stay borrows
+pub func test_container_borrow_returns_are_owned_normalized_at_the_return = (ref Tester tester) {
+	pub func pick = (List<string> xs, out string) {
+		var i = 0
+		if i >= 0 && i < xs.length {
+			return xs.at(i)
+		}
+		return "none"
+	}
+
+	pub func pick_via_local = (List<string> xs, out string) {
+		var i = 0
+		if i >= 0 && i < xs.length {
+			const string t = xs.at(i)
+			return t
+		}
+		return "none"
+	}
+
+	func main = () {
+		var names = List<string>()
+		names.push("zebra")
+		var m = Map<int, string>()
+		Console.write("\{pick(names)}")
+	}
+	main()
+	tester.expect_output("zebra")
+}
+
+pub func test_char_code_at_constrained_constant_in_bounds_proven_dynamic = (ref Tester t) {
+	var s = "abc"
+	Console.write("\{s.char_code_at(0)} \{s.char_code_at(2)}")
+	var i = 0
+	while i < s.length {
+		Console.write(" \{s.char_code_at(i)}")
+		i += 1
+	}
+	t.expect_output("97 99 97 98 99")
+}
+
+pub func test_char_code_at_constraint_rejects_bad_indexes_at_compile_time = (ref Tester t) {
+	t.expect_error(
+		"var string s = \"abc\"
+		"
+		"Console.write(s.char_code_at(3))",
+		"type_mismatch",
+		3,
+	)
+}
+
+// char_code_at constraint rejects bad indexes at compile time
+pub func test_char_code_at_constraint_rejects_bad_indexes_at_compile_time_2 = (ref Tester t) {
+	t.expect_error(
+		"var string s = \"abc\"
+		"
+		"Console.write(s.char_code_at(-1))",
+		"type_mismatch",
+		3,
+	)
+}
+
+// char_code_at constraint rejects bad indexes at compile time
+pub func test_char_code_at_constraint_rejects_bad_indexes_at_compile_time_3 = (ref Tester t) {
+	t.expect_error(
+		"import System
+		"
+		"pub func main = () {
+		"    var string s = \"abc\"
+		"
+		"    var int i = caller_supplied()
+		"    Console.write(s.char_code_at(i))
+		"}
+		"
+		"func caller_supplied = (out int) {
+		"    return 0
+		"}",
+		"type_mismatch",
+		7,
+	)
+}
+
+pub func test_high_byte_char_casts_round_trip_zero_extended = (ref Tester t) {
+	var char c = 233 as char
+	var int code = c as int
+	Console.write("\{code}\n")
+	t.expect_output("233\n")
+}
+
+pub func test_high_byte_chars_compare_as_positive = (ref Tester t) {
+	var char lo = 97 as char
+	var char hi = 233 as char
+	if hi > lo {
+		Console.write("positive\n")
+	} else {
+		Console.write("negative\n")
+	}
+	t.expect_output("positive\n")
+}
+
+pub func test_high_byte_char_literals_work_on_both_backends = (ref Tester t) {
+	var c = 'é'
+	var int code = c as int
+	Console.write("\{code}\n")
+	t.expect_output("233\n")
+}
+
+pub func test_default_is_dup_d_init_reassignment_does_not_free_rodata = (ref Tester t) {
+	mv struct Buffer2 {
+		pub mv content = ""
+		pub var ready = false
+
+		pub func #init = (ref self) {
+			self.ready = true
+		}
+
+		pub func set = (ref self, string s) {
+			self.content = s.copy()
+		}
+	}
+
+	func main = () {
+		var b = Buffer2()
+		b.set("hello")
+		Console.write("\{b.content} \{b.ready}\n")
+		Console.write("done\n")
+	}
+	main()
+	t.expect_output("hello true\ndone\n")
+}
+
+pub func test_instance_that_never_reassigns_the_field_survives_destroy = (ref Tester t) {
+	mv struct LitOnly {
+		pub mv tag = "static-default"
+
+		pub func #init = (ref self) {
+		}
+	}
+
+	func main = () {
+		var l = LitOnly()
+		Console.write("\{l.tag}\n")
+		Console.write("done\n")
+	}
+	main()
+	t.expect_output("static-default\ndone\n")
+}
+
+// String.index_of_from / contains / split / replace_all / replace_first search
+// through `find_bytes` (memchr on the needle's first byte, then memcmp). The
+// edges: a match at the very end, a needle longer than the text, overlapping
+// candidates, `from` clamped from either side, and empty or absent needles.
+pub func test_substring_search_edges = (ref Tester tester) {
+	const s = "abcabcabd"
+	Console.write_line("\{s.index_of("abd")} \{s.index_of("abc")} \{s.index_of_from("abc", 1)} \{s.index_of_from("abc", 7)} \{s.index_of_from("abc", -5)} \{s.index_of_from("d", 99)} \{s.index_of("abcabcabdx")}")
+	const a = "aaaa"
+	Console.write_line("\{a.replace_all("aa", "X")} \{a.replace_first("aa", "Y")} \{a.index_of_from("aa", 1)} \{a.split("aa").to_list().length}")
+	const t = "x--y--z"
+	Console.write_line("\{t.replace_all("--", "+")} \{t.replace_first("-", "")} \{t.replace_all("q", "!")} \{t.replace_first("", "!")} \{t.contains("y--z")} \{t.contains("z--")}")
+	tester.expect_output("6 0 3 -1 0 -1 -1
+		"XX Yaa 1 3
+		"x+y+z x-y--z x--y--z x--y--z true false
+	"")
+}

@@ -1,0 +1,330 @@
+import System
+import System::Test
+
+pub func test_access_field_on_uninitialized_var = (ref Tester t) {
+	t.expect_error(
+		"mv struct Foo {
+		"    var int x
+		"}
+		"
+		"var Foo f
+		"Console.write(\"\\{f.x}\")",
+		"variable_not_initialized",
+		6,
+	)
+}
+
+pub func test_use_uninitialized_var_in_expression = (ref Tester t) {
+	t.expect_error(
+		"mv struct Foo {
+		"    var int x
+		"}
+		"
+		"var Foo f
+		"const int y = f.x + 1
+		"Console.write(\"\\{y}\")",
+		"variable_not_initialized",
+		6,
+	)
+}
+
+pub func test_access_field_on_uninitialized_var_after_partial_if = (ref Tester t) {
+	t.expect_error(
+		"mv struct Foo {
+		"    var int x
+		"}
+		"
+		"var Foo f
+		"var bool cond = true
+		"if cond {
+		"    f = Foo(10)
+		"}
+		"Console.write(\"\\{f.x}\")",
+		"variable_not_initialized",
+		10,
+	)
+}
+
+pub func test_access_field_on_var_initialized_in_all_match_branches = (ref Tester t) {
+	mv struct Foo {
+		var int x
+	}
+
+	enum Color {
+		case Red
+		case Blue
+	}
+
+	var Foo f
+	var Color c = Color.Red
+	match c {
+		case .Red {
+			f = Foo(10)
+		}
+		case .Blue {
+			f = Foo(20)
+		}
+	}
+	Console.write("\{f.x}")
+	t.expect_output("10")
+}
+
+pub func test_access_field_on_var_initialized_only_in_some_match_branches = (ref Tester t) {
+	t.expect_error(
+		"mv struct Foo {
+		"    var int x
+		"}
+		"
+		"enum Color {
+		"    case Red
+		"    case Blue
+		"}
+		"
+		"var Foo f
+		"var Color c = Color.Red
+		"match c {
+		"    case .Red {
+		"        f = Foo(10)
+		"    }
+		"	case _ {
+		"        Console.write(\"other\")
+		"    }
+		"}
+		"Console.write(\"\\{f.x}\")",
+		"variable_not_initialized",
+		20,
+	)
+}
+
+pub func test_access_field_on_var_initialized_in_all_switch_branches = (ref Tester t) {
+	mv struct Foo {
+		var int x
+	}
+
+	var Foo f
+	var b = true
+	switch {
+		case b == true {
+			f = Foo(10)
+		}
+		case b == false {
+			f = Foo(20)
+		}
+	}
+	Console.write("\{f.x}")
+	t.expect_output("10")
+}
+
+// var initialized after while loop still marked as possibly uninitialized
+pub func test_var_initialized_after_while_loop_still_marked_as_possibly = (ref Tester t) {
+	t.expect_error(
+		"mv struct Foo {
+		"    var int x
+		"}
+		"
+		"var Foo f
+		"var bool b = true
+		"while b {
+		"    f = Foo(10)
+		"    b = false
+		"}
+		"Console.write(\"\\{f.x}\")",
+		"variable_not_initialized",
+		11,
+	)
+}
+
+pub func test_var_initialized_before_use_is_fine = (ref Tester t) {
+	mv struct Foo {
+		var int x
+	}
+
+	var Foo f
+	f = Foo(10)
+	Console.write("\{f.x}")
+	t.expect_output("10")
+}
+
+pub func test_var_initialized_in_all_if_branches_is_fine = (ref Tester t) {
+	mv struct Foo {
+		var int x
+	}
+
+	var Foo f
+	if true {
+		f = Foo(10)
+	} else {
+		f = Foo(20)
+	}
+	Console.write("\{f.x}")
+	t.expect_output("10")
+}
+
+pub func test_var_initialized_with_value_at_declaration_is_fine = (ref Tester t) {
+	mv struct Foo {
+		var int x
+	}
+
+	var f = Foo(10)
+	Console.write("\{f.x}")
+	t.expect_output("10")
+}
+
+pub func test_use_uninitialized_var_int_in_expression = (ref Tester t) {
+	t.expect_error(
+		"var int y
+		"var bool cond = true
+		"if cond {
+		"    y = 22
+		"}
+		"var int z = 2 + y
+		"Console.write(\"\\{z}\")",
+		"variable_not_initialized",
+		6,
+	)
+}
+
+pub func test_use_uninitialized_var_int_directly = (ref Tester t) {
+	t.expect_error(
+		"var int y
+		"Console.write(\"\\{y}\")",
+		"variable_not_initialized",
+		2,
+	)
+}
+
+pub func test_var_int_assigned_before_use_is_fine = (ref Tester t) {
+	var int y
+	y = 22
+	Console.write("\{y}")
+	t.expect_output("22")
+}
+
+pub func test_var_int_assigned_in_all_if_branches_is_fine = (ref Tester t) {
+	var int y
+	if true {
+		y = 10
+	} else {
+		y = 20
+	}
+	Console.write("\{y}")
+	t.expect_output("10")
+}
+
+pub func test_var_int_initialized_at_declaration_is_fine = (ref Tester t) {
+	var y = 42
+	Console.write("\{y}")
+	t.expect_output("42")
+}
+
+pub func test_if_true_without_else_sets_var = (ref Tester t) {
+	var int y
+	if true {
+		y = 22
+	}
+	Console.write("\{y}")
+	t.expect_output("22")
+}
+
+pub func test_if_false_without_else_does_not_set_var = (ref Tester t) {
+	t.expect_error(
+		"var int y
+		"if false {
+		"    y = 22
+		"}
+		"Console.write(\"\\{y}\")",
+		"variable_not_initialized",
+		5,
+	)
+}
+
+pub func test_const_comparison_true_sets_var_in_if_without_else = (ref Tester t) {
+	const xx = 5
+	var int y
+	if xx < 12 {
+		y = 22
+	}
+	Console.write("\{y}")
+	t.expect_output("22")
+}
+
+pub func test_const_comparison_false_does_not_set_var_in_if_without_else = (ref Tester t) {
+	t.expect_error(
+		"const int xx = 5
+		"var int y
+		"if xx > 12 {
+		"    y = 22
+		"}
+		"Console.write(\"\\{y}\")",
+		"variable_not_initialized",
+		6,
+	)
+}
+
+pub func test_if_true_without_else_sets_class_var = (ref Tester t) {
+	mv struct Foo {
+		var int x
+	}
+
+	var Foo f
+	if true {
+		f = Foo(10)
+	}
+	Console.write("\{f.x}")
+	t.expect_output("10")
+}
+
+pub func test_if_false_without_else_does_not_set_class_var = (ref Tester t) {
+	t.expect_error(
+		"mv struct Foo {
+		"    var int x
+		"}
+		"
+		"var Foo f
+		"if false {
+		"    f = Foo(10)
+		"}
+		"Console.write(\"\\{f.x}\")",
+		"variable_not_initialized",
+		9,
+	)
+}
+
+pub func test_const_comparison_true_sets_class_var_in_if_without_else = (ref Tester t) {
+	mv struct Foo {
+		var int x
+	}
+
+	const xx = 5
+	var Foo f
+	if xx < 12 {
+		f = Foo(10)
+	}
+	Console.write("\{f.x}")
+	t.expect_output("10")
+}
+
+pub func test_for_loop_variable_is_initialized = (ref Tester t) {
+	const arr = Array(1, 2, 3)
+	for item of arr {
+		Console.write("\{item}")
+	}
+	t.expect_output("123")
+}
+
+pub func test_compound_assignment_on_uninitialized_var_errors = (ref Tester t) {
+	t.expect_error(
+		"var int x
+		"x += 1
+		"Console.write(\"\\{x}\")",
+		"variable_not_initialized",
+		2,
+	)
+}
+
+pub func test_compound_assignment_on_initialized_var_is_fine = (ref Tester t) {
+	var x = 5
+	x += 1
+	Console.write("\{x}")
+	t.expect_output("6")
+}

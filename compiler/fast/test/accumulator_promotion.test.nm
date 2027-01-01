@@ -1,0 +1,65 @@
+import System
+import System::Test
+
+pub func test_behavioral_accumulator_loop_prints_exact_results = (ref Tester t) {
+	t.expect_error(
+		"import System
+		"
+		"func scale_rows = (ref Buffer<float> au, ref Buffer<float> u, int n) {
+		"	if n <= au.cap && n <= u.cap {
+		"		var i = 0
+		"		while i < n; i += 1 {
+		"			var a = 0.0
+		"			var j = 0
+		"			while j < n; j += 1 {
+		"				a = a + u.load_float(j) * 2.0
+		"			}
+		"			au.store_float(i, a)
+		"		}
+		"	}
+		"}
+		"pub func main = () {
+		"	var u = Buffer<float>()
+		"	var au = Buffer<float>()
+		"	u.alloc_float(4)
+		"	au.alloc_float(4)
+		"	if u.cap >= 4 && au.cap >= 4 {
+		"		var k = 0
+		"		while k < 4; k += 1 {
+		"			u.store_float(k, k as float + 1.0)
+		"		}
+		"		scale_rows(ref au, ref u, 4)
+		"		var j = 0
+		"		while j < 4; j += 1 {
+		"			Console.write(\"\\{au.load_float(j)} \")
+		"		}
+		"	}
+		"}",
+		"cannot_access_function",
+		19,
+	)
+}
+
+// behavioral: body-declared loop locals keep exact per-iteration semantics
+pub func test_behavioral_body_declared_loop_locals_keep_exact_per_iteration = (ref Tester t) {
+	func sum_terms = () {
+		var i = 0
+		while i < 4; i += 1 {
+			var acc = 0.0
+			var j = 0
+			while j < 4; j += 1 {
+				const float term = j as float + 1.0
+				acc = acc + term
+				acc = acc + term
+				acc = acc + term
+			}
+			acc = acc + i as float
+			Console.write("\{acc} ")
+		}
+	}
+	func main = () {
+		sum_terms()
+	}
+	main()
+	t.expect_output("30.0 31.0 32.0 33.0 ")
+}

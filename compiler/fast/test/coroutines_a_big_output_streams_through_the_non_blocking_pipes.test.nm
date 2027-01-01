@@ -1,0 +1,33 @@
+import System
+import System::Test
+
+var total = Atomic<int>()
+
+func big = () {
+	const res = Process.shell("yes a | head -c 300000; yes b | head -c 200000 >&2") !! ProcessOutput()
+	total.fetch_add(res.stdout.length + res.stderr.length)
+}
+
+func feed = () {
+	var data = StringBuilder()
+	for i of 0..20000 {
+		data.append_string_view("line\n")
+	}
+	const res = Process("wc", ["-l"]).output(data.to_string()) !! ProcessOutput()
+	total.fetch_add(int.parse(res.stdout.trim()))
+}
+
+func program = () {
+	async {
+		Coroutine(big()).start()
+		Coroutine(feed()).start()
+	}
+	Console.write_line("total \{total.load()}")
+}
+
+// More than a pipe holds on both streams at once, so the wait must
+// drain stdout and stderr alternately.
+pub func test_a_big_output_streams_through_the_non_blocking_pipes = (ref Tester t) {
+	t.expect_output("total 520000\n")
+	program()
+}

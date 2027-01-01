@@ -1,0 +1,254 @@
+import System
+import System::Test
+
+pub func test_while_with_output = (ref Tester t) {
+	var x = 0
+	while x < 3 {
+		Console.write("\{x} ")
+		x = x + 1
+	}
+	Console.write("\n")
+	t.expect_output("0 1 2 \n")
+}
+
+pub func test_while_with_greater_than = (ref Tester t) {
+	var x = 5
+	while x > 0 {
+		x = x - 1
+	}
+	Console.write("\{x}")
+	t.expect_output("0")
+}
+
+pub func test_while_with_equality = (ref Tester t) {
+	var x = 0
+	while x != 3 {
+		x = x + 1
+	}
+	Console.write("\{x}")
+	t.expect_output("3")
+}
+
+pub func test_while_with_nested_loops = (ref Tester t) {
+	var i = 0
+	var total = 0
+	while i < 3 {
+		var j = 0
+		while j < 2 {
+			total = total + 1
+			j = j + 1
+		}
+		i = i + 1
+	}
+	Console.write("\{total}")
+	t.expect_output("6")
+}
+
+pub func test_while_with_update_clause = (ref Tester t) {
+	var x = 0
+	var counter = 0
+	while x < 3; counter += 1 {
+		x = x + 1
+	}
+	Console.write("\{x}")
+	t.expect_output("3")
+}
+
+pub func test_while_with_increment_in_update = (ref Tester t) {
+	var x = 0
+	while x < 3; x += 1 {
+		Console.write("\{x} ")
+	}
+	Console.write("\n")
+	t.expect_output("0 1 2 \n")
+}
+
+pub func test_while_with_modulo = (ref Tester t) {
+	var x = 0
+	var sum = 0
+	while x < 10 {
+		if x % 2 == 0 {
+			sum = sum + x
+		}
+		x = x + 1
+	}
+	Console.write("\{sum}")
+	t.expect_output("20")
+}
+
+pub func test_while_with_break = (ref Tester t) {
+	var x = 0
+	while true {
+		x = x + 1
+		if x >= 5 {
+			break
+		}
+	}
+	Console.write("\{x}")
+	t.expect_output("5")
+}
+
+pub func test_while_with_continue = (ref Tester t) {
+	var x = 0
+	while x < 10 {
+		x = x + 1
+		if x % 2 == 0 {
+			continue
+		}
+		x = x * 2
+	}
+	Console.write("\{x}")
+	t.expect_output("14")
+}
+
+// Hoisted condition temporaries used to be evaluated ONCE before the
+// loop — a temp capturing a loop-mutated variable froze the condition
+// (infinite loop or early exit). They are re-evaluated inside the
+// condition's statement expression on every check now.
+pub func test_call_with_string_view_adapter_arg_re_evaluates_per_iteration = (ref Tester t) {
+	func ends_in_a = (view string s, out bool) {
+		return s.length > 0 && s.at(s.length - 1) == 'a'
+	}
+
+	func main = () {
+		const src = "baaa"
+		var n = src.length
+		while ends_in_a(src.slice(0, n)) {
+			if n > 0 {
+				n -= 1
+			}
+		}
+		Console.write("\{src.length - n}")
+	}
+	main()
+	t.expect_output("3")
+}
+
+pub func test_compound_condition_with_adapter_arg_right_side_of = (ref Tester t) {
+	func is_space = (view string s, out bool) {
+		return s.length > 0 && s.at(0) == ' '
+	}
+
+	func main = () {
+		const src = "  x"
+		var q = 0
+		while q < src.length && is_space(src.slice(q, q + 1)) {
+			q += 1
+		}
+		Console.write("\{q}")
+	}
+	main()
+	t.expect_output("2")
+}
+
+pub func test_method_call_argument_in_a_method_body_re_evaluates_per_iteration = (ref Tester t) {
+	mv struct Flags {
+		mv items = List<bool>()
+
+		func run_from = (self, int start, out int) {
+			var count = 0
+			while self.items.at_or(start + count, false) {
+				count += 1
+			}
+			return count
+		}
+	}
+
+	func trailing_zeros = (string digits, out int) {
+		var count = digits.length
+		while count > 1 && digits.char_code_at_or(count - 1, 0) == 48 {
+			count -= 1
+		}
+		return digits.length - count
+	}
+
+	func main = () {
+		var flags = Flags()
+		flags.items.push(true)
+		flags.items.push(true)
+		flags.items.push(true)
+		flags.items.push(false)
+		Console.write("\{flags.run_from(0)} \{flags.run_from(1)} \{trailing_zeros("12000")}")
+	}
+	main()
+	t.expect_output("3 2 3")
+}
+
+// a string temp in a re-evaluated condition is freed once per value
+// A string temp re-evaluated by the condition (the call's argument to
+// `is_word`) is freed before each re-store and once after the loop (C). It
+// was also auto-freed at the end of every pass without being cleared — the
+// next re-store freed it again — and the value the loop exited on leaked.
+pub func test_a_string_temp_in_a_re_evaluated_condition_is_freed_once_per = (ref Tester t) {
+	func is_word = (view string text, out bool) {
+		return text.length > 0 && text != " "
+	}
+
+	mv struct Line {
+		mv text = "hello world foo"
+
+		func piece = (self, int start, int end, out string) {
+			return self.text.substring(start, end)
+		}
+
+		func word_start = (self, int at, out int) {
+			var col = at
+			while col > 0 && is_word(self.piece(col - 1, col)) {
+				col -= 1
+			}
+			return col
+		}
+	}
+
+	func main = () {
+		const l = Line()
+		Console.write_line("\{l.word_start(9)} \{l.word_start(3)}")
+	}
+	main()
+	t.expect_output("6 0\n")
+}
+
+// The same temp on a loop left by `break` or `return`: the body has already
+// freed it, so the exit must not free it again.
+pub func test_a_re_evaluated_string_temp_survives_break_and_return_exits = (ref Tester t) {
+	func is_word = (view string text, out bool) {
+		return text.length > 0 && text != " "
+	}
+
+	mv struct Line {
+		mv text = "hello world foo"
+
+		func piece = (self, int start, int end, out string) {
+			return self.text.substring(start, end)
+		}
+
+		func until_o = (self, int at, out int) {
+			var col = at
+			while col > 0 && is_word(self.piece(col - 1, col)) {
+				if self.text.at_or(col - 1, ' ') == 'o' {
+					break
+				}
+				col -= 1
+			}
+			return col
+		}
+
+		func find_l = (self, int at, out int) {
+			var col = at
+			while col > 0 && is_word(self.piece(col - 1, col)) {
+				if self.text.at_or(col - 1, ' ') == 'l' {
+					return col * 10
+				}
+				col -= 1
+			}
+			return col
+		}
+	}
+
+	func main = () {
+		const l = Line()
+		Console.write_line("\{l.until_o(11)} \{l.find_l(5)} \{l.find_l(15)}")
+	}
+	main()
+	t.expect_output("8 40 12\n")
+}

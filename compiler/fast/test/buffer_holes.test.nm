@@ -1,0 +1,46 @@
+import System
+import System::Test
+
+// List of container-holding mv elements is audit-clean (both backends)
+// Every push lowers to store_T on a fresh slot — the new displaced
+// pass runs (as a guarded no-op on zeroed slot state) on the hot
+// path; set() lowers to replace_T (the full destroy). Any break in
+// the pass's register discipline or guard shapes shows up as a
+// crash, a STALE-FREE, or a LEAK under the audit runtime.
+pub func test_list_of_container_holding_mv_elements_is_audit_clean_both = (ref Tester t) {
+	mv struct Holder {
+		mv items = List<string>()
+	}
+
+	var xs = List<Holder>()
+	var a = Holder()
+	a.items.push("a")
+	xs.push(mv a)
+	var b = Holder()
+	b.items.push("b")
+	xs.push(mv b)
+	var c = Holder()
+	c.items.push("c")
+	xs.set_or_panic(0, mv c)
+	Console.write_line("\{xs.at_or_panic(0).items.length}")
+	t.expect_output("1\n")
+}
+
+pub func test_mv_store_t_reclaims_the_displaced_slot_s_containers_c_shape = (ref Tester t) {
+	mv struct Holder {
+		mv items = List<string>()
+	}
+
+	var xs = List<Holder>()
+	var a = Holder()
+	a.items.push("a")
+	xs.push(mv a)
+	var b = Holder()
+	b.items.push("b")
+	xs.push(mv b)
+	var c = Holder()
+	c.items.push("c")
+	xs.set_or_panic(0, mv c)
+	Console.write_line("\{xs.at_or_panic(0).items.length}")
+	t.expect_output("1\n")
+}

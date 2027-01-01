@@ -1,0 +1,25 @@
+import System
+import System::Test
+
+mv enum Pick {
+	case word(string s)
+	case none
+}
+func pick = (int n, mv out Pick) { return Pick.word("w\{n}") }
+var Pick p = pick(2)
+func show = () {
+	match p {
+		case .word(s) -> Console.write(s)
+		case .none -> Console.write("none")
+	}
+}
+func program = () {
+	show()
+	p = Pick.none
+	show()
+}
+
+pub func test_enums_with_payloads_from_calls = (ref Tester t) {
+	t.expect_output("w2none")
+	program()
+}

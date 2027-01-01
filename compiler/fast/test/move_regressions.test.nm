@@ -1,0 +1,324 @@
+import System
+import System::Test
+
+// declare mv is sound on both backends (C transfers, aarch64 copies)
+// Explicit string mv (D3): `mv u = t` transfers the owned pair — the
+// donor's scope-exit free is suppressed and the assignee frees once. The
+// retired last-use inference (which silently turned a `var u = t` copy into
+// a transfer) is gone: the mv is now spelled. The independent alternative
+// is `var u = t.copy()`. Kill-switch tests that only exercised the retired
+// inference are skipped below.
+pub func test_declare_mv_is_sound_on_both_backends_c_transfers_aarch64_copies = (ref Tester tester) {
+	var t = "aaaa".to_string()
+	mv u = t
+	Console.write(u)
+	tester.expect_output("aaaa")
+}
+
+pub func test_read_after_demands_an_explicit_copy = (ref Tester tester) {
+	var t = "aaaa".to_string()
+	var u = t.copy()
+	Console.write(u)
+	Console.write(t)
+	tester.expect_output("aaaaaaaa")
+}
+
+pub func test_write_after_demands_an_explicit_copy_the_aliasing_uaf_shape = (ref Tester t) {
+	var string a = 42.to_string()
+	var string b = a.copy()
+	a = "literal"
+	Console.write(b)
+	t.expect_output("42")
+}
+
+pub func test_same_named_local_in_a_later_method_still_frees_on_return = (ref Tester t) {
+	struct Pnt {
+		var x = 0
+		var y = 0
+	}
+
+	struct Holder {
+		func make = (self, out Pnt) {
+			var response = Pnt()
+			response.x = 7
+			return response
+		}
+		func drop_it = (self) {
+			var string response = 42.to_string()
+			Console.write(response)
+			Console.write("\n")
+			return
+		}
+	}
+
+	var h = Holder()
+	var Pnt p = h.make()
+	Console.write(p.x.to_string())
+	Console.write("\n")
+	h.drop_it()
+	t.expect_output("7\n42\n")
+}
+
+pub func test_value_struct_param_mv_an_arena_audit_clean = (ref Tester t) {
+	mv struct Store {
+		mv Arena<string> slots
+	}
+
+	func keep = (mv Store store, mv out string) {
+		return "done"
+	}
+
+	func main = () {
+		var store = Store(Arena<string>())
+		var h1 = store.slots.alloc("one")
+		var h2 = store.slots.alloc("two")
+		Console.write("slots=\{store.slots.get(h1)}\{store.slots.get(h2)}\n")
+		var s = keep(mv store)
+		Console.write("s=\{s} len=\{s.length}\n")
+	}
+	main()
+	t.expect_output("slots=onetwo\ns=done len=4\n")
+}
+
+pub func test_class_param_mv_an_arena_audit_clean = (ref Tester t) {
+	mv struct Holder {
+		mv Arena<string> slots
+	}
+
+	func keep = (mv Holder holder, mv out string) {
+		return "done"
+	}
+
+	func main = () {
+		var holder = Holder(Arena<string>())
+		var h1 = holder.slots.alloc("one")
+		var h2 = holder.slots.alloc("two")
+		Console.write("slots=\{holder.slots.get(h1)}\{holder.slots.get(h2)}\n")
+		var s = keep(mv holder)
+		Console.write("s=\{s} len=\{s.length}\n")
+	}
+	main()
+	t.expect_output("slots=onetwo\ns=done len=4\n")
+}
+
+pub func test_one_pass_fixes_field_store_and_fresh_shapes_together = (ref Tester t) {
+	t.expect_error(
+		"import System
+		"
+		"mv struct Holder {
+		"	var string name
+		"}
+		"
+		"var h = Holder(\"x\")
+		"var n = \"alice\"
+		"h.name = n
+		"mv copy = \"spare\"",
+		"expected_declaration",
+		9,
+	)
+}
+
+// one pass fixes field, store, and fresh shapes together
+pub func test_one_pass_fixes_field_store_and_fresh_shapes_together_2 = (ref Tester t) {
+	t.expect_compiles(
+		"mv struct Holder {
+		"	mv string name
+		"}
+		"
+		"var h = Holder(\"x\")
+		"var n = \"alice\"
+		"h.name = mv n
+		"var copy = \"spare\"",
+	)
+}
+
+pub func test_an_already_conforming_file_is_left_untouched = (ref Tester t) {
+	t.expect_compiles(
+		"mv struct Holder {
+		"	mv string name
+		"}
+		"
+		"var h = Holder(\"x\")
+		"var n = \"alice\"
+		"h.name = mv n",
+	)
+}
+
+// An array literal of `mv` struct constructors whose args are temporaries
+// (`[S(m.copy())]`): the hoisted `m.copy()` temp moves into the element.
+// aarch64 still destroyed the temp at scope exit, so the element's Map was
+// freed twice (AUDIT-STALE-FREE); C already skipped it.
+pub func test_mv_struct_literal_elements_own_their_moved_args = (ref Tester t) {
+	mv struct S {
+		mv Map<string, int> m
+	}
+
+	func main = () {
+		var m = Map<string, int>()
+		m.set("a", 1)
+		const a = [S(m.copy()), S(m.copy())]
+		var b = [S(Map<string, int>())]
+		b.set(0, S(m.copy()))
+		Console.write_line("\{a.length} \{b.length} \{m.get_or("a", 0)}")
+	}
+	main()
+	t.expect_output("2 1 1\n")
+}
+
+pub func test_continue_path_frees_the_not_moved_copy = (ref Tester t) {
+	t.expect_error(
+		"import System
+		"
+		"pub mv struct D {
+		"	pub mv markup = \"\"
+		"}
+		"
+		"func probe = (ref List<D> delims, string pchar, out bool) {
+		"	var start_delimiter = D()
+		"	var i = delims.length
+		"	while i > 0 {
+		"		i -= 1
+		"		const D prev = delims.at_or_panic(i)
+		"		if prev.markup == pchar {
+		"			start_delimiter = mv prev
+		"			break
+		"		}
+		"		continue
+		"	}
+		"	return start_delimiter.markup == pchar
+		"}
+		"
+		"pub func main = (Init init) {
+		"	var delims = List<D>()
+		"	var d = D()
+		"	d.markup = \"[\".to_string()
+		"	delims.push(mv d)
+		"	var r = probe(ref delims, \"*\")
+		"	Console.write_line(\"r=\\{r}\")
+		"}",
+		"borrows_payload_still",
+		14,
+	)
+}
+
+// One destroy, after the task body and before the join completes.
+pub func test_a_moved_mv_struct_is_destroyed_exactly_once_by_the_task = (ref Tester t) {
+	mv struct Handle {
+		pub var id = 0
+
+		pub func #destroy = (self) {
+			Console.write_line("destroy \{self.id}")
+		}
+	}
+
+	func work = (mv Handle h) {
+		Console.write_line("work \{h.id}")
+	}
+
+	func main = () {
+		async {
+			var h = Handle()
+			h.id = 7
+			Coroutine(work(mv h)).start()
+		}
+		Console.write_line("joined")
+	}
+	main()
+	t.expect_output("work 7\ndestroy 7\njoined\n")
+}
+
+// an inlined method call inside an async block does not join the nursery
+// The spawned fiber parks until main sends; if `h.is_ok()` joined the
+// nursery, main would wait on the fiber before ever sending.
+pub func test_an_inlined_method_call_inside_an_async_block_does_not_join_the = (ref Tester t) {
+	mv struct Handle {
+		pub var id = 0
+
+		pub func is_ok = (self, out bool) => self.id >= 0
+	}
+
+	func wait_for = (Channel<int> go) {
+		var _ = go.receive()
+		Console.write_line("released")
+	}
+
+	func main = () {
+		var go = Channel<int>()
+		async {
+			Coroutine(wait_for(go)).start()
+			var h = Handle()
+			if h.is_ok() {
+				Console.write_line("checked")
+			}
+			go.send(1)
+		}
+		Console.write_line("joined")
+	}
+	main()
+	t.expect_output("checked\nreleased\njoined\n")
+}
+
+// a later method's same-named local reuses no earlier method's flag
+pub func test_a_later_method_s_same_named_local_reuses_no_earlier_method_s = (ref Tester t) {
+	// Owning (string field): declaring a local of this type registers a
+	// _mv_owns_<name> flag in the method's frame.
+	mv struct Bag {
+		mv label = ""
+	}
+
+	// Destroy-bearing (hence single-owner — declared mv struct).
+	mv struct Counter {
+		var n = 0
+
+		func bump = (ref self {}) {
+			self.n += 1
+		}
+
+		func #destroy = (ref self) {
+			self.n = 0
+		}
+	}
+
+	pub struct Holder {
+		pub func early = (ref self {}) {
+			var sb = Bag()
+			Console.write_line("bag=\{sb.label.length}")
+		}
+
+		pub func late = (ref self {}) {
+			var sb = Counter()
+			sb.bump()
+			Console.write_line("n=\{sb.n}")
+		}
+	}
+
+	func main = () {
+		var h = Holder()
+		h.early()
+		h.late()
+	}
+	main()
+	t.expect_output("bag=0\nn=1\n")
+}
+
+pub func test_the_destructor_runs_exactly_once_at_scope_exit = (ref Tester tester) {
+	mv struct Transaction {
+		var int handle
+
+		func #init = (ref self, int handle) {
+			self.handle = handle
+		}
+
+		func #destroy = (ref self) {
+			Console.write_line("destroy \{self.handle}")
+		}
+	}
+
+	func main = () {
+		var t = Transaction(3)
+		mv t2 = t
+		Console.write_line("scope end")
+	}
+	main()
+	tester.expect_output("scope end\ndestroy 3\n")
+}

@@ -1,0 +1,651 @@
+import System
+import System::Test
+
+pub func test_a_guard_that_exits = (ref Tester t) {
+	t.expect_error(
+		"import System
+		"import System::Text
+		"
+		"func want = (float x: x >= 0.0, out float) => x
+		"func f = (float x, bool b, out float) {
+		"	if x < 0.0 {
+		"		return 0.0
+		"	}
+		"	return want(x)
+		"}
+		"
+		"pub func main = () {
+		"}",
+		"parameter_constraint_not_verified",
+		9,
+	)
+}
+
+pub func test_an_else = (ref Tester t) {
+	t.expect_error(
+		"import System
+		"import System::Text
+		"
+		"func want = (float x: x >= 0.0, out float) => x
+		"func f = (float x, bool b, out float) {
+		"	if x < 0.0 {
+		"		return 0.0
+		"	} else {
+		"		return want(x)
+		"	}
+		"}
+		"
+		"pub func main = () {
+		"}",
+		"parameter_constraint_not_verified",
+		9,
+	)
+}
+
+pub func test_a_true_comparison_does = (ref Tester t) {
+	t.expect_compiles(
+		"import System
+		"import System::Text
+		"
+		"func want = (float x: x >= 0.0, out float) => x
+		"func f = (float x, bool b, out float) {
+		"	if x >= 0.0 {
+		"		return want(x)
+		"	}
+		"	return 0.0
+		"}
+		"
+		"pub func main = () {
+		"}",
+	)
+}
+
+pub func test_and_so_does_its = (ref Tester t) {
+	t.expect_compiles(
+		"import System
+		"import System::Text
+		"
+		"func want = (float x: x >= 0.0, out float) => x
+		"func f = (float x, bool b, out float) {
+		"	if !(x >= 0.0) {
+		"		return 0.0
+		"	}
+		"	return want(x)
+		"}
+		"
+		"pub func main = () {
+		"}",
+	)
+}
+
+pub func test_has_to_be_on_the_conformer_s_field = (ref Tester t) {
+	t.expect_error(
+		"import System
+		"import System::Text
+		"
+		"trait T {
+		"	const int m: m >= 0 && m < 4
+		"}
+		"struct A : T {
+		"	const int m
+		"}
+		"
+		"pub func main = () {
+		"}",
+		"trait_field_constraint",
+		7,
+	)
+}
+
+pub func test_is_a_fact_through_the_trait = (ref Tester t) {
+	t.expect_compiles(
+		"import System
+		"import System::Text
+		"
+		"trait T {
+		"	const int m: m >= 0 && m < 4
+		"}
+		"struct A : T {
+		"	const int m: m >= 0 && m < 4
+		"}
+		"func f = (T t, int[4] xs, out int) {
+		"	return xs.at(t.m)
+		"}
+		"
+		"pub func main = () {
+		"}",
+	)
+}
+
+pub func test_the_error_names_the_trait_as_it_was_written = (ref Tester t) {
+	t.expect_error(
+		"import System
+		"
+		"trait Tall {
+		"	var int m: m >= 0
+		"}
+		"struct A : Tall {
+		"	var int m
+		"}
+		"
+		"pub func main = () {
+		"}",
+		"trait_field_constraint",
+		6,
+	)
+}
+
+pub func test_a_struct_set_one_field_at_a_time = (ref Tester t) {
+	t.expect_error(
+		"import System
+		"import System::Text
+		"
+		"struct P {
+		"	var int m
+		"	var int n
+		"}
+		"func f = (out int) {
+		"	var P p
+		"	p.m = 4
+		"	return p.n
+		"}
+		"
+		"pub func main = () {
+		"}",
+		"variable_not_initialized",
+		10,
+	)
+}
+
+pub func test_a_function_that_may_end_without_returning = (ref Tester t) {
+	t.expect_error(
+		"import System
+		"import System::Text
+		"
+		"func f = (int n, out int) {
+		"	if n > 3 {
+		"		return 3
+		"	}
+		"}
+		"
+		"pub func main = () {
+		"}",
+		"missing_return",
+		4,
+	)
+}
+
+pub func test_a_function_that_returns_on_every_path = (ref Tester t) {
+	t.expect_compiles(
+		"import System
+		"import System::Text
+		"
+		"func f = (int n, out int) {
+		"	if n > 3 {
+		"		return 3
+		"	} else {
+		"		return 4
+		"	}
+		"}
+		"
+		"pub func main = () {
+		"}",
+	)
+}
+
+pub func test_a_field_init_may_skip = (ref Tester t) {
+	t.expect_error(
+		"import System
+		"import System::Text
+		"
+		"struct A {
+		"	var int n
+		"	#init = (ref self, bool b) {
+		"		if b {
+		"			self.n = 4
+		"		}
+		"	}
+		"}
+		"
+		"pub func main = () {
+		"}",
+		"field_not_assigned",
+		6,
+	)
+}
+
+pub func test_a_field_an_early_return_skips = (ref Tester t) {
+	t.expect_error(
+		"import System
+		"import System::Text
+		"
+		"struct A {
+		"	var int n
+		"	#init = (ref self, bool b) {
+		"		if b {
+		"			return
+		"		}
+		"		self.n = 4
+		"	}
+		"}
+		"
+		"pub func main = () {
+		"}",
+		"field_not_assigned",
+		8,
+	)
+}
+
+pub func test_a_field_both_branches_set = (ref Tester t) {
+	t.expect_compiles(
+		"import System
+		"import System::Text
+		"
+		"struct A {
+		"	var int n
+		"	#init = (ref self, bool b) {
+		"		if b {
+		"			self.n = 4
+		"		} else {
+		"			self.n = 5
+		"		}
+		"	}
+		"}
+		"
+		"pub func main = () {
+		"}",
+	)
+}
+
+pub func test_a_field_with_a_default = (ref Tester t) {
+	t.expect_compiles(
+		"import System
+		"import System::Text
+		"
+		"struct A {
+		"	var int n = 3
+		"	#init = (ref self, bool b) {
+		"		if b {
+		"			self.n = 4
+		"		}
+		"	}
+		"}
+		"
+		"pub func main = () {
+		"}",
+	)
+}
+
+pub func test_a_method_that_may_break_it = (ref Tester t) {
+	t.expect_error(
+		"import System
+		"import System::Text
+		"
+		"struct P {
+		"	var int i
+		"	func neg = (ref self) {
+		"		self.i = -1
+		"	}
+		"	func same = (ref self {}) {
+		"	}
+		"}
+		"struct R {
+		"	var P p: p.i >= 0
+		"}
+		"func f = (ref R r) {
+		"	r.p.neg()
+		"}
+		"
+		"pub func main = () {
+		"}",
+		"constraint_not_verified",
+		16,
+	)
+}
+
+pub func test_a_method_that_changes_nothing = (ref Tester t) {
+	t.expect_error(
+		"import System
+		"import System::Text
+		"
+		"struct P {
+		"	var int i
+		"	func neg = (ref self) {
+		"		self.i = -1
+		"	}
+		"	func same = (ref self {}) {
+		"	}
+		"}
+		"struct R {
+		"	var P p: p.i >= 0
+		"}
+		"func f = (ref R r) {
+		"	r.p.same()
+		"}
+		"
+		"pub func main = () {
+		"}",
+		"constraint_not_verified",
+		16,
+	)
+}
+
+pub func test_json_decodes_into_it = (ref Tester t) {
+	t.expect_compiles(
+		"import System
+		"import System::Text
+		"
+		"struct P {
+		"	var int i
+		"	func neg = (ref self) {
+		"		self.i = -1
+		"	}
+		"	func same = (ref self {}) {
+		"	}
+		"}
+		"struct R {
+		"	var P p: p.i >= 0
+		"}
+		"func f = (string s, ref R r) {
+		"	json_decode_into(s, ref r)
+		"}
+		"
+		"pub func main = () {
+		"}",
+	)
+}
+
+pub func test_in_a_list = (ref Tester t) {
+	t.expect_compiles(
+		"import System
+		"import System::Text
+		"
+		"func f = (ref List<int> xs: xs.length > 0) {
+		"	var ref x = xs.at(0)
+		"	x = 3
+		"}
+		"
+		"pub func main = () {
+		"}",
+	)
+}
+
+pub func test_a_slice_that_is_valid_for_some_values_can_t_be_verified = (ref Tester t) {
+	t.expect_error(
+		"import System
+		"
+		"func f = (string doc, int i: i >= 0 && i <= doc.length, int a0) {
+		"	var a = a0
+		"	if a >= 0 && a < i {
+		"		a += 2
+		"		view s = doc.slice(a, i)
+		"		Console.write_line(\"\\{s}\")
+		"	}
+		"}
+		"
+		"pub func main = () {
+		"}",
+		"parameter_constraint_not_verified",
+		7,
+	)
+}
+
+pub func test_declared_again_in_a_block = (ref Tester t) {
+	t.expect_compiles(
+		"import System
+		"import System::Text
+		"
+		"mv struct T {
+		"	mv string s
+		"}
+		"func eat = (mv T t) {
+		"}
+		"func f = (bool b) {
+		"	const t = T(\"a\")
+		"	eat(mv t)
+		"	for i of 0..2 {
+		"		const t = T(\"b\")
+		"		eat(mv t)
+		"	}
+		"}
+		"
+		"pub func main = () {
+		"}",
+	)
+}
+
+pub func test_moved_in_a_block_that_hides_it = (ref Tester t) {
+	t.expect_compiles(
+		"import System
+		"import System::Text
+		"
+		"mv struct T {
+		"	mv string s
+		"}
+		"func eat = (mv T t) {
+		"}
+		"func f = (bool b) {
+		"	const t = T(\"a\")
+		"	if b {
+		"		const t = T(\"b\")
+		"		eat(mv t)
+		"	}
+		"	eat(mv t)
+		"}
+		"
+		"pub func main = () {
+		"}",
+	)
+}
+
+pub func test_still_moved_after_a_block_that_hides_it = (ref Tester t) {
+	t.expect_error(
+		"import System
+		"import System::Text
+		"
+		"mv struct T {
+		"	mv string s
+		"}
+		"func eat = (mv T t) {
+		"}
+		"func f = (bool b) {
+		"	const t = T(\"a\")
+		"	eat(mv t)
+		"	if b {
+		"		const t = T(\"b\")
+		"	}
+		"	eat(mv t)
+		"}
+		"
+		"pub func main = () {
+		"}",
+		"use_after_mv",
+		15,
+	)
+}
+
+pub func test_moved_then_hidden_in_one_block = (ref Tester t) {
+	t.expect_error(
+		"import System
+		"import System::Text
+		"
+		"mv struct T {
+		"	mv string s
+		"}
+		"func eat = (mv T t) {
+		"}
+		"func f = (bool b) {
+		"	const t = T(\"a\")
+		"	if b {
+		"		eat(mv t)
+		"		const t = T(\"b\")
+		"	}
+		"	eat(mv t)
+		"}
+		"
+		"pub func main = () {
+		"}",
+		"use_after_mv",
+		15,
+	)
+}
+
+pub func test_lasts_while_another_field_changes = (ref Tester t) {
+	t.expect_error(
+		"import System
+		"import System::Text
+		"
+		"mv struct H {
+		"	mv string name
+		"	mv string other
+		"	func label = (self, bool b, out view string) {
+		"		return self.name
+		"	}
+		"}
+		"func f = () {
+		"	var h = H(\"a\", \"b\")
+		"	view l = h.label(true)
+		"	h.other = \"c\".copy()
+		"	Console.write(\"\\{l}\")
+		"}
+		"
+		"pub func main = () {
+		"}",
+		"borrow_invalidated_mutation",
+		15,
+	)
+}
+
+pub func test_ends_when_its_field_changes = (ref Tester t) {
+	t.expect_error(
+		"import System
+		"import System::Text
+		"
+		"mv struct H {
+		"	mv string name
+		"	mv string other
+		"	func label = (self, bool b, out view string) {
+		"		return self.name
+		"	}
+		"}
+		"func f = () {
+		"	var h = H(\"a\", \"b\")
+		"	view l = h.label(true)
+		"	h.name = \"c\".copy()
+		"	Console.write(\"\\{l}\")
+		"}
+		"
+		"pub func main = () {
+		"}",
+		"borrow_invalidated_mutation",
+		15,
+	)
+}
+
+pub func test_ends_when_the_whole_struct_changes = (ref Tester t) {
+	t.expect_error(
+		"import System
+		"import System::Text
+		"
+		"mv struct H {
+		"	mv string name
+		"	mv string other
+		"	func label = (self, bool b, out view string) {
+		"		return self.name
+		"	}
+		"}
+		"func f = () {
+		"	var h = H(\"a\", \"b\")
+		"	view l = h.label(true)
+		"	h = H(\"x\", \"y\")
+		"	Console.write(\"\\{l}\")
+		"}
+		"
+		"pub func main = () {
+		"}",
+		"borrow_invalidated_mutation",
+		15,
+	)
+}
+
+pub func test_ends_when_either_field_it_may_return_changes = (ref Tester t) {
+	t.expect_error(
+		"import System
+		"import System::Text
+		"
+		"mv struct H {
+		"	mv string name
+		"	mv string other
+		"	func label = (self, bool b, out view string) {
+		"		if b { return self.other }
+		"		return self.name
+		"	}
+		"}
+		"func f = () {
+		"	var h = H(\"a\", \"b\")
+		"	view l = h.label(true)
+		"	h.other = \"c\".copy()
+		"	Console.write(\"\\{l}\")
+		"}
+		"
+		"pub func main = () {
+		"}",
+		"borrow_invalidated_mutation",
+		16,
+	)
+}
+
+pub func test_a_local_variable_hides_a_function_it_is_used_beside = (ref Tester t) {
+	func step = (int n, out int) {
+		return n + 1
+	}
+
+	func twice = (int twice, out int) {
+		if twice > 4 { return twice }
+		return twice(twice * 2)
+	}
+
+	func main = () {
+		var total = 0
+		for step of 0..2 {
+			total += step(step)
+		}
+		Console.write("\{total}")
+		const step = step(5)
+		Console.write("\{step} \{twice(1)}")
+	}
+	main()
+	t.expect_output("36 8")
+}
+
+pub func test_a_variable_named_like_an_enum = (ref Tester t) {
+	enum Shade {
+		case light
+		case dark
+	}
+
+	struct Bx {
+		var int light
+	}
+
+	func f = (Bx Shade, out int) {
+		return Shade.light
+	}
+
+	func main = () {
+		Console.write("\{f(Bx(7))}")
+		const Shade = Bx(9)
+		Console.write("\{Shade.light}")
+		const xs = [Shade.light, 3]
+		Console.write("\{xs.at(0)}")
+		var ys = [0, 0]
+		ys.set(0, Shade.light)
+		const z = Shade.light + 1
+		Console.write("\{ys.at(0)} \{z}")
+		if Shade.light == 9 {
+			Console.write("nine")
+		}
+	}
+	main()
+	t.expect_output("7999 10nine")
+}

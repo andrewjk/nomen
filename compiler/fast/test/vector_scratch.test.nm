@@ -1,0 +1,104 @@
+import System
+import System::Test
+
+pub func test_a_caller_s_floats_survive_a_call_to_a_vectorized_function = (ref Tester t) {
+	func kernel = (float[8] cr, float ci, out int) {
+		var float[8] zr = [0.0, 0.0, 0.0, 0.0, 0.0, 0.0, 0.0, 0.0]
+		var float[8] zi = [0.0, 0.0, 0.0, 0.0, 0.0, 0.0, 0.0, 0.0]
+		var float[8] tr = [0.0, 0.0, 0.0, 0.0, 0.0, 0.0, 0.0, 0.0]
+		var float[8] ti = [0.0, 0.0, 0.0, 0.0, 0.0, 0.0, 0.0, 0.0]
+		var block = 0
+		while block < 10; block += 1 {
+			var j = 0
+			while j < 5; j += 1 {
+				var l = 0
+				while l < 8; l += 1 {
+					const zi1 = (zr.at(l) + zr.at(l)) * zi.at(l) + ci
+					const zr1 = tr.at(l) - ti.at(l) + cr.at(l)
+					zi.set(l, zi1)
+					zr.set(l, zr1)
+					tr.set(l, zr1 * zr1)
+					ti.set(l, zi1 * zi1)
+				}
+			}
+		}
+		var n = 0
+		var l = 0
+		while l < 8; l += 1 {
+			if tr.at(l) + ti.at(l) <= 4.0 {
+				n += 1
+			}
+		}
+		return n
+	}
+
+	func run = (float a, float b, int times, out float) {
+		var float[8] cr = [0.1, 0.2, 0.3, -0.1, -0.2, -0.3, 0.0, 0.05]
+		var first = 1.0
+		var second = 2.0
+		var third = 3.0
+		for i of 0..times {
+			first = first + second * a
+			second = second + third * b
+			third = third + first
+			const n = kernel(cr, 0.1)
+			if n > 100 {
+				first = 0.0
+			}
+			first = first + third
+			second = second + first
+		}
+		return first + second * 2.0 + third * 4.0
+	}
+
+	Console.write_line("\{run(3.0, 7.0, 3)}")
+	t.expect_output("18535.0\n")
+}
+
+pub func test_a_function_s_floats_survive_its_own_vector_loops = (ref Tester t) {
+	func fill = (ref Array<float> out_values, Array<float> xs, float k, int times, out float) {
+		var first = 1.0
+		var second = 2.0
+		var third = 3.0
+		for i of 0..times {
+			first = first + second * k
+			second = second + third * k
+			third = third + first
+			for j of 0..xs.length {
+				if j < out_values.length {
+					out_values.set(j, (xs.at(j) + k) * (xs.at(j) - k) * k + xs.at(j))
+				}
+			}
+			first = first + third
+			second = second + first
+		}
+		return first + second * 2.0 + third * 4.0
+	}
+
+	func fixed = (float[8] cr, float k, int times, out float) {
+		var float[8] zr = [0.0, 0.0, 0.0, 0.0, 0.0, 0.0, 0.0, 0.0]
+		var first = 1.0
+		var second = 2.0
+		var third = 3.0
+		for i of 0..times {
+			first = first + second * k
+			second = second + third * k
+			third = third + first
+			var l = 0
+			while l < 8; l += 1 {
+				zr.set(l, (zr.at(l) + cr.at(l)) * k + (zr.at(l) - k) * 0.5)
+			}
+			first = first + third
+			second = second + first
+		}
+		return first + second * 2.0 + third * 4.0 + zr.at(0) + zr.at(7)
+	}
+
+	const k = float.parse("1.5")
+	var xs = Array<float>.with(1.25, 37)
+	var ys = Array<float>.with(0.0, 37)
+	Console.write_line("\{fill(ref ys, xs, k, 4)} \{ys.at(0)} \{ys.at(36)}")
+	var float[8] cr = [0.1, 0.2, 0.3, -0.1, -0.2, -0.3, 0.0, 0.05]
+	Console.write_line("\{fixed(cr, k, 4)}")
+	t.expect_output("20355.125 0.21875 0.21875\n20336.0\n")
+}

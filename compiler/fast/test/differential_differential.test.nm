@@ -1,0 +1,3310 @@
+import System
+import System::Test
+
+pub func test_seed_1_aarch64_prints_what_c_prints = (ref Tester t) {
+	// differential seed 1
+	struct Pair {
+		var int a
+		var int32 b
+	}
+
+	func mix = (Pair p, out int) {
+		return (p.a * 31) ^ (p.b as int)
+	}
+
+	func f0 = (int x0, out int) {
+		var r0 = x0
+		var p1 = Pair(((r0 << 46) + (r0 >> 18)), (((x0 as int32) * (x0 as int32))) as int32)
+		p1.a += (r0 + x0)
+		r0 = mix(p1)
+		r0 *= ((switch { case (3 as int32) == (1 as int32) -> r0 case _ -> r0 }) - (x0 * 1))
+		r0 -= ((switch { case (213 as uint8) == (29 as uint8) -> x0 case _ -> r0 }) - 65537)
+		var v2 = ((((42 as uint8) >> 5) ^ (((r0 as uint8) << 2) | ((r0 as uint8) >> 6)))) as uint8
+		return r0
+	}
+	func f1 = (int x0, int x1, out int) {
+		var r3 = x0
+		var w4 = 0
+		while w4 < 4 {
+			w4 += 1
+			var v5 = ((switch { case (switch { case w4 <= r3 -> (w4 as int32) case _ -> (-7 as int32) }) <= ((-1 as int32) + 3) -> ((228 as uint8) + (x0 as uint8)) case _ -> (switch { case r3 <= r3 -> (83 as uint8) case _ -> (x0 as uint8) }) })) as uint8
+			r3 = ((w4 ^ 1000003) & (x0 * w4))
+			var p6 = Pair(x0, ((31 as int32)) as int32)
+			p6.a += (-3 + x1)
+			v5 = (mix(p6) as uint8)
+			r3 -= f0(r3)
+		}
+		var w7 = 0
+		while w7 < 1 {
+			w7 += 1
+			const d8 = (switch { case (164 as uint8) >= (x0 as uint8) -> x1 case _ -> x0 })
+			if d8 > 0 {
+				r3 = r3 % d8
+			}
+			var v9 = ((((0 as uint32) & (x0 as uint32)) & (switch { case 0 < x1 -> (r3 as uint32) case _ -> (2147483648 as uint32) }))) as uint32
+			for i10 of 0..((x1 | 255) & 7) {
+				var v11 = (((v9 as uint32) + v9)) as uint32
+				var w12 = 0
+				while w12 < 6 {
+					w12 += 1
+					v11 = (0 as uint32)
+					var int[8] a13 = [
+						(x0 >> 5),
+						(switch { case v11 != v9 -> x0 case _ -> w7 }),
+						f0(1),
+						(v11 as int),
+						((w12 << 54) ^ (w12 >> 10)),
+						((x1 as int32) as int),
+						((x0 << 38) | (x0 >> 26)),
+						x0,
+					]
+					const d14 = ((r3 << 1) | (r3 >> 63))
+					if d14 > 0 {
+						r3 = r3 % d14
+					}
+				}
+			}
+		}
+		var p15 = Pair(r3, (((65535 as uint32) as int32)) as int32)
+		p15.a += (2147483648 >> 45)
+		r3 = mix(p15)
+		return r3
+	}
+	func f2 = (int x0, out int) {
+		var r16 = x0
+		r16 -= ((65535 as int32) as int)
+		r16 = 3
+		r16 = ((x0 ^ x0) + (switch { case (255 as uint8) > (50 as uint8) -> 64 case _ -> x0 }))
+		for i17 of 0..(((233 as uint8) as int) & 7) {
+			const d18 = r16
+			if d18 > 0 {
+				r16 = r16 % d18
+			}
+			r16 *= ((i17 >> 41) - (r16 << 12))
+		}
+		if (x0 & x0) >= (x0 & x0) {
+			var v19 = ((x0 as int32)) as int32
+			for i20 of 0..((x0 & x0) & 7) {
+				var w21 = 0
+				while w21 < 4 {
+					w21 += 1
+					r16 -= ((2147483648 << 32) | (2147483648 >> 32))
+					r16 = (((switch { case (255 as uint32) > (65535 as uint32) -> x0 case _ -> x0 }) * 65535) ^ f1(
+						7,
+						(w21 & 31),
+					))
+				}
+				if ((r16 as uint8) * 31) <= ((129 as uint8) | (86 as uint8)) {
+					var p22 = Pair(x0, ((v19 & v19)) as int32)
+					p22.a += (x0 | 1)
+					r16 = mix(p22)
+					r16 = r16
+					v19 = v19
+					var p23 = Pair(
+						(switch { case x0 >= 7 -> r16 case _ -> r16 }),
+						((f1(-1, r16) as int32)) as int32,
+					)
+					p23.a += (x0 ^ 2147483648)
+					r16 = mix(p23)
+				}
+				for i24 of 0..3 {
+					if (x0 != ((4294967295 as uint32) as int)) || ((0 as uint32) >= (1 as uint32)) {
+						continue
+					}
+					r16 = ((r16 + 65535) ^ x0)
+				}
+			}
+			v19 = ((v19 << 14) ^ (v19 >> 18))
+			var v25 = ((((2 as uint32) << 25) | ((2 as uint32) >> 7))) as uint32
+		}
+		var v26 = r16
+		return r16
+	}
+	func f3 = (int x0, int x1, out int) {
+		var r27 = x0
+		r27 += ((f2(x1) as int32) as int)
+		r27 *= (switch { case x0 >= x1 -> -3 case _ -> x1 })
+		for i28 of 0..2 {
+			var w29 = 0
+			while w29 < 6 {
+				w29 += 1
+				const d30 = f0(x1)
+				if d30 > 0 {
+					r27 = r27 % d30
+				}
+				if ((7 as int32) & (2147483647 as int32)) < (((-7 as int32) << 24) | ((-7 as int32) >> 8)) {
+					const d31 = (switch { case x1 > w29 -> 0 case _ -> 7 })
+					if d31 > 0 {
+						r27 = r27 % d31
+					}
+					var v32 = (((207 as uint8) >> 6)) as uint8
+					v32 = (switch { case (1 as int32) <= (0 as int32) -> v32 case _ -> ((v32 << 2) | (v32 >> 6)) })
+					var v33 = ((x1 >> 32) ^ (r27 * x0))
+				} else {
+					var v34 = ((x0 + x0) & f1(i28, w29))
+					if (x0 - v34) <= (w29 - w29) {
+						continue
+					}
+					var v35 = ((((31 as uint32) ^ (0 as uint32)) * ((0 as uint32) | (2 as uint32)))) as uint32
+				}
+				var p36 = Pair(r27, ((3 as int32)) as int32)
+				p36.a += x1
+				r27 = mix(p36)
+			}
+			if (((i28 as int32) << 13) | ((i28 as int32) >> 19)) == (switch { case (78 as uint8) <= (163 as uint8) -> (2147483647 as int32) case _ -> (65535 as int32) }) {
+				continue
+			}
+			var w37 = 0
+			while w37 < 1 {
+				w37 += 1
+				var p38 = Pair(f1(i28, w37), (((i28 as int32) | (x1 as int32))) as int32)
+				p38.a += (r27 * x1)
+				r27 = mix(p38)
+				r27 = ((x1 - 3) & 65535)
+				var w39 = 0
+				while w39 < 5 {
+					w39 += 1
+					var p40 = Pair((1000003 | w39), (((31 as int32) ^ 65537)) as int32)
+					p40.a += w39
+					r27 = mix(p40)
+					r27 = (((2 as int32) as int) | 65537)
+					r27 = f2(((x1 >> 22) | f1(x0, 3)))
+				}
+				for i41 of 0..2 {
+					var v42 = (((7 as int32) | (31 as int32)) as int)
+					const d43 = (r27 ^ r27)
+					if d43 > 0 {
+						v42 = v42 / d43
+					}
+				}
+			}
+		}
+		return r27
+	}
+
+	Console.write("f0 \{f0(5)}\n")
+	Console.write("f0 \{f0(64)}\n")
+	Console.write("f0 \{f0(4096)}\n")
+	Console.write("f1 \{f1(-100, 5)}\n")
+	Console.write("f1 \{f1(0, 1000003)}\n")
+	Console.write("f1 \{f1(0, 2)}\n")
+	Console.write("f2 \{f2(-3)}\n")
+	Console.write("f2 \{f2(-3)}\n")
+	Console.write("f2 \{f2(-1)}\n")
+	Console.write("f3 \{f3(4096, -100)}\n")
+	Console.write("f3 \{f3(0, 2147483648)}\n")
+	Console.write("f3 \{f3(0, 2)}\n")
+	t.expect_output("f0 65537
+		"f0 65537
+		"f0 65537
+		"f1 65442
+		"f1 -2097122
+		"f1 -65506
+		"f2 -66542964822
+		"f2 -66542964822
+		"f2 -66542960986
+		"f3 -66542960986
+		"f3 -66455723478
+		"f3 -66454606294
+	"")
+}
+
+// seed 1: aarch64 prints what C prints
+pub func test_seed_1_aarch64_prints_what_c_prints_2 = (ref Tester t) {
+	// skip:
+	// differential seed 1
+	struct Pair {
+		var int a
+		var int32 b
+	}
+
+	func mix = (Pair p, out int) {
+		return (p.a * 31) ^ (p.b as int)
+	}
+
+	func f0 = (int x0, out int) {
+		var r0 = x0
+		var p1 = Pair(((r0 << 46) + (r0 >> 18)), (((x0 as int32) * (x0 as int32))) as int32)
+		p1.a += (r0 + x0)
+		r0 = mix(p1)
+		r0 *= ((switch { case (3 as int32) == (1 as int32) -> r0 case _ -> r0 }) - (x0 * 1))
+		r0 -= ((switch { case (213 as uint8) == (29 as uint8) -> x0 case _ -> r0 }) - 65537)
+		var v2 = ((((42 as uint8) >> 5) ^ (((r0 as uint8) << 2) | ((r0 as uint8) >> 6)))) as uint8
+		return r0
+	}
+	func f1 = (int x0, int x1, out int) {
+		var r3 = x0
+		var w4 = 0
+		while w4 < 4 {
+			w4 += 1
+			var v5 = ((switch { case (switch { case w4 <= r3 -> (w4 as int32) case _ -> (-7 as int32) }) <= ((-1 as int32) + 3) -> ((228 as uint8) + (x0 as uint8)) case _ -> (switch { case r3 <= r3 -> (83 as uint8) case _ -> (x0 as uint8) }) })) as uint8
+			r3 = ((w4 ^ 1000003) & (x0 * w4))
+			var p6 = Pair(x0, ((31 as int32)) as int32)
+			p6.a += (-3 + x1)
+			v5 = (mix(p6) as uint8)
+			r3 -= f0(r3)
+		}
+		var w7 = 0
+		while w7 < 1 {
+			w7 += 1
+			const d8 = (switch { case (164 as uint8) >= (x0 as uint8) -> x1 case _ -> x0 })
+			if d8 > 0 {
+				r3 = r3 % d8
+			}
+			var v9 = ((((0 as uint32) & (x0 as uint32)) & (switch { case 0 < x1 -> (r3 as uint32) case _ -> (2147483648 as uint32) }))) as uint32
+			for i10 of 0..((x1 | 255) & 7) {
+				var v11 = (((v9 as uint32) + v9)) as uint32
+				var w12 = 0
+				while w12 < 6 {
+					w12 += 1
+					v11 = (0 as uint32)
+					var int[8] a13 = [
+						(x0 >> 5),
+						(switch { case v11 != v9 -> x0 case _ -> w7 }),
+						f0(1),
+						(v11 as int),
+						((w12 << 54) ^ (w12 >> 10)),
+						((x1 as int32) as int),
+						((x0 << 38) | (x0 >> 26)),
+						x0,
+					]
+					const d14 = ((r3 << 1) | (r3 >> 63))
+					if d14 > 0 {
+						r3 = r3 % d14
+					}
+				}
+			}
+		}
+		var p15 = Pair(r3, (((65535 as uint32) as int32)) as int32)
+		p15.a += (2147483648 >> 45)
+		r3 = mix(p15)
+		return r3
+	}
+	func f2 = (int x0, out int) {
+		var r16 = x0
+		r16 -= ((65535 as int32) as int)
+		r16 = 3
+		r16 = ((x0 ^ x0) + (switch { case (255 as uint8) > (50 as uint8) -> 64 case _ -> x0 }))
+		for i17 of 0..(((233 as uint8) as int) & 7) {
+			const d18 = r16
+			if d18 > 0 {
+				r16 = r16 % d18
+			}
+			r16 *= ((i17 >> 41) - (r16 << 12))
+		}
+		if (x0 & x0) >= (x0 & x0) {
+			var v19 = ((x0 as int32)) as int32
+			for i20 of 0..((x0 & x0) & 7) {
+				var w21 = 0
+				while w21 < 4 {
+					w21 += 1
+					r16 -= ((2147483648 << 32) | (2147483648 >> 32))
+					r16 = (((switch { case (255 as uint32) > (65535 as uint32) -> x0 case _ -> x0 }) * 65535) ^ f1(
+						7,
+						(w21 & 31),
+					))
+				}
+				if ((r16 as uint8) * 31) <= ((129 as uint8) | (86 as uint8)) {
+					var p22 = Pair(x0, ((v19 & v19)) as int32)
+					p22.a += (x0 | 1)
+					r16 = mix(p22)
+					r16 = r16
+					v19 = v19
+					var p23 = Pair(
+						(switch { case x0 >= 7 -> r16 case _ -> r16 }),
+						((f1(-1, r16) as int32)) as int32,
+					)
+					p23.a += (x0 ^ 2147483648)
+					r16 = mix(p23)
+				}
+				for i24 of 0..3 {
+					if (x0 != ((4294967295 as uint32) as int)) || ((0 as uint32) >= (1 as uint32)) {
+						continue
+					}
+					r16 = ((r16 + 65535) ^ x0)
+				}
+			}
+			v19 = ((v19 << 14) ^ (v19 >> 18))
+			var v25 = ((((2 as uint32) << 25) | ((2 as uint32) >> 7))) as uint32
+		}
+		var v26 = r16
+		return r16
+	}
+	func f3 = (int x0, int x1, out int) {
+		var r27 = x0
+		r27 += ((f2(x1) as int32) as int)
+		r27 *= (switch { case x0 >= x1 -> -3 case _ -> x1 })
+		for i28 of 0..2 {
+			var w29 = 0
+			while w29 < 6 {
+				w29 += 1
+				const d30 = f0(x1)
+				if d30 > 0 {
+					r27 = r27 % d30
+				}
+				if ((7 as int32) & (2147483647 as int32)) < (((-7 as int32) << 24) | ((-7 as int32) >> 8)) {
+					const d31 = (switch { case x1 > w29 -> 0 case _ -> 7 })
+					if d31 > 0 {
+						r27 = r27 % d31
+					}
+					var v32 = (((207 as uint8) >> 6)) as uint8
+					v32 = (switch { case (1 as int32) <= (0 as int32) -> v32 case _ -> ((v32 << 2) | (v32 >> 6)) })
+					var v33 = ((x1 >> 32) ^ (r27 * x0))
+				} else {
+					var v34 = ((x0 + x0) & f1(i28, w29))
+					if (x0 - v34) <= (w29 - w29) {
+						continue
+					}
+					var v35 = ((((31 as uint32) ^ (0 as uint32)) * ((0 as uint32) | (2 as uint32)))) as uint32
+				}
+				var p36 = Pair(r27, ((3 as int32)) as int32)
+				p36.a += x1
+				r27 = mix(p36)
+			}
+			if (((i28 as int32) << 13) | ((i28 as int32) >> 19)) == (switch { case (78 as uint8) <= (163 as uint8) -> (2147483647 as int32) case _ -> (65535 as int32) }) {
+				continue
+			}
+			var w37 = 0
+			while w37 < 1 {
+				w37 += 1
+				var p38 = Pair(f1(i28, w37), (((i28 as int32) | (x1 as int32))) as int32)
+				p38.a += (r27 * x1)
+				r27 = mix(p38)
+				r27 = ((x1 - 3) & 65535)
+				var w39 = 0
+				while w39 < 5 {
+					w39 += 1
+					var p40 = Pair((1000003 | w39), (((31 as int32) ^ 65537)) as int32)
+					p40.a += w39
+					r27 = mix(p40)
+					r27 = (((2 as int32) as int) | 65537)
+					r27 = f2(((x1 >> 22) | f1(x0, 3)))
+				}
+				for i41 of 0..2 {
+					var v42 = (((7 as int32) | (31 as int32)) as int)
+					const d43 = (r27 ^ r27)
+					if d43 > 0 {
+						v42 = v42 / d43
+					}
+				}
+			}
+		}
+		return r27
+	}
+
+	Console.write("f0 \{f0(5)}\n")
+	Console.write("f0 \{f0(64)}\n")
+	Console.write("f0 \{f0(4096)}\n")
+	Console.write("f1 \{f1(-100, 5)}\n")
+	Console.write("f1 \{f1(0, 1000003)}\n")
+	Console.write("f1 \{f1(0, 2)}\n")
+	Console.write("f2 \{f2(-3)}\n")
+	Console.write("f2 \{f2(-3)}\n")
+	Console.write("f2 \{f2(-1)}\n")
+	Console.write("f3 \{f3(4096, -100)}\n")
+	Console.write("f3 \{f3(0, 2147483648)}\n")
+	Console.write("f3 \{f3(0, 2)}\n")
+	t.expect_output("f0 65537
+		"f0 65537
+		"f0 65537
+		"f1 65442
+		"f1 -2097122
+		"f1 -65506
+		"f2 -66542964822
+		"f2 -66542964822
+		"f2 -66542960986
+		"f3 -66542960986
+		"f3 -66455723478
+		"f3 -66454606294
+	"")
+}
+
+pub func test_seed_2_aarch64_prints_what_c_prints = (ref Tester t) {
+	// differential seed 2
+	struct Pair {
+		var int a
+		var int32 b
+	}
+
+	func mix = (Pair p, out int) {
+		return (p.a * 31) ^ (p.b as int)
+	}
+
+	func f0 = (int x0, out int) {
+		var r0 = x0
+		if ((29 as uint8) * (51 as uint8)) >= ((36 as uint8) ^ (93 as uint8)) {
+			r0 = x0
+			var p1 = Pair((x0 & x0), (((r0 as int32) << 25)) as int32)
+			p1.a += r0
+			r0 = mix(p1)
+		} else {
+			var v2 = (((((r0 as uint32) << 31) ^ ((r0 as uint32) >> 20)) | 31)) as uint32
+			var v3 = ((switch { case ((159 as uint8) - (240 as uint8)) != (r0 as uint8) -> ((237 as uint8) << 3) case _ -> ((80 as uint8) + (204 as uint8)) })) as uint8
+			var v4 = (switch { case (switch { case 4096 <= r0 -> (2 as uint32) case _ -> v2 }) < ((v2 << 17) + (v2 >> 15)) -> 63 case _ -> (r0 ^ x0) })
+			if (r0 - r0) != (64 - x0) {
+				var v5 = ((((95 as uint8) - v3) | ((137 as uint8) * 3))) as uint8
+				var int[8] a6 = [
+					x0,
+					v4,
+					(r0 - v4),
+					(switch { case v4 == r0 -> v4 case _ -> v4 }),
+					r0,
+					(v4 & 65535),
+					r0,
+					(v3 as int),
+				]
+				if ((1 as int32) & (1000 as int32)) < (v2 as int32) {
+					v4 = (x0 | a6.at(a6.at(x0 & 7) & 7))
+					v5 += ((a6.at(r0 & 7) as uint8) & (a6.at(r0 & 7) as uint8))
+					r0 = (((v2 as int) << 26) ^ ((v2 as int) >> 38))
+				}
+				r0 = r0
+			} else {
+				v3 *= (switch { case (107 as uint8) > (switch { case (123 as uint8) < v3 -> v3 case _ -> (207 as uint8) }) -> v3 case _ -> v3 })
+				var w7 = 0
+				while w7 < 3 {
+					w7 += 1
+					var v8 = (((r0 as int32) & ((x0 as int32) | 65537))) as int32
+					var v9 = (((r0 as uint8) - (v3 * (115 as uint8)))) as uint8
+				}
+				var v10 = (switch { case ((31 as int32) & (65535 as int32)) >= (1 as int32) -> (v4 * v4) case _ -> (v4 | x0) })
+				v4 = (((v4 - x0) * 1000) | ((r0 >> 21) | v4))
+			}
+			v4 -= ((x0 - 2147483648) & 65535)
+		}
+		var p11 = Pair((2 | 1000), (((0 as int32) << 22)) as int32)
+		p11.a += (switch { case (169 as uint8) == (20 as uint8) -> x0 case _ -> x0 })
+		r0 = mix(p11)
+		r0 += (x0 ^ x0)
+		return r0
+	}
+	func f1 = (int x0, int x1, out int) {
+		var r12 = x0
+		r12 = (((x1 * x1) + (x1 as int)) >> 50)
+		var int[8] a13 = [
+			(x0 >> 50),
+			(switch { case (219 as uint8) > (r12 as uint8) -> x0 case _ -> -100 }),
+			f0(x0),
+			7,
+			f0(x1),
+			(switch { case (65537 as uint32) == (x0 as uint32) -> x0 case _ -> 2 }),
+			x1,
+			(x0 & r12),
+		]
+		return r12
+	}
+	func f2 = (int x0, int x1, out int) {
+		var r14 = x0
+		var w15 = 0
+		while w15 < 6 {
+			w15 += 1
+			var p16 = Pair(
+				(switch { case w15 > x0 -> w15 case _ -> r14 }),
+				(((7 as int32) & 31)) as int32,
+			)
+			p16.a += (switch { case (r14 as int32) == (x1 as int32) -> x0 case _ -> r14 })
+			r14 = mix(p16)
+			r14 -= r14
+			r14 -= (switch { case (f1(
+				r14,
+				r14,
+			) as int32) != ((x1 as int32) + (-1 as int32)) -> (switch { case (x0 as uint8) != (40 as uint8) -> w15 case _ -> w15 }) case _ -> (switch { case (65535 as uint32) >= (1 as uint32) -> 1000003 case _ -> 0 }) })
+			r14 -= ((3 - w15) ^ f0(r14))
+		}
+		r14 *= r14
+		var v17 = ((((x0 as uint32) << 23) | ((x0 as uint32) >> 9))) as uint32
+		r14 = (((1 | r14) + (2 + (v17 as int))) ^ (((x0 as int32) >> 30) as int))
+		r14 = ((r14 | x1) >> 39)
+		var v18 = ((f0(f0(r14)) as uint8)) as uint8
+		return r14
+	}
+	func f3 = (int x0, out int) {
+		var r19 = x0
+		r19 -= 5
+		var v20 = ((f2(((x0 << 47) | (x0 >> 24)), (-100 - x0)) as uint32)) as uint32
+		if (14 as uint8) == ((236 as uint8) >> 5) {
+			var v21 = (((r19 << 35) as uint8)) as uint8
+			var int[8] a22 = [
+				(v20 as int),
+				(switch { case 64 != (v21 as int) -> r19 case _ -> (v20 as int) }),
+				5,
+				(((v21 as int) << 58) ^ ((v21 as int) >> 6)),
+				(x0 - 65535),
+				(r19 & x0),
+				x0,
+				(r19 - 255),
+			]
+			a22.set(
+				((64 << 46) ^ (64 >> 18)) & 7,
+				((switch { case (v21 as int32) == (r19 as int32) -> 4096 case _ -> -3 }) + (r19 << 34)),
+			)
+			var v23 = ((2147483648 ^ 1000) >> 5)
+			var v24 = ((switch { case x0 <= v23 -> r19 case _ -> v23 }) | ((4096 << 50) + (4096 >> 14)))
+		}
+		return r19
+	}
+
+	Console.write("f0 \{f0(7)}\n")
+	Console.write("f0 \{f0(63)}\n")
+	Console.write("f0 \{f0(4096)}\n")
+	Console.write("f1 \{f1(-100, 63)}\n")
+	Console.write("f1 \{f1(63, 64)}\n")
+	Console.write("f1 \{f1(-1, 2147483648)}\n")
+	Console.write("f2 \{f2(2147483648, -1)}\n")
+	Console.write("f2 \{f2(-100, 4096)}\n")
+	Console.write("f2 \{f2(5, 1000003)}\n")
+	Console.write("f3 \{f3(64)}\n")
+	Console.write("f3 \{f3(5)}\n")
+	Console.write("f3 \{f3(2)}\n")
+	t.expect_output("f0 31279
+		"f0 33015
+		"f0 158038
+		"f1 0
+		"f1 0
+		"f1 4096
+		"f2 -1
+		"f2 -1
+		"f2 0
+		"f3 59
+		"f3 0
+		"f3 -3
+	"")
+}
+
+// seed 2: aarch64 prints what C prints
+pub func test_seed_2_aarch64_prints_what_c_prints_2 = (ref Tester t) {
+	// skip:
+	// differential seed 2
+	struct Pair {
+		var int a
+		var int32 b
+	}
+
+	func mix = (Pair p, out int) {
+		return (p.a * 31) ^ (p.b as int)
+	}
+
+	func f0 = (int x0, out int) {
+		var r0 = x0
+		if ((29 as uint8) * (51 as uint8)) >= ((36 as uint8) ^ (93 as uint8)) {
+			r0 = x0
+			var p1 = Pair((x0 & x0), (((r0 as int32) << 25)) as int32)
+			p1.a += r0
+			r0 = mix(p1)
+		} else {
+			var v2 = (((((r0 as uint32) << 31) ^ ((r0 as uint32) >> 20)) | 31)) as uint32
+			var v3 = ((switch { case ((159 as uint8) - (240 as uint8)) != (r0 as uint8) -> ((237 as uint8) << 3) case _ -> ((80 as uint8) + (204 as uint8)) })) as uint8
+			var v4 = (switch { case (switch { case 4096 <= r0 -> (2 as uint32) case _ -> v2 }) < ((v2 << 17) + (v2 >> 15)) -> 63 case _ -> (r0 ^ x0) })
+			if (r0 - r0) != (64 - x0) {
+				var v5 = ((((95 as uint8) - v3) | ((137 as uint8) * 3))) as uint8
+				var int[8] a6 = [
+					x0,
+					v4,
+					(r0 - v4),
+					(switch { case v4 == r0 -> v4 case _ -> v4 }),
+					r0,
+					(v4 & 65535),
+					r0,
+					(v3 as int),
+				]
+				if ((1 as int32) & (1000 as int32)) < (v2 as int32) {
+					v4 = (x0 | a6.at(a6.at(x0 & 7) & 7))
+					v5 += ((a6.at(r0 & 7) as uint8) & (a6.at(r0 & 7) as uint8))
+					r0 = (((v2 as int) << 26) ^ ((v2 as int) >> 38))
+				}
+				r0 = r0
+			} else {
+				v3 *= (switch { case (107 as uint8) > (switch { case (123 as uint8) < v3 -> v3 case _ -> (207 as uint8) }) -> v3 case _ -> v3 })
+				var w7 = 0
+				while w7 < 3 {
+					w7 += 1
+					var v8 = (((r0 as int32) & ((x0 as int32) | 65537))) as int32
+					var v9 = (((r0 as uint8) - (v3 * (115 as uint8)))) as uint8
+				}
+				var v10 = (switch { case ((31 as int32) & (65535 as int32)) >= (1 as int32) -> (v4 * v4) case _ -> (v4 | x0) })
+				v4 = (((v4 - x0) * 1000) | ((r0 >> 21) | v4))
+			}
+			v4 -= ((x0 - 2147483648) & 65535)
+		}
+		var p11 = Pair((2 | 1000), (((0 as int32) << 22)) as int32)
+		p11.a += (switch { case (169 as uint8) == (20 as uint8) -> x0 case _ -> x0 })
+		r0 = mix(p11)
+		r0 += (x0 ^ x0)
+		return r0
+	}
+	func f1 = (int x0, int x1, out int) {
+		var r12 = x0
+		r12 = (((x1 * x1) + (x1 as int)) >> 50)
+		var int[8] a13 = [
+			(x0 >> 50),
+			(switch { case (219 as uint8) > (r12 as uint8) -> x0 case _ -> -100 }),
+			f0(x0),
+			7,
+			f0(x1),
+			(switch { case (65537 as uint32) == (x0 as uint32) -> x0 case _ -> 2 }),
+			x1,
+			(x0 & r12),
+		]
+		return r12
+	}
+	func f2 = (int x0, int x1, out int) {
+		var r14 = x0
+		var w15 = 0
+		while w15 < 6 {
+			w15 += 1
+			var p16 = Pair(
+				(switch { case w15 > x0 -> w15 case _ -> r14 }),
+				(((7 as int32) & 31)) as int32,
+			)
+			p16.a += (switch { case (r14 as int32) == (x1 as int32) -> x0 case _ -> r14 })
+			r14 = mix(p16)
+			r14 -= r14
+			r14 -= (switch { case (f1(
+				r14,
+				r14,
+			) as int32) != ((x1 as int32) + (-1 as int32)) -> (switch { case (x0 as uint8) != (40 as uint8) -> w15 case _ -> w15 }) case _ -> (switch { case (65535 as uint32) >= (1 as uint32) -> 1000003 case _ -> 0 }) })
+			r14 -= ((3 - w15) ^ f0(r14))
+		}
+		r14 *= r14
+		var v17 = ((((x0 as uint32) << 23) | ((x0 as uint32) >> 9))) as uint32
+		r14 = (((1 | r14) + (2 + (v17 as int))) ^ (((x0 as int32) >> 30) as int))
+		r14 = ((r14 | x1) >> 39)
+		var v18 = ((f0(f0(r14)) as uint8)) as uint8
+		return r14
+	}
+	func f3 = (int x0, out int) {
+		var r19 = x0
+		r19 -= 5
+		var v20 = ((f2(((x0 << 47) | (x0 >> 24)), (-100 - x0)) as uint32)) as uint32
+		if (14 as uint8) == ((236 as uint8) >> 5) {
+			var v21 = (((r19 << 35) as uint8)) as uint8
+			var int[8] a22 = [
+				(v20 as int),
+				(switch { case 64 != (v21 as int) -> r19 case _ -> (v20 as int) }),
+				5,
+				(((v21 as int) << 58) ^ ((v21 as int) >> 6)),
+				(x0 - 65535),
+				(r19 & x0),
+				x0,
+				(r19 - 255),
+			]
+			a22.set(
+				((64 << 46) ^ (64 >> 18)) & 7,
+				((switch { case (v21 as int32) == (r19 as int32) -> 4096 case _ -> -3 }) + (r19 << 34)),
+			)
+			var v23 = ((2147483648 ^ 1000) >> 5)
+			var v24 = ((switch { case x0 <= v23 -> r19 case _ -> v23 }) | ((4096 << 50) + (4096 >> 14)))
+		}
+		return r19
+	}
+
+	Console.write("f0 \{f0(7)}\n")
+	Console.write("f0 \{f0(63)}\n")
+	Console.write("f0 \{f0(4096)}\n")
+	Console.write("f1 \{f1(-100, 63)}\n")
+	Console.write("f1 \{f1(63, 64)}\n")
+	Console.write("f1 \{f1(-1, 2147483648)}\n")
+	Console.write("f2 \{f2(2147483648, -1)}\n")
+	Console.write("f2 \{f2(-100, 4096)}\n")
+	Console.write("f2 \{f2(5, 1000003)}\n")
+	Console.write("f3 \{f3(64)}\n")
+	Console.write("f3 \{f3(5)}\n")
+	Console.write("f3 \{f3(2)}\n")
+	t.expect_output("f0 31279
+		"f0 33015
+		"f0 158038
+		"f1 0
+		"f1 0
+		"f1 4096
+		"f2 -1
+		"f2 -1
+		"f2 0
+		"f3 59
+		"f3 0
+		"f3 -3
+	"")
+}
+
+pub func test_seed_3_aarch64_prints_what_c_prints = (ref Tester t) {
+	// differential seed 3
+	struct Pair {
+		var int a
+		var int32 b
+	}
+
+	func mix = (Pair p, out int) {
+		return (p.a * 31) ^ (p.b as int)
+	}
+
+	func f0 = (int x0, out int) {
+		var r0 = x0
+		var v1 = (((r0 as uint32) * (r0 as uint32))) as uint32
+		const d2 = (v1 - 65535)
+		if d2 > 0 {
+			v1 = v1 % d2
+		}
+		var int[8] a3 = [
+			(-100 << 49),
+			(x0 | x0),
+			(r0 ^ 255),
+			r0,
+			(switch { case v1 != v1 -> x0 case _ -> r0 }),
+			(1000003 ^ 0),
+			r0,
+			(x0 & r0),
+		]
+		v1 = ((v1 << 24) ^ (v1 >> 8))
+		return r0
+	}
+	func f1 = (int x0, out int) {
+		var r4 = x0
+		r4 = ((255 << 56) | (255 >> 52))
+		for i5 of 0..((r4 & x0) & 7) {
+			var v6 = ((227 as uint8)) as uint8
+			var v7 = ((v6 as uint32)) as uint32
+			if (r4 < (switch { case r4 >= -100 -> i5 case _ -> x0 })) || (((x0 * x0) > (r4 | i5)) && (-1 < x0)) {
+				r4 = (r4 - (5 ^ x0))
+				var v8 = (v7) as uint32
+				var p9 = Pair((r4 & (v8 as int)), (((i5 as int32) + (-7 as int32))) as int32)
+				p9.a += (-3 >> 55)
+				v7 = (mix(p9) as uint32)
+			} else {
+				var p10 = Pair((r4 << 13), ((v6 as int32)) as int32)
+				p10.a += (switch { case (88 as uint8) > (171 as uint8) -> x0 case _ -> 63 })
+				r4 = mix(p10)
+				if (((-7 as int32) << 13) | ((-7 as int32) >> 19)) == (65535 as int32) {
+					break
+				}
+				if ((i5 * (v7 as int)) != (1000003 ^ x0)) || ((0 as int32) >= (2147483647 as int32)) {
+					continue
+				}
+			}
+			var int[8] a11 = [
+				((-1 << 3) ^ (-1 >> 61)),
+				r4,
+				(switch { case 7 > r4 -> i5 case _ -> x0 }),
+				r4,
+				x0,
+				(1000003 * i5),
+				((i5 << 50) ^ (i5 >> 49)),
+				((r4 << 24) + (r4 >> 40)),
+			]
+			var int[8] a12 = [
+				(r4 & x0),
+				(64 | i5),
+				r4,
+				(v7 as int),
+				(switch { case (144 as uint8) <= v6 -> r4 case _ -> r4 }),
+				i5,
+				r4,
+				f0(x0),
+			]
+			var v13 = ((x0 + r4) ^ x0)
+		}
+		var v14 = r4
+		var v15 = ((1 as uint32)) as uint32
+		var v16 = ((((176 as uint8) ^ 200) - (f0(v14) as uint8))) as uint8
+		return r4
+	}
+	func f2 = (int x0, int x1, out int) {
+		var r17 = x0
+		var w18 = 0
+		while w18 < 3 {
+			w18 += 1
+			const d19 = (x0 ^ x1)
+			if d19 > 0 {
+				r17 = r17 % d19
+			}
+			var w20 = 0
+			while w20 < 3 {
+				w20 += 1
+				r17 += r17
+				r17 = (((x0 << 27) | (x0 >> 37)) * ((r17 as int) as int))
+				var w21 = 0
+				while w21 < 4 {
+					w21 += 1
+					r17 = (f0((w18 & w21)) + 3)
+					r17 = (((x0 * w18) & (switch { case 64 >= w21 -> w20 case _ -> x1 })) ^ 65535)
+					if ((33 as uint8) & (144 as uint8)) > (w20 as uint8) {
+						break
+					}
+				}
+				var p22 = Pair((w20 ^ r17), ((x0 as int32)) as int32)
+				p22.a += (w18 + x1)
+				r17 = mix(p22)
+			}
+			var int[8] a23 = [
+				2147483648,
+				(-1 >> 17),
+				((4096 << 50) + (4096 >> 14)),
+				((x1 as uint32) as int),
+				(x0 | x1),
+				(w18 * x1),
+				f0(x0),
+				(w18 << 8),
+			]
+			var w24 = 0
+			while w24 < 7 {
+				w24 += 1
+				var int[8] a25 = [
+					((x1 << 50) + (x1 >> 14)),
+					(x0 ^ w24),
+					f1(x1),
+					(x0 >> 38),
+					a23.at(x1 & 7),
+					(x0 - -1),
+					(x1 & 3),
+					((2147483648 as uint32) as int),
+				]
+				if (switch { case 64 > 7 -> w24 case _ -> x1 }) == a23.at(r17 & 7) {
+					var v26 = (((0 as uint32) - (switch { case (93 as uint8) <= (w18 as uint8) -> (1 as uint32) case _ -> (0 as uint32) }))) as uint32
+					v26 = (2 as uint32)
+					var v27 = ((2147483647 as int32)) as int32
+					v27 -= ((a25.at(w18 & 7) as int32) | (v27 * v27))
+				} else {
+					var v28 = ((((254 as uint8) << 1) ^ ((254 as uint8) >> 6))) as uint8
+					v28 = ((((2147483648 as uint32) + (65535 as uint32)) * (65537 as uint32)) as uint8)
+				}
+			}
+			a23.set((w18 + w18) & 7, ((x0 - 7) - (w18 & 3)))
+		}
+		r17 = (f1(r17) << 27)
+		const d29 = (switch { case (r17 as uint32) > (x0 as uint32) -> r17 case _ -> 4096 })
+		if d29 > 0 {
+			r17 = r17 / d29
+		}
+		var w30 = 0
+		while w30 < 6 {
+			w30 += 1
+			if ((157 as uint8) | (235 as uint8)) < ((r17 as uint8) & (255 as uint8)) {
+				if (switch { case (214 as uint8) > (51 as uint8) -> x0 case _ -> w30 }) <= (switch { case (2 as int32) == (7 as int32) -> w30 case _ -> w30 }) {
+					break
+				}
+				r17 = (1 * w30)
+				if (((65535 as int32) as uint32) >= ((x0 as uint32) + (1 as uint32))) && (w30 < r17) {
+					var v31 = ((x1 - x1) << 40)
+					if ((x1 as uint8) * (114 as uint8)) == ((46 as uint8) << 7) {
+						continue
+					}
+				} else {
+					r17 *= x0
+					r17 -= ((x0 - 64) + x1)
+					r17 = ((f1(64) + (5 | 65537)) << 25)
+					const d32 = (w30 - 1000003)
+					if d32 > 0 {
+						r17 = r17 / d32
+					}
+				}
+				var v33 = ((w30 << 9) | (w30 >> 55))
+			} else {
+				r17 *= (switch { case ((179 as uint8) as uint8) >= (switch { case r17 >= 1 -> (99 as uint8) case _ -> (98 as uint8) }) -> (switch { case r17 >= x0 -> x1 case _ -> -3 }) case _ -> (x1 >> 9) })
+				const d34 = (5 | 1000)
+				if d34 > 0 {
+					r17 = r17 % d34
+				}
+			}
+			if (switch { case (237 as uint8) <= (x1 as uint8) -> 63 case _ -> x0 }) >= (w30 | 1000) {
+				var v35 = ((switch { case (r17 <= (x0 - 2)) && (x0 <= 63) -> (switch { case (186 as uint8) >= (18 as uint8) -> (w30 as uint8) case _ -> (209 as uint8) }) case _ -> ((w30 as uint8) ^ (37 as uint8)) })) as uint8
+				for i36 of 0..6 {
+					if (31 as uint32) >= ((2 as uint32) & (2147483648 as uint32)) {
+						break
+					}
+					v35 *= (((234 as uint8) - v35) ^ (switch { case w30 < x1 -> v35 case _ -> v35 }))
+				}
+			}
+			if (((22 as uint8) & (r17 as uint8)) == ((239 as uint8) - (201 as uint8))) && (x0 >= x0) {
+				break
+			}
+		}
+		r17 += ((r17 << 48) & (switch { case (255 as uint32) > (x0 as uint32) -> r17 case _ -> r17 }))
+		for i37 of 0..((1000003 >> 58) & 7) {
+			for i38 of 0..9 {
+				r17 *= 1000003
+				r17 += (((i37 as int32) as int) - (x0 - x1))
+				const d39 = (-1 >> 22)
+				if d39 > 0 {
+					r17 = r17 % d39
+				}
+			}
+			var v40 = 2
+		}
+		return r17
+	}
+	func f3 = (int x0, out int) {
+		var r41 = x0
+		r41 += r41
+		r41 *= ((switch { case (x0 as uint8) > (x0 as uint8) -> (65535 as int32) case _ -> (3 as int32) }) as int)
+		r41 = x0
+		return r41
+	}
+
+	Console.write("f0 \{f0(1000003)}\n")
+	Console.write("f0 \{f0(63)}\n")
+	Console.write("f0 \{f0(1000003)}\n")
+	Console.write("f1 \{f1(-3)}\n")
+	Console.write("f1 \{f1(1)}\n")
+	Console.write("f1 \{f1(-100)}\n")
+	Console.write("f2 \{f2(2147483648, 2147483648)}\n")
+	Console.write("f2 \{f2(-100, 64)}\n")
+	Console.write("f2 \{f2(2, 3)}\n")
+	Console.write("f3 \{f3(7)}\n")
+	Console.write("f3 \{f3(-100)}\n")
+	Console.write("f3 \{f3(3)}\n")
+	t.expect_output("f0 1000003
+		"f0 63
+		"f0 1000003
+		"f1 -72057594037927936
+		"f1 -72057594037927936
+		"f1 -72057594037927936
+		"f2 0
+		"f2 0
+		"f2 0
+		"f3 7
+		"f3 -100
+		"f3 3
+	"")
+}
+
+// seed 3: aarch64 prints what C prints
+pub func test_seed_3_aarch64_prints_what_c_prints_2 = (ref Tester t) {
+	// skip:
+	// differential seed 3
+	struct Pair {
+		var int a
+		var int32 b
+	}
+
+	func mix = (Pair p, out int) {
+		return (p.a * 31) ^ (p.b as int)
+	}
+
+	func f0 = (int x0, out int) {
+		var r0 = x0
+		var v1 = (((r0 as uint32) * (r0 as uint32))) as uint32
+		const d2 = (v1 - 65535)
+		if d2 > 0 {
+			v1 = v1 % d2
+		}
+		var int[8] a3 = [
+			(-100 << 49),
+			(x0 | x0),
+			(r0 ^ 255),
+			r0,
+			(switch { case v1 != v1 -> x0 case _ -> r0 }),
+			(1000003 ^ 0),
+			r0,
+			(x0 & r0),
+		]
+		v1 = ((v1 << 24) ^ (v1 >> 8))
+		return r0
+	}
+	func f1 = (int x0, out int) {
+		var r4 = x0
+		r4 = ((255 << 56) | (255 >> 52))
+		for i5 of 0..((r4 & x0) & 7) {
+			var v6 = ((227 as uint8)) as uint8
+			var v7 = ((v6 as uint32)) as uint32
+			if (r4 < (switch { case r4 >= -100 -> i5 case _ -> x0 })) || (((x0 * x0) > (r4 | i5)) && (-1 < x0)) {
+				r4 = (r4 - (5 ^ x0))
+				var v8 = (v7) as uint32
+				var p9 = Pair((r4 & (v8 as int)), (((i5 as int32) + (-7 as int32))) as int32)
+				p9.a += (-3 >> 55)
+				v7 = (mix(p9) as uint32)
+			} else {
+				var p10 = Pair((r4 << 13), ((v6 as int32)) as int32)
+				p10.a += (switch { case (88 as uint8) > (171 as uint8) -> x0 case _ -> 63 })
+				r4 = mix(p10)
+				if (((-7 as int32) << 13) | ((-7 as int32) >> 19)) == (65535 as int32) {
+					break
+				}
+				if ((i5 * (v7 as int)) != (1000003 ^ x0)) || ((0 as int32) >= (2147483647 as int32)) {
+					continue
+				}
+			}
+			var int[8] a11 = [
+				((-1 << 3) ^ (-1 >> 61)),
+				r4,
+				(switch { case 7 > r4 -> i5 case _ -> x0 }),
+				r4,
+				x0,
+				(1000003 * i5),
+				((i5 << 50) ^ (i5 >> 49)),
+				((r4 << 24) + (r4 >> 40)),
+			]
+			var int[8] a12 = [
+				(r4 & x0),
+				(64 | i5),
+				r4,
+				(v7 as int),
+				(switch { case (144 as uint8) <= v6 -> r4 case _ -> r4 }),
+				i5,
+				r4,
+				f0(x0),
+			]
+			var v13 = ((x0 + r4) ^ x0)
+		}
+		var v14 = r4
+		var v15 = ((1 as uint32)) as uint32
+		var v16 = ((((176 as uint8) ^ 200) - (f0(v14) as uint8))) as uint8
+		return r4
+	}
+	func f2 = (int x0, int x1, out int) {
+		var r17 = x0
+		var w18 = 0
+		while w18 < 3 {
+			w18 += 1
+			const d19 = (x0 ^ x1)
+			if d19 > 0 {
+				r17 = r17 % d19
+			}
+			var w20 = 0
+			while w20 < 3 {
+				w20 += 1
+				r17 += r17
+				r17 = (((x0 << 27) | (x0 >> 37)) * ((r17 as int) as int))
+				var w21 = 0
+				while w21 < 4 {
+					w21 += 1
+					r17 = (f0((w18 & w21)) + 3)
+					r17 = (((x0 * w18) & (switch { case 64 >= w21 -> w20 case _ -> x1 })) ^ 65535)
+					if ((33 as uint8) & (144 as uint8)) > (w20 as uint8) {
+						break
+					}
+				}
+				var p22 = Pair((w20 ^ r17), ((x0 as int32)) as int32)
+				p22.a += (w18 + x1)
+				r17 = mix(p22)
+			}
+			var int[8] a23 = [
+				2147483648,
+				(-1 >> 17),
+				((4096 << 50) + (4096 >> 14)),
+				((x1 as uint32) as int),
+				(x0 | x1),
+				(w18 * x1),
+				f0(x0),
+				(w18 << 8),
+			]
+			var w24 = 0
+			while w24 < 7 {
+				w24 += 1
+				var int[8] a25 = [
+					((x1 << 50) + (x1 >> 14)),
+					(x0 ^ w24),
+					f1(x1),
+					(x0 >> 38),
+					a23.at(x1 & 7),
+					(x0 - -1),
+					(x1 & 3),
+					((2147483648 as uint32) as int),
+				]
+				if (switch { case 64 > 7 -> w24 case _ -> x1 }) == a23.at(r17 & 7) {
+					var v26 = (((0 as uint32) - (switch { case (93 as uint8) <= (w18 as uint8) -> (1 as uint32) case _ -> (0 as uint32) }))) as uint32
+					v26 = (2 as uint32)
+					var v27 = ((2147483647 as int32)) as int32
+					v27 -= ((a25.at(w18 & 7) as int32) | (v27 * v27))
+				} else {
+					var v28 = ((((254 as uint8) << 1) ^ ((254 as uint8) >> 6))) as uint8
+					v28 = ((((2147483648 as uint32) + (65535 as uint32)) * (65537 as uint32)) as uint8)
+				}
+			}
+			a23.set((w18 + w18) & 7, ((x0 - 7) - (w18 & 3)))
+		}
+		r17 = (f1(r17) << 27)
+		const d29 = (switch { case (r17 as uint32) > (x0 as uint32) -> r17 case _ -> 4096 })
+		if d29 > 0 {
+			r17 = r17 / d29
+		}
+		var w30 = 0
+		while w30 < 6 {
+			w30 += 1
+			if ((157 as uint8) | (235 as uint8)) < ((r17 as uint8) & (255 as uint8)) {
+				if (switch { case (214 as uint8) > (51 as uint8) -> x0 case _ -> w30 }) <= (switch { case (2 as int32) == (7 as int32) -> w30 case _ -> w30 }) {
+					break
+				}
+				r17 = (1 * w30)
+				if (((65535 as int32) as uint32) >= ((x0 as uint32) + (1 as uint32))) && (w30 < r17) {
+					var v31 = ((x1 - x1) << 40)
+					if ((x1 as uint8) * (114 as uint8)) == ((46 as uint8) << 7) {
+						continue
+					}
+				} else {
+					r17 *= x0
+					r17 -= ((x0 - 64) + x1)
+					r17 = ((f1(64) + (5 | 65537)) << 25)
+					const d32 = (w30 - 1000003)
+					if d32 > 0 {
+						r17 = r17 / d32
+					}
+				}
+				var v33 = ((w30 << 9) | (w30 >> 55))
+			} else {
+				r17 *= (switch { case ((179 as uint8) as uint8) >= (switch { case r17 >= 1 -> (99 as uint8) case _ -> (98 as uint8) }) -> (switch { case r17 >= x0 -> x1 case _ -> -3 }) case _ -> (x1 >> 9) })
+				const d34 = (5 | 1000)
+				if d34 > 0 {
+					r17 = r17 % d34
+				}
+			}
+			if (switch { case (237 as uint8) <= (x1 as uint8) -> 63 case _ -> x0 }) >= (w30 | 1000) {
+				var v35 = ((switch { case (r17 <= (x0 - 2)) && (x0 <= 63) -> (switch { case (186 as uint8) >= (18 as uint8) -> (w30 as uint8) case _ -> (209 as uint8) }) case _ -> ((w30 as uint8) ^ (37 as uint8)) })) as uint8
+				for i36 of 0..6 {
+					if (31 as uint32) >= ((2 as uint32) & (2147483648 as uint32)) {
+						break
+					}
+					v35 *= (((234 as uint8) - v35) ^ (switch { case w30 < x1 -> v35 case _ -> v35 }))
+				}
+			}
+			if (((22 as uint8) & (r17 as uint8)) == ((239 as uint8) - (201 as uint8))) && (x0 >= x0) {
+				break
+			}
+		}
+		r17 += ((r17 << 48) & (switch { case (255 as uint32) > (x0 as uint32) -> r17 case _ -> r17 }))
+		for i37 of 0..((1000003 >> 58) & 7) {
+			for i38 of 0..9 {
+				r17 *= 1000003
+				r17 += (((i37 as int32) as int) - (x0 - x1))
+				const d39 = (-1 >> 22)
+				if d39 > 0 {
+					r17 = r17 % d39
+				}
+			}
+			var v40 = 2
+		}
+		return r17
+	}
+	func f3 = (int x0, out int) {
+		var r41 = x0
+		r41 += r41
+		r41 *= ((switch { case (x0 as uint8) > (x0 as uint8) -> (65535 as int32) case _ -> (3 as int32) }) as int)
+		r41 = x0
+		return r41
+	}
+
+	Console.write("f0 \{f0(1000003)}\n")
+	Console.write("f0 \{f0(63)}\n")
+	Console.write("f0 \{f0(1000003)}\n")
+	Console.write("f1 \{f1(-3)}\n")
+	Console.write("f1 \{f1(1)}\n")
+	Console.write("f1 \{f1(-100)}\n")
+	Console.write("f2 \{f2(2147483648, 2147483648)}\n")
+	Console.write("f2 \{f2(-100, 64)}\n")
+	Console.write("f2 \{f2(2, 3)}\n")
+	Console.write("f3 \{f3(7)}\n")
+	Console.write("f3 \{f3(-100)}\n")
+	Console.write("f3 \{f3(3)}\n")
+	t.expect_output("f0 1000003
+		"f0 63
+		"f0 1000003
+		"f1 -72057594037927936
+		"f1 -72057594037927936
+		"f1 -72057594037927936
+		"f2 0
+		"f2 0
+		"f2 0
+		"f3 7
+		"f3 -100
+		"f3 3
+	"")
+}
+
+pub func test_seed_4_aarch64_prints_what_c_prints = (ref Tester t) {
+	// differential seed 4
+	struct Pair {
+		var int a
+		var int32 b
+	}
+
+	func mix = (Pair p, out int) {
+		return (p.a * 31) ^ (p.b as int)
+	}
+
+	func f0 = (int x0, out int) {
+		var r0 = x0
+		var v1 = (((r0 << 49) + (r0 >> 15)) << 56)
+		if ((4294967295 as uint32) | (31 as uint32)) > (switch { case (1000 as int32) < (1 as int32) -> (v1 as uint32) case _ -> (31 as uint32) }) {
+			v1 = (((-7 as int32) << 29) as int)
+			r0 -= ((switch { case (92 as uint8) <= (179 as uint8) -> r0 case _ -> 255 }) + r0)
+			var int[8] a2 = [
+				(switch { case (65537 as uint32) <= (4294967295 as uint32) -> r0 case _ -> v1 }),
+				(switch { case (x0 as uint8) > (x0 as uint8) -> v1 case _ -> v1 }),
+				(switch { case r0 == -1 -> v1 case _ -> 7 }),
+				((r0 << 54) | (r0 >> 10)),
+				(switch { case (0 as int32) != (0 as int32) -> v1 case _ -> v1 }),
+				(v1 & 1000),
+				(7 - v1),
+				63,
+			]
+			for i3 of 0..8 {
+				a2.set(
+					(switch { case (1000 as int32) > (2147483647 as int32) -> 64 case _ -> v1 }) & 7,
+					255,
+				)
+				var v4 = a2.at((4096 & i3) & 7)
+				var v5 = (v1 + 1)
+			}
+		}
+		v1 = (switch { case ((199 as uint8) as uint8) != (((v1 as uint8) << 7) + ((v1 as uint8) >> 1)) -> (r0 as int) case _ -> ((x0 << 10) + (x0 >> 43)) })
+		return r0
+	}
+	func f1 = (int x0, int x1, int x2, out int) {
+		var r6 = x0
+		r6 = (switch { case (56 as uint8) != (f0(x1) as uint8) -> (switch { case (switch { case (r6 as uint8) == (80 as uint8) -> r6 case _ -> 255 }) != (x1 - x1) -> x2 case _ -> (-100 * x1) }) case _ -> ((x2 << 30) | (x2 >> 8)) })
+		var w7 = 0
+		while w7 < 6 {
+			w7 += 1
+			const d8 = ((w7 << 38) ^ (w7 >> 26))
+			if d8 > 0 {
+				r6 = r6 % d8
+			}
+			var w9 = 0
+			while w9 < 7 {
+				w9 += 1
+				const d10 = ((w7 << 26) | (w7 >> 38))
+				if d10 > 0 {
+					r6 = r6 / d10
+				}
+				var v11 = (switch { case (switch { case 3 > x2 -> r6 case _ -> w9 }) > (switch { case (3 as int32) < (x1 as int32) -> r6 case _ -> 0 }) -> (r6 ^ r6) case _ -> (switch { case r6 != 255 -> 1 case _ -> -1 }) })
+				var v12 = r6
+				const d13 = ((212 as uint8) as int)
+				if d13 > 0 {
+					r6 = r6 % d13
+				}
+			}
+		}
+		return r6
+	}
+	func f2 = (int x0, out int) {
+		var r14 = x0
+		r14 = f0(((switch { case (0 as uint32) > (x0 as uint32) -> r14 case _ -> r14 }) >> 45))
+		var v15 = ((((1 as int32) << 23) | ((1 as int32) >> 9))) as int32
+		v15 = (((v15 << 8) ^ (v15 >> 24)) + (switch { case ((f0(x0) as int32) < (f0(2147483648) as int32)) || (3 == r14) -> (f1(
+			-1,
+			x0,
+			7,
+		) as int32) case _ -> (switch { case r14 < 255 -> v15 case _ -> v15 }) }))
+		var v16 = ((65535 as uint32)) as uint32
+		v16 = ((v16 << 7) | (v16 >> 25))
+		for i17 of 0..7 {
+			var int[8] a18 = [
+				(x0 & x0),
+				x0,
+				f0(x0),
+				f0((v15 as int)),
+				(r14 - 31),
+				((r14 << 20) | (r14 >> 44)),
+				(v15 as int),
+				(r14 + 65535),
+			]
+			for i19 of 0..4 {
+				for i20 of 0..1 {
+					var v21 = ((63 - 2147483648) ^ f1(i19, 5, i20))
+					var v22 = ((a18.at(f0(i20) & 7) as uint32)) as uint32
+					var v23 = (((v22 as uint8) & (((99 as uint8) << 7) ^ ((99 as uint8) >> 1)))) as uint8
+					v21 = a18.at(((i19 << 39) | (i19 >> 25)) & 7)
+				}
+				var v24 = 7
+			}
+			var v25 = (((i17 << 14) | (i17 >> 50)) ^ ((v15 as int) ^ x0))
+			var w26 = 0
+			while w26 < 3 {
+				w26 += 1
+				var w27 = 0
+				while w27 < 2 {
+					w27 += 1
+					const d28 = (v15 + v15)
+					if d28 > 0 {
+						v15 = v15 / d28
+					}
+					if (v15 - 65537) == (switch { case x0 == v25 -> v15 case _ -> v15 }) {
+						continue
+					}
+					r14 -= f1(((w26 << 61) ^ (w26 >> 3)), (2147483648 & (v16 as int)), w27)
+					a18.set(
+						w26 & 7,
+						f1(
+							(switch { case (255 as uint32) <= v16 -> r14 case _ -> r14 }),
+							(r14 & x0),
+							i17,
+						),
+					)
+				}
+				if ((234 as uint8) ^ (140 as uint8)) >= ((x0 as uint8) + 31) {
+					continue
+				}
+				var v29 = ((switch { case (v15 >> 29) <= (v16 as int32) -> v15 case _ -> (v15 * (r14 as int32)) })) as int32
+				var v30 = (-100 * v25)
+			}
+			var w31 = 0
+			while w31 < 1 {
+				w31 += 1
+				var v32 = i17
+				var int[8] a33 = [
+					(v25 ^ 255),
+					r14,
+					f1(v25, x0, 2),
+					(i17 + 1000),
+					v32,
+					(w31 + i17),
+					((v25 << 52) + (v25 >> 12)),
+					(i17 * 5),
+				]
+				v16 += ((v16 << 24) + (v16 >> 8))
+				var int[8] a34 = [
+					(w31 * v25),
+					a18.at(-1 & 7),
+					((v25 << 26) ^ (v25 >> 38)),
+					(v25 + (v16 as int)),
+					(x0 ^ -1),
+					63,
+					v25,
+					(x0 + x0),
+				]
+			}
+			if v25 > (i17 | 7) {
+				v15 += (((v15 << 7) | (v15 >> 25)) ^ (v15 * 1000))
+				a18.set(r14 & 7, a18.at(f0(i17) & 7))
+			}
+		}
+		return r14
+	}
+	func f3 = (int x0, int x1, int x2, out int) {
+		var r35 = x0
+		r35 = (((x1 << 2) ^ (x1 >> 62)) | f1(x1, r35, x2))
+		r35 = (((251 as uint8) & (197 as uint8)) as int)
+		return r35
+	}
+	func f4 = (int x0, out int) {
+		var r36 = x0
+		var v37 = 64
+		for i38 of 0..((r36 as int) & 7) {
+			var w39 = 0
+			while w39 < 3 {
+				w39 += 1
+				for i40 of 0..(((x0 << 28) + (x0 >> 36)) & 7) {
+					if (-7 as int32) >= (2 as int32) {
+						break
+					}
+					v37 += (r36 - i38)
+					var v41 = ((2147483648 as uint32)) as uint32
+				}
+				var w42 = 0
+				while w42 < 5 {
+					w42 += 1
+					var p43 = Pair((x0 | v37), (((2 as int32) * (2147483647 as int32))) as int32)
+					p43.a += (r36 * 3)
+					r36 = mix(p43)
+					var int[8] a44 = [
+						(255 >> 56),
+						(r36 | i38),
+						(i38 + 1),
+						(w39 ^ r36),
+						(switch { case (i38 as uint32) != (2147483648 as uint32) -> x0 case _ -> w42 }),
+						(switch { case (1000 as int32) == (65535 as int32) -> w42 case _ -> -100 }),
+						(w42 << 48),
+						(i38 & 65535),
+					]
+					var p45 = Pair((w42 * r36), ((f3(w42, w42, 5) as int32)) as int32)
+					p45.a += ((2 as uint32) as int)
+					r36 = mix(p45)
+					var p46 = Pair(w42, (((255 as int32) ^ (0 as int32))) as int32)
+					p46.a += -1
+					v37 = mix(p46)
+				}
+			}
+			v37 = (((v37 ^ v37) | (x0 ^ i38)) * ((x0 | 7) & x0))
+			for i47 of 0..((r36 >> 38) & 7) {
+				if (((37 as uint8) << 5) + ((37 as uint8) >> 3)) >= (switch { case (31 as uint32) > (255 as uint32) -> (x0 as uint8) case _ -> (24 as uint8) }) {
+					var v48 = ((-1 as int32)) as int32
+					var v49 = ((((36 as uint8) ^ (252 as uint8)) + 1)) as uint8
+					r36 += (((v49 as int) << 38) | ((v49 as int) >> 53))
+					var p50 = Pair((i38 & 5), (((v48 << 29) + (v48 >> 3))) as int32)
+					p50.a += x0
+					v37 = mix(p50)
+				} else {
+					var v51 = ((switch { case (switch { case (7 as int32) > (v37 as int32) -> (0 as uint32) case _ -> (i38 as uint32) }) != ((v37 as uint32) >> 28) -> (switch { case (218 as uint8) < (r36 as uint8) -> (248 as uint8) case _ -> (144 as uint8) }) case _ -> (155 as uint8) })) as uint8
+					var v52 = (((switch { case i47 <= i47 -> (4294967295 as uint32) case _ -> (1 as uint32) }) | (f0(2147483648) as uint32))) as uint32
+					v37 = (((v37 & r36) * ((r36 << 24) ^ (r36 >> 40))) & 65535)
+					r36 = ((((65535 as int32) as int) + x0) + x0)
+				}
+				var v53 = (f2(i38) - 1000)
+				if (4294967295 as uint32) < ((4294967295 as uint32) | (i38 as uint32)) {
+					var v54 = f2((x0 * i47))
+					r36 = v37
+				}
+				for i55 of 0..1 {
+					var v56 = (switch { case ((switch { case (i38 as uint8) >= (122 as uint8) -> i47 case _ -> i38 }) < (x0 - x0)) && ((v53 as int32) == (r36 as int32)) -> (v37 ^ v37) case _ -> (r36 & v53) })
+					v53 += ((i55 >> 14) - i55)
+					var p57 = Pair(i47, (((255 as int32) >> 2)) as int32)
+					p57.a += v56
+					v53 = mix(p57)
+					if (f2(i55) as uint8) >= (switch { case i38 == v53 -> (v53 as uint8) case _ -> (46 as uint8) }) {
+						break
+					}
+				}
+			}
+			var v58 = r36
+		}
+		return r36
+	}
+
+	Console.write("f0 \{f0(7)}\n")
+	Console.write("f0 \{f0(2147483648)}\n")
+	Console.write("f0 \{f0(1)}\n")
+	Console.write("f1 \{f1(-3, 0, 2147483648)}\n")
+	Console.write("f1 \{f1(-1, 7, 0)}\n")
+	Console.write("f1 \{f1(2, -3, -100)}\n")
+	Console.write("f2 \{f2(1000003)}\n")
+	Console.write("f2 \{f2(2)}\n")
+	Console.write("f2 \{f2(63)}\n")
+	Console.write("f3 \{f3(0, -3, 64)}\n")
+	Console.write("f3 \{f3(63, 5, 1000003)}\n")
+	Console.write("f3 \{f3(5, 1, 63)}\n")
+	Console.write("f4 \{f4(7)}\n")
+	Console.write("f4 \{f4(-100)}\n")
+	Console.write("f4 \{f4(0)}\n")
+	t.expect_output("f0 -7
+		"f0 -2147483648
+		"f0 -1
+		"f1 0
+		"f1 0
+		"f1 0
+		"f2 0
+		"f2 0
+		"f2 0
+		"f3 193
+		"f3 193
+		"f3 193
+		"f4 -5629752789937682811
+		"f4 -1700425495923911334
+		"f4 0
+	"")
+}
+
+// seed 4: aarch64 prints what C prints
+pub func test_seed_4_aarch64_prints_what_c_prints_2 = (ref Tester t) {
+	// skip:
+	// differential seed 4
+	struct Pair {
+		var int a
+		var int32 b
+	}
+
+	func mix = (Pair p, out int) {
+		return (p.a * 31) ^ (p.b as int)
+	}
+
+	func f0 = (int x0, out int) {
+		var r0 = x0
+		var v1 = (((r0 << 49) + (r0 >> 15)) << 56)
+		if ((4294967295 as uint32) | (31 as uint32)) > (switch { case (1000 as int32) < (1 as int32) -> (v1 as uint32) case _ -> (31 as uint32) }) {
+			v1 = (((-7 as int32) << 29) as int)
+			r0 -= ((switch { case (92 as uint8) <= (179 as uint8) -> r0 case _ -> 255 }) + r0)
+			var int[8] a2 = [
+				(switch { case (65537 as uint32) <= (4294967295 as uint32) -> r0 case _ -> v1 }),
+				(switch { case (x0 as uint8) > (x0 as uint8) -> v1 case _ -> v1 }),
+				(switch { case r0 == -1 -> v1 case _ -> 7 }),
+				((r0 << 54) | (r0 >> 10)),
+				(switch { case (0 as int32) != (0 as int32) -> v1 case _ -> v1 }),
+				(v1 & 1000),
+				(7 - v1),
+				63,
+			]
+			for i3 of 0..8 {
+				a2.set(
+					(switch { case (1000 as int32) > (2147483647 as int32) -> 64 case _ -> v1 }) & 7,
+					255,
+				)
+				var v4 = a2.at((4096 & i3) & 7)
+				var v5 = (v1 + 1)
+			}
+		}
+		v1 = (switch { case ((199 as uint8) as uint8) != (((v1 as uint8) << 7) + ((v1 as uint8) >> 1)) -> (r0 as int) case _ -> ((x0 << 10) + (x0 >> 43)) })
+		return r0
+	}
+	func f1 = (int x0, int x1, int x2, out int) {
+		var r6 = x0
+		r6 = (switch { case (56 as uint8) != (f0(x1) as uint8) -> (switch { case (switch { case (r6 as uint8) == (80 as uint8) -> r6 case _ -> 255 }) != (x1 - x1) -> x2 case _ -> (-100 * x1) }) case _ -> ((x2 << 30) | (x2 >> 8)) })
+		var w7 = 0
+		while w7 < 6 {
+			w7 += 1
+			const d8 = ((w7 << 38) ^ (w7 >> 26))
+			if d8 > 0 {
+				r6 = r6 % d8
+			}
+			var w9 = 0
+			while w9 < 7 {
+				w9 += 1
+				const d10 = ((w7 << 26) | (w7 >> 38))
+				if d10 > 0 {
+					r6 = r6 / d10
+				}
+				var v11 = (switch { case (switch { case 3 > x2 -> r6 case _ -> w9 }) > (switch { case (3 as int32) < (x1 as int32) -> r6 case _ -> 0 }) -> (r6 ^ r6) case _ -> (switch { case r6 != 255 -> 1 case _ -> -1 }) })
+				var v12 = r6
+				const d13 = ((212 as uint8) as int)
+				if d13 > 0 {
+					r6 = r6 % d13
+				}
+			}
+		}
+		return r6
+	}
+	func f2 = (int x0, out int) {
+		var r14 = x0
+		r14 = f0(((switch { case (0 as uint32) > (x0 as uint32) -> r14 case _ -> r14 }) >> 45))
+		var v15 = ((((1 as int32) << 23) | ((1 as int32) >> 9))) as int32
+		v15 = (((v15 << 8) ^ (v15 >> 24)) + (switch { case ((f0(x0) as int32) < (f0(2147483648) as int32)) || (3 == r14) -> (f1(
+			-1,
+			x0,
+			7,
+		) as int32) case _ -> (switch { case r14 < 255 -> v15 case _ -> v15 }) }))
+		var v16 = ((65535 as uint32)) as uint32
+		v16 = ((v16 << 7) | (v16 >> 25))
+		for i17 of 0..7 {
+			var int[8] a18 = [
+				(x0 & x0),
+				x0,
+				f0(x0),
+				f0((v15 as int)),
+				(r14 - 31),
+				((r14 << 20) | (r14 >> 44)),
+				(v15 as int),
+				(r14 + 65535),
+			]
+			for i19 of 0..4 {
+				for i20 of 0..1 {
+					var v21 = ((63 - 2147483648) ^ f1(i19, 5, i20))
+					var v22 = ((a18.at(f0(i20) & 7) as uint32)) as uint32
+					var v23 = (((v22 as uint8) & (((99 as uint8) << 7) ^ ((99 as uint8) >> 1)))) as uint8
+					v21 = a18.at(((i19 << 39) | (i19 >> 25)) & 7)
+				}
+				var v24 = 7
+			}
+			var v25 = (((i17 << 14) | (i17 >> 50)) ^ ((v15 as int) ^ x0))
+			var w26 = 0
+			while w26 < 3 {
+				w26 += 1
+				var w27 = 0
+				while w27 < 2 {
+					w27 += 1
+					const d28 = (v15 + v15)
+					if d28 > 0 {
+						v15 = v15 / d28
+					}
+					if (v15 - 65537) == (switch { case x0 == v25 -> v15 case _ -> v15 }) {
+						continue
+					}
+					r14 -= f1(((w26 << 61) ^ (w26 >> 3)), (2147483648 & (v16 as int)), w27)
+					a18.set(
+						w26 & 7,
+						f1(
+							(switch { case (255 as uint32) <= v16 -> r14 case _ -> r14 }),
+							(r14 & x0),
+							i17,
+						),
+					)
+				}
+				if ((234 as uint8) ^ (140 as uint8)) >= ((x0 as uint8) + 31) {
+					continue
+				}
+				var v29 = ((switch { case (v15 >> 29) <= (v16 as int32) -> v15 case _ -> (v15 * (r14 as int32)) })) as int32
+				var v30 = (-100 * v25)
+			}
+			var w31 = 0
+			while w31 < 1 {
+				w31 += 1
+				var v32 = i17
+				var int[8] a33 = [
+					(v25 ^ 255),
+					r14,
+					f1(v25, x0, 2),
+					(i17 + 1000),
+					v32,
+					(w31 + i17),
+					((v25 << 52) + (v25 >> 12)),
+					(i17 * 5),
+				]
+				v16 += ((v16 << 24) + (v16 >> 8))
+				var int[8] a34 = [
+					(w31 * v25),
+					a18.at(-1 & 7),
+					((v25 << 26) ^ (v25 >> 38)),
+					(v25 + (v16 as int)),
+					(x0 ^ -1),
+					63,
+					v25,
+					(x0 + x0),
+				]
+			}
+			if v25 > (i17 | 7) {
+				v15 += (((v15 << 7) | (v15 >> 25)) ^ (v15 * 1000))
+				a18.set(r14 & 7, a18.at(f0(i17) & 7))
+			}
+		}
+		return r14
+	}
+	func f3 = (int x0, int x1, int x2, out int) {
+		var r35 = x0
+		r35 = (((x1 << 2) ^ (x1 >> 62)) | f1(x1, r35, x2))
+		r35 = (((251 as uint8) & (197 as uint8)) as int)
+		return r35
+	}
+	func f4 = (int x0, out int) {
+		var r36 = x0
+		var v37 = 64
+		for i38 of 0..((r36 as int) & 7) {
+			var w39 = 0
+			while w39 < 3 {
+				w39 += 1
+				for i40 of 0..(((x0 << 28) + (x0 >> 36)) & 7) {
+					if (-7 as int32) >= (2 as int32) {
+						break
+					}
+					v37 += (r36 - i38)
+					var v41 = ((2147483648 as uint32)) as uint32
+				}
+				var w42 = 0
+				while w42 < 5 {
+					w42 += 1
+					var p43 = Pair((x0 | v37), (((2 as int32) * (2147483647 as int32))) as int32)
+					p43.a += (r36 * 3)
+					r36 = mix(p43)
+					var int[8] a44 = [
+						(255 >> 56),
+						(r36 | i38),
+						(i38 + 1),
+						(w39 ^ r36),
+						(switch { case (i38 as uint32) != (2147483648 as uint32) -> x0 case _ -> w42 }),
+						(switch { case (1000 as int32) == (65535 as int32) -> w42 case _ -> -100 }),
+						(w42 << 48),
+						(i38 & 65535),
+					]
+					var p45 = Pair((w42 * r36), ((f3(w42, w42, 5) as int32)) as int32)
+					p45.a += ((2 as uint32) as int)
+					r36 = mix(p45)
+					var p46 = Pair(w42, (((255 as int32) ^ (0 as int32))) as int32)
+					p46.a += -1
+					v37 = mix(p46)
+				}
+			}
+			v37 = (((v37 ^ v37) | (x0 ^ i38)) * ((x0 | 7) & x0))
+			for i47 of 0..((r36 >> 38) & 7) {
+				if (((37 as uint8) << 5) + ((37 as uint8) >> 3)) >= (switch { case (31 as uint32) > (255 as uint32) -> (x0 as uint8) case _ -> (24 as uint8) }) {
+					var v48 = ((-1 as int32)) as int32
+					var v49 = ((((36 as uint8) ^ (252 as uint8)) + 1)) as uint8
+					r36 += (((v49 as int) << 38) | ((v49 as int) >> 53))
+					var p50 = Pair((i38 & 5), (((v48 << 29) + (v48 >> 3))) as int32)
+					p50.a += x0
+					v37 = mix(p50)
+				} else {
+					var v51 = ((switch { case (switch { case (7 as int32) > (v37 as int32) -> (0 as uint32) case _ -> (i38 as uint32) }) != ((v37 as uint32) >> 28) -> (switch { case (218 as uint8) < (r36 as uint8) -> (248 as uint8) case _ -> (144 as uint8) }) case _ -> (155 as uint8) })) as uint8
+					var v52 = (((switch { case i47 <= i47 -> (4294967295 as uint32) case _ -> (1 as uint32) }) | (f0(2147483648) as uint32))) as uint32
+					v37 = (((v37 & r36) * ((r36 << 24) ^ (r36 >> 40))) & 65535)
+					r36 = ((((65535 as int32) as int) + x0) + x0)
+				}
+				var v53 = (f2(i38) - 1000)
+				if (4294967295 as uint32) < ((4294967295 as uint32) | (i38 as uint32)) {
+					var v54 = f2((x0 * i47))
+					r36 = v37
+				}
+				for i55 of 0..1 {
+					var v56 = (switch { case ((switch { case (i38 as uint8) >= (122 as uint8) -> i47 case _ -> i38 }) < (x0 - x0)) && ((v53 as int32) == (r36 as int32)) -> (v37 ^ v37) case _ -> (r36 & v53) })
+					v53 += ((i55 >> 14) - i55)
+					var p57 = Pair(i47, (((255 as int32) >> 2)) as int32)
+					p57.a += v56
+					v53 = mix(p57)
+					if (f2(i55) as uint8) >= (switch { case i38 == v53 -> (v53 as uint8) case _ -> (46 as uint8) }) {
+						break
+					}
+				}
+			}
+			var v58 = r36
+		}
+		return r36
+	}
+
+	Console.write("f0 \{f0(7)}\n")
+	Console.write("f0 \{f0(2147483648)}\n")
+	Console.write("f0 \{f0(1)}\n")
+	Console.write("f1 \{f1(-3, 0, 2147483648)}\n")
+	Console.write("f1 \{f1(-1, 7, 0)}\n")
+	Console.write("f1 \{f1(2, -3, -100)}\n")
+	Console.write("f2 \{f2(1000003)}\n")
+	Console.write("f2 \{f2(2)}\n")
+	Console.write("f2 \{f2(63)}\n")
+	Console.write("f3 \{f3(0, -3, 64)}\n")
+	Console.write("f3 \{f3(63, 5, 1000003)}\n")
+	Console.write("f3 \{f3(5, 1, 63)}\n")
+	Console.write("f4 \{f4(7)}\n")
+	Console.write("f4 \{f4(-100)}\n")
+	Console.write("f4 \{f4(0)}\n")
+	t.expect_output("f0 -7
+		"f0 -2147483648
+		"f0 -1
+		"f1 0
+		"f1 0
+		"f1 0
+		"f2 0
+		"f2 0
+		"f2 0
+		"f3 193
+		"f3 193
+		"f3 193
+		"f4 -5629752789937682811
+		"f4 -1700425495923911334
+		"f4 0
+	"")
+}
+
+pub func test_seed_5_aarch64_prints_what_c_prints = (ref Tester t) {
+	// differential seed 5
+	struct Pair {
+		var int a
+		var int32 b
+	}
+
+	func mix = (Pair p, out int) {
+		return (p.a * 31) ^ (p.b as int)
+	}
+
+	func f0 = (int x0, int x1, int x2, out int) {
+		var r0 = x0
+		for i1 of 0..6 {
+			const d2 = (0 | x1)
+			if d2 > 0 {
+				r0 = r0 % d2
+			}
+			r0 -= ((switch { case (i1 as uint8) <= (104 as uint8) -> x1 case _ -> x2 }) + ((x1 << 14) + (x1 >> 46)))
+			if (147 as uint8) >= ((2 as uint8) | (87 as uint8)) {
+				r0 *= (r0 ^ (x0 & 3))
+				var p3 = Pair(5, (((1000 as int32) >> 30)) as int32)
+				p3.a += (switch { case x0 <= i1 -> x0 case _ -> x2 })
+				r0 = mix(p3)
+				r0 += ((r0 << 47) + (r0 >> 17))
+				var p4 = Pair((x2 as int), ((-7 as int32)) as int32)
+				p4.a += (i1 | x2)
+				r0 = mix(p4)
+			} else {
+				var v5 = (switch { case (x0 as uint32) <= ((0 as uint32) ^ (65535 as uint32)) -> (x1 | 63) case _ -> (switch { case r0 > -3 -> r0 case _ -> x0 }) })
+				v5 = ((x1 << 51) | (x1 >> 13))
+				if ((r0 << 51) >= (x2 >> 36)) && (r0 > x2) {
+					break
+				}
+			}
+			if ((x1 & r0) <= r0) && ((((x1 as uint8) << 7) < ((175 as uint8) + (132 as uint8))) && ((27 as uint8) != (126 as uint8))) {
+				var v6 = ((((2 as int32) << 8) + ((2 as int32) >> 7))) as int32
+				if ((v6 ^ v6) < (v6 - v6)) && ((250 as uint8) > (165 as uint8)) {
+					break
+				}
+			} else {
+				if ((-1000 as int32) + (x0 as int32)) >= ((-7 as int32) ^ (0 as int32)) {
+					r0 = i1
+					var p7 = Pair((x2 + x2), (((7 as int32) & (x1 as int32))) as int32)
+					p7.a += (x1 - 3)
+					r0 = mix(p7)
+				}
+				r0 += i1
+				var v8 = ((((255 as uint32) << 6) >> 3)) as uint32
+			}
+			var v9 = (switch { case (x1 - 63) >= ((x1 as uint8) as int) -> (i1 & x2) case _ -> (x1 << 45) })
+		}
+		var v10 = ((r0 as int32)) as int32
+		var p11 = Pair(
+			(x1 * x1),
+			((switch { case (31 as uint32) >= (65537 as uint32) -> v10 case _ -> (-1 as int32) })) as int32,
+		)
+		p11.a += (x0 ^ 1)
+		v10 = (mix(p11) as int32)
+		return r0
+	}
+	func f1 = (int x0, int x1, int x2, out int) {
+		var r12 = x0
+		if ((x0 as int32) >> 19) > ((0 as int32) - 65535) {
+			var int[8] a13 = [
+				(x1 - x1),
+				f0(r12, 3, x0),
+				(switch { case x0 > x0 -> r12 case _ -> x1 }),
+				(x1 * r12),
+				(64 ^ x2),
+				((r12 << 11) | (r12 >> 53)),
+				x0,
+				((2 as uint32) as int),
+			]
+			for i14 of 0..4 {
+				var w15 = 0
+				while w15 < 4 {
+					w15 += 1
+					r12 = ((((i14 << 49) ^ (i14 >> 15)) >> 45) << 25)
+					r12 = (((x0 | r12) & (switch { case (-1 as int32) <= (255 as int32) -> 0 case _ -> x2 })) * a13.at(f0(
+						-100,
+						-100,
+						w15,
+					) & 7))
+					r12 = ((x2 << 60) | (x2 >> 4))
+					var v16 = (r12 | 3)
+				}
+				for i17 of 0..(x2 & 7) {
+					if ((2147483648 as uint32) + (1 as uint32)) > ((0 as uint32) + (1 as uint32)) {
+						break
+					}
+					if (a13.at(1 & 7) <= (switch { case (x2 as uint8) <= (i17 as uint8) -> r12 case _ -> x0 })) || (64 == x2) {
+						continue
+					}
+				}
+				if (a13.at(0 & 7) < ((3 as int32) as int)) || (a13.at(x0 & 7) >= f0(i14, x1, x2)) {
+					var v18 = (((31 as uint32) as int) + f0(x1, -1, x1))
+					v18 = 64
+				}
+				if x0 < (switch { case (255 as int32) <= (x0 as int32) -> x2 case _ -> r12 }) {
+					var v19 = ((((x0 as uint8) << 3) + ((x0 as uint8) >> 5)) as int)
+					var v20 = ((f0((1 + 3), i14, (x1 - 0)) as uint32)) as uint32
+				} else {
+					a13.set((x2 ^ r12) & 7, r12)
+					r12 = f0((r12 ^ r12), (r12 * 65535), f0(2, x1, i14))
+					a13.set((i14 ^ x2) & 7, x0)
+					var p21 = Pair(x2, (((2147483647 as int32) >> 17)) as int32)
+					p21.a += ((2147483647 as int32) as int)
+					r12 = mix(p21)
+				}
+			}
+			var int[8] a22 = [
+				((199 as uint8) as int),
+				(x2 - x0),
+				(x0 - x0),
+				(x0 + x2),
+				(r12 + x2),
+				(x0 - x1),
+				x1,
+				(x2 ^ x0),
+			]
+			var p23 = Pair((r12 ^ 65537), (((1000 as int32) | (x2 as int32))) as int32)
+			p23.a += a13.at(x2 & 7)
+			r12 = mix(p23)
+			var v24 = ((((2 as uint32) & (r12 as uint32)) + 31)) as uint32
+		}
+		r12 = (((switch { case r12 < x2 -> x2 case _ -> 1 }) * (2 as int)) + 65537)
+		r12 = x0
+		r12 += x0
+		r12 = f0(
+			(switch { case ((r12 as int32) < (f0(
+				r12,
+				r12,
+				1,
+			) as int32)) || ((1 as uint32) > (2 as uint32)) -> (x2 | x2) case _ -> (r12 & x0) }),
+			x0,
+			((x1 ^ r12) * (r12 * x0)),
+		)
+		return r12
+	}
+	func f2 = (int x0, out int) {
+		var r25 = x0
+		r25 *= ((x0 << 19) | (x0 >> 45))
+		var w26 = 0
+		while w26 < 1 {
+			w26 += 1
+			var v27 = ((1 as uint32)) as uint32
+			v27 *= ((switch { case v27 <= v27 -> v27 case _ -> v27 }) * (switch { case v27 >= v27 -> (255 as uint32) case _ -> v27 }))
+			var v28 = ((switch { case (switch { case (v27 as uint8) >= (70 as uint8) -> (31 as int32) case _ -> (65535 as int32) }) <= ((7 as int32) * (1 as int32)) -> (f0(
+				1,
+				w26,
+				w26,
+			) as int32) case _ -> (switch { case x0 < w26 -> (r25 as int32) case _ -> (1000 as int32) }) })) as int32
+		}
+		if (switch { case (x0 as uint8) == (r25 as uint8) -> (31 as uint32) case _ -> (x0 as uint32) }) != ((65535 as uint32) - 31) {
+			var p29 = Pair(((r25 << 19) ^ (r25 >> 45)), (((x0 as int32) & (1 as int32))) as int32)
+			p29.a += (r25 | x0)
+			r25 = mix(p29)
+			var v30 = ((7 >> 54) & (2147483648 | 1000))
+		} else {
+			var v31 = ((((31 as int32) << 25) ^ ((31 as int32) >> 7))) as int32
+			v31 -= (r25 as int32)
+			if ((-1 as int32) ^ v31) > (v31 as int32) {
+				var w32 = 0
+				while w32 < 4 {
+					w32 += 1
+					r25 += ((x0 - 31) & (r25 | w32))
+					var v33 = (switch { case (r25 << 45) == (switch { case w32 == x0 -> r25 case _ -> x0 }) -> (w32 * 65537) case _ -> (255 >> 4) })
+					v31 = (switch { case (4294967295 as uint32) == (((r25 as uint32) << 3) ^ ((r25 as uint32) >> 29)) -> (1000 as int32) case _ -> (f1(
+						(w32 * x0),
+						(switch { case x0 != r25 -> v33 case _ -> -3 }),
+						(switch { case (r25 as uint8) > (117 as uint8) -> 63 case _ -> v33 }),
+					) as int32) })
+					r25 *= ((switch { case v31 >= v31 -> w32 case _ -> w32 }) + (v31 as int))
+				}
+				var p34 = Pair(
+					(switch { case (65535 as uint32) == (255 as uint32) -> r25 case _ -> 255 }),
+					(((v31 << 7) | (v31 >> 25))) as int32,
+				)
+				p34.a += (r25 ^ r25)
+				v31 = (mix(p34) as int32)
+			}
+			r25 = ((f0(
+				(switch { case (r25 as uint32) >= (x0 as uint32) -> x0 case _ -> r25 }),
+				((1 << 47) ^ (1 >> 17)),
+				r25,
+			) as uint32) as int)
+			v31 = v31
+			r25 *= ((x0 << 9) + 3)
+		}
+		var v35 = ((r25 * x0) ^ r25)
+		v35 *= (((v35 << 38) ^ (v35 >> 26)) ^ (x0 >> 60))
+		return r25
+	}
+	func f3 = (int x0, int x1, out int) {
+		var r36 = x0
+		var w37 = 0
+		while w37 < 6 {
+			w37 += 1
+			var int[8] a38 = [
+				(x1 * r36),
+				w37,
+				(r36 << 16),
+				w37,
+				f0(w37, 3, -1),
+				(switch { case (x0 as int32) > (-1000 as int32) -> 1000003 case _ -> x0 }),
+				(w37 + 31),
+				((1000 as int32) as int),
+			]
+			var v39 = ((171 as uint8)) as uint8
+			v39 -= ((f0(w37, -3, x0) as uint8) + v39)
+		}
+		var int[8] a40 = [
+			(x1 << 44),
+			(switch { case (55 as uint8) != (x0 as uint8) -> x0 case _ -> x1 }),
+			(switch { case (-1 as int32) > (255 as int32) -> x0 case _ -> 1000003 }),
+			(x1 & 1),
+			f2(r36),
+			(r36 * x0),
+			(switch { case (-1000 as int32) <= (2147483647 as int32) -> x0 case _ -> x1 }),
+			(switch { case x1 >= r36 -> x1 case _ -> 2147483648 }),
+		]
+		r36 = ((x0 << 35) + (x0 >> 29))
+		r36 *= (x0 & (r36 * x0))
+		const d41 = (x1 * x0)
+		if d41 > 0 {
+			r36 = r36 % d41
+		}
+		return r36
+	}
+
+	Console.write("f0 \{f0(64, -1, 4096)}\n")
+	Console.write("f0 \{f0(3, 0, 64)}\n")
+	Console.write("f0 \{f0(0, 7, 1000003)}\n")
+	Console.write("f1 \{f1(-3, 1000003, 3)}\n")
+	Console.write("f1 \{f1(1000003, 3, 3)}\n")
+	Console.write("f1 \{f1(-100, -100, -100)}\n")
+	Console.write("f2 \{f2(64)}\n")
+	Console.write("f2 \{f2(-3)}\n")
+	Console.write("f2 \{f2(2)}\n")
+	Console.write("f3 \{f3(2, 3)}\n")
+	Console.write("f3 \{f3(3, 0)}\n")
+	Console.write("f3 \{f3(255, 5)}\n")
+	t.expect_output("f0 -254105
+		"f0 -4121
+		"f0 -62000300
+		"f1 1116007667
+		"f1 -8194435047727834717
+		"f1 -203360158
+		"f2 34902963684116416
+		"f2 48758752
+		"f2 34084925472830
+		"f3 0
+		"f3 0
+		"f3 0
+	"")
+}
+
+// seed 5: aarch64 prints what C prints
+pub func test_seed_5_aarch64_prints_what_c_prints_2 = (ref Tester t) {
+	// skip:
+	// differential seed 5
+	struct Pair {
+		var int a
+		var int32 b
+	}
+
+	func mix = (Pair p, out int) {
+		return (p.a * 31) ^ (p.b as int)
+	}
+
+	func f0 = (int x0, int x1, int x2, out int) {
+		var r0 = x0
+		for i1 of 0..6 {
+			const d2 = (0 | x1)
+			if d2 > 0 {
+				r0 = r0 % d2
+			}
+			r0 -= ((switch { case (i1 as uint8) <= (104 as uint8) -> x1 case _ -> x2 }) + ((x1 << 14) + (x1 >> 46)))
+			if (147 as uint8) >= ((2 as uint8) | (87 as uint8)) {
+				r0 *= (r0 ^ (x0 & 3))
+				var p3 = Pair(5, (((1000 as int32) >> 30)) as int32)
+				p3.a += (switch { case x0 <= i1 -> x0 case _ -> x2 })
+				r0 = mix(p3)
+				r0 += ((r0 << 47) + (r0 >> 17))
+				var p4 = Pair((x2 as int), ((-7 as int32)) as int32)
+				p4.a += (i1 | x2)
+				r0 = mix(p4)
+			} else {
+				var v5 = (switch { case (x0 as uint32) <= ((0 as uint32) ^ (65535 as uint32)) -> (x1 | 63) case _ -> (switch { case r0 > -3 -> r0 case _ -> x0 }) })
+				v5 = ((x1 << 51) | (x1 >> 13))
+				if ((r0 << 51) >= (x2 >> 36)) && (r0 > x2) {
+					break
+				}
+			}
+			if ((x1 & r0) <= r0) && ((((x1 as uint8) << 7) < ((175 as uint8) + (132 as uint8))) && ((27 as uint8) != (126 as uint8))) {
+				var v6 = ((((2 as int32) << 8) + ((2 as int32) >> 7))) as int32
+				if ((v6 ^ v6) < (v6 - v6)) && ((250 as uint8) > (165 as uint8)) {
+					break
+				}
+			} else {
+				if ((-1000 as int32) + (x0 as int32)) >= ((-7 as int32) ^ (0 as int32)) {
+					r0 = i1
+					var p7 = Pair((x2 + x2), (((7 as int32) & (x1 as int32))) as int32)
+					p7.a += (x1 - 3)
+					r0 = mix(p7)
+				}
+				r0 += i1
+				var v8 = ((((255 as uint32) << 6) >> 3)) as uint32
+			}
+			var v9 = (switch { case (x1 - 63) >= ((x1 as uint8) as int) -> (i1 & x2) case _ -> (x1 << 45) })
+		}
+		var v10 = ((r0 as int32)) as int32
+		var p11 = Pair(
+			(x1 * x1),
+			((switch { case (31 as uint32) >= (65537 as uint32) -> v10 case _ -> (-1 as int32) })) as int32,
+		)
+		p11.a += (x0 ^ 1)
+		v10 = (mix(p11) as int32)
+		return r0
+	}
+	func f1 = (int x0, int x1, int x2, out int) {
+		var r12 = x0
+		if ((x0 as int32) >> 19) > ((0 as int32) - 65535) {
+			var int[8] a13 = [
+				(x1 - x1),
+				f0(r12, 3, x0),
+				(switch { case x0 > x0 -> r12 case _ -> x1 }),
+				(x1 * r12),
+				(64 ^ x2),
+				((r12 << 11) | (r12 >> 53)),
+				x0,
+				((2 as uint32) as int),
+			]
+			for i14 of 0..4 {
+				var w15 = 0
+				while w15 < 4 {
+					w15 += 1
+					r12 = ((((i14 << 49) ^ (i14 >> 15)) >> 45) << 25)
+					r12 = (((x0 | r12) & (switch { case (-1 as int32) <= (255 as int32) -> 0 case _ -> x2 })) * a13.at(f0(
+						-100,
+						-100,
+						w15,
+					) & 7))
+					r12 = ((x2 << 60) | (x2 >> 4))
+					var v16 = (r12 | 3)
+				}
+				for i17 of 0..(x2 & 7) {
+					if ((2147483648 as uint32) + (1 as uint32)) > ((0 as uint32) + (1 as uint32)) {
+						break
+					}
+					if (a13.at(1 & 7) <= (switch { case (x2 as uint8) <= (i17 as uint8) -> r12 case _ -> x0 })) || (64 == x2) {
+						continue
+					}
+				}
+				if (a13.at(0 & 7) < ((3 as int32) as int)) || (a13.at(x0 & 7) >= f0(i14, x1, x2)) {
+					var v18 = (((31 as uint32) as int) + f0(x1, -1, x1))
+					v18 = 64
+				}
+				if x0 < (switch { case (255 as int32) <= (x0 as int32) -> x2 case _ -> r12 }) {
+					var v19 = ((((x0 as uint8) << 3) + ((x0 as uint8) >> 5)) as int)
+					var v20 = ((f0((1 + 3), i14, (x1 - 0)) as uint32)) as uint32
+				} else {
+					a13.set((x2 ^ r12) & 7, r12)
+					r12 = f0((r12 ^ r12), (r12 * 65535), f0(2, x1, i14))
+					a13.set((i14 ^ x2) & 7, x0)
+					var p21 = Pair(x2, (((2147483647 as int32) >> 17)) as int32)
+					p21.a += ((2147483647 as int32) as int)
+					r12 = mix(p21)
+				}
+			}
+			var int[8] a22 = [
+				((199 as uint8) as int),
+				(x2 - x0),
+				(x0 - x0),
+				(x0 + x2),
+				(r12 + x2),
+				(x0 - x1),
+				x1,
+				(x2 ^ x0),
+			]
+			var p23 = Pair((r12 ^ 65537), (((1000 as int32) | (x2 as int32))) as int32)
+			p23.a += a13.at(x2 & 7)
+			r12 = mix(p23)
+			var v24 = ((((2 as uint32) & (r12 as uint32)) + 31)) as uint32
+		}
+		r12 = (((switch { case r12 < x2 -> x2 case _ -> 1 }) * (2 as int)) + 65537)
+		r12 = x0
+		r12 += x0
+		r12 = f0(
+			(switch { case ((r12 as int32) < (f0(
+				r12,
+				r12,
+				1,
+			) as int32)) || ((1 as uint32) > (2 as uint32)) -> (x2 | x2) case _ -> (r12 & x0) }),
+			x0,
+			((x1 ^ r12) * (r12 * x0)),
+		)
+		return r12
+	}
+	func f2 = (int x0, out int) {
+		var r25 = x0
+		r25 *= ((x0 << 19) | (x0 >> 45))
+		var w26 = 0
+		while w26 < 1 {
+			w26 += 1
+			var v27 = ((1 as uint32)) as uint32
+			v27 *= ((switch { case v27 <= v27 -> v27 case _ -> v27 }) * (switch { case v27 >= v27 -> (255 as uint32) case _ -> v27 }))
+			var v28 = ((switch { case (switch { case (v27 as uint8) >= (70 as uint8) -> (31 as int32) case _ -> (65535 as int32) }) <= ((7 as int32) * (1 as int32)) -> (f0(
+				1,
+				w26,
+				w26,
+			) as int32) case _ -> (switch { case x0 < w26 -> (r25 as int32) case _ -> (1000 as int32) }) })) as int32
+		}
+		if (switch { case (x0 as uint8) == (r25 as uint8) -> (31 as uint32) case _ -> (x0 as uint32) }) != ((65535 as uint32) - 31) {
+			var p29 = Pair(((r25 << 19) ^ (r25 >> 45)), (((x0 as int32) & (1 as int32))) as int32)
+			p29.a += (r25 | x0)
+			r25 = mix(p29)
+			var v30 = ((7 >> 54) & (2147483648 | 1000))
+		} else {
+			var v31 = ((((31 as int32) << 25) ^ ((31 as int32) >> 7))) as int32
+			v31 -= (r25 as int32)
+			if ((-1 as int32) ^ v31) > (v31 as int32) {
+				var w32 = 0
+				while w32 < 4 {
+					w32 += 1
+					r25 += ((x0 - 31) & (r25 | w32))
+					var v33 = (switch { case (r25 << 45) == (switch { case w32 == x0 -> r25 case _ -> x0 }) -> (w32 * 65537) case _ -> (255 >> 4) })
+					v31 = (switch { case (4294967295 as uint32) == (((r25 as uint32) << 3) ^ ((r25 as uint32) >> 29)) -> (1000 as int32) case _ -> (f1(
+						(w32 * x0),
+						(switch { case x0 != r25 -> v33 case _ -> -3 }),
+						(switch { case (r25 as uint8) > (117 as uint8) -> 63 case _ -> v33 }),
+					) as int32) })
+					r25 *= ((switch { case v31 >= v31 -> w32 case _ -> w32 }) + (v31 as int))
+				}
+				var p34 = Pair(
+					(switch { case (65535 as uint32) == (255 as uint32) -> r25 case _ -> 255 }),
+					(((v31 << 7) | (v31 >> 25))) as int32,
+				)
+				p34.a += (r25 ^ r25)
+				v31 = (mix(p34) as int32)
+			}
+			r25 = ((f0(
+				(switch { case (r25 as uint32) >= (x0 as uint32) -> x0 case _ -> r25 }),
+				((1 << 47) ^ (1 >> 17)),
+				r25,
+			) as uint32) as int)
+			v31 = v31
+			r25 *= ((x0 << 9) + 3)
+		}
+		var v35 = ((r25 * x0) ^ r25)
+		v35 *= (((v35 << 38) ^ (v35 >> 26)) ^ (x0 >> 60))
+		return r25
+	}
+	func f3 = (int x0, int x1, out int) {
+		var r36 = x0
+		var w37 = 0
+		while w37 < 6 {
+			w37 += 1
+			var int[8] a38 = [
+				(x1 * r36),
+				w37,
+				(r36 << 16),
+				w37,
+				f0(w37, 3, -1),
+				(switch { case (x0 as int32) > (-1000 as int32) -> 1000003 case _ -> x0 }),
+				(w37 + 31),
+				((1000 as int32) as int),
+			]
+			var v39 = ((171 as uint8)) as uint8
+			v39 -= ((f0(w37, -3, x0) as uint8) + v39)
+		}
+		var int[8] a40 = [
+			(x1 << 44),
+			(switch { case (55 as uint8) != (x0 as uint8) -> x0 case _ -> x1 }),
+			(switch { case (-1 as int32) > (255 as int32) -> x0 case _ -> 1000003 }),
+			(x1 & 1),
+			f2(r36),
+			(r36 * x0),
+			(switch { case (-1000 as int32) <= (2147483647 as int32) -> x0 case _ -> x1 }),
+			(switch { case x1 >= r36 -> x1 case _ -> 2147483648 }),
+		]
+		r36 = ((x0 << 35) + (x0 >> 29))
+		r36 *= (x0 & (r36 * x0))
+		const d41 = (x1 * x0)
+		if d41 > 0 {
+			r36 = r36 % d41
+		}
+		return r36
+	}
+
+	Console.write("f0 \{f0(64, -1, 4096)}\n")
+	Console.write("f0 \{f0(3, 0, 64)}\n")
+	Console.write("f0 \{f0(0, 7, 1000003)}\n")
+	Console.write("f1 \{f1(-3, 1000003, 3)}\n")
+	Console.write("f1 \{f1(1000003, 3, 3)}\n")
+	Console.write("f1 \{f1(-100, -100, -100)}\n")
+	Console.write("f2 \{f2(64)}\n")
+	Console.write("f2 \{f2(-3)}\n")
+	Console.write("f2 \{f2(2)}\n")
+	Console.write("f3 \{f3(2, 3)}\n")
+	Console.write("f3 \{f3(3, 0)}\n")
+	Console.write("f3 \{f3(255, 5)}\n")
+	t.expect_output("f0 -254105
+		"f0 -4121
+		"f0 -62000300
+		"f1 1116007667
+		"f1 -8194435047727834717
+		"f1 -203360158
+		"f2 34902963684116416
+		"f2 48758752
+		"f2 34084925472830
+		"f3 0
+		"f3 0
+		"f3 0
+	"")
+}
+
+pub func test_seed_6_aarch64_prints_what_c_prints = (ref Tester t) {
+	t.expect_error(
+		"// differential seed 6
+		"struct Pair {
+		"	var int a
+		"	var int32 b
+		"}
+		"
+		"func mix = (Pair p, out int) {
+		"	return (p.a * 31) ^ (p.b as int)
+		"}
+		"
+		"func f0 = (int x0, out int) {
+		"	var r0 = x0
+		"	var v1 = ((r0 as int32)) as int32
+		"	var p2 = Pair(0, (v1) as int32)
+		"	p2.a += (v1 as int)
+		"	v1 = (mix(p2) as int32)
+		"	var p3 = Pair((1000003 ^ -100), ((v1 & v1)) as int32)
+		"	p3.a += (r0 & r0)
+		"	v1 = (mix(p3) as int32)
+		"	for i4 of 0..8 {
+		"		var v5 = ((v1 & (v1 - v1))) as int32
+		"		var v6 = ((((v1 as uint8) * (75 as uint8)) << 2)) as uint8
+		"		r0 = i4
+		"		if ((r0 as int32) as uint8) < (switch { case (65537 as uint32) >= (r0 as uint32) -> v6 case _ -> v6 }) {
+		"			break
+		"		}
+		"		if x0 < (switch { case (31 as int32) == v1 -> i4 case _ -> i4 }) {
+		"			var v7 = ((0 as uint32)) as uint32
+		"			var v8 = ((((65535 as uint32) ^ (r0 as uint32)) as uint32)) as uint32
+		"			v6 -= (switch { case (255 as int32) != (v1 - v1) -> v6 case _ -> v6 })
+		"			for i9 of 0..((0 ^ r0) & 7) {
+		"				const d10 = (i9 + 1)
+		"				if d10 > 0 {
+		"					r0 = r0 / d10
+		"				}
+		"				v8 = (((v8 ^ (i9 as uint32)) - v7) * ((v6 as uint32) ^ ((65535 as int32) as uint32)))
+		"				r0 = ((switch { case ((i4 << 32) | (i4 >> 32)) == (switch { case v6 != v6 -> i9 case _ -> r0 }) -> (switch { case i4 <= i9 -> r0 case _ -> 3 }) case _ -> (i9 << 60) }) ^ ((v1 | v1) as int))
+		"			}
+		"		}
+		"		v6 = v6
+		"	}
+		"	for i11 of 0..((7 | 65537) & 7) {
+		"		if (v1 * (-1000 as int32)) != ((v1 << 6) | (v1 >> 26)) {
+		"			if ((r0 << 53) ^ (r0 >> 11)) <= ((17 as uint8) as int) {
+		"				break
+		"			}
+		"			var v12 = (((71 as uint8) ^ (191 as uint8)) as int)
+		"			v12 = (switch { case ((r0 as uint8) - (173 as uint8)) != ((169 as uint8) << 0) -> (switch { case ((r0 << 29) + (r0 >> 35)) <= (x0 | r0) -> x0 case _ -> (2 & 65535) }) case _ -> ((switch { case -1 <= 4096 -> r0 case _ -> 64 }) | v12) })
+		"		} else {
+		"			const d13 = x0
+		"			if d13 > 0 {
+		"				r0 = r0 / d13
+		"			}
+		"			var v14 = (((v1 + v1) * ((181 as uint8) as int32))) as int32
+		"		}
+		"		if i11 != i11 {
+		"			continue
+		"		}
+		"	}
+		"	return r0
+		"}
+		"func f1 = (int x0, int x1, out int) {
+		"	var r15 = x0
+		"	if ((228 as uint8) >> 2) != (x0 as uint8) {
+		"		r15 = ((-1 << 20) + (-1 >> 44))
+		"		r15 = (255 >> 8)
+		"		var v16 = (((1 as uint32) + (0 as uint32))) as uint32
+		"		var int[8] a17 = [f0(x1), ((v16 as int) - x0), f0(-1), (5 & x0), (switch { case (v16 as int32) > (v16 as int32) -> x1 case _ -> -1 }), (r15 | x1), ((x1 << 16) + (x1 >> 48)), (r15 ^ x1)]
+		"		r15 = 2
+		"	}
+		"	var w18 = 0
+		"	while w18 < 3 {
+		"		w18 += 1
+		"		if (switch { case 255 == w18 -> w18 case _ -> x1 }) != (switch { case (65537 as uint32) <= (2 as uint32) -> 2 case _ -> r15 }) {
+		"			continue
+		"		}
+		"		for i19 of 0..3 {
+		"			var v20 = ((((226 as uint8) + (62 as uint8)) - 200)) as uint8
+		"			r15 -= (switch { case ((v20 >> 3) == (((x0 as uint8) << 5) ^ ((x0 as uint8) >> 3))) || ((0 as int32) >= (-7 as int32)) -> (r15 + w18) case _ -> r15 })
+		"			var v21 = (((((31 as uint32) << 19) | ((31 as uint32) >> 13)) - ((65537 as uint32) | (0 as uint32)))) as uint32
+		"			var v22 = ((switch { case (v20 & (43 as uint8)) > (switch { case (255 as int32) >= (-1000 as int32) -> v20 case _ -> v20 }) -> (((i19 as int32) << 18) | ((i19 as int32) >> 28)) case _ -> ((255 as int32) ^ (1 as int32)) })) as int32
+		"		}
+		"		var w23 = 0
+		"		while w23 < 6 {
+		"			w23 += 1
+		"			for i24 of 0..(2 & 7) {
+		"				r15 = w23
+		"				r15 -= 63
+		"				var v25 = ((2147483648 << 39) + (2147483648 >> 25))
+		"			}
+		"			r15 -= x0
+		"			r15 -= (switch { case w18 == (switch { case r15 <= r15 -> x1 case _ -> x0 }) -> (switch { case (0 as uint32) != (31 as uint32) -> w18 case _ -> r15 }) case _ -> (switch { case (2147483648 as uint32) == (65535 as uint32) -> w23 case _ -> x0 }) })
+		"		}
+		"		var v26 = x0
+		"	}
+		"	const d27 = (255 & 1000)
+		"	if d27 > 0 {
+		"		r15 = r15 / d27
+		"	}
+		"	const d28 = ((r15 as int32) as int)
+		"	if d28 > 0 {
+		"		r15 = r15 / d28
+		"	}
+		"	return r15
+		"}
+		"func f2 = (int x0, out int) {
+		"	var r29 = x0
+		"	if (switch { case (102 as uint8) < (x0 as uint8) -> -1 case _ -> x0 }) >= (5 | r29) {
+		"		r29 *= (f0(r29) >> 31)
+		"		var v30 = ((f0(-3) as uint32)) as uint32
+		"		v30 = ((v30 << 11) ^ (v30 >> 21))
+		"		v30 += (x0 as uint32)
+		"		if ((236 as uint8) >= ((74 as uint8) ^ (251 as uint8))) || (5 == r29) {
+		"			r29 *= (r29 & (r29 * x0))
+		"			var v31 = ((switch { case (31 as uint32) <= v30 -> r29 case _ -> x0 }) * (r29 - 65535))
+		"		}
+		"	} else {
+		"		r29 = (r29 | ((x0 | x0) as int))
+		"		var int[8] a32 = [x0, (r29 * x0), -3, (x0 ^ r29), (r29 & r29), (r29 ^ -1), x0, 1000003]
+		"		var v33 = (x0 * 3)
+		"		var p34 = Pair((x0 ^ 1000), ((-1 as int32)) as int32)
+		"		p34.a += (x0 << 2)
+		"		r29 = mix(p34)
+		"		r29 = v33
+		"	}
+		"	var v35 = x0
+		"	v35 -= r29
+		"	return r29
+		"}
+		"func f3 = (int x0, out int) {
+		"	var r36 = x0
+		"	r36 = 1
+		"	var v37 = ((x0 - r36) - (x0 ^ x0))
+		"	return r36
+		"}
+		"
+		"Console.write(\"f0 \\{f0(-3)}\\n\")
+		"Console.write(\"f0 \\{f0(255)}\\n\")
+		"Console.write(\"f0 \\{f0(2)}\\n\")
+		"Console.write(\"f1 \\{f1(2, 2147483648)}\\n\")
+		"Console.write(\"f1 \\{f1(2147483648, -3)}\\n\")
+		"Console.write(\"f1 \\{f1(3, 7)}\\n\")
+		"Console.write(\"f2 \\{f2(-1)}\\n\")
+		"Console.write(\"f2 \\{f2(63)}\\n\")
+		"Console.write(\"f2 \\{f2(63)}\\n\")
+		"Console.write(\"f3 \\{f3(0)}\\n\")
+		"Console.write(\"f3 \\{f3(-100)}\\n\")
+		"Console.write(\"f3 \\{f3(255)}\\n\")",
+		"type_mismatch",
+		78,
+	)
+}
+
+// seed 6: aarch64 prints what C prints
+pub func test_seed_6_aarch64_prints_what_c_prints_2 = (ref Tester t) {
+	t.expect_error(
+		"// skip:
+		"// differential seed 6
+		"struct Pair {
+		"	var int a
+		"	var int32 b
+		"}
+		"
+		"func mix = (Pair p, out int) {
+		"	return (p.a * 31) ^ (p.b as int)
+		"}
+		"
+		"func f0 = (int x0, out int) {
+		"	var r0 = x0
+		"	var v1 = ((r0 as int32)) as int32
+		"	var p2 = Pair(0, (v1) as int32)
+		"	p2.a += (v1 as int)
+		"	v1 = (mix(p2) as int32)
+		"	var p3 = Pair((1000003 ^ -100), ((v1 & v1)) as int32)
+		"	p3.a += (r0 & r0)
+		"	v1 = (mix(p3) as int32)
+		"	for i4 of 0..8 {
+		"		var v5 = ((v1 & (v1 - v1))) as int32
+		"		var v6 = ((((v1 as uint8) * (75 as uint8)) << 2)) as uint8
+		"		r0 = i4
+		"		if ((r0 as int32) as uint8) < (switch { case (65537 as uint32) >= (r0 as uint32) -> v6 case _ -> v6 }) {
+		"			break
+		"		}
+		"		if x0 < (switch { case (31 as int32) == v1 -> i4 case _ -> i4 }) {
+		"			var v7 = ((0 as uint32)) as uint32
+		"			var v8 = ((((65535 as uint32) ^ (r0 as uint32)) as uint32)) as uint32
+		"			v6 -= (switch { case (255 as int32) != (v1 - v1) -> v6 case _ -> v6 })
+		"			for i9 of 0..((0 ^ r0) & 7) {
+		"				const d10 = (i9 + 1)
+		"				if d10 > 0 {
+		"					r0 = r0 / d10
+		"				}
+		"				v8 = (((v8 ^ (i9 as uint32)) - v7) * ((v6 as uint32) ^ ((65535 as int32) as uint32)))
+		"				r0 = ((switch { case ((i4 << 32) | (i4 >> 32)) == (switch { case v6 != v6 -> i9 case _ -> r0 }) -> (switch { case i4 <= i9 -> r0 case _ -> 3 }) case _ -> (i9 << 60) }) ^ ((v1 | v1) as int))
+		"			}
+		"		}
+		"		v6 = v6
+		"	}
+		"	for i11 of 0..((7 | 65537) & 7) {
+		"		if (v1 * (-1000 as int32)) != ((v1 << 6) | (v1 >> 26)) {
+		"			if ((r0 << 53) ^ (r0 >> 11)) <= ((17 as uint8) as int) {
+		"				break
+		"			}
+		"			var v12 = (((71 as uint8) ^ (191 as uint8)) as int)
+		"			v12 = (switch { case ((r0 as uint8) - (173 as uint8)) != ((169 as uint8) << 0) -> (switch { case ((r0 << 29) + (r0 >> 35)) <= (x0 | r0) -> x0 case _ -> (2 & 65535) }) case _ -> ((switch { case -1 <= 4096 -> r0 case _ -> 64 }) | v12) })
+		"		} else {
+		"			const d13 = x0
+		"			if d13 > 0 {
+		"				r0 = r0 / d13
+		"			}
+		"			var v14 = (((v1 + v1) * ((181 as uint8) as int32))) as int32
+		"		}
+		"		if i11 != i11 {
+		"			continue
+		"		}
+		"	}
+		"	return r0
+		"}
+		"func f1 = (int x0, int x1, out int) {
+		"	var r15 = x0
+		"	if ((228 as uint8) >> 2) != (x0 as uint8) {
+		"		r15 = ((-1 << 20) + (-1 >> 44))
+		"		r15 = (255 >> 8)
+		"		var v16 = (((1 as uint32) + (0 as uint32))) as uint32
+		"		var int[8] a17 = [f0(x1), ((v16 as int) - x0), f0(-1), (5 & x0), (switch { case (v16 as int32) > (v16 as int32) -> x1 case _ -> -1 }), (r15 | x1), ((x1 << 16) + (x1 >> 48)), (r15 ^ x1)]
+		"		r15 = 2
+		"	}
+		"	var w18 = 0
+		"	while w18 < 3 {
+		"		w18 += 1
+		"		if (switch { case 255 == w18 -> w18 case _ -> x1 }) != (switch { case (65537 as uint32) <= (2 as uint32) -> 2 case _ -> r15 }) {
+		"			continue
+		"		}
+		"		for i19 of 0..3 {
+		"			var v20 = ((((226 as uint8) + (62 as uint8)) - 200)) as uint8
+		"			r15 -= (switch { case ((v20 >> 3) == (((x0 as uint8) << 5) ^ ((x0 as uint8) >> 3))) || ((0 as int32) >= (-7 as int32)) -> (r15 + w18) case _ -> r15 })
+		"			var v21 = (((((31 as uint32) << 19) | ((31 as uint32) >> 13)) - ((65537 as uint32) | (0 as uint32)))) as uint32
+		"			var v22 = ((switch { case (v20 & (43 as uint8)) > (switch { case (255 as int32) >= (-1000 as int32) -> v20 case _ -> v20 }) -> (((i19 as int32) << 18) | ((i19 as int32) >> 28)) case _ -> ((255 as int32) ^ (1 as int32)) })) as int32
+		"		}
+		"		var w23 = 0
+		"		while w23 < 6 {
+		"			w23 += 1
+		"			for i24 of 0..(2 & 7) {
+		"				r15 = w23
+		"				r15 -= 63
+		"				var v25 = ((2147483648 << 39) + (2147483648 >> 25))
+		"			}
+		"			r15 -= x0
+		"			r15 -= (switch { case w18 == (switch { case r15 <= r15 -> x1 case _ -> x0 }) -> (switch { case (0 as uint32) != (31 as uint32) -> w18 case _ -> r15 }) case _ -> (switch { case (2147483648 as uint32) == (65535 as uint32) -> w23 case _ -> x0 }) })
+		"		}
+		"		var v26 = x0
+		"	}
+		"	const d27 = (255 & 1000)
+		"	if d27 > 0 {
+		"		r15 = r15 / d27
+		"	}
+		"	const d28 = ((r15 as int32) as int)
+		"	if d28 > 0 {
+		"		r15 = r15 / d28
+		"	}
+		"	return r15
+		"}
+		"func f2 = (int x0, out int) {
+		"	var r29 = x0
+		"	if (switch { case (102 as uint8) < (x0 as uint8) -> -1 case _ -> x0 }) >= (5 | r29) {
+		"		r29 *= (f0(r29) >> 31)
+		"		var v30 = ((f0(-3) as uint32)) as uint32
+		"		v30 = ((v30 << 11) ^ (v30 >> 21))
+		"		v30 += (x0 as uint32)
+		"		if ((236 as uint8) >= ((74 as uint8) ^ (251 as uint8))) || (5 == r29) {
+		"			r29 *= (r29 & (r29 * x0))
+		"			var v31 = ((switch { case (31 as uint32) <= v30 -> r29 case _ -> x0 }) * (r29 - 65535))
+		"		}
+		"	} else {
+		"		r29 = (r29 | ((x0 | x0) as int))
+		"		var int[8] a32 = [x0, (r29 * x0), -3, (x0 ^ r29), (r29 & r29), (r29 ^ -1), x0, 1000003]
+		"		var v33 = (x0 * 3)
+		"		var p34 = Pair((x0 ^ 1000), ((-1 as int32)) as int32)
+		"		p34.a += (x0 << 2)
+		"		r29 = mix(p34)
+		"		r29 = v33
+		"	}
+		"	var v35 = x0
+		"	v35 -= r29
+		"	return r29
+		"}
+		"func f3 = (int x0, out int) {
+		"	var r36 = x0
+		"	r36 = 1
+		"	var v37 = ((x0 - r36) - (x0 ^ x0))
+		"	return r36
+		"}
+		"
+		"Console.write(\"f0 \\{f0(-3)}\\n\")
+		"Console.write(\"f0 \\{f0(255)}\\n\")
+		"Console.write(\"f0 \\{f0(2)}\\n\")
+		"Console.write(\"f1 \\{f1(2, 2147483648)}\\n\")
+		"Console.write(\"f1 \\{f1(2147483648, -3)}\\n\")
+		"Console.write(\"f1 \\{f1(3, 7)}\\n\")
+		"Console.write(\"f2 \\{f2(-1)}\\n\")
+		"Console.write(\"f2 \\{f2(63)}\\n\")
+		"Console.write(\"f2 \\{f2(63)}\\n\")
+		"Console.write(\"f3 \\{f3(0)}\\n\")
+		"Console.write(\"f3 \\{f3(-100)}\\n\")
+		"Console.write(\"f3 \\{f3(255)}\\n\")",
+		"type_mismatch",
+		79,
+	)
+}
+
+pub func test_seed_5113_aarch64_prints_what_c_prints = (ref Tester t) {
+	// differential seed 5113
+	struct Pair {
+		var int a
+		var int32 b
+	}
+
+	func mix = (Pair p, out int) {
+		return (p.a * 31) ^ (p.b as int)
+	}
+
+	func f0 = (int x0, int x1, out int) {
+		var r0 = x0
+		if (-1000 as int32) >= (-1 as int32) {
+			if (switch { case x1 == x0 -> x0 case _ -> x0 }) <= (x1 - r0) {
+				r0 += (switch { case (((191 as uint8) - (17 as uint8)) == ((211 as uint8) * (167 as uint8))) && (x0 >= r0) -> (switch { case 1 <= r0 -> x1 case _ -> r0 }) case _ -> ((3 as int32) as int) })
+				r0 = ((switch { case ((65535 as uint32) << 4) < ((x0 as uint32) * (r0 as uint32)) -> (0 ^ -1) case _ -> ((x1 << 40) ^ (x1 >> 24)) }) & (switch { case ((22 as uint8) | (227 as uint8)) >= ((x0 as uint8) | (160 as uint8)) -> (switch { case (x1 as uint8) <= (41 as uint8) -> r0 case _ -> r0 }) case _ -> (x0 >> 19) }))
+				r0 = ((r0 + 31) & (switch { case x1 >= (x1 | x0) -> (switch { case (0 as int32) < (-1000 as int32) -> x0 case _ -> x0 }) case _ -> (x0 + r0) }))
+				r0 = (switch { case (111 as uint8) < ((120 as uint8) << 4) -> (switch { case ((switch { case (1 as int32) >= (-1 as int32) -> (-1000 as int32) case _ -> (65535 as int32) }) != (-1 as int32)) || ((31 as int32) != (x0 as int32)) -> (r0 >> 43) case _ -> (switch { case (r0 as int32) < (-1000 as int32) -> x1 case _ -> 63 }) }) case _ -> ((switch { case 3 < 7 -> x0 case _ -> 64 }) - (7 * 65535)) })
+			}
+			r0 += (switch { case (r0 as uint32) == (4294967295 as uint32) -> (x1 - 1) case _ -> (x1 & x1) })
+			var w1 = 0
+			while w1 < 6 {
+				w1 += 1
+				var v2 = ((switch { case ((65535 as uint32) & (65537 as uint32)) != (0 as uint32) -> ((122 as uint8) << 3) case _ -> (switch { case (1 as int32) != (x0 as int32) -> (71 as uint8) case _ -> (195 as uint8) }) })) as uint8
+				for i3 of 0..7 {
+					v2 = v2
+					v2 = (((v2 >> 2) | (switch { case w1 > w1 -> v2 case _ -> v2 })) - 1)
+				}
+				if (x0 as int) <= (x0 - 65535) {
+					continue
+				}
+			}
+			var v4 = ((125 as uint8)) as uint8
+			r0 = (switch { case (255 as uint32) != (((2147483648 as uint32) << 20) ^ ((2147483648 as uint32) >> 5)) -> r0 case _ -> (4096 + x1) })
+		} else {
+			const d5 = ((3 as int32) as int)
+			if d5 > 0 {
+				r0 = r0 / d5
+			}
+			r0 -= ((x0 << 52) | (x0 >> 26))
+			r0 = (switch { case (r0 as int) >= (x1 * 1) -> (switch { case r0 == x0 -> x1 case _ -> x0 }) case _ -> (switch { case (2147483648 as uint32) > (x1 as uint32) -> x1 case _ -> x0 }) })
+			r0 = x1
+		}
+		for i6 of 0..9 {
+			if (switch { case (111 as uint8) != (246 as uint8) -> (123 as uint8) case _ -> (x1 as uint8) }) < (46 as uint8) {
+				break
+			}
+			r0 += ((x1 - 5) ^ 3)
+			r0 -= ((2 & x0) * (i6 - r0))
+		}
+		return r0
+	}
+	func f1 = (int x0, int x1, out int) {
+		var r7 = x0
+		r7 = (switch { case (f0(
+			x1,
+			x0,
+		) as uint32) >= ((r7 as uint32) + (2 as uint32)) -> (((-1 << 51) ^ (-1 >> 13)) ^ 1000) case _ -> (switch { case (185 as uint8) >= (x0 as uint8) -> ((x1 << 47) | (x1 >> 17)) case _ -> f0(3, 1) }) })
+		if ((x1 >> 42) <= f0(r7, x1)) || (((r7 << 5) ^ (r7 >> 59)) >= (x1 >> 43)) {
+			for i8 of 0..5 {
+				const d9 = i8
+				if d9 > 0 {
+					r7 = r7 % d9
+				}
+				for i10 of 0..2 {
+					r7 -= i8
+					var v11 = x0
+					const d12 = (switch { case x1 == i8 -> v11 case _ -> 2 })
+					if d12 > 0 {
+						v11 = v11 / d12
+					}
+					var v13 = (((switch { case (1000 as int32) > (v11 as int32) -> (3 as int32) case _ -> (3 as int32) }) * 1)) as int32
+				}
+			}
+			r7 = r7
+		} else {
+			r7 = x1
+			var v14 = (((switch { case r7 >= x0 -> (1000 as int32) case _ -> (7 as int32) }) * ((x1 as int32) | 3))) as int32
+			for i15 of 0..7 {
+				var p16 = Pair((x0 >> 40), ((v14 | v14)) as int32)
+				p16.a += (x0 + x1)
+				v14 = (mix(p16) as int32)
+				var w17 = 0
+				while w17 < 6 {
+					w17 += 1
+					const d18 = (switch { case i15 != i15 -> x1 case _ -> 63 })
+					if d18 > 0 {
+						r7 = r7 / d18
+					}
+					v14 *= ((2 as int32) << 29)
+					var v19 = ((1 as uint32)) as uint32
+				}
+				var v20 = ((((i15 as uint8) | (x1 as uint8)) + (switch { case x0 >= x1 -> (v14 as uint8) case _ -> (r7 as uint8) }))) as uint8
+				for i21 of 0..((x0 - 31) & 7) {
+					v20 -= v20
+					var v22 = 1
+				}
+			}
+			var int[8] a23 = [
+				(x1 + x0),
+				x1,
+				(1000003 - 65537),
+				(r7 ^ -1),
+				(switch { case (x0 as uint8) == (248 as uint8) -> r7 case _ -> x1 }),
+				(63 >> 48),
+				x0,
+				(x0 - 255),
+			]
+		}
+		if (f0(
+			1000003,
+			r7,
+		) < ((-1 << 11) | (-1 >> 53))) || (((switch { case r7 == 4096 -> x0 case _ -> r7 }) <= (x1 * 7)) || ((x1 as int32) != (x0 as int32))) {
+			if (x0 * r7) < (r7 & x1) {
+				r7 = (x1 ^ 65537)
+				r7 = (switch { case ((x1 as uint8) as uint32) > (0 as uint32) -> (switch { case f0(
+					7,
+					x1,
+				) <= (r7 - x0) -> (switch { case (65535 as uint32) == (x0 as uint32) -> x0 case _ -> 255 }) case _ -> (switch { case (2 as int32) < (-1000 as int32) -> r7 case _ -> 1000003 }) }) case _ -> (x1 + ((12 as uint8) as int)) })
+				var v24 = (((85 as uint8) as int) | (x1 ^ r7))
+			} else {
+				const d25 = (r7 - x0)
+				if d25 > 0 {
+					r7 = r7 % d25
+				}
+				if ((x1 & 65537) > ((31 as int32) as int)) || ((1000 as int32) == (31 as int32)) {
+					r7 = (switch { case (1000003 | -1) <= (switch { case (1 as uint32) <= (65537 as uint32) -> x1 case _ -> x0 }) -> ((-100 << 37) ^ (-100 >> 27)) case _ -> (((0 as uint32) as int) as int) })
+					var v26 = ((63 + 7) * f0(x1, r7))
+					r7 = x1
+				}
+				r7 = r7
+				var v27 = ((235 as uint8)) as uint8
+			}
+			r7 *= x0
+		} else {
+			var w28 = 0
+			while w28 < 1 {
+				w28 += 1
+				if (x0 as uint32) < (x1 as uint32) {
+					r7 = f0(
+						((switch { case r7 > x0 -> x1 case _ -> x0 }) - (x0 & x1)),
+						(f0(w28, x1) ^ (w28 >> 37)),
+					)
+					var int[8] a29 = [
+						r7,
+						2147483648,
+						(switch { case -1 > x1 -> x1 case _ -> r7 }),
+						f0(r7, r7),
+						f0(w28, r7),
+						(x0 - 31),
+						((w28 << 49) | (w28 >> 15)),
+						x0,
+					]
+					r7 -= ((x1 << 53) + (x1 >> 11))
+					if (-1 - 65537) == (x1 >> 1) {
+						continue
+					}
+				}
+				var p30 = Pair((w28 & r7), ((f0(r7, x0) as int32)) as int32)
+				p30.a += x1
+				r7 = mix(p30)
+				if ((w28 as uint8) << 4) != ((129 as uint8) & 200) {
+					continue
+				}
+				r7 *= ((r7 | 3) | (r7 >> 33))
+			}
+			var int[8] a31 = [
+				(x1 * r7),
+				(switch { case (175 as uint8) != (140 as uint8) -> x0 case _ -> x1 }),
+				(x0 + x1),
+				x0,
+				f0(x1, 1),
+				x1,
+				f0(r7, x1),
+				(x0 & 1),
+			]
+			var w32 = 0
+			while w32 < 1 {
+				w32 += 1
+				var v33 = ((((x1 as uint8) << 6) as int32)) as int32
+				if (((r7 as uint32) - (r7 as uint32)) < ((31 as uint32) + (2 as uint32))) || (x1 <= w32) {
+					break
+				}
+				const d34 = (v33 * v33)
+				if d34 > 0 {
+					v33 = v33 % d34
+				}
+			}
+			for i35 of 0..(((2147483648 as uint32) as int) & 7) {
+				var v36 = ((((2147483648 as uint32) as uint32) as uint32)) as uint32
+				v36 += (x1 as uint32)
+			}
+			for i37 of 0..(5 & 7) {
+				if ((r7 as uint32) + (65535 as uint32)) == (0 as uint32) {
+					r7 = (((x1 ^ x0) * a31.at(i37 & 7)) << 20)
+					var v38 = ((switch { case (x1 as uint8) >= (a31.at(64 & 7) as uint8) -> (164 as uint8) case _ -> (i37 as uint8) })) as uint8
+					v38 = ((f0((x1 - 65535), (x0 | x1)) as uint8) << 2)
+				} else {
+					r7 *= (x0 | ((63 << 37) | (63 >> 27)))
+					const d39 = ((x0 as int32) as int)
+					if d39 > 0 {
+						r7 = r7 % d39
+					}
+					a31.set(a31.at(5 & 7) & 7, (((1 as uint32) ^ (65535 as uint32)) as int))
+					a31.set(
+						a31.at(3 & 7) & 7,
+						a31.at((switch { case i37 == 63 -> r7 case _ -> x0 }) & 7),
+					)
+				}
+				var v40 = ((a31.at(((x1 << 44) | (x1 >> 20)) & 7) as uint8)) as uint8
+				r7 += ((x0 * 1) | 1000)
+				var w41 = 0
+				while w41 < 3 {
+					w41 += 1
+					r7 = f0((((7 as int32) as int32) as int), ((x0 | 3) - 3))
+					v40 += (((65535 as int32) as uint8) * v40)
+					var v42 = (((r7 as uint32) | ((31 as uint32) * (2147483648 as uint32)))) as uint32
+				}
+			}
+			r7 = (x0 & (x0 & x0))
+		}
+		var w43 = 0
+		while w43 < 6 {
+			w43 += 1
+			var int[8] a44 = [
+				(switch { case 5 >= 7 -> 2 case _ -> w43 }),
+				(x1 ^ 31),
+				0,
+				(switch { case (1 as uint32) != (0 as uint32) -> -3 case _ -> x0 }),
+				(w43 + x1),
+				(x1 + x0),
+				((r7 as uint8) as int),
+				(r7 ^ 65537),
+			]
+			var v45 = ((((7 as int32) ^ (7 as int32)) >> 17)) as int32
+			var p46 = Pair((w43 * w43), ((v45 & (1 as int32))) as int32)
+			p46.a += ((0 << 32) ^ (0 >> 32))
+			v45 = (mix(p46) as int32)
+			const d47 = (x0 | 3)
+			if d47 > 0 {
+				r7 = r7 / d47
+			}
+			r7 -= ((w43 - r7) | (w43 ^ 1))
+			var p48 = Pair(((w43 << 16) + (w43 >> 48)), ((v45 ^ v45)) as int32)
+			p48.a += (x1 ^ r7)
+			r7 = mix(p48)
+		}
+		var v49 = ((175 as uint8)) as uint8
+		return r7
+	}
+	func f2 = (int x0, int x1, out int) {
+		var r50 = x0
+		var v51 = ((((127 as uint8) << 7) ^ ((127 as uint8) >> 1))) as uint8
+		v51 -= (181 as uint8)
+		var int[8] a52 = [
+			(switch { case v51 < (95 as uint8) -> x0 case _ -> r50 }), (switch { case v51 > v51 -> x0 case _ -> r50 }),
+			(x1 as int),
+			(x1 & x0),
+			(r50 * x1),
+			(r50 * x1),
+			(x0 ^ x1),
+			f0(x0, x1),
+		]
+		return r50
+	}
+	func f3 = (int x0, int x1, out int) {
+		var r53 = x0
+		if ((213 as uint8) as int32) != ((0 as int32) - (r53 as int32)) {
+			var v54 = (((f0(0, x0) as int32) - ((r53 as uint8) as int32))) as int32
+			v54 = (((x1 - x0) as uint8) as int32)
+			var v55 = ((v54 & v54) as int)
+		} else {
+			var v56 = ((7 as int32)) as int32
+			v56 = (((1 as int32) >> 18) + (v56 ^ (65535 as int32)))
+			var v57 = ((v56 * (f0(r53, 255) as int32))) as int32
+			for i58 of 0..8 {
+				var v59 = (((v57 as int) * x1) | 65537)
+				v59 += f0((i58 * 2), ((i58 << 25) | (i58 >> 39)))
+			}
+		}
+		var v60 = ((-7 as int32)) as int32
+		r53 = (switch { case (f2(
+			(v60 as int),
+			r53,
+		) as uint8) >= ((119 as uint8) & (v60 as uint8)) -> (switch { case (0 as uint32) != (v60 as uint32) -> r53 case _ -> x1 }) case _ -> ((v60 as int) ^ -3) })
+		if ((v60 as uint32) * (1 as uint32)) < (f2(r53, (v60 as int)) as uint32) {
+			var v61 = (x0 & 1)
+			var v62 = (((((2 as int32) << 27) | ((2 as int32) >> 5)) as uint32)) as uint32
+			for i63 of 0..(x0 & 7) {
+				if v62 == (((255 as uint32) << 4) ^ ((255 as uint32) >> 28)) {
+					v61 = ((switch { case (switch { case (150 as uint8) != (246 as uint8) -> (2 as uint32) case _ -> (x0 as uint32) }) >= (((2147483648 as uint32) << 19) + ((2147483648 as uint32) >> 13)) -> x0 case _ -> ((-1 as int32) as int) }) as int)
+					v61 = (((7 ^ 1) << 24) - f2((x1 & 3), i63))
+				} else {
+					r53 = 63
+					r53 = 64
+					v61 = x0
+				}
+				var p64 = Pair(v61, (v60) as int32)
+				p64.a += ((x1 << 63) | (x1 >> 62))
+				v60 = (mix(p64) as int32)
+				const d65 = ((2 << 19) ^ (2 >> 45))
+				if d65 > 0 {
+					v61 = v61 % d65
+				}
+				v62 += (((v62 << 8) | (v62 >> 24)) >> 27)
+			}
+			var v66 = ((f2(x1, x1) as uint8) as int)
+			v60 = ((switch { case x0 < (v66 + v61) -> (v60 & v60) case _ -> ((v60 << 10) ^ (v60 >> 16)) }) << 19)
+			v60 -= ((f2(v61, -1) as uint8) as int32)
+		} else {
+			var w67 = 0
+			while w67 < 3 {
+				w67 += 1
+				v60 -= ((f2(255, -1) as uint32) as int32)
+				r53 -= (1 << 51)
+				var p68 = Pair(
+					((22 as uint8) as int),
+					((switch { case (x1 as uint32) > (r53 as uint32) -> v60 case _ -> v60 })) as int32,
+				)
+				p68.a += (w67 & x0)
+				r53 = mix(p68)
+			}
+			const d69 = v60
+			if d69 > 0 {
+				v60 = v60 / d69
+			}
+			var p70 = Pair((x1 ^ 1000), (v60) as int32)
+			p70.a += (x1 | r53)
+			r53 = mix(p70)
+		}
+		return r53
+	}
+
+	Console.write("f0 \{f0(4096, 1000003)}\n")
+	Console.write("f0 \{f0(-1, -1)}\n")
+	Console.write("f0 \{f0(-100, 0)}\n")
+	Console.write("f1 \{f1(4096, 2147483648)}\n")
+	Console.write("f1 \{f1(1, -3)}\n")
+	Console.write("f1 \{f1(4096, -100)}\n")
+	Console.write("f2 \{f2(3, 3)}\n")
+	Console.write("f2 \{f2(4096, 7)}\n")
+	Console.write("f2 \{f2(64, -100)}\n")
+	Console.write("f3 \{f3(5, 0)}\n")
+	Console.write("f3 \{f3(3, 4096)}\n")
+	Console.write("f3 \{f3(255, 5)}\n")
+	t.expect_output("f0 9999976
+		"f0 -236176
+		"f0 -72
+		"f1 67606746614
+		"f1 -6968646970422
+		"f1 12035099
+		"f2 3
+		"f2 4096
+		"f2 64
+		"f3 -17025
+		"f3 -158591
+		"f3 -31384
+	"")
+}
+
+// seed 5113: aarch64 prints what C prints
+pub func test_seed_5113_aarch64_prints_what_c_prints_2 = (ref Tester t) {
+	// skip:
+	// differential seed 5113
+	struct Pair {
+		var int a
+		var int32 b
+	}
+
+	func mix = (Pair p, out int) {
+		return (p.a * 31) ^ (p.b as int)
+	}
+
+	func f0 = (int x0, int x1, out int) {
+		var r0 = x0
+		if (-1000 as int32) >= (-1 as int32) {
+			if (switch { case x1 == x0 -> x0 case _ -> x0 }) <= (x1 - r0) {
+				r0 += (switch { case (((191 as uint8) - (17 as uint8)) == ((211 as uint8) * (167 as uint8))) && (x0 >= r0) -> (switch { case 1 <= r0 -> x1 case _ -> r0 }) case _ -> ((3 as int32) as int) })
+				r0 = ((switch { case ((65535 as uint32) << 4) < ((x0 as uint32) * (r0 as uint32)) -> (0 ^ -1) case _ -> ((x1 << 40) ^ (x1 >> 24)) }) & (switch { case ((22 as uint8) | (227 as uint8)) >= ((x0 as uint8) | (160 as uint8)) -> (switch { case (x1 as uint8) <= (41 as uint8) -> r0 case _ -> r0 }) case _ -> (x0 >> 19) }))
+				r0 = ((r0 + 31) & (switch { case x1 >= (x1 | x0) -> (switch { case (0 as int32) < (-1000 as int32) -> x0 case _ -> x0 }) case _ -> (x0 + r0) }))
+				r0 = (switch { case (111 as uint8) < ((120 as uint8) << 4) -> (switch { case ((switch { case (1 as int32) >= (-1 as int32) -> (-1000 as int32) case _ -> (65535 as int32) }) != (-1 as int32)) || ((31 as int32) != (x0 as int32)) -> (r0 >> 43) case _ -> (switch { case (r0 as int32) < (-1000 as int32) -> x1 case _ -> 63 }) }) case _ -> ((switch { case 3 < 7 -> x0 case _ -> 64 }) - (7 * 65535)) })
+			}
+			r0 += (switch { case (r0 as uint32) == (4294967295 as uint32) -> (x1 - 1) case _ -> (x1 & x1) })
+			var w1 = 0
+			while w1 < 6 {
+				w1 += 1
+				var v2 = ((switch { case ((65535 as uint32) & (65537 as uint32)) != (0 as uint32) -> ((122 as uint8) << 3) case _ -> (switch { case (1 as int32) != (x0 as int32) -> (71 as uint8) case _ -> (195 as uint8) }) })) as uint8
+				for i3 of 0..7 {
+					v2 = v2
+					v2 = (((v2 >> 2) | (switch { case w1 > w1 -> v2 case _ -> v2 })) - 1)
+				}
+				if (x0 as int) <= (x0 - 65535) {
+					continue
+				}
+			}
+			var v4 = ((125 as uint8)) as uint8
+			r0 = (switch { case (255 as uint32) != (((2147483648 as uint32) << 20) ^ ((2147483648 as uint32) >> 5)) -> r0 case _ -> (4096 + x1) })
+		} else {
+			const d5 = ((3 as int32) as int)
+			if d5 > 0 {
+				r0 = r0 / d5
+			}
+			r0 -= ((x0 << 52) | (x0 >> 26))
+			r0 = (switch { case (r0 as int) >= (x1 * 1) -> (switch { case r0 == x0 -> x1 case _ -> x0 }) case _ -> (switch { case (2147483648 as uint32) > (x1 as uint32) -> x1 case _ -> x0 }) })
+			r0 = x1
+		}
+		for i6 of 0..9 {
+			if (switch { case (111 as uint8) != (246 as uint8) -> (123 as uint8) case _ -> (x1 as uint8) }) < (46 as uint8) {
+				break
+			}
+			r0 += ((x1 - 5) ^ 3)
+			r0 -= ((2 & x0) * (i6 - r0))
+		}
+		return r0
+	}
+	func f1 = (int x0, int x1, out int) {
+		var r7 = x0
+		r7 = (switch { case (f0(
+			x1,
+			x0,
+		) as uint32) >= ((r7 as uint32) + (2 as uint32)) -> (((-1 << 51) ^ (-1 >> 13)) ^ 1000) case _ -> (switch { case (185 as uint8) >= (x0 as uint8) -> ((x1 << 47) | (x1 >> 17)) case _ -> f0(3, 1) }) })
+		if ((x1 >> 42) <= f0(r7, x1)) || (((r7 << 5) ^ (r7 >> 59)) >= (x1 >> 43)) {
+			for i8 of 0..5 {
+				const d9 = i8
+				if d9 > 0 {
+					r7 = r7 % d9
+				}
+				for i10 of 0..2 {
+					r7 -= i8
+					var v11 = x0
+					const d12 = (switch { case x1 == i8 -> v11 case _ -> 2 })
+					if d12 > 0 {
+						v11 = v11 / d12
+					}
+					var v13 = (((switch { case (1000 as int32) > (v11 as int32) -> (3 as int32) case _ -> (3 as int32) }) * 1)) as int32
+				}
+			}
+			r7 = r7
+		} else {
+			r7 = x1
+			var v14 = (((switch { case r7 >= x0 -> (1000 as int32) case _ -> (7 as int32) }) * ((x1 as int32) | 3))) as int32
+			for i15 of 0..7 {
+				var p16 = Pair((x0 >> 40), ((v14 | v14)) as int32)
+				p16.a += (x0 + x1)
+				v14 = (mix(p16) as int32)
+				var w17 = 0
+				while w17 < 6 {
+					w17 += 1
+					const d18 = (switch { case i15 != i15 -> x1 case _ -> 63 })
+					if d18 > 0 {
+						r7 = r7 / d18
+					}
+					v14 *= ((2 as int32) << 29)
+					var v19 = ((1 as uint32)) as uint32
+				}
+				var v20 = ((((i15 as uint8) | (x1 as uint8)) + (switch { case x0 >= x1 -> (v14 as uint8) case _ -> (r7 as uint8) }))) as uint8
+				for i21 of 0..((x0 - 31) & 7) {
+					v20 -= v20
+					var v22 = 1
+				}
+			}
+			var int[8] a23 = [
+				(x1 + x0),
+				x1,
+				(1000003 - 65537),
+				(r7 ^ -1),
+				(switch { case (x0 as uint8) == (248 as uint8) -> r7 case _ -> x1 }),
+				(63 >> 48),
+				x0,
+				(x0 - 255),
+			]
+		}
+		if (f0(
+			1000003,
+			r7,
+		) < ((-1 << 11) | (-1 >> 53))) || (((switch { case r7 == 4096 -> x0 case _ -> r7 }) <= (x1 * 7)) || ((x1 as int32) != (x0 as int32))) {
+			if (x0 * r7) < (r7 & x1) {
+				r7 = (x1 ^ 65537)
+				r7 = (switch { case ((x1 as uint8) as uint32) > (0 as uint32) -> (switch { case f0(
+					7,
+					x1,
+				) <= (r7 - x0) -> (switch { case (65535 as uint32) == (x0 as uint32) -> x0 case _ -> 255 }) case _ -> (switch { case (2 as int32) < (-1000 as int32) -> r7 case _ -> 1000003 }) }) case _ -> (x1 + ((12 as uint8) as int)) })
+				var v24 = (((85 as uint8) as int) | (x1 ^ r7))
+			} else {
+				const d25 = (r7 - x0)
+				if d25 > 0 {
+					r7 = r7 % d25
+				}
+				if ((x1 & 65537) > ((31 as int32) as int)) || ((1000 as int32) == (31 as int32)) {
+					r7 = (switch { case (1000003 | -1) <= (switch { case (1 as uint32) <= (65537 as uint32) -> x1 case _ -> x0 }) -> ((-100 << 37) ^ (-100 >> 27)) case _ -> (((0 as uint32) as int) as int) })
+					var v26 = ((63 + 7) * f0(x1, r7))
+					r7 = x1
+				}
+				r7 = r7
+				var v27 = ((235 as uint8)) as uint8
+			}
+			r7 *= x0
+		} else {
+			var w28 = 0
+			while w28 < 1 {
+				w28 += 1
+				if (x0 as uint32) < (x1 as uint32) {
+					r7 = f0(
+						((switch { case r7 > x0 -> x1 case _ -> x0 }) - (x0 & x1)),
+						(f0(w28, x1) ^ (w28 >> 37)),
+					)
+					var int[8] a29 = [
+						r7,
+						2147483648,
+						(switch { case -1 > x1 -> x1 case _ -> r7 }),
+						f0(r7, r7),
+						f0(w28, r7),
+						(x0 - 31),
+						((w28 << 49) | (w28 >> 15)),
+						x0,
+					]
+					r7 -= ((x1 << 53) + (x1 >> 11))
+					if (-1 - 65537) == (x1 >> 1) {
+						continue
+					}
+				}
+				var p30 = Pair((w28 & r7), ((f0(r7, x0) as int32)) as int32)
+				p30.a += x1
+				r7 = mix(p30)
+				if ((w28 as uint8) << 4) != ((129 as uint8) & 200) {
+					continue
+				}
+				r7 *= ((r7 | 3) | (r7 >> 33))
+			}
+			var int[8] a31 = [
+				(x1 * r7),
+				(switch { case (175 as uint8) != (140 as uint8) -> x0 case _ -> x1 }),
+				(x0 + x1),
+				x0,
+				f0(x1, 1),
+				x1,
+				f0(r7, x1),
+				(x0 & 1),
+			]
+			var w32 = 0
+			while w32 < 1 {
+				w32 += 1
+				var v33 = ((((x1 as uint8) << 6) as int32)) as int32
+				if (((r7 as uint32) - (r7 as uint32)) < ((31 as uint32) + (2 as uint32))) || (x1 <= w32) {
+					break
+				}
+				const d34 = (v33 * v33)
+				if d34 > 0 {
+					v33 = v33 % d34
+				}
+			}
+			for i35 of 0..(((2147483648 as uint32) as int) & 7) {
+				var v36 = ((((2147483648 as uint32) as uint32) as uint32)) as uint32
+				v36 += (x1 as uint32)
+			}
+			for i37 of 0..(5 & 7) {
+				if ((r7 as uint32) + (65535 as uint32)) == (0 as uint32) {
+					r7 = (((x1 ^ x0) * a31.at(i37 & 7)) << 20)
+					var v38 = ((switch { case (x1 as uint8) >= (a31.at(64 & 7) as uint8) -> (164 as uint8) case _ -> (i37 as uint8) })) as uint8
+					v38 = ((f0((x1 - 65535), (x0 | x1)) as uint8) << 2)
+				} else {
+					r7 *= (x0 | ((63 << 37) | (63 >> 27)))
+					const d39 = ((x0 as int32) as int)
+					if d39 > 0 {
+						r7 = r7 % d39
+					}
+					a31.set(a31.at(5 & 7) & 7, (((1 as uint32) ^ (65535 as uint32)) as int))
+					a31.set(
+						a31.at(3 & 7) & 7,
+						a31.at((switch { case i37 == 63 -> r7 case _ -> x0 }) & 7),
+					)
+				}
+				var v40 = ((a31.at(((x1 << 44) | (x1 >> 20)) & 7) as uint8)) as uint8
+				r7 += ((x0 * 1) | 1000)
+				var w41 = 0
+				while w41 < 3 {
+					w41 += 1
+					r7 = f0((((7 as int32) as int32) as int), ((x0 | 3) - 3))
+					v40 += (((65535 as int32) as uint8) * v40)
+					var v42 = (((r7 as uint32) | ((31 as uint32) * (2147483648 as uint32)))) as uint32
+				}
+			}
+			r7 = (x0 & (x0 & x0))
+		}
+		var w43 = 0
+		while w43 < 6 {
+			w43 += 1
+			var int[8] a44 = [
+				(switch { case 5 >= 7 -> 2 case _ -> w43 }),
+				(x1 ^ 31),
+				0,
+				(switch { case (1 as uint32) != (0 as uint32) -> -3 case _ -> x0 }),
+				(w43 + x1),
+				(x1 + x0),
+				((r7 as uint8) as int),
+				(r7 ^ 65537),
+			]
+			var v45 = ((((7 as int32) ^ (7 as int32)) >> 17)) as int32
+			var p46 = Pair((w43 * w43), ((v45 & (1 as int32))) as int32)
+			p46.a += ((0 << 32) ^ (0 >> 32))
+			v45 = (mix(p46) as int32)
+			const d47 = (x0 | 3)
+			if d47 > 0 {
+				r7 = r7 / d47
+			}
+			r7 -= ((w43 - r7) | (w43 ^ 1))
+			var p48 = Pair(((w43 << 16) + (w43 >> 48)), ((v45 ^ v45)) as int32)
+			p48.a += (x1 ^ r7)
+			r7 = mix(p48)
+		}
+		var v49 = ((175 as uint8)) as uint8
+		return r7
+	}
+	func f2 = (int x0, int x1, out int) {
+		var r50 = x0
+		var v51 = ((((127 as uint8) << 7) ^ ((127 as uint8) >> 1))) as uint8
+		v51 -= (181 as uint8)
+		var int[8] a52 = [
+			(switch { case v51 < (95 as uint8) -> x0 case _ -> r50 }), (switch { case v51 > v51 -> x0 case _ -> r50 }),
+			(x1 as int),
+			(x1 & x0),
+			(r50 * x1),
+			(r50 * x1),
+			(x0 ^ x1),
+			f0(x0, x1),
+		]
+		return r50
+	}
+	func f3 = (int x0, int x1, out int) {
+		var r53 = x0
+		if ((213 as uint8) as int32) != ((0 as int32) - (r53 as int32)) {
+			var v54 = (((f0(0, x0) as int32) - ((r53 as uint8) as int32))) as int32
+			v54 = (((x1 - x0) as uint8) as int32)
+			var v55 = ((v54 & v54) as int)
+		} else {
+			var v56 = ((7 as int32)) as int32
+			v56 = (((1 as int32) >> 18) + (v56 ^ (65535 as int32)))
+			var v57 = ((v56 * (f0(r53, 255) as int32))) as int32
+			for i58 of 0..8 {
+				var v59 = (((v57 as int) * x1) | 65537)
+				v59 += f0((i58 * 2), ((i58 << 25) | (i58 >> 39)))
+			}
+		}
+		var v60 = ((-7 as int32)) as int32
+		r53 = (switch { case (f2(
+			(v60 as int),
+			r53,
+		) as uint8) >= ((119 as uint8) & (v60 as uint8)) -> (switch { case (0 as uint32) != (v60 as uint32) -> r53 case _ -> x1 }) case _ -> ((v60 as int) ^ -3) })
+		if ((v60 as uint32) * (1 as uint32)) < (f2(r53, (v60 as int)) as uint32) {
+			var v61 = (x0 & 1)
+			var v62 = (((((2 as int32) << 27) | ((2 as int32) >> 5)) as uint32)) as uint32
+			for i63 of 0..(x0 & 7) {
+				if v62 == (((255 as uint32) << 4) ^ ((255 as uint32) >> 28)) {
+					v61 = ((switch { case (switch { case (150 as uint8) != (246 as uint8) -> (2 as uint32) case _ -> (x0 as uint32) }) >= (((2147483648 as uint32) << 19) + ((2147483648 as uint32) >> 13)) -> x0 case _ -> ((-1 as int32) as int) }) as int)
+					v61 = (((7 ^ 1) << 24) - f2((x1 & 3), i63))
+				} else {
+					r53 = 63
+					r53 = 64
+					v61 = x0
+				}
+				var p64 = Pair(v61, (v60) as int32)
+				p64.a += ((x1 << 63) | (x1 >> 62))
+				v60 = (mix(p64) as int32)
+				const d65 = ((2 << 19) ^ (2 >> 45))
+				if d65 > 0 {
+					v61 = v61 % d65
+				}
+				v62 += (((v62 << 8) | (v62 >> 24)) >> 27)
+			}
+			var v66 = ((f2(x1, x1) as uint8) as int)
+			v60 = ((switch { case x0 < (v66 + v61) -> (v60 & v60) case _ -> ((v60 << 10) ^ (v60 >> 16)) }) << 19)
+			v60 -= ((f2(v61, -1) as uint8) as int32)
+		} else {
+			var w67 = 0
+			while w67 < 3 {
+				w67 += 1
+				v60 -= ((f2(255, -1) as uint32) as int32)
+				r53 -= (1 << 51)
+				var p68 = Pair(
+					((22 as uint8) as int),
+					((switch { case (x1 as uint32) > (r53 as uint32) -> v60 case _ -> v60 })) as int32,
+				)
+				p68.a += (w67 & x0)
+				r53 = mix(p68)
+			}
+			const d69 = v60
+			if d69 > 0 {
+				v60 = v60 / d69
+			}
+			var p70 = Pair((x1 ^ 1000), (v60) as int32)
+			p70.a += (x1 | r53)
+			r53 = mix(p70)
+		}
+		return r53
+	}
+
+	Console.write("f0 \{f0(4096, 1000003)}\n")
+	Console.write("f0 \{f0(-1, -1)}\n")
+	Console.write("f0 \{f0(-100, 0)}\n")
+	Console.write("f1 \{f1(4096, 2147483648)}\n")
+	Console.write("f1 \{f1(1, -3)}\n")
+	Console.write("f1 \{f1(4096, -100)}\n")
+	Console.write("f2 \{f2(3, 3)}\n")
+	Console.write("f2 \{f2(4096, 7)}\n")
+	Console.write("f2 \{f2(64, -100)}\n")
+	Console.write("f3 \{f3(5, 0)}\n")
+	Console.write("f3 \{f3(3, 4096)}\n")
+	Console.write("f3 \{f3(255, 5)}\n")
+	t.expect_output("f0 9999976
+		"f0 -236176
+		"f0 -72
+		"f1 67606746614
+		"f1 -6968646970422
+		"f1 12035099
+		"f2 3
+		"f2 4096
+		"f2 64
+		"f3 -17025
+		"f3 -158591
+		"f3 -31384
+	"")
+}

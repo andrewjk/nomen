@@ -1,0 +1,419 @@
+import System
+import System::Test
+
+pub func test_the_else_arm_sees_the_negated_condition = (ref Tester t) {
+	func above_zero = (int x: x > 0) {
+		Console.write("\{x}")
+	}
+
+	func find = (int id, out int?) {
+		if id == 1 {
+			return 10
+		}
+		return null
+	}
+
+	func run = (int n) {
+		if n <= 0 {
+			Console.write("no")
+		} else {
+			above_zero(n)
+		}
+	}
+
+	func main = () {
+		run(3)
+	}
+	main()
+	t.expect_output("3")
+}
+
+pub func test_an_exiting_if_arm_with_an_else_proves_the_negation_after = (ref Tester t) {
+	func above_zero = (int x: x > 0) {
+		Console.write("\{x}")
+	}
+
+	func find = (int id, out int?) {
+		if id == 1 {
+			return 10
+		}
+		return null
+	}
+
+	func run = (int n) {
+		if n <= 0 {
+			return
+		} else {
+			Console.write("x")
+		}
+		above_zero(n)
+	}
+
+	func main = () {
+		run(3)
+	}
+	main()
+	t.expect_output("x3")
+}
+
+pub func test_an_exiting_else_arm_proves_the_condition_after = (ref Tester t) {
+	t.expect_compiles(
+		"import System
+		"
+		"func above_zero = (int x: x > 0) {
+		"    Console.write(\"\\{x}\")
+		"}
+		"
+		"func find = (int id, out int?) {
+		"    if id == 1 {
+		"        return 10
+		"    }
+		"    return null
+		"}
+		"
+		"func run = (int n) {
+		"    const a = find(n)
+		"    if a != null && n > 0 {
+		"        Console.write(\"y\")
+		"    } else {
+		"        return
+		"    }
+		"    Console.write(\"\\{a + 1}\")
+		"    above_zero(n)
+		"}
+		"
+		"pub func main = () {
+		"    run(3)
+		"}",
+	)
+}
+
+pub func test_an_null_guard_narrows_every_disjunct = (ref Tester t) {
+	t.expect_compiles(
+		"import System
+		"
+		"func above_zero = (int x: x > 0) {
+		"    Console.write(\"\\{x}\")
+		"}
+		"
+		"func find = (int id, out int?) {
+		"    if id == 1 {
+		"        return 10
+		"    }
+		"    return null
+		"}
+		"
+		"func run = (int n) {
+		"    const a = find(n)
+		"    const b = find(n + 1)
+		"    if a == null || b == null {
+		"        return
+		"    }
+		"    Console.write(\"\\{a + b}\")
+		"}
+		"
+		"pub func main = () {
+		"    run(3)
+		"}",
+	)
+}
+
+pub func test_the_else_of_an_null_check_narrows = (ref Tester t) {
+	func above_zero = (int x: x > 0) {
+		Console.write("\{x}")
+	}
+
+	func find = (int id, out int?) {
+		if id == 1 {
+			return 10
+		}
+		return null
+	}
+
+	func run = (int n) {
+		const a = find(n)
+		if a == null || n <= 0 {
+			Console.write("none")
+		} else {
+			Console.write("\{a + 1}")
+			above_zero(n)
+		}
+	}
+
+	func main = () {
+		run(3)
+	}
+	main()
+	t.expect_output("none")
+}
+
+pub func test_negated_and_grouped_guards_narrow = (ref Tester t) {
+	t.expect_compiles(
+		"import System
+		"
+		"func above_zero = (int x: x > 0) {
+		"    Console.write(\"\\{x}\")
+		"}
+		"
+		"func find = (int id, out int?) {
+		"    if id == 1 {
+		"        return 10
+		"    }
+		"    return null
+		"}
+		"
+		"func run = (int n) {
+		"    const a = find(n)
+		"    if !(a != null) {
+		"        return
+		"    }
+		"    Console.write(\"\\{a + 1}\")
+		"    if !(n > 0) {
+		"        return
+		"    }
+		"    above_zero(n)
+		"}
+		"
+		"pub func main = () {
+		"    run(3)
+		"}",
+	)
+}
+
+pub func test_while_conjuncts_narrow_nullables_and_bounds_in_the_body = (ref Tester t) {
+	func above_zero = (int x: x > 0) {
+		Console.write("\{x}")
+	}
+
+	func find = (int id, out int?) {
+		if id == 1 {
+			return 10
+		}
+		return null
+	}
+
+	func run = (int n) {
+		var a = find(n)
+		while a != null && n > 0 {
+			Console.write("\{a + 1}")
+			above_zero(n)
+			a = find(a + 1)
+		}
+		var i = n
+		while !(i <= 0) {
+			above_zero(i)
+			i = i - 1
+		}
+	}
+
+	func main = () {
+		run(3)
+	}
+	main()
+	t.expect_output("321")
+}
+
+pub func test_the_right_operand_of_sees_the_left_false = (ref Tester t) {
+	t.expect_compiles(
+		"import System
+		"
+		"func above_zero = (int x: x > 0) {
+		"    Console.write(\"\\{x}\")
+		"}
+		"
+		"func find = (int id, out int?) {
+		"    if id == 1 {
+		"        return 10
+		"    }
+		"    return null
+		"}
+		"
+		"func run = (int n) {
+		"    const a = find(n)
+		"    if a == null || a > 3 {
+		"        return
+		"    }
+		"    Console.write(\"\\{a + 1}\")
+		"}
+		"
+		"pub func main = () {
+		"    run(3)
+		"}",
+	)
+}
+
+pub func test_a_fall_through_if_else_proves_nothing_after = (ref Tester t) {
+	t.expect_error(
+		"import System
+		"
+		"func above_zero = (int x: x > 0) {
+		"    Console.write(\"\\{x}\")
+		"}
+		"
+		"func find = (int id, out int?) {
+		"    if id == 1 {
+		"        return 10
+		"    }
+		"    return null
+		"}
+		"
+		"func run = (int n) {
+		"    if n > 0 {
+		"        Console.write(\"a\")
+		"    } else {
+		"        Console.write(\"b\")
+		"    }
+		"    above_zero(n)
+		"}
+		"
+		"pub func main = () {
+		"    run(3)
+		"}",
+		"parameter_constraint_not_verified",
+		20,
+	)
+}
+
+pub func test_a_true_proves_no_disjunct = (ref Tester t) {
+	t.expect_error(
+		"import System
+		"
+		"func above_zero = (int x: x > 0) {
+		"    Console.write(\"\\{x}\")
+		"}
+		"
+		"func find = (int id, out int?) {
+		"    if id == 1 {
+		"        return 10
+		"    }
+		"    return null
+		"}
+		"
+		"func run = (int n) {
+		"    if n > 0 || n < -5 {
+		"        above_zero(n)
+		"    }
+		"}
+		"
+		"pub func main = () {
+		"    run(3)
+		"}",
+		"parameter_constraint_not_verified",
+		16,
+	)
+}
+
+pub func test_the_else_of_proves_no_conjunct = (ref Tester t) {
+	t.expect_error(
+		"import System
+		"
+		"func above_zero = (int x: x > 0) {
+		"    Console.write(\"\\{x}\")
+		"}
+		"
+		"func find = (int id, out int?) {
+		"    if id == 1 {
+		"        return 10
+		"    }
+		"    return null
+		"}
+		"
+		"func run = (int n) {
+		"    const a = find(n)
+		"    if a != null && n > 0 {
+		"        Console.write(\"y\")
+		"    } else {
+		"        Console.write(\"\\{a + 1}\")
+		"    }
+		"}
+		"
+		"pub func main = () {
+		"    run(3)
+		"}",
+		"variable_may_be_null",
+		19,
+	)
+}
+
+pub func test_a_false_null_leaves_the_binding_null = (ref Tester t) {
+	t.expect_error(
+		"import System
+		"
+		"func above_zero = (int x: x > 0) {
+		"    Console.write(\"\\{x}\")
+		"}
+		"
+		"func find = (int id, out int?) {
+		"    if id == 1 {
+		"        return 10
+		"    }
+		"    return null
+		"}
+		"
+		"func run = (int n) {
+		"    const a = find(n)
+		"    if a != null || n > 0 {
+		"        return
+		"    }
+		"    Console.write(\"\\{a + 1}\")
+		"}
+		"
+		"pub func main = () {
+		"    run(3)
+		"}",
+		"variable_may_be_null",
+		19,
+	)
+}
+
+// An `if` / `switch` / `match` expression used directly as a condition. C
+// emitted the `if` statement inside `while (...)` (invalid C); aarch64 freed an
+// arm's string temp after computing the arm's value in x0, clobbering it.
+pub func test_an_if_switch_or_match_expression_as_a_condition = (ref Tester tester) {
+	func is_word = (view string text, out bool) {
+		return text.length > 0 && text != " "
+	}
+
+	func word_start = (string text, int at, out int) {
+		var col = at
+		while if col > 0 -> is_word(text.substring(col - 1, col)) else -> false {
+			col -= 1
+		}
+		return col
+	}
+
+	func kind = (string text, int col, out string) {
+		if if col > 0 -> is_word(text.substring(col - 1, col)) else -> false {
+			return "word"
+		}
+		return "gap"
+	}
+
+	func big = (int n, out bool) {
+		if switch {
+			case n > 100 -> is_word(n.to_string())
+			case _ -> false
+		} {
+			return true
+		}
+		return false
+	}
+
+	func named = (int n, out bool) {
+		if match n {
+			case 1 -> is_word("one")
+			case _ -> false
+		} {
+			return true
+		}
+		return false
+	}
+
+	func main = () {
+		const t = "hello world foo"
+		Console.write_line("\{word_start(t, 9)} \{word_start(t, 3)} \{kind(t, 9)} \{kind(t, 6)}")
+		Console.write_line("\{big(500)} \{big(5)} \{named(1)} \{named(2)}")
+	}
+	main()
+	tester.expect_output("6 0 word gap\ntrue false true false\n")
+}

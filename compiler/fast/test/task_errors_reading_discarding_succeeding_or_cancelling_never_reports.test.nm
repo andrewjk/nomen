@@ -1,0 +1,43 @@
+import System
+import System::Test
+
+error SaveError {
+	case full
+}
+
+func save = (int n, out ! SaveError) {
+	if n == 0 {
+		return .full
+	}
+}
+
+func calc = (int n, out int ! SaveError) {
+	if n == 0 {
+		return .full
+	}
+	return n
+}
+
+func program = () {
+	async {
+		var a = Thread(calc(0)).start()
+		const ra = a.result() !! 7
+		Console.write_line("\{ra}")
+		var _ = Thread(save(0)).start()
+		var c = Coroutine(calc(0)).start()
+		c.discard()
+		c.wait()
+		var d = Thread(calc(5)).start()
+		d.wait()
+		var e = Thread(save(0)).start()
+		e.cancel()
+		e.wait()
+		Console.write_line("done")
+	}
+}
+
+pub func test_reading_discarding_succeeding_or_cancelling_never_reports = (ref Tester t) {
+	t.expect_exit(134)
+	t.expect_output("7\ndone\n")
+	program()
+}

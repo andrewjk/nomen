@@ -1,0 +1,20 @@
+import System
+import System::Test
+
+struct Greeter {
+	pub func greet = (self, out string) {
+		return GREETING
+	}
+}
+
+pub const GREETING = "hello"
+
+func program = () {
+	var g = Greeter()
+	Console.write_line(g.greet())
+}
+
+pub func test_check_method_using_a_const_declared_later_in_the_file = (ref Tester t) {
+	t.expect_output("hello\n")
+	program()
+}

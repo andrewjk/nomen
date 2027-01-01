@@ -1,0 +1,425 @@
+import System
+import System::Test
+
+pub func test_for_defers_in_a_generic_body_and_expands_at_specialization = (ref Tester t) {
+	struct Point {
+		var int x
+		var int y
+	}
+	func describe<T> = (T value, out string) {
+		var s = META.info(T).name + "("
+		#for field of META.info(T).fields {
+			s = s + field.name + " "
+		}
+		s = s + ")"
+		return s
+	}
+	func main = () {
+		Console.write_line(describe(Point(1, 2)))
+	}
+	main()
+	t.expect_output("Point(x y )\n")
+}
+
+pub func test_meta_info_over_an_unknown_type_errors_at_the_loop = (ref Tester t) {
+	t.expect_error(
+		"import System
+		"
+		"		func f = () {
+		"			#for field of META.info(Nope).fields {
+		"				var x = 1
+		"			}
+		"		}",
+		"unknown_type",
+		4,
+	)
+}
+
+pub func test_meta_attr_has_attr_drive_a_generic_metadata_consumer = (ref Tester t) {
+	@sql_table("users")
+	pub mv struct User {
+		@Name("user_name")
+		mv string user_name
+		var int age
+	}
+	func keys<T> = (T value, out string) {
+		var s = META.info(T).attr("sql_table") + ": "
+		#for field of META.info(T).fields {
+			if field.has_attr("rename") {
+				s = s + field.attr("rename")
+			} else {
+				s = s + field.name
+			}
+			s = s + ","
+		}
+		return s
+	}
+	func main = () {
+		Console.write_line(keys(User("jane", 31)))
+	}
+	main()
+	t.expect_output("users: user_name,age,\n")
+}
+
+pub func test_if_with_a_bare_else_mirrors_the_runtime_if = (ref Tester t) {
+	#if META.arch == "c" {
+		Console.write_line("portable path")
+	} else {
+		Console.write_line("not c")
+	}
+	t.expect_output("not c\n")
+}
+
+pub func test_equality_against_a_target_constant_compiles_clean = (ref Tester t) {
+	t.expect_compiles(
+		"#if META.arch == \"c\" { Console.write_line(\"portable path\") }",
+	)
+}
+
+pub func test_conditions_are_bools_a_bare_meta_value_is_an_error = (ref Tester t) {
+	t.expect_error(
+		"#if META.arch { }",
+		"invalid_pragma_condition",
+		1,
+	)
+}
+
+pub func test_a_function_body_may_switch_implementation_per_target = (ref Tester t) {
+	t.expect_compiles(
+		"import System
+		"
+		"		func clamp8 = (int v, out int) {
+		"			#if META.arch == \"aarch64\" {
+		"				return v
+		"			} else {
+		"				if v < 0 { return 0 }
+		"				if v > 255 { return 255 }
+		"				return v
+		"			}
+		"		}",
+	)
+}
+
+pub func test_conditions_compose_ints_and_arithmetic = (ref Tester t) {
+	t.expect_compiles(
+		"#if META.arch == \"c\" && 2 + 3 >= 4 {
+		"	Console.write_line(\"portable path\")
+		"}",
+	)
+}
+
+pub func test_an_error_inside_a_folded_away_arm_never_fires = (ref Tester t) {
+	t.expect_compiles(
+		"#if META.arch == \"js\" {
+		"	#error \"this module needs a native target\"
+		"}",
+	)
+}
+
+pub func test_a_live_error_fails_the_compile_with_its_message = (ref Tester t) {
+	t.expect_error(
+		"import System
+		"#error \"Feature X requires a license header\"",
+		"user_error",
+		2,
+	)
+}
+
+pub func test_an_error_message_can_be_a_comptime_interpolated_string = (ref Tester t) {
+	t.expect_error(
+		"import System
+		"
+		"		struct Point {
+		"			var int x = 0
+		"		}
+		"		func probe = () {
+		"			#for field of META.info(Point).fields {
+		"				#error \"field \\{field.name} is not allowed here\"
+		"			}
+		"		}",
+		"error_message_not_comptime",
+		8,
+	)
+}
+
+pub func test_an_error_message_that_cannot_fold_is_a_compile_error = (ref Tester t) {
+	t.expect_error(
+		"import System
+		"
+		"		func probe = (string name) {
+		"			#error \"bad \\{name}\"
+		"		}",
+		"unknown_value",
+		4,
+	)
+}
+
+pub func test_meta_info_t_field_count_is_a_comptime_int = (ref Tester t) {
+	t.expect_compiles(
+		"import System
+		"
+		"		struct Point {
+		"			var int x
+		"			var int y
+		"		}
+		"		func probe = () {
+		"			var n = META.info(Point).field_count
+		"			if n == 2 {
+		"				Console.write_line(\"two\")
+		"			}
+		"		}",
+	)
+}
+
+pub func test_a_type_body_can_gate_its_own_members_per_target = (ref Tester t) {
+	t.expect_error(
+		"struct Config {
+		"	pub var a = 1
+		"	#if META.arch == \"c\" {
+		"		pub var c_only = 7
+		"	} else {
+		"		pub var portable = 9
+		"	}
+		"}
+		"func probe = (out int) {
+		"	var c = Config()
+		"	return c.c_only
+		"}",
+		"field_not_found",
+		11,
+	)
+}
+
+pub func test_names_a_type_anywhere_a_type_can_go = (ref Tester t) {
+	t.expect_error(
+		"@soa
+		"pub struct Star {
+		"	pub var int x
+		"	pub var float y
+		"}
+		"
+		"#for t of META.types_with(\"soa\") {
+		"	pub mv struct #{t.name}Columns {
+		"		#for f of META.info(#t).fields {
+		"			pub mv #{f.name} = List<#{f.type}>()
+		"		}
+		"		pub func push = (ref self, #{t.name} row) {
+		"			#for f of META.info(#t).fields {
+		"				f.get(self).push(f.get(row))
+		"			}
+		"		}
+		"	}
+		"}
+		"
+		"func probe = () {
+		"	var stars = StarColumns()
+		"	stars.push(Star(3, 8.5))
+		"	stars.push(Star(6, 1.5))
+		"	for x of stars.x {
+		"		Console.write_line(\"\\{x}\")   // 3, then 6
+		"	}
+		"}",
+		"function_not_found",
+		21,
+	)
+}
+
+pub func test_a_struct_body_for_generates_fields_and_methods_via_splices = (ref Tester t) {
+	t.expect_compiles(
+		"pub struct Base {
+		"	pub var a = 1
+		"}
+		"
+		"pub struct Mirror {
+		"	#for field of META.info(Base).fields {
+		"		pub var #{field.name} = 0
+		"		pub var #{field.name}_count = 0
+		"		pub var #{field.type.name} mirrored
+		"		pub func get_#{field.name} = (self, out string) {
+		"			return META.info(#self).name + \".\" + field.name
+		"		}
+		"	}
+		"}
+		"
+		"func probe = (out string) {
+		"	var m = Mirror(0)
+		"	return m.get_a()
+		"}",
+	)
+}
+
+// declaration generation: a struct per reflected field, used by name
+pub func test_declaration_generation_a_struct_per_reflected_field_used_by_name = (ref Tester t) {
+	t.expect_error(
+		"pub struct Config {
+		"	pub var http = 3
+		"	pub var disk = 4
+		"}
+		"
+		"#for field of META.info(Config).fields {
+		"	pub mv struct #{field.name}: Stringable {
+		"		pub var int value
+		"		pub func tag = (self, out string) {
+		"			return META.info(#self).name
+		"		}
+		"	}
+		"}
+		"
+		"func probe = (out string) {
+		"	var h = http(7)
+		"	return h.tag()
+		"}",
+		"function_not_found",
+		16,
+	)
+}
+
+pub func test_declaration_generation_an_enum_per_table_entry = (ref Tester t) {
+	t.expect_compiles(
+		"import System
+		"
+		"		#for w of [\"get\", \"post\"] {
+		"			pub enum Route_#{w} {
+		"				case known
+		"				case unknown
+		"			}
+		"		}
+		"
+		"		var r = Route_get.known",
+	)
+}
+
+// declaration generation: an extend adds peer members to existing types
+pub func test_declaration_generation_an_extend_adds_peer_members_to_existing = (ref Tester tester) {
+	@entity
+	pub struct User {
+		pub var int id
+	}
+
+	#for t of META.types_with("entity") {
+		extend struct #{t.name} {
+			pub func kind = (self, out string) {
+				return t.name
+			}
+		}
+	}
+
+	var u = User(1)
+	Console.write_line(u.kind())
+	tester.expect_output("User\n")
+}
+
+pub func test_declaration_generation_with_a_literal_name_prefix = (ref Tester t) {
+	t.expect_error(
+		"pub struct Ids {
+		"	pub var user = 0
+		"}
+		"
+		"#for field of META.info(Ids).fields {
+		"	pub mv struct id_#{field.name}: Equatable {
+		"		pub var int value
+		"	}
+		"}
+		"
+		"func probe = (out bool) {
+		"	var u = id_user(3)
+		"	return u == u && u.value == 3
+		"}",
+		"function_not_found",
+		12,
+	)
+}
+
+// SPEC.md, "Layout Introspection" — one test per fenced code block. Every
+// block pins the compile target so the fold is deterministic regardless of
+// host (sizes follow the target ABI for fixed-array fields).
+pub func test_size_of_offset_of_fold_from_the_packed_layout = (ref Tester t) {
+	t.expect_compiles(
+		"struct Pair {
+		"	var int64 a
+		"	var int32 b
+		"}
+		"const PAIR_BYTES = META.size_of(Pair)
+		"func probe = () {
+		"	if META.offset_of(Pair, \"b\") == 16 {
+		"		Console.write_line(\"b follows a\")
+		"	}
+		"}",
+	)
+}
+
+pub func test_offset_of_composes_with_field_name_inside_a_for_arm = (ref Tester t) {
+	t.expect_compiles(
+		"struct Pair {
+		"	var int64 a
+		"	var int32 b
+		"}
+		"func dump = () {
+		"	#for field of META.info(Pair).fields {
+		"		if META.offset_of(Pair, field.name) >= 8 {
+		"			Console.write_line(field.name)
+		"		}
+		"	}
+		"}",
+	)
+}
+
+pub func test_offset_of_over_a_missing_field_errors_naming_the_type = (ref Tester t) {
+	t.expect_error(
+		"struct Point {
+		"	var x = 0
+		"	var y = 0
+		"}
+		"func probe = () {
+		"	var a = META.offset_of(Point, \"z\")
+		"}",
+		"meta_offset_of_type",
+		6,
+	)
+}
+
+// docs/SPEC.md, "Type Parameters (`type T`)" — one test per fenced block.
+pub func test_a_non_type_argument_is_rejected_at_the_call = (ref Tester t) {
+	t.expect_error(
+		"import System
+		"
+		"		func f = (type T, out int) {
+		"			return 0
+		"		}
+		"		const int bad = f(\"Point\")",
+		"type_parameter_takes_bare",
+		6,
+	)
+}
+
+// META.is_struct(T) folds per specialization — the dead arm is never checked
+// Prose claims: per-specialization folding eliminates dead arms; a generic
+// function forwards its parameter as a `type` argument.
+pub func test_meta_is_struct_t_folds_per_specialization_the_dead_arm_is_never = (ref Tester t) {
+	func probe = (type T, out string) {
+		if META.is_struct(T) {
+			return struct_path(T)
+		} else {
+			return "builtin:" + META.name(T)
+		}
+	}
+	func main = () {
+		Console.write_line(probe(int))
+	}
+	main()
+	t.expect_output("builtin:int\n")
+}
+
+pub func test_a_generic_parameter_forwards_as_a_type_argument = (ref Tester t) {
+	func inner = (type U, out string) {
+		return META.info(U).name
+	}
+	func outer<T> = (T value, out string) {
+		return inner(T) + " <- " + META.info(T).name
+	}
+	func main = () {
+		Console.write_line(outer(1))
+	}
+	main()
+	t.expect_output("int <- int\n")
+}

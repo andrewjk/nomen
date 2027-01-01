@@ -1,0 +1,14 @@
+import System
+import System::Test
+
+pub const HEX = "\x41"
+pub const JOINED = HEX + "4"
+
+func program = () {
+	Console.write_line(JOINED + "\{JOINED.length}")
+}
+
+pub func test_hex_escape_at_a_part_boundary_keeps_its_2_digit_cap = (ref Tester t) {
+	t.expect_output("A42\n")
+	program()
+}

@@ -1,0 +1,31 @@
+import System
+import System::Test
+
+func bump = (Channel<uint64> report) {
+	report.send(1)
+}
+
+var report = Channel<uint64>() // app-lifetime: the daemon reports on it
+
+func program = () {
+	var d = Thread(bump(report))
+	d.detach()
+	var uint64 up = report.receive() !! 0 // the daemon is up
+	if up == 1 {
+		Console.write_line("detached")
+	}
+}
+
+// Phase R tranche 3: Channel is a mv struct — a daemon has no
+// join to bound a borrow, so the app-lifetime channel is a GLOBAL
+// (process lifetime is its own region proof; the same exemption the
+// detach rule takes). The construction is stored, then detached —
+// the daemon capture rule does not flow-track stored constructions.
+// Audit off, mirroring daemon.test.ts: a daemon killed or still
+// running at process exit leaks its task closure by construction —
+// the detached runner disposes it, but the audit check at main exit
+// races it.
+pub func test_a_stored_daemon_detaches_later = (ref Tester t) {
+	t.expect_output("detached\n")
+	program()
+}

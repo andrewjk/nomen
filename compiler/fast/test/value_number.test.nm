@@ -1,0 +1,66 @@
+import System
+import System::Test
+
+// base=1, off=0: the loop sums (1+0+i) + (1+0+i+1) for i in 0..3 →
+// 1+2 + 2+3 + 3+4 + 4+5 = 24. The hoisted temps must hold the same
+// values across every iteration (cross-iteration reuse), including the
+// wrapping regrouping of the invariant prefix.
+pub func test_behavioral_hoisted_loops_produce_exact_results_on_both_backends = (ref Tester t) {
+	func f = (int base, int off, out int) {
+		var total = 0
+		var i = 0
+		while i < 4 {
+			total = total + (base + off + i) + (base + off + i + 1)
+			i += 1
+		}
+		return total
+	}
+
+	func main = () {
+		Console.write("\{f(1, 0)}")
+	}
+	main()
+	t.expect_output("24")
+}
+
+pub func test_a_loop_written_name_is_not_treated_as_invariant = (ref Tester t) {
+	func f = (int off, out int) {
+		var base = 0
+		var total = 0
+		var i = 0
+		while i < 4 {
+			base = i
+			total = total + (base + i) + (base + i + 1)
+			i += 1
+		}
+		return total
+	}
+
+	func main = () {
+		Console.write("\{f(3)}")
+	}
+	main()
+	t.expect_output("28")
+}
+
+pub func test_occurrences_inside_if_arms_hoist_cross_block_reuse = (ref Tester t) {
+	func f = (int base, int off, out int) {
+		var total = 0
+		var i = 0
+		while i < 4 {
+			if total > 100 {
+				total = total + (base + off + i)
+			} else {
+				total = total + (base + off + i + 1)
+			}
+			i += 1
+		}
+		return total
+	}
+
+	func main = () {
+		Console.write("\{f(1, 0)}")
+	}
+	main()
+	t.expect_output("14")
+}

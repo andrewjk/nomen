@@ -1,0 +1,491 @@
+import System
+import System::Test
+
+pub func test_length_of_list = (ref Tester t) {
+	t.expect_error(
+		"import System
+		"
+		"func f = (ref List<int> xs) { xs.length = 100 }
+		"
+		"pub func main = () {
+		"}",
+		"cannot_assign_readonly",
+		3,
+	)
+}
+
+pub func test_length_of_map = (ref Tester t) {
+	t.expect_error(
+		"import System
+		"
+		"func f = (ref Map<int, int> xs) { xs.length = 100 }
+		"
+		"pub func main = () {
+		"}",
+		"cannot_assign_readonly",
+		3,
+	)
+}
+
+pub func test_length_of_sortedmap = (ref Tester t) {
+	t.expect_error(
+		"import System
+		"
+		"func f = (ref SortedMap<int, int> xs) { xs.length = 100 }
+		"
+		"pub func main = () {
+		"}",
+		"cannot_assign_readonly",
+		3,
+	)
+}
+
+pub func test_length_of_set = (ref Tester t) {
+	t.expect_error(
+		"import System
+		"
+		"func f = (ref Set<int> xs) { xs.length = 100 }
+		"
+		"pub func main = () {
+		"}",
+		"cannot_assign_readonly",
+		3,
+	)
+}
+
+pub func test_length_of_queue = (ref Tester t) {
+	t.expect_error(
+		"import System
+		"
+		"func f = (ref Queue<int> xs) { xs.length = 100 }
+		"
+		"pub func main = () {
+		"}",
+		"cannot_assign_readonly",
+		3,
+	)
+}
+
+pub func test_length_of_priorityqueue = (ref Tester t) {
+	t.expect_error(
+		"import System
+		"
+		"func f = (ref PriorityQueue<int, int> xs) { xs.length = 100 }
+		"
+		"pub func main = () {
+		"}",
+		"cannot_assign_readonly",
+		3,
+	)
+}
+
+pub func test_length_of_stablelist = (ref Tester t) {
+	t.expect_error(
+		"import System
+		"
+		"func f = (ref StableList<int> xs) { xs.length = 100 }
+		"
+		"pub func main = () {
+		"}",
+		"cannot_assign_readonly",
+		3,
+	)
+}
+
+pub func test_count_of_linkedlist = (ref Tester t) {
+	t.expect_error(
+		"import System
+		"
+		"func f = (ref LinkedList<int> xs) { xs.count = 100 }
+		"
+		"pub func main = () {
+		"}",
+		"cannot_assign_readonly",
+		3,
+	)
+}
+
+pub func test_count_of_tree = (ref Tester t) {
+	t.expect_error(
+		"import System
+		"
+		"func f = (ref Tree<int> xs) { xs.count = 100 }
+		"
+		"pub func main = () {
+		"}",
+		"cannot_assign_readonly",
+		3,
+	)
+}
+
+pub func test_count_of_arena = (ref Tester t) {
+	t.expect_error(
+		"import System
+		"
+		"func f = (ref Arena<int> xs) { xs.count = 100 }
+		"
+		"pub func main = () {
+		"}",
+		"cannot_assign_readonly",
+		3,
+	)
+}
+
+pub func test_free_count_of_arena = (ref Tester t) {
+	t.expect_error(
+		"import System
+		"
+		"func f = (ref Arena<int> xs) { xs.free_count = 100 }
+		"
+		"pub func main = () {
+		"}",
+		"cannot_assign_readonly",
+		3,
+	)
+}
+
+pub func test_node_count_of_graph = (ref Tester t) {
+	t.expect_error(
+		"import System
+		"
+		"func f = (ref Graph<int> xs) { xs.node_count = 100 }
+		"
+		"pub func main = () {
+		"}",
+		"cannot_assign_readonly",
+		3,
+	)
+}
+
+pub func test_len_of_bigint = (ref Tester t) {
+	t.expect_error(
+		"import System
+		"
+		"func f = (ref BigInt xs) { xs.len = 100 }
+		"
+		"pub func main = () {
+		"}",
+		"cannot_assign_readonly",
+		3,
+	)
+}
+
+pub func test_xs_length_1 = (ref Tester t) {
+	t.expect_error(
+		"import System
+		"
+		"func take = (int n) {
+		"}
+		"func f = (ref List<int> xs) {
+		"	xs.length += 1
+		"}
+		"
+		"pub func main = () {
+		"}",
+		"cannot_assign_readonly",
+		6,
+	)
+}
+
+pub func test_xs_length_xs_length_1 = (ref Tester t) {
+	t.expect_error(
+		"import System
+		"
+		"func take = (int n) {
+		"}
+		"func f = (ref List<int> xs) {
+		"	xs.length = xs.length - 1
+		"}
+		"
+		"pub func main = () {
+		"}",
+		"cannot_assign_readonly",
+		6,
+	)
+}
+
+pub func test_var_old_mv_xs_length_swap_100 = (ref Tester t) {
+	t.expect_error(
+		"import System
+		"
+		"func take = (int n) {
+		"}
+		"func f = (ref List<int> xs) {
+		"	var old = mv xs.length swap 100
+		"}
+		"
+		"pub func main = () {
+		"}",
+		"cannot_assign_readonly",
+		6,
+	)
+}
+
+pub func test_var_old_0_old_mv_xs_length_swap_100 = (ref Tester t) {
+	t.expect_error(
+		"import System
+		"
+		"func take = (int n) {
+		"}
+		"func f = (ref List<int> xs) {
+		"	var old = 0
+		"	old = mv xs.length swap 100
+		"}
+		"
+		"pub func main = () {
+		"}",
+		"cannot_assign_readonly",
+		7,
+	)
+}
+
+pub func test_take_mv_xs_length_swap_100 = (ref Tester t) {
+	t.expect_error(
+		"import System
+		"
+		"func take = (int n) {
+		"}
+		"func f = (ref List<int> xs) {
+		"	take(mv xs.length swap 100)
+		"}
+		"
+		"pub func main = () {
+		"}",
+		"cannot_assign_readonly",
+		6,
+	)
+}
+
+pub func test_through_a_field_a_ref_argument_or_reflection = (ref Tester t) {
+	t.expect_error(
+		"import System
+		"
+		"mv struct P {
+		"	mv xs = List<int>()
+		"	func f = (ref self) { self.xs.length = 100 }
+		"}
+		"
+		"pub func main = () {
+		"}",
+		"cannot_assign_readonly",
+		5,
+	)
+}
+
+// through a field, a `ref` argument or reflection
+pub func test_through_a_field_a_ref_argument_or_reflection_2 = (ref Tester t) {
+	t.expect_error(
+		"import System
+		"
+		"func grow = (ref int n: n >= 0) { n = 100 }
+		"func f = (ref List<int> xs) { grow(ref xs.length) }
+		"
+		"pub func main = () {
+		"}",
+		"cannot_assign_readonly",
+		4,
+	)
+}
+
+// through a field, a `ref` argument or reflection
+pub func test_through_a_field_a_ref_argument_or_reflection_3 = (ref Tester t) {
+	t.expect_error(
+		"import System
+		"
+		"func put<T> = (ref T target, int n) {
+		"	#for field of META.info(T).fields {
+		"		if field.type.name == \"int\" { field.set(target, n) }
+		"	}
+		"}
+		"func f = (ref LinkedList<int> l) { put(ref l, 100) }
+		"
+		"pub func main = () {
+		"}",
+		"cannot_assign_readonly",
+		5,
+	)
+}
+
+pub func test_changing_a_container_through_its_methods_needs_no_declaration = (ref Tester t) {
+	t.expect_compiles(
+		"import System
+		"
+		"mv struct P {
+		"	mv xs = List<int>()
+		"	func add = (ref self, int v) { self.xs.push(v) }
+		"}
+		"func fill = (ref List<int> xs, ref Map<int, int> m, ref Set<int> s) {
+		"	xs.push(xs.length)
+		"	xs.clear()
+		"	m.set(1, 2)
+		"	m.remove(1)
+		"	s.add(1)
+		"	s.remove(1)
+		"}
+		"func push = (ref List<int> xs, out: xs.length += 1) { xs.push(1) }
+		"
+		"pub func main = () {
+		"}",
+	)
+}
+
+pub func test_a_call_that_declares_nothing_may_have_changed_the_length = (ref Tester t) {
+	t.expect_error(
+		"import System
+		"
+		"func empty = (ref List<int> xs) { xs.clear() }
+		"func f = (ref List<int> xs, int i, out int) {
+		"	if i >= 0 && i < xs.length {
+		"		empty(ref xs)
+		"		return xs.at(i)
+		"	}
+		"	return 0
+		"}
+		"
+		"pub func main = () {
+		"}",
+		"parameter_constraint_not_verified",
+		7,
+	)
+}
+
+pub func test_in_the_field_s_own_struct = (ref Tester t) {
+	t.expect_compiles(
+		"import System
+		"
+		"struct R {
+		"	readonly int n = 0
+		"	func next = (ref self, out int: self.n = 100) {
+		"		var old = mv self.n swap 100
+		"		return old
+		"	}
+		"}
+		"
+		"pub func main = () {
+		"}",
+	)
+}
+
+// in the field's own struct
+pub func test_in_the_field_s_own_struct_2 = (ref Tester t) {
+	t.expect_compiles(
+		"import System
+		"
+		"struct R {
+		"	var int n = 0
+		"	func next = (ref self, out int) {
+		"		var old = mv self.n swap 100
+		"		return old
+		"	}
+		"}
+		"
+		"pub func main = () {
+		"}",
+	)
+}
+
+// in the field's own struct
+pub func test_in_the_field_s_own_struct_3 = (ref Tester t) {
+	t.expect_error(
+		"import System
+		"
+		"struct R {
+		"	const int n = 0
+		"	func next = (ref self, out int) {
+		"		var old = mv self.n swap 100
+		"		return old
+		"	}
+		"}
+		"
+		"pub func main = () {
+		"}",
+		"changes_length_undeclared",
+		7,
+	)
+}
+
+// in the field's own struct
+pub func test_in_the_field_s_own_struct_4 = (ref Tester t) {
+	t.expect_error(
+		"import System
+		"
+		"struct R {
+		"	readonly int n = 0
+		"	func next = (ref self, out int) {
+		"		var old = mv self.n swap 100
+		"		return old
+		"	}
+		"}
+		"
+		"pub func main = () {
+		"}",
+		"changes_length_undeclared",
+		7,
+	)
+}
+
+// in the field's own struct
+pub func test_in_the_field_s_own_struct_5 = (ref Tester t) {
+	t.expect_error(
+		"import System
+		"
+		"struct R {
+		"	readonly int n = 0
+		"	func next = (ref self, out int: self.n += 0) {
+		"		var old = mv self.n swap 100
+		"		return old
+		"	}
+		"}
+		"
+		"pub func main = () {
+		"}",
+		"length_effect_not_met",
+		7,
+	)
+}
+
+pub func test_from_outside = (ref Tester t) {
+	t.expect_error(
+		"import System
+		"
+		"struct R {
+		"	readonly int n = 0
+		"}
+		"func f = (ref R r) {
+		"	var old = mv r.n swap 100
+		"}
+		"
+		"pub func main = () {
+		"}",
+		"cannot_assign_readonly",
+		7,
+	)
+}
+
+// a generic struct writes its own readonly field on another instance
+pub func test_a_generic_struct_writes_its_own_readonly_field_on_another = (ref Tester tester) {
+	mv struct Bag<T> {
+		readonly int n = 0
+		mv xs = List<T>()
+		func add = (ref self, mv T t, out: self.n += 1) {
+			self.xs.push(mv t)
+			self.n += 1
+		}
+		func dup = (self, mv out Bag<T>) {
+			var dst = Bag<T>()
+			dst.xs = self.xs.copy()
+			dst.n = self.n
+			return mv dst
+		}
+	}
+	func main = () {
+		var b = Bag<int>()
+		b.add(3)
+		b.add(4)
+		const c = b.dup()
+		b.add(5)
+		Console.write_line("\{b.n} \{c.n} \{c.xs.length}")
+	}
+	main()
+	tester.expect_output("3 2 2\n")
+}

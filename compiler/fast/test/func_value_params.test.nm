@@ -1,0 +1,861 @@
+import System
+import System::Test
+
+pub func test_a_nullable_struct_parameter = (ref Tester t) {
+	error Bad {
+		case no
+	}
+
+	mv struct Out {
+		var int code
+		mv string text
+	}
+
+	func get = (int n, out Out ! Bad) {
+		if n < 0 {
+			return .no
+		}
+		return Out(n, "v\{n}")
+	}
+	func words = (int n, out List<string> ! Bad) {
+		if n < 0 {
+			return .no
+		}
+		var a = List<string>()
+		a.push("w\{n}")
+		return a
+	}
+	func str = (int n, out string ! Bad) {
+		if n < 0 {
+			return .no
+		}
+		return "s\{n}"
+	}
+
+	struct Pt {
+		var int x
+		var int y
+	}
+	func ap = (func(Pt?, out int) f, Pt? p, out int) {
+		return f(p)
+	}
+	func gx = (Pt? p, out int) => if p != null -> p.x else -> -1
+	func show = (int n) {
+		const f = gx
+		const Pt? a = Pt(n, 2)
+		const Pt? b = null
+		Console.write_line("\{f(a)} \{f(b)} \{f(null)} \{f(Pt(n, 5))}")
+		Console.write_line("\{ap(gx, a)} \{ap(gx, b)} \{ap(gx, null)} \{ap(gx, Pt(8, 5))}")
+		const p = Pt(3, n)
+		Console.write_line("\{f(p)} \{ap(gx, p)}")
+	}
+
+	show(4)
+	show(-4)
+	t.expect_output("4 -1 -1 4\n4 -1 -1 8\n3 3\n-4 -1 -1 -4\n-4 -1 -1 8\n3 3\n")
+}
+
+pub func test_a_nullable_int_parameter = (ref Tester t) {
+	error Bad {
+		case no
+	}
+
+	mv struct Out {
+		var int code
+		mv string text
+	}
+
+	func get = (int n, out Out ! Bad) {
+		if n < 0 {
+			return .no
+		}
+		return Out(n, "v\{n}")
+	}
+	func words = (int n, out List<string> ! Bad) {
+		if n < 0 {
+			return .no
+		}
+		var a = List<string>()
+		a.push("w\{n}")
+		return a
+	}
+	func str = (int n, out string ! Bad) {
+		if n < 0 {
+			return .no
+		}
+		return "s\{n}"
+	}
+
+	func ap = (func(int?, out int) f, int? p, out int) => f(p)
+	func gx = (int? p, out int) => p ?? -1
+	func show = (int n) {
+		const f = gx
+		const int? a = n
+		const int? b = null
+		Console.write_line("\{f(a)} \{f(b)} \{f(null)} \{f(5)} \{f(n)}")
+		Console.write_line("\{ap(gx, a)} \{ap(gx, b)} \{ap(gx, null)} \{ap(gx, 6)}")
+	}
+
+	show(4)
+	show(-4)
+	t.expect_output("4 -1 -1 5 4\n4 -1 -1 6\n-4 -1 -1 5 -4\n-4 -1 -1 6\n")
+}
+
+pub func test_a_nullable_string_parameter = (ref Tester t) {
+	error Bad {
+		case no
+	}
+
+	mv struct Out {
+		var int code
+		mv string text
+	}
+
+	func get = (int n, out Out ! Bad) {
+		if n < 0 {
+			return .no
+		}
+		return Out(n, "v\{n}")
+	}
+	func words = (int n, out List<string> ! Bad) {
+		if n < 0 {
+			return .no
+		}
+		var a = List<string>()
+		a.push("w\{n}")
+		return a
+	}
+	func str = (int n, out string ! Bad) {
+		if n < 0 {
+			return .no
+		}
+		return "s\{n}"
+	}
+
+	func ap = (func(string?, out string) f, string? p, out string) => f(p)
+	func gx = (string? p, out string) => p ?? "none"
+	func show = (int n) {
+		const f = gx
+		const string? a = "a\{n}"
+		const string? b = null
+		Console.write_line("\{f(a)} \{f(b)} \{f(null)} \{f("lit")} \{f("i\{n}")}")
+		Console.write_line("\{ap(gx, a)} \{ap(gx, b)} \{ap(gx, null)} \{ap(gx, "x\{n}")}")
+	}
+
+	show(4)
+	show(-4)
+	t.expect_output("a4 none none lit i4
+		"a4 none none x4
+		"a-4 none none lit i-4
+		"a-4 none none x-4
+	"")
+}
+
+pub func test_a_mv_struct_parameter = (ref Tester tester) {
+	error Bad {
+		case no
+	}
+
+	mv struct Out {
+		var int code
+		mv string text
+	}
+
+	func get = (int n, out Out ! Bad) {
+		if n < 0 {
+			return .no
+		}
+		return Out(n, "v\{n}")
+	}
+	func words = (int n, out List<string> ! Bad) {
+		if n < 0 {
+			return .no
+		}
+		var a = List<string>()
+		a.push("w\{n}")
+		return a
+	}
+	func str = (int n, out string ! Bad) {
+		if n < 0 {
+			return .no
+		}
+		return "s\{n}"
+	}
+
+	func ap = (func(mv Out, out int) f, int n, out int) {
+		const o = Out(n, "ap\{n}")
+		return f(mv o) + f(Out(1, "t\{n}"))
+	}
+	func eat = (mv Out o, out int) => o.code + o.text.length
+	func show = (int n) {
+		const f = eat
+		const o = Out(n, "o\{n}")
+		Console.write_line("\{f(mv o)}")
+		Console.write_line("\{ap(eat, n)}")
+	}
+
+	show(4)
+	show(-4)
+	tester.expect_output("6\n10\n-1\n4\n")
+}
+
+pub func test_a_mv_string_parameter = (ref Tester t) {
+	error Bad {
+		case no
+	}
+
+	mv struct Out {
+		var int code
+		mv string text
+	}
+
+	func get = (int n, out Out ! Bad) {
+		if n < 0 {
+			return .no
+		}
+		return Out(n, "v\{n}")
+	}
+	func words = (int n, out List<string> ! Bad) {
+		if n < 0 {
+			return .no
+		}
+		var a = List<string>()
+		a.push("w\{n}")
+		return a
+	}
+	func str = (int n, out string ! Bad) {
+		if n < 0 {
+			return .no
+		}
+		return "s\{n}"
+	}
+
+	func ap = (func(mv string, out string) f, int n, out string) {
+		const s = "ap\{n}"
+		return f(mv s)
+	}
+	func eat = (mv string s, out string) => s + "!"
+	func show = (int n) {
+		const f = eat
+		const s = "s\{n}"
+		Console.write_line(f(mv s))
+		Console.write_line(ap(eat, n))
+	}
+
+	show(4)
+	show(-4)
+	t.expect_output("s4!\nap4!\ns-4!\nap-4!\n")
+}
+
+pub func test_a_mv_list_parameter = (ref Tester t) {
+	error Bad {
+		case no
+	}
+
+	mv struct Out {
+		var int code
+		mv string text
+	}
+
+	func get = (int n, out Out ! Bad) {
+		if n < 0 {
+			return .no
+		}
+		return Out(n, "v\{n}")
+	}
+	func words = (int n, out List<string> ! Bad) {
+		if n < 0 {
+			return .no
+		}
+		var a = List<string>()
+		a.push("w\{n}")
+		return a
+	}
+	func str = (int n, out string ! Bad) {
+		if n < 0 {
+			return .no
+		}
+		return "s\{n}"
+	}
+
+	func ap = (func(mv List<string>, out int) f, int n, out int) {
+		var a = List<string>()
+		a.push("ap\{n}")
+		return f(mv a)
+	}
+	func eat = (mv List<string> s, out int) => s.length
+	func show = (int n) {
+		Console.write_line("\{ap(eat, n)}")
+	}
+
+	show(4)
+	show(-4)
+	t.expect_output("1\n1\n")
+}
+
+pub func test_a_mv_argument_on_one_path_only = (ref Tester t) {
+	error Bad {
+		case no
+	}
+
+	mv struct Out {
+		var int code
+		mv string text
+	}
+
+	func get = (int n, out Out ! Bad) {
+		if n < 0 {
+			return .no
+		}
+		return Out(n, "v\{n}")
+	}
+	func words = (int n, out List<string> ! Bad) {
+		if n < 0 {
+			return .no
+		}
+		var a = List<string>()
+		a.push("w\{n}")
+		return a
+	}
+	func str = (int n, out string ! Bad) {
+		if n < 0 {
+			return .no
+		}
+		return "s\{n}"
+	}
+
+	func ap = (func(mv Out, out int) f, int n) {
+		const o = Out(n, "ap\{n}")
+		const s = "k\{n}"
+		if n > 0 {
+			Console.write_line("\{f(mv o)}")
+			return
+		}
+		Console.write_line("kept \{o.text} \{s}")
+	}
+	func eat = (mv Out o, out int) => o.code + o.text.length
+	func show = (int n) => ap(eat, n)
+
+	show(4)
+	show(-4)
+	t.expect_output("7\nkept ap-4 k-4\n")
+}
+
+pub func test_a_lambda_taking_mv_parameters = (ref Tester t) {
+	error Bad {
+		case no
+	}
+
+	mv struct Out {
+		var int code
+		mv string text
+	}
+
+	func get = (int n, out Out ! Bad) {
+		if n < 0 {
+			return .no
+		}
+		return Out(n, "v\{n}")
+	}
+	func words = (int n, out List<string> ! Bad) {
+		if n < 0 {
+			return .no
+		}
+		var a = List<string>()
+		a.push("w\{n}")
+		return a
+	}
+	func str = (int n, out string ! Bad) {
+		if n < 0 {
+			return .no
+		}
+		return "s\{n}"
+	}
+
+	func ap = (func(mv Out, mv string, out string) f, int n, out string) {
+		const o = Out(n, "ap\{n}")
+		return f(mv o, "lit")
+	}
+	func show = (int n) {
+		const k = "k\{n}"
+		Console.write_line(ap((o, s, out string) => o.text + s + k, n))
+	}
+
+	show(4)
+	show(-4)
+	t.expect_output("ap4litk4\nap-4litk-4\n")
+}
+
+pub func test_a_mv_result_parameter = (ref Tester t) {
+	error Bad {
+		case no
+	}
+
+	mv struct Out {
+		var int code
+		mv string text
+	}
+
+	func get = (int n, out Out ! Bad) {
+		if n < 0 {
+			return .no
+		}
+		return Out(n, "v\{n}")
+	}
+	func words = (int n, out List<string> ! Bad) {
+		if n < 0 {
+			return .no
+		}
+		var a = List<string>()
+		a.push("w\{n}")
+		return a
+	}
+	func str = (int n, out string ! Bad) {
+		if n < 0 {
+			return .no
+		}
+		return "s\{n}"
+	}
+
+	func ap = (func(mv Out ! Bad, out string) f, int n, out string) {
+		const r = get(n)
+		return f(mv r)
+	}
+	func eat = (mv Out ! Bad r, out string) {
+		const o = mv r !! Out(0, "none")
+		return o.text.copy()
+	}
+	func show = (int n) => Console.write_line(ap(eat, n))
+
+	show(4)
+	show(-4)
+	t.expect_output("v4\nnone\n")
+}
+
+pub func test_more_slots_than_argument_registers = (ref Tester t) {
+	error Bad {
+		case no
+	}
+
+	mv struct Out {
+		var int code
+		mv string text
+	}
+
+	func get = (int n, out Out ! Bad) {
+		if n < 0 {
+			return .no
+		}
+		return Out(n, "v\{n}")
+	}
+	func words = (int n, out List<string> ! Bad) {
+		if n < 0 {
+			return .no
+		}
+		var a = List<string>()
+		a.push("w\{n}")
+		return a
+	}
+	func str = (int n, out string ! Bad) {
+		if n < 0 {
+			return .no
+		}
+		return "s\{n}"
+	}
+
+	func ap = (func(int?, string, mv string, int?, int?, out string) f, int n, out string) {
+		const s = "s\{n}"
+		return f(n, "a\{n}", mv s, null, 7)
+	}
+	func gx = (
+		int? a,
+		string b,
+		mv string c,
+		int? d,
+		int? e,
+		out string
+	) => "\{a ?? -1} \{b} \{c} \{d ?? -2} \{e ?? -3}"
+	func show = (int n) {
+		Console.write_line(ap(gx, n))
+		const g = gx
+		Console.write_line(g(null, "lit", "lit2", n, null))
+	}
+
+	show(4)
+	show(-4)
+	t.expect_output("4 a4 s4 -2 7
+		"-1 lit lit2 4 -3
+		"-4 a-4 s-4 -2 7
+		"-1 lit lit2 -4 -3
+	"")
+}
+
+pub func test_a_nullable_parameter_of_a_function_field = (ref Tester t) {
+	error Bad {
+		case no
+	}
+
+	mv struct Out {
+		var int code
+		mv string text
+	}
+
+	func get = (int n, out Out ! Bad) {
+		if n < 0 {
+			return .no
+		}
+		return Out(n, "v\{n}")
+	}
+	func words = (int n, out List<string> ! Bad) {
+		if n < 0 {
+			return .no
+		}
+		var a = List<string>()
+		a.push("w\{n}")
+		return a
+	}
+	func str = (int n, out string ! Bad) {
+		if n < 0 {
+			return .no
+		}
+		return "s\{n}"
+	}
+
+	struct Cb {
+		var func(int?, out int) f
+	}
+	func gx = (int? p, out int) => p ?? -1
+	func show = (int n) {
+		const c = Cb(gx)
+		Console.write_line("\{c.f(n)} \{c.f(null)}")
+	}
+
+	show(4)
+	show(-4)
+	t.expect_output("4 -1\n-4 -1\n")
+}
+
+pub func test_a_mv_parameter_of_a_function_field = (ref Tester tester) {
+	error Bad {
+		case no
+	}
+
+	mv struct Out {
+		var int code
+		mv string text
+	}
+
+	func get = (int n, out Out ! Bad) {
+		if n < 0 {
+			return .no
+		}
+		return Out(n, "v\{n}")
+	}
+	func words = (int n, out List<string> ! Bad) {
+		if n < 0 {
+			return .no
+		}
+		var a = List<string>()
+		a.push("w\{n}")
+		return a
+	}
+	func str = (int n, out string ! Bad) {
+		if n < 0 {
+			return .no
+		}
+		return "s\{n}"
+	}
+
+	struct Cb {
+		var func(mv Out, string, out int) f
+	}
+	func eat = (mv Out o, string s, out int) => o.code + s.length
+	func show = (int n) {
+		const c = Cb(eat)
+		const o = Out(n, "q\{n}")
+		Console.write_line("\{c.f(mv o, "ab\{n}")} \{c.f(Out(1, "t"), "x")}")
+	}
+
+	show(4)
+	show(-4)
+	tester.expect_output("7 2\n0 2\n")
+}
+
+pub func test_assigned_field_and_returned_lambdas = (ref Tester tester) {
+	error Bad {
+		case no
+	}
+
+	mv struct Out {
+		var int code
+		mv string text
+	}
+
+	func get = (int n, out Out ! Bad) {
+		if n < 0 {
+			return .no
+		}
+		return Out(n, "v\{n}")
+	}
+	func words = (int n, out List<string> ! Bad) {
+		if n < 0 {
+			return .no
+		}
+		var a = List<string>()
+		a.push("w\{n}")
+		return a
+	}
+	func str = (int n, out string ! Bad) {
+		if n < 0 {
+			return .no
+		}
+		return "s\{n}"
+	}
+
+	struct Cb {
+		var func(mv Out, int?, out int) f
+	}
+	func eat = (mv Out o, int? k, out int) => 1
+	func mk = (int b, out func(mv Out, int?, out int)) {
+		return (mv Out o, int? k, out int) => o.code + b + (k ?? 100)
+	}
+	func show = (int n) {
+		var func(mv Out, int?, out int) f = eat
+		f = (o, k, out int) => o.code + (k ?? 100)
+		const o = Out(n, "z\{n}")
+		Console.write_line("\{f(mv o, null)} \{f(Out(1, "t"), n)}")
+		var c = Cb(eat)
+		c.f = (o, k, out int) => o.code + (k ?? 200)
+		Console.write_line("\{c.f(Out(n, "z\{n}"), null)} \{c.f(Out(1, "t"), n)}")
+		var g = mk(3)
+		Console.write_line("\{g(Out(n, "z\{n}"), null)} \{g(Out(1, "t"), n)}")
+	}
+
+	show(4)
+	show(-4)
+	tester.expect_output("104 5\n204 5\n107 8\n96 -3\n196 -3\n99 0\n")
+}
+
+pub func test_nullable_results = (ref Tester t) {
+	error Bad {
+		case no
+	}
+
+	mv struct Out {
+		var int code
+		mv string text
+	}
+
+	func get = (int n, out Out ! Bad) {
+		if n < 0 {
+			return .no
+		}
+		return Out(n, "v\{n}")
+	}
+	func words = (int n, out List<string> ! Bad) {
+		if n < 0 {
+			return .no
+		}
+		var a = List<string>()
+		a.push("w\{n}")
+		return a
+	}
+	func str = (int n, out string ! Bad) {
+		if n < 0 {
+			return .no
+		}
+		return "s\{n}"
+	}
+
+	struct Pt {
+		var int x
+		var int y
+	}
+	struct Cb {
+		var func(int, out Pt?) f
+	}
+	func gx = (int? a, out int?) {
+		if a == null {
+			return null
+		}
+		return a
+	}
+	func gp = (int a, out Pt?) {
+		if a > 0 {
+			return Pt(a, 1)
+		}
+		return null
+	}
+	func ap = (func(int?, out int?) f, int? n, out int?) => f(n)
+	func aq = (func(int, out Pt?) f, int n, out Pt?) => f(n)
+	func show = (int n) {
+		const g = gx
+		const x = g(n) ?? -9
+		const y = g(null) ?? -9
+		const z = ap(gx, n) ?? -9
+		const w = ap(gx, null) ?? -9
+		Console.write_line("\{x} \{y} \{z} \{w}")
+		const h = gp
+		const c = Cb(gp)
+		const p = h(n) ?? Pt(-9, 0)
+		const q = aq(gp, n) ?? Pt(-8, 0)
+		const r = c.f(n) ?? Pt(-7, 0)
+		Console.write_line("\{p.x} \{q.x} \{r.x}")
+		const s = h(n)
+		if s != null {
+			Console.write_line("some \{s.x}")
+		}
+	}
+
+	show(4)
+	show(-4)
+	t.expect_output("4 -9 4 -9\n4 4 4\nsome 4\n-4 -9 -4 -9\n-9 -8 -7\n")
+}
+
+pub func test_a_mv_or_nullable_parameter_is_part_of_the_signature = (ref Tester t) {
+	t.expect_error(
+		"error Bad {
+		"	case no
+		"}
+		"
+		"mv struct Out {
+		"	var int code
+		"	mv string text
+		"}
+		"
+		"func get = (int n, out Out ! Bad) {
+		"	if n < 0 {
+		"		return .no
+		"	}
+		"	return Out(n, \"v\\{n}\")
+		"}
+		"func words = (int n, out List<string> ! Bad) {
+		"	if n < 0 {
+		"		return .no
+		"	}
+		"	var a = List<string>()
+		"	a.push(\"w\\{n}\")
+		"	return a
+		"}
+		"func str = (int n, out string ! Bad) {
+		"	if n < 0 {
+		"		return .no
+		"	}
+		"	return \"s\\{n}\"
+		"}
+		"
+		"func ap = (func (Out, out int) f, int n, out int) => f(Out(n, \"x\"))
+		"func eat = (mv Out o, out int) => o.code
+		"func gx = (int? p, out int) => 1
+		"func aq = (func (int, out int) f, out int) => f(1)
+		"func show = (int n) {
+		"	Console.write_line(\"\\{ap(eat, n)} \\{aq(gx)}\")
+		"}
+		"
+		"pub func main = () {
+		"	show(4)
+		"}",
+		"type_mismatch",
+		36,
+	)
+}
+
+pub func test_returning_a_call_s_nullable_scalar_result = (ref Tester t) {
+	error Bad {
+		case no
+	}
+
+	mv struct Out {
+		var int code
+		mv string text
+	}
+
+	func get = (int n, out Out ! Bad) {
+		if n < 0 {
+			return .no
+		}
+		return Out(n, "v\{n}")
+	}
+	func words = (int n, out List<string> ! Bad) {
+		if n < 0 {
+			return .no
+		}
+		var a = List<string>()
+		a.push("w\{n}")
+		return a
+	}
+	func str = (int n, out string ! Bad) {
+		if n < 0 {
+			return .no
+		}
+		return "s\{n}"
+	}
+
+	func gx = (int? a, out int?) {
+		Console.write_line("gx")
+		if a == null {
+			return null
+		}
+		return a
+	}
+	func ad = (int? n, out int?) => gx(n)
+	func show = (int n) {
+		const x = ad(n) ?? -9
+		Console.write_line("\{x} \{ad(null) ?? -9}")
+	}
+
+	show(4)
+	show(-4)
+	t.expect_output("gx\ngx\n4 -9\ngx\ngx\n-4 -9\n")
+}
+
+// The parameter is nearer than the function or the method: C passed on the
+// function (which it called), or a method no one had built.
+pub func test_a_func_parameter_named_like_a_function_or_a_method = (ref Tester t) {
+	mv struct Units {
+		mv words = List<string>()
+
+		pub func add = (ref self { words }, string label) {
+			self.words.push(label.copy())
+		}
+	}
+
+	func report = (int n) {
+		Console.write_line("function \{n}")
+	}
+
+	func walk = (int depth, func(int) report) {
+		report(depth)
+		if depth > 0 {
+			walk(depth - 1, report)
+		}
+	}
+
+	func fold = (int depth, func(int) add) {
+		var func(int) next = report
+		next(depth)
+		next = add
+		next(depth)
+		if depth > 0 {
+			fold(depth - 1, add)
+		}
+	}
+
+	func apply = (int n, func(int) f) {
+		f(n)
+	}
+
+	var units = Units()
+	units.add("a")
+	walk(1, (int n) => Console.write_line("parameter \{n}"))
+	fold(1, (int n) => Console.write_line("added \{n}"))
+	apply(5, report)
+	t.expect_output("parameter 1
+		"parameter 0
+		"function 1
+		"added 1
+		"function 0
+		"added 0
+		"function 5
+	"")
+}

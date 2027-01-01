@@ -1,0 +1,43 @@
+import System
+import System::Test
+
+pub func test_a_string_concat_loop_refuses_the_pin_hang_receipt = (ref Tester t) {
+	var s = ""
+	var j = 0
+	while j < 5 {
+		s = s + "ab"
+		j = j + 1
+	}
+	Console.write(s)
+	t.expect_output("ababababab")
+}
+
+pub func test_behavioral_nested_starved_inductions_both_backends = (ref Tester t) {
+	t.expect_error(
+		"var buf = Buffer<uint64>()
+		"buf.alloc_int(8)
+		"var i = 0
+		"while i < 8; i += 1 {
+		"	buf.store_int(i, i + 1)
+		"}
+		"var int a = 11
+		"var int b = 12
+		"var int c = 13
+		"var int d = 14
+		"var int e = 15
+		"var int f = 16
+		"var total = 0 as uint64
+		"var o = 0
+		"while o < 4; o += 1 {
+		"	var pi = 0
+		"	while pi < buf.cap; pi += 1 {
+		"		var uint64 vv = buf.load_int(pi) as uint64
+		"		total += vv + (o as uint64) + (a + b + c + d + e + f) as uint64
+		"		buf.store_int(pi, (vv + 1) as int)
+		"	}
+		"}
+		"Console.write(\"\\{total} \\{o}\\n\")",
+		"cannot_access_function",
+		2,
+	)
+}

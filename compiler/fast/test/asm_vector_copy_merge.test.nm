@@ -1,0 +1,48 @@
+import System
+import System::Test
+
+pub func test_integer_lane_loops_keep_a_temporary_they_read_twice = (ref Tester t) {
+	func masks = (ref Array<int> a, ref Array<int> b, int n) {
+		if n <= a.length && n <= b.length {
+			var i = 0
+			while i < n; i += 1 {
+				const p = (b.at(i) & a.at(i)) & (a.at(i) | a.at(i))
+				const q = (p + p) - (p | p)
+				a.set(i, q)
+				b.set(i, p)
+			}
+		}
+	}
+	func sums = (ref Array<int> a, ref Array<int> b, int n) {
+		if n <= a.length && n <= b.length {
+			var i = 0
+			while i < n; i += 1 {
+				const p = b.at(i) - (a.at(i) + a.at(i))
+				const q = (p + p) | (a.at(i) + p)
+				a.set(i, (p - q) | (p - p))
+				b.set(i, p)
+			}
+		}
+	}
+	for round of 0 .. 2 {
+		var a = Array.with(0, 9)
+		var b = Array.with(0, 9)
+		for i of 0 .. 9 {
+			a.set(i, i * 7 - 11)
+			b.set(i, 5 - i)
+		}
+		if round == 0 {
+			masks(ref a, ref b, 9)
+		}
+		if round == 1 {
+			sums(ref a, ref b, 9)
+		}
+		for i of 0 .. 9 {
+			Console.write("\{a.at(i)},\{b.at(i)} ")
+		}
+		Console.write("\n")
+	}
+	t.expect_output("5,5 4,4 3,3 2,2 1,1 0,0 31,31 38,38 45,45 
+		"-27,27 -12,12 3,-3 -14,-18 -31,-33 -24,-48 -33,-63 -74,-78 -51,-93 
+	"")
+}

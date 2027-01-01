@@ -1,0 +1,1928 @@
+import System
+import System::Test
+
+pub func test_brace_sets_parse_on_ref_self = (ref Tester t) {
+	t.expect_compiles(
+		"mv struct Box2 {
+		"	var int a = 0
+		"	var int b = 0
+		"	var int c = 0
+		"
+		"	func s = (ref self { a }) {
+		"		self.a = self.a + 1
+		"	}
+		"
+		"	func f = (ref self { a, b }) {
+		"		self.a = self.a + 1
+		"		self.b = self.b + 1
+		"	}
+		"
+		"	func g = (ref self {}) {
+		"		self.a = self.a + 1
+		"	}
+		"}
+		"
+		"pub func main = (Init init) {
+		"	var Box2 v = Box2()
+		"	v.f()
+		"	v.g()
+		"	v.s()
+		"}",
+	)
+}
+
+pub func test_duplicate_fields_in_the_set_are_rejected = (ref Tester t) {
+	t.expect_error(
+		"mv struct Box2 {
+		"	var int a = 0
+		"
+		"	func f = (ref self { a, a }) {
+		"		self.a = self.a + 1
+		"	}
+		"}
+		"
+		"pub func main = (Init init) {
+		"	var Box2 v = Box2()
+		"	v.f()
+		"}",
+		"duplicate_field_set_field",
+		4,
+	)
+}
+
+pub func test_a_field_set_on_a_bare_self_is_rejected = (ref Tester t) {
+	t.expect_error(
+		"mv struct Box2 {
+		"	var int a = 0
+		"
+		"	func read = (self { a }, out int) {
+		"		return self.a
+		"	}
+		"}
+		"
+		"pub func main = (Init init) {
+		"	var Box2 v = Box2()
+		"	Console.write(\"\\{v.read()}\")
+		"}",
+		"field_set_needs_ref_parameter",
+		4,
+	)
+}
+
+pub func test_unknown_field_names_are_rejected = (ref Tester t) {
+	t.expect_error(
+		"mv struct Box2 {
+		"	var int a = 0
+		"
+		"	func f = (ref self { nope }) {
+		"		self.a = self.a + 1
+		"	}
+		"}
+		"
+		"pub func main = (Init init) {
+		"	var Box2 v = Box2()
+		"	v.f()
+		"}",
+		"no_such_field",
+		4,
+	)
+}
+
+pub func test_the_empty_set_keeps_a_sibling_field_borrow_alive = (ref Tester t) {
+	t.expect_compiles(
+		"mv struct Data {
+		"	var int value
+		"}
+		"
+		"mv struct Holder {
+		"	var int scratch
+		"	mv Box<Data> data
+		"
+		"	func poke = (ref self {}) {
+		"		self.scratch = self.scratch + 1
+		"	}
+		"
+		"	func replace = (ref self { data }) {
+		"		self.data = mv Box<Data>(mv Data(0))
+		"	}
+		"}
+		"
+		"pub func main = (Init init) {
+		"	var Holder h = Holder(0, mv Box<Data>(Data(1)))
+		"	var Box<Data> b = h.data
+		"	h.poke()
+		"	Console.write(\"\\{b.value}\")
+		"}",
+	)
+}
+
+// un-annotated ref self stays a wildcard (whole-owner invalidation)
+pub func test_un_annotated_ref_self_stays_a_wildcard_whole_owner_invalidation = (ref Tester t) {
+	t.expect_error(
+		"mv struct Data {
+		"	var int value
+		"}
+		"
+		"mv struct Holder {
+		"	var int scratch
+		"	mv Box<Data> data
+		"
+		"	func poke = (ref self) {
+		"		self.scratch = self.scratch + 1
+		"	}
+		"
+		"	func replace = (ref self) {
+		"		self.data = mv Box<Data>(mv Data(0))
+		"	}
+		"}
+		"
+		"pub func main = (Init init) {
+		"	var Holder h = Holder(0, mv Box<Data>(Data(1)))
+		"	var Box<Data> b = h.data
+		"	h.poke()
+		"	Console.write(\"\\{b.value}\")
+		"}",
+		"borrow_invalidated_mutation",
+		22,
+	)
+}
+
+pub func test_a_declared_field_invalidates_exactly_the_borrows_through_it = (ref Tester t) {
+	t.expect_error(
+		"mv struct Data {
+		"	var int value
+		"}
+		"
+		"mv struct Holder {
+		"	var int scratch
+		"	mv Box<Data> data
+		"
+		"	func poke = (ref self {}) {
+		"		self.scratch = self.scratch + 1
+		"	}
+		"
+		"	func replace = (ref self { data }) {
+		"		self.data = mv Box<Data>(mv Data(0))
+		"	}
+		"}
+		"
+		"pub func main = (Init init) {
+		"	var Holder h = Holder(0, mv Box<Data>(Data(1)))
+		"	var Box<Data> b = h.data
+		"	h.replace()
+		"	Console.write(\"\\{b.value}\")
+		"}",
+		"borrow_invalidated_mutation",
+		22,
+	)
+}
+
+pub func test_value_type_writes_never_need_declaring = (ref Tester t) {
+	t.expect_compiles(
+		"mv struct Counter {
+		"	var int n
+		"	mv Box<Data> data
+		"
+		"	func bump = (ref self {}) {
+		"		self.n = self.n + 1
+		"	}
+		"}
+		"
+		"mv struct Data {
+		"	var int value
+		"}
+		"
+		"pub func main = (Init init) {
+		"	var Counter c = Counter(0, mv Box<Data>(mv Data(1)))
+		"	c.bump()
+		"	Console.write(\"\\{c.n}\")
+		"}",
+	)
+}
+
+pub func test_rule_1_writing_an_undeclared_heap_field_is_an_error = (ref Tester t) {
+	t.expect_error(
+		"mv struct Data {
+		"	var int value
+		"}
+		"
+		"mv struct Holder {
+		"	var int scratch
+		"	mv Box<Data> data
+		"
+		"	func poke = (ref self {}) {
+		"		self.data = mv Box<Data>(mv Data(9))
+		"	}
+		"
+		"	func replace = (ref self { data }) {
+		"		self.data = mv Box<Data>(mv Data(0))
+		"	}
+		"}
+		"
+		"pub func main = (Init init) {
+		"	var Holder h = Holder(0, mv Box<Data>(Data(1)))
+		"	var Box<Data> b = h.data
+		"	h.poke()
+		"	Console.write(\"\\{b.value}\")
+		"}",
+		"field_set_violated",
+		10,
+	)
+}
+
+pub func test_rule_3_calling_a_wider_mutator_on_self_is_an_error = (ref Tester t) {
+	t.expect_error(
+		"mv struct Data {
+		"	var int value
+		"}
+		"
+		"mv struct Holder {
+		"	var int scratch
+		"	mv Box<Data> data
+		"
+		"	func poke = (ref self {}) {
+		"		self.scratch = self.scratch + 1
+		"	}
+		"
+		"	func replace = (ref self { data, scratch }) {
+		"		self.data = mv Box<Data>(mv Data(0))
+		"		self.scratch = 0
+		"	}
+		"
+		"	func indirect = (ref self {}) {
+		"		self.replace()
+		"	}
+		"}
+		"
+		"pub func main = (Init init) {
+		"	var Holder h = Holder(0, mv Box<Data>(Data(1)))
+		"	var Box<Data> b = h.data
+		"	h.poke()
+		"	Console.write(\"\\{b.value}\")
+		"}",
+		"field_set_violated",
+		19,
+	)
+}
+
+pub func test_idle_receiver_lint_ref_self_never_mutated = (ref Tester t) {
+	t.expect_compiles(
+		"mv struct Counter {
+		"	var int n
+		"}
+		"
+		"mv struct Holder {
+		"	mv Counter c
+		"
+		"	func peek = (ref self {}, out int) {
+		"		return self.c.n
+		"	}
+		"}
+		"
+		"pub func main = (Init init) {
+		"	var Holder h = Holder(Counter(1))
+		"	Console.write(\"\\{h.peek()}\")
+		"}",
+	)
+}
+
+pub func test_un_annotated_ref_self_reader_suggests_bare_self = (ref Tester t) {
+	t.expect_compiles(
+		"mv struct Holder {
+		"	var int n
+		"
+		"	func peek = (ref self, out int) {
+		"		return self.n
+		"	}
+		"}
+		"
+		"pub func main = (Init init) {
+		"	var Holder h = Holder(1)
+		"	Console.write(\"\\{h.peek()}\")
+		"}",
+	)
+}
+
+pub func test_un_annotated_ref_self_scalar_mutator_suggests = (ref Tester t) {
+	t.expect_compiles(
+		"mv struct Counter {
+		"	var int n
+		"
+		"	func bump = (ref self) {
+		"		self.n = self.n + 1
+		"	}
+		"}
+		"
+		"pub func main = (Init init) {
+		"	var Counter c = Counter(0)
+		"	c.bump()
+		"	Console.write(\"\\{c.n}\")
+		"}",
+	)
+}
+
+// a plain (value) struct receiver derives {} — no lint, composes with narrowed callers
+pub func test_a_plain_value_struct_receiver_derives_no_lint_composes_with = (ref Tester t) {
+	t.expect_compiles(
+		"struct Pixel {
+		"	var int x
+		"	var int y
+		"
+		"	func set_x = (ref self, int v) {
+		"		self.x = v
+		"	}
+		"
+		"	func paint = (ref self {}) {
+		"		self.set_x(9)
+		"	}
+		"}
+		"
+		"pub func main = (Init init) {
+		"	var px = Pixel(1, 2)
+		"	px.paint()
+		"	Console.write(\"\\{px.x}\")
+		"}",
+	)
+}
+
+// a view-field value struct keeps its wildcard — the field is displace-capable
+pub func test_a_view_field_value_struct_keeps_its_wildcard_the_field_is = (ref Tester t) {
+	t.expect_compiles(
+		"struct Cursor {
+		"	var view string text
+		"	var int pos = 0
+		"
+		"	func rebind = (ref self) {
+		"		self.text = \"xy\"
+		"	}
+		"}
+		"
+		"pub func main = (Init init) {
+		"	var c = Cursor(\"abc\")
+		"	c.rebind()
+		"	Console.write(\"\\{c.text}\")
+		"}",
+	)
+}
+
+// a view-field value struct keeps its wildcard — the field is displace-capable
+pub func test_a_view_field_value_struct_keeps_its_wildcard_the_field_is_2 = (ref Tester t) {
+	t.expect_error(
+		"struct Cursor {
+		"	var view string text
+		"	var int pos = 0
+		"
+		"	func rebind = (ref self) {
+		"		self.text = \"xy\"
+		"	}
+		"
+		"	func replot = (ref self {}) {
+		"		self.rebind()
+		"	}
+		"}
+		"
+		"pub func main = (Init init) {
+		"	var c = Cursor(\"abc\")
+		"	c.replot()
+		"	Console.write(\"\\{c.text}\")
+		"}",
+		"field_set_violated",
+		10,
+	)
+}
+
+pub func test_a_declared_set_keeps_sibling_field_borrows_alive = (ref Tester t) {
+	t.expect_compiles(
+		"mv struct Inner {
+		"	var int n = 0
+		"}
+		"
+		"mv struct Item {
+		"	mv Box<Inner> inner
+		"	mv Box<Inner> spare
+		"
+		"	func touch = (ref self { inner }) {
+		"		self.inner = mv Box<Inner>(mv Inner())
+		"	}
+		"}
+		"
+		"pub func main = (Init init) {
+		"	var Item item = Item(mv Box<Inner>(mv Inner()), mv Box<Inner>(mv Inner()))
+		"	var Box<Inner> b = item.spare
+		"	item.touch()
+		"	Console.write(\"\\{b.n}\")
+		"	item.spare = mv Box<Inner>(mv Inner())
+		"}",
+	)
+}
+
+pub func test_an_un_annotated_receiver_invalidates_whole_owner = (ref Tester t) {
+	t.expect_error(
+		"mv struct Inner {
+		"	var int n = 0
+		"}
+		"
+		"mv struct Item {
+		"	mv Box<Inner> inner
+		"	mv Box<Inner> spare
+		"
+		"	func touch = (ref self) {
+		"		self.inner = mv Box<Inner>(mv Inner())
+		"	}
+		"}
+		"
+		"pub func main = (Init init) {
+		"	var Item item = Item(mv Box<Inner>(mv Inner()), mv Box<Inner>(mv Inner()))
+		"	var Box<Inner> b = item.spare
+		"	item.touch()
+		"	Console.write(\"\\{b.n}\")
+		"	item.spare = mv Box<Inner>(mv Inner())
+		"}",
+		"borrow_invalidated_mutation",
+		18,
+	)
+}
+
+pub func test_passing_the_object_to_a_function_invalidates_whole_owner = (ref Tester t) {
+	t.expect_error(
+		"mv struct Inner {
+		"	var int n = 0
+		"}
+		"
+		"mv struct Item {
+		"	mv Box<Inner> inner
+		"	mv Box<Inner> spare
+		"
+		"	func touch = (ref self { inner }) {
+		"		self.inner = mv Box<Inner>(mv Inner())
+		"	}
+		"}
+		"
+		"func reset = (ref Item item) {
+		"	item.touch()
+		"}
+		"
+		"pub func main = (Init init) {
+		"	var Item item = Item(mv Box<Inner>(mv Inner()), mv Box<Inner>(mv Inner()))
+		"	var Box<Inner> b = item.spare
+		"	reset(ref item)
+		"	Console.write(\"\\{b.n}\")
+		"	item.spare = mv Box<Inner>(mv Inner())
+		"}",
+		"borrow_invalidated_mutation",
+		22,
+	)
+}
+
+pub func test_rule_1_an_undeclared_heap_field_write_is_an_error = (ref Tester t) {
+	t.expect_error(
+		"mv struct Inner {
+		"	var int n = 0
+		"}
+		"
+		"mv struct Item {
+		"	mv Box<Inner> inner
+		"	mv Box<Inner> spare
+		"
+		"	func touch = (ref self {}) {
+		"		self.inner = mv Box<Inner>(mv Inner())
+		"	}
+		"}
+		"
+		"pub func main = (Init init) {
+		"	var Item item = Item(mv Box<Inner>(mv Inner()), mv Box<Inner>(mv Inner()))
+		"	var Box<Inner> b = item.spare
+		"	item.touch()
+		"	Console.write(\"\\{b.n}\")
+		"	item.spare = mv Box<Inner>(mv Inner())
+		"}",
+		"field_set_violated",
+		10,
+	)
+}
+
+// rule 1: a whole-value reassignment through a set-bound receiver is an error
+pub func test_rule_1_a_whole_value_reassignment_through_a_set_bound_receiver = (ref Tester t) {
+	t.expect_error(
+		"mv struct Inner {
+		"	var int n = 0
+		"}
+		"
+		"mv struct Item {
+		"	mv Box<Inner> inner
+		"
+		"	func reset = (ref self {}) {
+		"		self = mv Item(mv Box<Inner>(mv Inner()))
+		"	}
+		"}
+		"
+		"pub func main = (Init init) {
+		"	var Item item = Item(mv Box<Inner>(mv Inner()))
+		"	item.reset()
+		"}",
+		"field_set_violated",
+		9,
+	)
+}
+
+pub func test_rule_2_a_mutator_on_an_undeclared_field_is_an_error = (ref Tester t) {
+	t.expect_error(
+		"mv struct Inner {
+		"	var int n = 0
+		"
+		"	func bump = (ref self) {
+		"		self.n = self.n + 1
+		"	}
+		"}
+		"
+		"mv struct Item {
+		"	mv Box<Inner> inner
+		"	mv Box<Inner> other
+		"
+		"	func touch = (ref self {}) {
+		"		self.inner.bump()
+		"	}
+		"}
+		"
+		"pub func main = (Init init) {
+		"	var Item item = Item(mv Box<Inner>(mv Inner()), mv Box<Inner>(mv Inner()))
+		"	item.touch()
+		"}",
+		"field_set_violated",
+		14,
+	)
+}
+
+pub func test_rule_2_a_declared_field_passes_and_kills_exactly_those_borrows = (ref Tester t) {
+	t.expect_compiles(
+		"mv struct Inner {
+		"	var int n = 0
+		"
+		"	func bump = (ref self) {
+		"		self.n = self.n + 1
+		"	}
+		"}
+		"
+		"mv struct Item {
+		"	mv Box<Inner> inner
+		"	mv Box<Inner> other
+		"
+		"	func touch = (ref self { inner }) {
+		"		self.inner.bump()
+		"	}
+		"}
+		"
+		"pub func main = (Init init) {
+		"	var Item item = Item(mv Box<Inner>(mv Inner()), mv Box<Inner>(mv Inner()))
+		"	var Box<Inner> o = item.other
+		"	item.touch()
+		"	Console.write(\"\\{o.n}\")
+		"	item.other = mv Box<Inner>(mv Inner())
+		"}",
+	)
+}
+
+pub func test_rule_3_calling_a_wider_method_is_an_error = (ref Tester t) {
+	t.expect_error(
+		"mv struct Inner {
+		"	var int n = 0
+		"}
+		"
+		"mv struct Item {
+		"	mv Box<Inner> inner
+		"	mv Box<Inner> spare
+		"
+		"	func touch = (ref self { inner }) {
+		"		self.widen()
+		"	}
+		"
+		"	func widen = (ref self { inner, spare }) {
+		"		self.spare = mv Box<Inner>(mv Inner())
+		"	}
+		"}
+		"
+		"pub func main = (Init init) {
+		"	var Item item = Item(mv Box<Inner>(mv Inner()), mv Box<Inner>(mv Inner()))
+		"	var Box<Inner> b = item.spare
+		"	item.touch()
+		"	Console.write(\"\\{b.n}\")
+		"	item.spare = mv Box<Inner>(mv Inner())
+		"}",
+		"field_set_violated",
+		10,
+	)
+}
+
+pub func test_rule_3_a_receiver_with_a_set_can_t_be_passed_to_a_ref_parameter = (ref Tester t) {
+	t.expect_error(
+		"mv struct Inner {
+		"	var int n = 0
+		"}
+		"
+		"mv struct Item {
+		"	mv Box<Inner> inner
+		"	mv Box<Inner> spare
+		"
+		"	func touch = (ref self { inner }) {
+		"		consume(ref self)
+		"	}
+		"}
+		"
+		"func consume = (ref Item item) {
+		"	item.touch()
+		"}
+		"
+		"pub func main = (Init init) {
+		"	var Item item = Item(mv Box<Inner>(mv Inner()), mv Box<Inner>(mv Inner()))
+		"	var Box<Inner> b = item.spare
+		"	item.touch()
+		"	Console.write(\"\\{b.n}\")
+		"	item.spare = mv Box<Inner>(mv Inner())
+		"}",
+		"field_set_violated",
+		10,
+	)
+}
+
+pub func test_rule_2_a_field_passed_to_a_ref_parameter_has_to_be_declared = (ref Tester t) {
+	t.expect_compiles(
+		"mv struct Inner {
+		"	var int n = 0
+		"}
+		"
+		"mv struct Item {
+		"	mv Box<Inner> inner
+		"	mv Box<Inner> spare
+		"
+		"	func touch = (ref self { inner }) {
+		"		swap(ref self.inner)
+		"	}
+		"}
+		"
+		"func swap = (ref Box<Inner> inner) {
+		"	inner.n = 3
+		"}
+		"
+		"pub func main = (Init init) {
+		"	var Item item = Item(mv Box<Inner>(mv Inner()), mv Box<Inner>(mv Inner()))
+		"	var Box<Inner> b = item.spare
+		"	item.touch()
+		"	Console.write(\"\\{b.n}\")
+		"	item.spare = mv Box<Inner>(mv Inner())
+		"}",
+	)
+}
+
+// rule 2: a field passed to a ref parameter has to be declared
+pub func test_rule_2_a_field_passed_to_a_ref_parameter_has_to_be_declared_2 = (ref Tester t) {
+	t.expect_error(
+		"mv struct Inner {
+		"	var int n = 0
+		"}
+		"
+		"mv struct Item {
+		"	mv Box<Inner> inner
+		"	mv Box<Inner> spare
+		"
+		"	func touch = (ref self { spare }) {
+		"		swap(ref self.inner)
+		"	}
+		"}
+		"
+		"func swap = (ref Box<Inner> inner) {
+		"	inner.n = 3
+		"}
+		"
+		"pub func main = (Init init) {
+		"	var Item item = Item(mv Box<Inner>(mv Inner()), mv Box<Inner>(mv Inner()))
+		"	var Box<Inner> b = item.spare
+		"	item.touch()
+		"	Console.write(\"\\{b.n}\")
+		"	item.spare = mv Box<Inner>(mv Inner())
+		"}",
+		"field_set_violated",
+		10,
+	)
+}
+
+pub func test_rule_3_a_subset_callee_passes = (ref Tester t) {
+	t.expect_compiles(
+		"mv struct Inner {
+		"	var int n = 0
+		"}
+		"
+		"mv struct Item {
+		"	mv Box<Inner> inner
+		"	mv Box<Inner> spare
+		"
+		"	func narrow = (ref self { inner }) {
+		"		self.inner = mv Box<Inner>(mv Inner())
+		"	}
+		"
+		"	func touch = (ref self { inner, spare }) {
+		"		self.spare = mv Box<Inner>(mv Inner())
+		"		self.narrow()
+		"	}
+		"}
+		"
+		"pub func main = (Init init) {
+		"	var Item item = Item(mv Box<Inner>(mv Inner()), mv Box<Inner>(mv Inner()))
+		"	item.touch()
+		"}",
+	)
+}
+
+pub func test_un_annotated_owning_reader_suggests_a_plain_parameter = (ref Tester t) {
+	t.expect_compiles(
+		"mv struct Inner {
+		"	var int n = 0
+		"}
+		"
+		"mv struct Item {
+		"	mv Box<Inner> inner
+		"}
+		"
+		"func read = (ref Item item, out int) {
+		"	return item.inner.n
+		"}
+		"
+		"pub func main = (Init init) {
+		"	var Item item = Item(mv Box<Inner>(mv Inner()))
+		"	Console.write(\"\\{read(ref item)}\")
+		"}",
+	)
+}
+
+pub func test_un_annotated_copyable_reader_suggests_a_plain_parameter = (ref Tester t) {
+	t.expect_compiles(
+		"struct Item {
+		"	var int n
+		"}
+		"
+		"func read = (ref Item item, out int) {
+		"	return item.n
+		"}
+		"
+		"pub func main = (Init init) {
+		"	var Item item = Item(7)
+		"	Console.write(\"\\{read(ref item)}\")
+		"}",
+	)
+}
+
+pub func test_a_function_that_changes_its_ref_parameter_gets_no_advice = (ref Tester t) {
+	t.expect_compiles(
+		"mv struct Inner {
+		"	var int n = 0
+		"}
+		"
+		"mv struct Item {
+		"	var int n
+		"	mv Box<Inner> inner
+		"}
+		"
+		"func bump = (ref Item item) {
+		"	item.n = item.n + 1
+		"}
+		"
+		"func reset = (ref Item item) {
+		"	item.inner = mv Box<Inner>(mv Inner())
+		"}
+		"
+		"func forward = (ref Item item) {
+		"	reset(ref item)
+		"}
+		"
+		"pub func main = (Init init) {
+		"	var Item item = Item(0, mv Box<Inner>(mv Inner()))
+		"	bump(ref item)
+		"	forward(ref item)
+		"}",
+	)
+}
+
+pub func test_a_ref_string_forwarded_to_a_ref_callee_gets_no_field_set_advice = (ref Tester t) {
+	t.expect_compiles(
+		"func set_it = (ref string target, int code) {
+		"	target = \"code \\{code}\"
+		"}
+		"
+		"func fail = (ref string failure, int code) {
+		"	set_it(ref failure, code)
+		"}
+		"
+		"pub func main = (Init init) {
+		"	var s = \"ok\"
+		"	fail(ref s, 3)
+		"}",
+	)
+}
+
+pub func test_forwarding_the_parameter_as_a_ref_argument_counts_as_use = (ref Tester t) {
+	t.expect_compiles(
+		"struct Item {
+		"	var int count
+		"	var int total
+		"}
+		"
+		"func nudge = (ref Item item) {
+		"	item.count = item.count + 1
+		"}
+		"
+		"func forward = (ref Item item) {
+		"	nudge(ref item)
+		"}
+		"
+		"pub func main = (Init init) {
+		"	var Item item = Item(0, 0)
+		"	forward(ref item)
+		"}",
+	)
+}
+
+pub func test_made_for_a_function_that_only_reads_and_valid_once_followed = (ref Tester t) {
+	t.expect_compiles(
+		"mv struct Node {
+		"	var int n = 0
+		"
+		"	pub func bump = (ref self) {
+		"		self.n += 1
+		"	}
+		"}
+		"
+		"mv struct Tree {
+		"	mv nodes = List<Box<Node>>()
+		"	var int size = 0
+		"}
+		"func show = (ref Tree tree) {
+		"	var total = 0
+		"	for node of tree.nodes {
+		"		total += node.n
+		"	}
+		"	total += tree.size
+		"	Console.write(\"\\{total}\")
+		"}
+		"
+		"pub func main = (Init init) {
+		"	var tree = Tree()
+		"	show(ref tree)
+		"}",
+	)
+}
+
+// made for a function that only reads, and valid once followed
+pub func test_made_for_a_function_that_only_reads_and_valid_once_followed_2 = (ref Tester t) {
+	t.expect_compiles(
+		"mv struct Node {
+		"	var int n = 0
+		"
+		"	pub func bump = (ref self) {
+		"		self.n += 1
+		"	}
+		"}
+		"
+		"mv struct Tree {
+		"	mv nodes = List<Box<Node>>()
+		"	var int size = 0
+		"}
+		"func show = (Tree tree) {
+		"	var total = 0
+		"	for node of tree.nodes {
+		"		total += node.n
+		"	}
+		"	total += tree.size
+		"	Console.write(\"\\{total}\")
+		"}
+		"
+		"pub func main = (Init init) {
+		"	var tree = Tree()
+		"	show(tree)
+		"}",
+	)
+}
+
+pub func test_not_made_when_something_borrowed_from_the_parameter_is_changed = (ref Tester t) {
+	t.expect_error(
+		"mv struct Node {
+		"	var int n = 0
+		"
+		"	pub func bump = (ref self) {
+		"		self.n += 1
+		"	}
+		"}
+		"
+		"mv struct Tree {
+		"	mv nodes = List<Box<Node>>()
+		"	var int size = 0
+		"}
+		"func touch = (ref Tree tree) {
+		"	const node = tree.nodes.at_or_panic(0)
+		"	node.bump()
+		"}
+		"
+		"pub func main = (Init init) {
+		"	var tree = Tree()
+		"	touch(ref tree)
+		"}",
+		"cannot_mutate_field",
+		15,
+	)
+}
+
+// not made when something borrowed from the parameter is changed
+pub func test_not_made_when_something_borrowed_from_the_parameter_is_changed_2 = (ref Tester t) {
+	t.expect_compiles(
+		"mv struct Node {
+		"	var int n = 0
+		"
+		"	pub func bump = (ref self) {
+		"		self.n += 1
+		"	}
+		"}
+		"
+		"mv struct Tree {
+		"	mv nodes = List<Box<Node>>()
+		"	var int size = 0
+		"}
+		"func touch = (ref Tree tree) {
+		"	var node = tree.nodes.at_or_panic(0)
+		"	node.n = 3
+		"}
+		"
+		"pub func main = (Init init) {
+		"	var tree = Tree()
+		"	touch(ref tree)
+		"}",
+	)
+}
+
+// not made when something borrowed from the parameter is changed
+pub func test_not_made_when_something_borrowed_from_the_parameter_is_changed_3 = (ref Tester t) {
+	t.expect_compiles(
+		"mv struct Node {
+		"	var int n = 0
+		"
+		"	pub func bump = (ref self) {
+		"		self.n += 1
+		"	}
+		"}
+		"
+		"mv struct Tree {
+		"	mv nodes = List<Box<Node>>()
+		"	var int size = 0
+		"}
+		"func touch = (ref Tree tree) {
+		"	tree.nodes.at_or_panic(0).bump()
+		"}
+		"
+		"pub func main = (Init init) {
+		"	var tree = Tree()
+		"	touch(ref tree)
+		"}",
+	)
+}
+
+// not made when something borrowed from the parameter is changed
+pub func test_not_made_when_something_borrowed_from_the_parameter_is_changed_4 = (ref Tester t) {
+	t.expect_error(
+		"mv struct Node {
+		"	var int n = 0
+		"
+		"	pub func bump = (ref self) {
+		"		self.n += 1
+		"	}
+		"}
+		"
+		"mv struct Tree {
+		"	mv nodes = List<Box<Node>>()
+		"	var int size = 0
+		"}
+		"func touch = (ref Tree tree) {
+		"	for node of tree.nodes {
+		"		node.bump()
+		"	}
+		"}
+		"
+		"pub func main = (Init init) {
+		"	var tree = Tree()
+		"	touch(ref tree)
+		"}",
+		"cannot_mutate_field",
+		15,
+	)
+}
+
+pub func test_made_when_the_only_changes_are_to_locals_of_its_own = (ref Tester t) {
+	t.expect_compiles(
+		"mv struct Node {
+		"	var int n = 0
+		"
+		"	pub func bump = (ref self) {
+		"		self.n += 1
+		"	}
+		"}
+		"
+		"mv struct Tree {
+		"	mv nodes = List<Box<Node>>()
+		"	var int size = 0
+		"}
+		"func copy_sizes = (ref Tree tree, out int) {
+		"	var sizes = List<int>()
+		"	sizes.push(tree.size)
+		"	return sizes.length
+		"}
+		"
+		"pub func main = (Init init) {
+		"	var tree = Tree()
+		"	Console.write(\"\\{copy_sizes(ref tree)}\")
+		"}",
+	)
+}
+
+pub func test_not_made_for_a_trait_method_or_a_function_used_as_a_value = (ref Tester t) {
+	t.expect_compiles(
+		"mv struct Node {
+		"	var int n = 0
+		"
+		"	pub func bump = (ref self) {
+		"		self.n += 1
+		"	}
+		"}
+		"
+		"mv struct Tree {
+		"	mv nodes = List<Box<Node>>()
+		"	var int size = 0
+		"}
+		"trait Visitor {
+		"	func visit = (self, ref Tree tree)
+		"}
+		"
+		"struct Printer: Visitor {
+		"	pub func visit = (self, ref Tree tree) {
+		"		Console.write(\"\\{tree.size}\")
+		"	}
+		"}
+		"
+		"pub func main = (Init init) {
+		"	var tree = Tree()
+		"	Printer().visit(ref tree)
+		"}",
+	)
+}
+
+// not made for a trait method or a function used as a value
+pub func test_not_made_for_a_trait_method_or_a_function_used_as_a_value_2 = (ref Tester t) {
+	t.expect_compiles(
+		"mv struct Node {
+		"	var int n = 0
+		"
+		"	pub func bump = (ref self) {
+		"		self.n += 1
+		"	}
+		"}
+		"
+		"mv struct Tree {
+		"	mv nodes = List<Box<Node>>()
+		"	var int size = 0
+		"}
+		"func show = (ref Tree tree) {
+		"	Console.write(\"\\{tree.size}\")
+		"}
+		"
+		"func each = (func(ref Tree) visit, ref Tree tree) {
+		"	visit(ref tree)
+		"}
+		"
+		"pub func main = (Init init) {
+		"	var tree = Tree()
+		"	each(show, ref tree)
+		"}",
+	)
+}
+
+pub func test_not_made_for_a_box_parameter_which_can_t_be_plain = (ref Tester t) {
+	t.expect_compiles(
+		"mv struct Node {
+		"	var int n = 0
+		"
+		"	pub func bump = (ref self) {
+		"		self.n += 1
+		"	}
+		"}
+		"
+		"mv struct Tree {
+		"	mv nodes = List<Box<Node>>()
+		"	var int size = 0
+		"}
+		"func show = (ref Box<Node> node) {
+		"	Console.write(\"\\{node.n}\")
+		"}
+		"
+		"pub func main = (Init init) {
+		"	var node = Box<Node>(mv Node())
+		"	show(ref node)
+		"}",
+	)
+}
+
+pub func test_replacing_the_whole_value_gets_no_field_set_advice = (ref Tester t) {
+	t.expect_compiles(
+		"mv struct Node {
+		"	var int n = 0
+		"
+		"	pub func bump = (ref self) {
+		"		self.n += 1
+		"	}
+		"}
+		"
+		"mv struct Tree {
+		"	mv nodes = List<Box<Node>>()
+		"	var int size = 0
+		"}
+		"func reset = (ref Tree tree) {
+		"	tree = mv Tree()
+		"}
+		"
+		"pub func main = (Init init) {
+		"	var tree = Tree()
+		"	reset(ref tree)
+		"}",
+	)
+}
+
+pub func test_scalar_field_writes_in_a_generic_template_need_no_declaration = (ref Tester t) {
+	t.expect_compiles(
+		"pub struct Launcher<T> {
+		"	var T job
+		"	var bool started = false
+		"
+		"	func mark = (ref self {}) {
+		"		self.started = true
+		"	}
+		"}
+		"
+		"pub func main = (Init init) {
+		"}",
+	)
+}
+
+// generic template field sets are validated against the template's fields
+pub func test_generic_template_field_sets_are_validated_against_the_template = (ref Tester t) {
+	t.expect_error(
+		"pub struct Wrapper<T> {
+		"	var T value
+		"	var int hits = 0
+		"
+		"	func take = (ref self { value }) {
+		"		self.hits = self.hits + 1
+		"	}
+		"
+		"	func typo = (ref self { nope }) {
+		"		self.hits = self.hits + 1
+		"	}
+		"}
+		"
+		"pub func main = (Init init) {
+		"}",
+		"no_such_field",
+		9,
+	)
+}
+
+pub func test_conformer_may_declare_the_same_subset_set = (ref Tester t) {
+	t.expect_compiles(
+		"mv struct Data {
+		"	var int value
+		"}
+		"
+		"trait Holder {
+		"	func poke = (ref self {})
+		"	func replace = (ref self { data })
+		"}
+		"
+		"mv struct H: Holder {
+		"	var int scratch
+		"	mv Box<Data> data
+		"
+		"	func poke = (ref self {}) {
+		"		self.scratch = self.scratch + 1
+		"	}
+		"
+		"	func replace = (ref self { data }) {
+		"		self.data = mv Box<Data>(mv Data(0))
+		"	}
+		"}
+		"
+		"
+		"pub func main = (Init init) {
+		"	var H h = H(0, mv Box<Data>(Data(1)))
+		"	h.poke()
+		"	h.replace()
+		"}",
+	)
+}
+
+pub func test_a_conformer_without_the_set_is_rejected_widens_to_wildcard = (ref Tester t) {
+	t.expect_error(
+		"mv struct Data {
+		"	var int value
+		"}
+		"
+		"trait Holder {
+		"	func poke = (ref self {})
+		"	func replace = (ref self { data })
+		"}
+		"
+		"mv struct H: Holder {
+		"	var int scratch
+		"	mv Box<Data> data
+		"
+		"	func poke = (ref self) {
+		"		self.scratch = self.scratch + 1
+		"	}
+		"
+		"	func replace = (ref self { data }) {
+		"		self.data = mv Box<Data>(mv Data(0))
+		"	}
+		"}",
+		"overrides_trait_method",
+		14,
+	)
+}
+
+pub func test_a_conformer_may_not_name_fields_outside_the_trait_s_set = (ref Tester t) {
+	t.expect_error(
+		"mv struct Data {
+		"	var int value
+		"}
+		"
+		"trait Holder {
+		"	func poke = (ref self {})
+		"	func replace = (ref self { data })
+		"}
+		"
+		"mv struct H: Holder {
+		"	var int scratch
+		"	mv Box<Data> data
+		"
+		"	func poke = (ref self {}) {
+		"		self.scratch = self.scratch + 1
+		"	}
+		"
+		"	func replace = (ref self { data, scratch }) {
+		"		self.data = mv Box<Data>(mv Data(0))
+		"		self.scratch = 0
+		"	}
+		"}",
+		"widens_trait_field",
+		18,
+	)
+}
+
+pub func test_calls_through_the_trait_type_invalidate_per_the_trait_s_set = (ref Tester t) {
+	t.expect_compiles(
+		"mv struct Data {
+		"	var int value
+		"}
+		"
+		"trait Holder {
+		"	func poke = (ref self {})
+		"	func replace = (ref self { data })
+		"}
+		"
+		"mv struct H: Holder {
+		"	var int scratch
+		"	mv Box<Data> data
+		"
+		"	func poke = (ref self {}) {
+		"		self.scratch = self.scratch + 1
+		"	}
+		"
+		"	func replace = (ref self { data }) {
+		"		self.data = mv Box<Data>(mv Data(0))
+		"	}
+		"}
+		"
+		"
+		"pub func main = (Init init) {
+		"	var H h = H(0, mv Box<Data>(Data(1)))
+		"	var Box<Data> b = h.data
+		"	h.poke()
+		"	Console.write(\"\\{b.value}\")
+		"}",
+	)
+}
+
+pub func test_un_annotated_trait_methods_stay_wildcards_through_the_trait_call = (ref Tester t) {
+	t.expect_error(
+		"mv struct Data {
+		"	var int value
+		"}
+		"
+		"trait Holder {
+		"	func poke = (ref self)
+		"	func replace = (ref self)
+		"}
+		"
+		"mv struct H: Holder {
+		"	var int scratch
+		"	mv Box<Data> data
+		"
+		"	func poke = (ref self) {
+		"		self.scratch = self.scratch + 1
+		"	}
+		"
+		"	func replace = (ref self { data }) {
+		"		self.data = mv Box<Data>(mv Data(0))
+		"	}
+		"}
+		"
+		"
+		"pub func main = (Init init) {
+		"	var H h = H(0, mv Box<Data>(Data(1)))
+		"	var Box<Data> b = h.data
+		"	h.poke()
+		"	Console.write(\"\\{b.value}\")
+		"}",
+		"borrow_invalidated_mutation",
+		28,
+	)
+}
+
+pub func test_ref_self_the_quick_fix_edits_the_receiver_s_set = (ref Tester t) {
+	t.expect_error(
+		"import System
+		"
+		"mv struct Inner {
+		"	var n = 0
+		"}
+		"
+		"mv struct Item {
+		"	mv Box<Inner> inner
+		"
+		"	func touch = (ref self {}) {
+		"		self.inner = mv Box<Inner>(mv Inner())
+		"	}
+		"}
+		"
+		"pub func main = (Init init) {
+		"	var item = Item(mv Box<Inner>(mv Inner()))
+		"	item.touch()
+		"}",
+		"field_set_violated",
+		11,
+	)
+}
+
+// ref self: the quick fix edits the receiver's set
+pub func test_ref_self_the_quick_fix_edits_the_receiver_s_set_2 = (ref Tester t) {
+	t.expect_compiles(
+		"import System
+		"
+		"mv struct Inner {
+		"	var n = 0
+		"}
+		"
+		"mv struct Item {
+		"	mv Box<Inner> inner
+		"
+		"	func touch = (ref self { inner }) {
+		"		self.inner = mv Box<Inner>(mv Inner())
+		"	}
+		"}
+		"
+		"pub func main = (Init init) {
+		"	var item = Item(mv Box<Inner>(mv Inner()))
+		"	item.touch()
+		"}",
+	)
+}
+
+pub func test_existing_set_extend_it_inside_the_braces = (ref Tester t) {
+	t.expect_error(
+		"import System
+		"
+		"mv struct Inner {
+		"	var n = 0
+		"}
+		"
+		"mv struct Item {
+		"	mv Box<Inner> inner
+		"	mv Box<Inner> spare
+		"
+		"	func touch = (ref self { spare }) {
+		"		self.inner = mv Box<Inner>(mv Inner())
+		"	}
+		"}
+		"
+		"pub func main = (Init init) {
+		"	var item = Item(mv Box<Inner>(mv Inner()), mv Box<Inner>(mv Inner()))
+		"	item.touch()
+		"}",
+		"field_set_violated",
+		12,
+	)
+}
+
+// existing set: extend it inside the braces
+pub func test_existing_set_extend_it_inside_the_braces_2 = (ref Tester t) {
+	t.expect_compiles(
+		"import System
+		"
+		"mv struct Inner {
+		"	var n = 0
+		"}
+		"
+		"mv struct Item {
+		"	mv Box<Inner> inner
+		"	mv Box<Inner> spare
+		"
+		"	func touch = (ref self { spare, inner }) {
+		"		self.inner = mv Box<Inner>(mv Inner())
+		"	}
+		"}
+		"
+		"pub func main = (Init init) {
+		"	var item = Item(mv Box<Inner>(mv Inner()), mv Box<Inner>(mv Inner()))
+		"	item.touch()
+		"}",
+	)
+}
+
+pub func test_empty_braces_insert_the_fields_inside_them = (ref Tester t) {
+	t.expect_error(
+		"import System
+		"
+		"mv struct Inner {
+		"	var n = 0
+		"}
+		"
+		"mv struct Item {
+		"	mv Box<Inner> inner
+		"	mv Box<Inner> spare
+		"
+		"	func touch = (ref self {}) {
+		"		self.inner = mv Box<Inner>(mv Inner())
+		"	}
+		"}
+		"
+		"pub func main = (Init init) {
+		"	var item = Item(mv Box<Inner>(mv Inner()), mv Box<Inner>(mv Inner()))
+		"	item.touch()
+		"}",
+		"field_set_violated",
+		12,
+	)
+}
+
+// empty braces: insert the fields inside them
+pub func test_empty_braces_insert_the_fields_inside_them_2 = (ref Tester t) {
+	t.expect_compiles(
+		"import System
+		"
+		"mv struct Inner {
+		"	var n = 0
+		"}
+		"
+		"mv struct Item {
+		"	mv Box<Inner> inner
+		"	mv Box<Inner> spare
+		"
+		"	func touch = (ref self { inner }) {
+		"		self.inner = mv Box<Inner>(mv Inner())
+		"	}
+		"}
+		"
+		"pub func main = (Init init) {
+		"	var item = Item(mv Box<Inner>(mv Inner()), mv Box<Inner>(mv Inner()))
+		"	item.touch()
+		"}",
+	)
+}
+
+pub func test_un_annotated_scalar_mutator_declare = (ref Tester t) {
+	t.expect_compiles(
+		"import System
+		"
+		"mv struct Item {
+		"	var int n
+		"
+		"	func touch = (ref self) {
+		"		self.n = self.n + 1
+		"	}
+		"}
+		"
+		"pub func main = (Init init) {
+		"	var Item item = Item(0)
+		"	item.touch()
+		"}",
+	)
+}
+
+// un-annotated scalar mutator: declare `{}`
+pub func test_un_annotated_scalar_mutator_declare_2 = (ref Tester t) {
+	t.expect_compiles(
+		"import System
+		"
+		"mv struct Item {
+		"	var int n
+		"
+		"	func touch = (ref self {}) {
+		"		self.n = self.n + 1
+		"	}
+		"}
+		"
+		"pub func main = (Init init) {
+		"	var Item item = Item(0)
+		"	item.touch()
+		"}",
+	)
+}
+
+pub func test_un_annotated_ref_self_reader_quick_fix_uses_bare_self = (ref Tester t) {
+	mv struct Item {
+		var int n
+
+		func peek = (ref self, out int) {
+			return self.n
+		}
+	}
+
+	func main = () {
+		var item = Item(1)
+		Console.write("\{item.peek()}")
+	}
+	main()
+	t.expect_output("1")
+}
+
+// un-annotated ref self reader: quick fix uses bare self
+pub func test_un_annotated_ref_self_reader_quick_fix_uses_bare_self_2 = (ref Tester t) {
+	mv struct Item {
+		var int n
+
+		func peek = (self, out int) {
+			return self.n
+		}
+	}
+
+	func main = () {
+		var item = Item(1)
+		Console.write("\{item.peek()}")
+	}
+	main()
+	t.expect_output("1")
+}
+
+// scalar field write with a callee-saved receiver skips the push/pop
+pub func test_scalar_field_write_with_a_callee_saved_receiver_skips_the_push = (ref Tester t) {
+	struct Counter {
+		var int len
+		pub func set_len = (ref self, int n) {
+			self.len = n
+		}
+		pub func len_from_call = (ref self, Inner i) {
+			self.len = i.doubled()
+		}
+		pub func #init = (ref self) {
+			self.len = 0
+		}
+	}
+
+	struct Inner {
+		var int v
+		pub func doubled = (self, out int) {
+			return self.v * 2
+		}
+		pub func #init = (ref self, int v) {
+			self.v = v
+		}
+	}
+
+	func main = () {
+		var c = Counter()
+		c.set_len(5)
+		c.len_from_call(Inner(21))
+		Console.write("\{c.len}")
+	}
+	main()
+	t.expect_output("42")
+}
+
+pub func test_multi_hop_chain_operand_loads_direct_from_the_receiver_home = (ref Tester t) {
+	struct Inner {
+		var int v
+		pub func #init = (ref self, int v) {
+			self.v = v
+		}
+	}
+
+	struct Mid {
+		var Inner inner
+		pub func #init = (ref self, int v) {
+			self.inner = Inner(v)
+		}
+	}
+
+	struct Outer {
+		var Mid mid
+		pub func #init = (ref self, int v) {
+			self.mid = Mid(v)
+		}
+	}
+
+	pub func scale = (Outer o, out int) {
+		return o.mid.inner.v * 2
+	}
+
+	func main = () {
+		var o = Outer(21)
+		Console.write("\{scale(o)}")
+	}
+	main()
+	t.expect_output("42")
+}
+
+// multi-hop chain behavioral: three nested value structs, both backends
+pub func test_multi_hop_chain_behavioral_three_nested_value_structs_both = (ref Tester t) {
+	struct Inner {
+		var int v
+		pub func #init = (ref self, int v) {
+			self.v = v
+		}
+	}
+	struct Mid {
+		var Inner inner
+		pub func #init = (ref self, int v) {
+			self.inner = Inner(v)
+		}
+	}
+	struct Outer {
+		var Mid mid
+		pub func #init = (ref self, int v) {
+			self.mid = Mid(v)
+		}
+	}
+	var o = Outer(7)
+	var int a = o.mid.inner.v
+	Console.write("\{a}")
+	Console.write("\{o.mid.inner.v * 2 + 1}")
+	t.expect_output("715")
+}
+
+// field-write behavioral: plain, call-RHS, and compound writes keep values
+// The call-RHS shape pins the deferred ordering: the RHS call runs and
+// completes before the store re-reads the receiver register; the
+// compound shape exercises the operator path beside it.
+pub func test_field_write_behavioral_plain_call_rhs_and_compound_writes_keep = (ref Tester t) {
+	struct Counter {
+		var int len
+		pub func set_len = (ref self, int n) {
+			self.len = n
+		}
+		pub func grow = (ref self, int n) {
+			self.len = self.triple(n)
+			self.len += 1
+		}
+		func triple = (self, int k, out int) {
+			return k * 3
+		}
+		pub func #init = (ref self) {
+			self.len = 0
+		}
+	}
+	var c = Counter()
+	c.set_len(5)
+	Console.write("\{c.len}")
+	c.grow(4)
+	Console.write("\{c.len}")
+	t.expect_output("513")
+}
+
+// Landed with the B1 backend cutover (uniform-heap mv-struct string
+// fields): the write strdups through the receiver register.
+pub func test_string_field_write_defers_its_base_past_the_strdup_free_dance = (ref Tester tester) {
+	pub mv struct Panel {
+		mv title = ""
+		pub func set_title = (ref self, string t) {
+			self.title = t.copy()
+		}
+		pub func #init = (ref self) {}
+	}
+
+	func main = () {
+		var f = Panel()
+		f.set_title("hello")
+		Console.write("\{f.title}")
+	}
+	main()
+	tester.expect_output("hello")
+}
+
+pub func test_view_field_write_stores_the_pair_through_the_receiver_register = (ref Tester t) {
+	pub mv struct Panel {
+		view string text
+		pub func set_text = (ref self, bool full) {
+			if full {
+				self.text = "document"
+			}
+		}
+		pub func #init = (ref self) {
+			self.text = ""
+		}
+	}
+
+	func main = () {
+		var f = Panel()
+		f.set_text(true)
+		Console.write("\{f.text}")
+	}
+	main()
+	t.expect_output("document")
+}
+
+// string-field ownership behavioral: literal, heap, literal overwrites
+// Landed with the B1 backend cutover (uniform-heap mv-struct string
+// fields): each overwrite frees the displaced heap value exactly once —
+// a mistake is an abort or an audit LEAK.
+pub func test_string_field_ownership_behavioral_literal_heap_literal = (ref Tester tester) {
+	pub mv struct Panel {
+		mv title = ""
+		pub func set_title = (ref self, mv string t) {
+			self.title = mv t
+		}
+		pub func set_title_heap = (ref self) {
+			self.title = 42.to_string()
+		}
+		pub func #init = (ref self) {}
+	}
+	var f = Panel()
+	f.set_title(mv "hello")
+	Console.write("\{f.title}")
+	f.set_title_heap()
+	Console.write("\{f.title}")
+	f.set_title(mv "again")
+	Console.write("\{f.title}")
+	tester.expect_output("hello42again")
+}
+
+pub func test_owning_read_under_a_length_guard = (ref Tester t) {
+	mv struct Ship {
+		var int fuel
+	}
+
+	mv struct Fleet {
+		mv ships = List<Ship>()
+	}
+
+	func main = () {
+		var f = Fleet()
+		f.ships.push(mv Ship(10))
+		f.ships.push(mv Ship(20))
+		if f.ships.length > 1 {
+			var Ship s = f.ships.at(0)
+			Console.write("\{s.fuel}")
+		}
+	}
+	main()
+	t.expect_output("10")
+}
+
+pub func test_inline_method_call_under_a_length_guard = (ref Tester t) {
+	mv struct Ship {
+		var int fuel
+	}
+
+	mv struct Fleet {
+		mv ships = List<Ship>()
+	}
+
+	func main = () {
+		var f = Fleet()
+		f.ships.push(mv Ship(10))
+		f.ships.push(mv Ship(20))
+		if f.ships.length > 1 {
+			Console.write("\{f.ships.at(0).fuel}")
+		}
+	}
+	main()
+	t.expect_output("10")
+}
+
+pub func test_ref_binding_under_a_length_guard = (ref Tester t) {
+	mv struct Ship {
+		var int fuel
+	}
+
+	mv struct Fleet {
+		mv ships = List<Ship>()
+	}
+
+	func main = () {
+		var f = Fleet()
+		f.ships.push(mv Ship(10))
+		f.ships.push(mv Ship(20))
+		if f.ships.length > 1 {
+			ref Ship s = f.ships.at(0)
+			Console.write("\{s.fuel}")
+		}
+	}
+	main()
+	t.expect_output("10")
+}
+
+pub func test_guard_on_the_literal_side_0_f_ships_length = (ref Tester t) {
+	mv struct Ship {
+		var int fuel
+	}
+
+	mv struct Fleet {
+		mv ships = List<Ship>()
+	}
+
+	func main = () {
+		var f = Fleet()
+		f.ships.push(mv Ship(10))
+		f.ships.push(mv Ship(20))
+		if 0 < f.ships.length {
+			var Ship s = f.ships.at(0)
+			Console.write("\{s.fuel}")
+		}
+	}
+	main()
+	t.expect_output("10")
+}
+
+pub func test_variable_index_under_guarded_bounds = (ref Tester t) {
+	mv struct Ship {
+		var int fuel
+	}
+
+	mv struct Fleet {
+		mv ships = List<Ship>()
+	}
+
+	func main = () {
+		var f = Fleet()
+		f.ships.push(mv Ship(10))
+		f.ships.push(mv Ship(20))
+		var idx = 0
+		if idx >= 0 && idx < f.ships.length {
+			var Ship s = f.ships.at(idx)
+			Console.write("\{s.fuel}")
+		}
+	}
+	main()
+	t.expect_output("10")
+}
+
+pub func test_a_pop_narrows_the_guard_facts_soundness_of_the_erosion = (ref Tester t) {
+	mv struct Ship {
+		var int fuel
+	}
+
+	mv struct Fleet {
+		mv ships = List<Ship>()
+	}
+
+	func main = () {
+		var f = Fleet()
+		f.ships.push(mv Ship(10))
+		f.ships.push(mv Ship(20))
+		if f.ships.length > 1 {
+			f.ships.pop()
+			var Ship s = f.ships.at(0)
+			Console.write("\{s.fuel}")
+		}
+	}
+	main()
+	t.expect_output("10")
+}
+
+// a pop narrows the guard facts (soundness of the erosion)
+pub func test_a_pop_narrows_the_guard_facts_soundness_of_the_erosion_2 = (ref Tester t) {
+	t.expect_error(
+		"import System
+		"
+		"mv struct Ship {
+		"	var int fuel
+		"}
+		"
+		"mv struct Fleet {
+		"	mv List<Ship> ships = List<Ship>()
+		"}
+		"
+		"pub func main = () {
+		"	var f = Fleet()
+		"	f.ships.push(mv Ship(10))
+		"	f.ships.push(mv Ship(20))
+		"	if f.ships.length > 1 {
+		"			f.ships.pop()
+		"			var Ship s = f.ships.at(1)
+		"			Console.write(\"\\{s.fuel}\")
+		"		}
+		"}",
+		"parameter_constraint_not_verified",
+		17,
+	)
+}

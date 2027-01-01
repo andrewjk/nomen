@@ -1,0 +1,80 @@
+import System
+import System::Test
+
+enum Color {
+	case red
+	case green
+}
+mv enum Pick {
+	case word(string s)
+	case none
+}
+mv struct Node {
+	mv string name
+	var int n
+}
+func words = (string s, mv out string[]) { return [s + "1", s + "2"] }
+func nodes = (mv out List<Node>) {
+	var l = List<Node>()
+	l.push(Node("n" + "1", 3))
+	return l
+}
+func maybe = (int n, out int?) { return if n > 1 -> n else -> null }
+func mcolor = (int n, out Color?) { return if n > 1 -> Color.green else -> null }
+var ws = words("w")
+var all = nodes()
+var int? num = maybe(3)
+var Color? mc = mcolor(3)
+var Pick p = if ws.length > 1 -> Pick.word("x" + "y") else -> Pick.none
+var Color plain = Color.green
+const nn = Node("k" + "k", 7)
+func use = (Array<string> vs) { Console.write("\{vs.length}\{vs.at_or(0, "?")} ") }
+func change = (ref Color c) { c = Color.red }
+func shadows = () {
+	const ws = 3
+	for p of 0..1 {
+		Console.write("\{p}\{ws} ")
+	}
+}
+func show = () {
+	for w of ws {
+		Console.write(w + " ")
+	}
+	use(ws)
+	for i of 0..all.length {
+		Console.write("\{all.at(i).name}\{all.at(i).n} ")
+	}
+	Console.write("\{num ?? 0} \{mc == Color.green} \{plain == Color.green} ")
+	if mc != null {
+		Console.write("set ")
+	}
+	match p {
+		case .word(s) -> Console.write(s)
+		case .none -> Console.write("none")
+	}
+	Console.write(" \{nn.name}\{nn.n}\n")
+}
+func program = () {
+	show()
+	shadows()
+	ws = words("q")
+	all.push(Node("z" + "z", 9))
+	mc = null
+	change(ref plain)
+	p = Pick.word("m" + "n")
+	const local = p.copy()
+	p = Pick.none
+	show()
+	match local {
+		case .word(s) -> Console.write(s)
+		case .none -> Console.write("none")
+	}
+}
+
+// uses in loops, matches, ref arguments and beside locals of the same name
+pub func test_uses_in_loops_matches_ref_arguments_and_beside_locals_of_the = (ref Tester t) {
+	t.expect_output("w1 w2 2w1 n13 3 true true set xy kk7
+		"03 q1 q2 2q1 n13 zz9 3 false false none kk7
+	"mn")
+program()
+}

@@ -1,0 +1,79 @@
+import System
+import System::Test
+
+@soa
+pub struct Star {
+	pub var int x
+	pub var float y
+	pub var int? tag
+}
+
+@soa
+pub mv struct Named {
+	pub mv string name
+	pub var bool on
+}
+
+#for t of META.types_with("soa") {
+	pub mv struct #{t.name}Columns {
+		pub var length = 0
+		#for f of META.info(#t).fields {
+			pub mv #{f.name} = List<#{f.type}>()
+		}
+		pub func push = (ref self, #{t.name} row) {
+			#for f of META.info(#t).fields {
+				if f.type.name == "string" {
+					f.get(self).push(f.get(row).copy())
+				} else {
+					f.get(self).push(f.get(row))
+				}
+			}
+			self.length += 1
+		}
+	}
+
+	pub func pack_#{t.name} = (List<#{t.name}> rows, mv out #{t.name}Columns) {
+		var columns = #{t.name}Columns()
+		for row of rows {
+			columns.push(row)
+		}
+		return columns
+	}
+}
+
+func program = () {
+	var rows = List<Star>()
+	rows.push(Star(1, 2.5, null))
+	rows.push(Star(3, 4.5, 7))
+	const s = pack_Star(rows)
+	Console.write_line("\{s.length}")
+	for x of s.x {
+		Console.write_line("\{x}")
+	}
+	for y of s.y {
+		Console.write_line("\{y}")
+	}
+	for tag of s.tag {
+		Console.write_line("\{tag ?? -1}")
+	}
+	var n = NamedColumns()
+	n.push(Named("mimas", true))
+	for name of n.name {
+		Console.write_line(name)
+	}
+}
+
+// `#{...}` goes anywhere a type can: field, parameter and return types,
+// generic arguments, casts, constructor calls.
+pub func test_a_struct_of_arrays_container_is_generated_for_each_marked_type = (ref Tester tester) {
+	tester.expect_output("2
+		"1
+		"3
+		"2.5
+		"4.5
+		"-1
+		"7
+		"mimas
+	"")
+program()
+}

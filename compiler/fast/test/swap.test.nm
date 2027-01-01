@@ -1,0 +1,85 @@
+import System
+import System::Test
+
+pub func test_swap_class_field_between_two_structs = (ref Tester t) {
+	mv struct Box {
+		var int value
+	}
+	mv struct Holder {
+		mv Box content
+	}
+	var h1 = Holder(mv Box(1))
+	var h2 = Holder(mv Box(2))
+	h1.content = h2.content swap Box(0)
+	Console.write("\{h1.content.value} \{h2.content.value}")
+	t.expect_output("2 0")
+}
+
+pub func test_swap_with_no_leak_in_audit_mode = (ref Tester t) {
+	mv struct Box {
+		var int value
+	}
+	mv struct Holder {
+		mv Box content
+	}
+	var h1 = Holder(mv Box(1))
+	var h2 = Holder(mv Box(2))
+	h1.content = h2.content swap Box(0)
+	Console.write("done")
+	t.expect_output("done")
+}
+
+pub func test_swap_with_fresh_replacement_value = (ref Tester t) {
+	mv struct Box {
+		var int value
+	}
+	mv struct Holder {
+		mv Box content
+	}
+	var h1 = Holder(mv Box(10))
+	var h2 = Holder(mv Box(20))
+	h1.content = h2.content swap Box(99)
+	Console.write("\{h1.content.value} \{h2.content.value}")
+	t.expect_output("20 99")
+}
+
+pub func test_swap_frees_old_h1_content = (ref Tester t) {
+	mv struct Box {
+		var int value
+	}
+	mv struct Holder {
+		mv Box content
+	}
+	var h1 = Holder(mv Box(1))
+	var h2 = Holder(mv Box(2))
+	h1.content = h2.content swap Box(3)
+	Console.write("done")
+	t.expect_output("done")
+}
+
+pub func test_swap_on_non_matching_type_errors = (ref Tester t) {
+	t.expect_error(
+		"mv struct Box {
+		"	var int value
+		"}
+		"mv struct Holder {
+		"	mv Box content
+		"}
+		"var Holder h1 = Holder(mv Box(1))
+		"var Holder h2 = Holder(mv Box(2))
+		"h1.content = h2.content swap 42",
+		"type_mismatch",
+		9,
+	)
+}
+
+pub func test_swap_on_top_level_variable = (ref Tester t) {
+	mv struct Box {
+		var int value
+	}
+	var a = Box(1)
+	var b = Box(2)
+	a = b swap Box(0)
+	Console.write("\{a.value} \{b.value}")
+	t.expect_output("2 0")
+}

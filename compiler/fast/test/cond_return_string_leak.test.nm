@@ -1,0 +1,87 @@
+import System
+import System::Test
+
+pub func test_not_moved_return_path_frees_the_local = (ref Tester t) {
+	func decode = (bool b, mv out string) {
+		const string named = "".to_string()
+		if b {
+			return named
+		}
+		return "y"
+	}
+
+	func main = () {
+		const bool b = (Time.now_ms() % 2) == 3
+		const string d = decode(b)
+		Console.write_line("len=\{d.length}")
+	}
+	main()
+	t.expect_output("len=1\n")
+}
+
+pub func test_taken_move_path_transfers_without_a_double_free = (ref Tester t) {
+	func decode = (bool b, mv out string) {
+		const string named = "".to_string()
+		if b {
+			return named
+		}
+		return "y"
+	}
+
+	func main = () {
+		const bool b = (Time.now_ms() % 2) != 3
+		const string d = decode(b)
+		Console.write_line("len=\{d.length}")
+	}
+	main()
+	t.expect_output("len=0\n")
+}
+
+pub func test_loop_continue_path_frees_the_not_moved_local = (ref Tester t) {
+	func first_long = (ref List<string> items, out string) {
+		var i = 0
+		while i < items.length {
+			const string s = items.at_or_panic(i).to_lowercase()
+			if s.length > 3 {
+				return s
+			}
+			i += 1
+			continue
+		}
+		return "none"
+	}
+
+	func main = () {
+		var items = List<string>()
+		items.push("ab".to_string())
+		items.push("cd".to_string())
+		const string f = first_long(ref items)
+		Console.write_line("f=\{f}")
+	}
+	main()
+	t.expect_output("f=none\n")
+}
+
+pub func test_loop_take_path_transfers_the_moved_local = (ref Tester t) {
+	func first_long = (ref List<string> items, out string) {
+		var i = 0
+		while i < items.length {
+			const string s = items.at_or_panic(i).to_lowercase()
+			if s.length > 3 {
+				return s
+			}
+			i += 1
+			continue
+		}
+		return "none"
+	}
+
+	func main = () {
+		var items = List<string>()
+		items.push("abcd".to_string())
+		const string f = first_long(ref items)
+		Console.write_line("f=\{f}")
+	}
+	main()
+	t.expect_output("f=abcd\n")
+}

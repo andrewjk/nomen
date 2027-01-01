@@ -1,0 +1,25 @@
+import System
+import System::Test
+
+// behavioral: elided staging in a computed-index loop (both backends)
+pub func test_behavioral_elided_staging_in_a_computed_index_loop_both_backends = (ref Tester tester) {
+	func pick = (int base, int other, int n, bool t) {
+		var acc = 0
+		var i = 0
+		while i < n; i += 1 {
+			if t {
+				acc += base + i
+			} else {
+				acc += other + i
+			}
+		}
+		Console.write("\{acc} ")
+	}
+
+	func main = () {
+		pick(10, 100, 3, true)
+		pick(10, 100, 3, false)
+	}
+	main()
+	tester.expect_output("33 303 ")
+}

@@ -1,0 +1,27 @@
+import System
+import System::Test
+
+mv enum Pick {
+	case word(string s)
+	case none
+}
+mv struct Node {
+	mv string name
+}
+const p = Pick.word("a" + "b")
+const n = Node("c" + "d")
+func show = () {
+	match p {
+		case .word(s) -> Console.write(s)
+		case .none -> Console.write("none")
+	}
+	Console.write(n.name)
+}
+func program = () {
+	show()
+}
+
+pub func test_consts_that_own_memory = (ref Tester t) {
+	t.expect_output("abcd")
+	program()
+}

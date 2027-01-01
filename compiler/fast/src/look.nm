@@ -27,12 +27,7 @@ pub func look_at_program = (string path, string uri, bool goes_far) {
 	looks_above = true
 	find_packages(project_of(path))
 	if path.ends_with(".test.nm") {
-		const folder = folder_of(path)
-		for place of ["\{folder}src", "\{folder}../src"] {
-			if tests_folder == "" && Directory.exists(place) {
-				tests_folder = Path.normalize(place)
-			}
-		}
+		find_tested(path)
 	}
 	start_program(path)
 	look_file = file_paths.index_of(path)

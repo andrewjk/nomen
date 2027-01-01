@@ -1,0 +1,81 @@
+import System
+import System::Test
+
+pub func test_a_by_ref_struct_param_passes_through_nested_ctor_staging = (ref Tester t) {
+	t.expect_compiles(
+		"import System
+		"import System::Controls
+		"
+		"pub mv struct Card {
+		"	mv TextBox title
+		"	pub func #init = (ref self, Window window, string label) {
+		"		var TextBox t = TextBox(window)
+		"		self.title = mv t
+		"		self.title.set_text(label)
+		"	}
+		"}
+		"
+		"pub func main = (Init init) {
+		"	var win = Window(\"Card\", 200, 100)
+		"	var card = Card(win, \"card text\")
+		"	Console.write_line(card.title.get_text())
+		"}",
+	)
+}
+
+// a ctor call nested straight in a field assignment stages correctly
+pub func test_a_ctor_call_nested_straight_in_a_field_assignment_stages = (ref Tester t) {
+	t.expect_compiles(
+		"import System
+		"import System::Controls
+		"
+		"pub mv struct Direct {
+		"	mv TextBox box
+		"	pub func #init = (ref self, Window window) {
+		"		// The direct form: the ctor call sits in the assignment itself (the
+		"		// composite controls use this). It used to stage the Window param's
+		"		// spill-slot address as the struct.
+		"		self.box = TextBox(window)
+		"	}
+		"}
+		"
+		"pub func main = (Init init) {
+		"	var win = Window(\"Direct\", 200, 100)
+		"	var d = Direct(win)
+		"	d.box.set_text(\"nested\")
+		"	Console.write_line(d.box.get_text())
+		"}",
+	)
+}
+
+pub func test_float_to_string_after_a_sibling_call_on_a_composite = (ref Tester t) {
+	t.expect_compiles(
+		"import System
+		"import System::Controls
+		"
+		"pub mv struct Leaker {
+		"	mv TextBox box
+		"	mv Stepper step
+		"	pub func #init = (ref self, Window window) {
+		"		self.box = TextBox(window)
+		"		self.step = Stepper(window)
+		"	}
+		"	pub func show = (ref self, float v) {
+		"		// A raw-block-backed call first, then the float-to-string: the
+		"		// per-body NAME-to-Type map used to leak across struct bodies, so the
+		"		// param inherited a view-string's type and hit the view-only
+		"		// to_string arm (C emitted a view-copy of a double; aarch64 crashed).
+		"		self.step.set_value(v)
+		"		var text = v.to_string()
+		"		self.box.set_text(text)
+		"	}
+		"}
+		"
+		"pub func main = (Init init) {
+		"	var win = Window(\"Leaker\", 200, 120)
+		"	var l = Leaker(win)
+		"	l.show(2.5)
+		"	Console.write_line(l.box.get_text())
+		"}",
+	)
+}

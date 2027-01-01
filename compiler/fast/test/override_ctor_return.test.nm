@@ -1,0 +1,166 @@
+import System
+import System::Test
+
+// heap local override does not dangle (callee reclaims its own copy)
+pub func test_heap_local_override_does_not_dangle_callee_reclaims_its_own_copy = (ref Tester t) {
+	t.expect_error(
+		"import System
+		"
+		"mv struct Pair {
+		"	mv string a = \"default\"
+		"	mv string b
+		"}
+		"
+		"func make_pair = (string seed, out Pair) {
+		"	var string mine = \"heap\" + \"!\"
+		"	return [ .. Pair(mv seed), a = mine ]
+		"}
+		"
+		"pub func main = (Init init) {
+		"	var Pair p = make_pair(\"x\")
+		"	Console.write(\"a=\\{p.a}\\n\")
+		"	Console.write(\"b=\\{p.b}\\n\")
+		"}",
+		"borrowed_parameter_transfer",
+		10,
+	)
+}
+
+pub func test_override_from_a_fresh_call_result_transfers_raw_no_extra_copy = (ref Tester t) {
+	t.expect_error(
+		"import System
+		"
+		"mv struct Pair {
+		"	mv string a = \"default\"
+		"	mv string b
+		"}
+		"
+		"func fresh = (out string) {
+		"	return \"fresh\" + \"!\"
+		"}
+		"
+		"func make_pair = (string seed, out Pair) {
+		"	return [ .. Pair(mv seed), a = fresh() ]
+		"}
+		"
+		"pub func main = (Init init) {
+		"	var Pair p = make_pair(\"x\")
+		"	Console.write(\"a=\\{p.a}\\n\")
+		"	Console.write(\"b=\\{p.b}\\n\")
+		"}",
+		"borrowed_parameter_transfer",
+		13,
+	)
+}
+
+pub func test_override_via_mv_transfers_the_local_s_buffer = (ref Tester t) {
+	t.expect_error(
+		"import System
+		"
+		"mv struct Pair {
+		"	mv string a = \"default\"
+		"	mv string b
+		"}
+		"
+		"func make_pair = (string seed, out Pair) {
+		"	var string mine = \"heap\" + \"!\"
+		"	return [ .. Pair(mv seed), a = mv mine ]
+		"}
+		"
+		"pub func main = (Init init) {
+		"	var Pair p = make_pair(\"x\")
+		"	Console.write(\"a=\\{p.a}\\n\")
+		"	Console.write(\"b=\\{p.b}\\n\")
+		"}",
+		"borrowed_parameter_transfer",
+		10,
+	)
+}
+
+pub func test_forwarded_call_with_overrides_normalizes_through_the_base = (ref Tester t) {
+	mv struct Pair {
+		mv a = "default"
+		mv string b
+	}
+
+	func make_base = (string seed, out Pair) {
+		var string s = seed + "-base"
+		return Pair(mv s)
+	}
+
+	func make_override = (string seed, out Pair) {
+		var string mine = "heap" + "!"
+		return [ .. make_base(seed), a = mine]
+	}
+
+	func main = () {
+		var Pair p = make_override("x")
+		Console.write("a=\{p.a}\n")
+		Console.write("b=\{p.b}\n")
+	}
+	main()
+	t.expect_output("a=heap!\nb=x-base\n")
+}
+
+pub func test_call_site_override_on_a_registered_normalizer_stays_balanced = (ref Tester t) {
+	mv struct Pair {
+		mv a = "default"
+		mv string b
+	}
+
+	func make_base = (string seed, out Pair) {
+		var string s = seed + "-base"
+		return Pair(mv s)
+	}
+
+	func main = () {
+		var Pair p = [ .. make_base("x"), a = "override"]
+		Console.write("a=\{p.a}\n")
+		Console.write("b=\{p.b}\n")
+	}
+	main()
+	t.expect_output("a=override\nb=x-base\n")
+}
+
+pub func test_plain_constructor_return_normalization_unchanged = (ref Tester t) {
+	mv struct Pair {
+		mv a = "default"
+		mv string b
+	}
+
+	func make_pair = (string seed, out Pair) {
+		var string s = seed + "-s"
+		return Pair(mv s)
+	}
+
+	func main = () {
+		var Pair p = make_pair("x")
+		Console.write("b=\{p.b}\n")
+	}
+	main()
+	t.expect_output("b=x-s\n")
+}
+
+pub func test_returned_value_consumed_as_a_call_argument_stays_sound = (ref Tester t) {
+	t.expect_error(
+		"import System
+		"
+		"mv struct Pair {
+		"	mv string a = \"default\"
+		"	mv string b
+		"}
+		"
+		"func make_pair = (string seed, out Pair) {
+		"	var string mine = \"heap\" + \"!\"
+		"	return [ .. Pair(mv seed), a = mine ]
+		"}
+		"
+		"pub func main = (Init init) {
+		"	var Pair p = make_pair(\"x\")
+		"	Console.write(\"a=\\{p.a}\\n\")
+		"	Console.write(\"len=\\{p.a.length}\\n\")
+		"}",
+		"borrowed_parameter_transfer",
+		10,
+	)
+}

@@ -1,0 +1,19 @@
+import System
+import System::Test
+
+const c = b * 2.0
+const b = a + 1.0
+const a = 1.5
+const n = m + 1
+const m = k * 2
+const k = 4
+var v = n
+func read = (out string) => "\{c} \{b} \{n} \{m} \{v}"
+func program = () {
+	Console.write_line(read())
+}
+
+pub func test_consts_that_use_ones_declared_below_them = (ref Tester t) {
+	t.expect_output("5.0 2.5 9 8 9\n")
+	program()
+}

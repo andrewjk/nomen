@@ -1,0 +1,3824 @@
+import System
+import System::Test
+
+pub func test_a_function = (ref Tester t) {
+	t.expect_error(
+		"func same = (view string s, out view string) => s
+		"
+		"func first_of = (view string a, view string b, out view string) {
+		"	return if a.length > 0 -> a else -> b
+		"}
+		"
+		"mv struct Tag {
+		"	mv string text
+		"}
+		"
+		"mv struct Holder {
+		"	mv string name
+		"	mv string other
+		"	mv Tag tag
+		"	mv List<int> xs = List<int>()
+		"	var count = 0
+		"
+		"	func label = (self, out view string) {
+		"		return self.name
+		"	}
+		"
+		"	func rename = (ref self { name }) {
+		"		self.name = \"renamed\".copy()
+		"	}
+		"
+		"	func either = (self, view string s, out view string) {
+		"		return if self.count > 0 -> self.name else -> s
+		"	}
+		"}
+		"
+		"struct Line {
+		"	var view string text
+		"	var n = 0
+		"}
+		"
+		"mv struct Note {
+		"	var view string text
+		"	mv string title
+		"}
+		"
+		"struct Page {
+		"	var n = 0
+		"	var line = Line(\"blank\")
+		"}
+		"
+		"pub func main = () {
+		"	var s = \"abc\".copy()
+		"	var t = \"def\".copy()
+		"	var h = Holder(\"n\".copy(), \"o\".copy(), Tag(\"t\".copy()))
+		"	var xs = List<int>()
+		"	xs.push(1)
+		"view v = same(s)
+		" s = \"x\".copy()
+		" Console.write_line(\"\\{v.length}\")
+		"}",
+		"borrow_invalidated_mutation",
+		54,
+	)
+}
+
+pub func test_nested_calls = (ref Tester t) {
+	t.expect_error(
+		"func same = (view string s, out view string) => s
+		"
+		"func first_of = (view string a, view string b, out view string) {
+		"	return if a.length > 0 -> a else -> b
+		"}
+		"
+		"mv struct Tag {
+		"	mv string text
+		"}
+		"
+		"mv struct Holder {
+		"	mv string name
+		"	mv string other
+		"	mv Tag tag
+		"	mv List<int> xs = List<int>()
+		"	var count = 0
+		"
+		"	func label = (self, out view string) {
+		"		return self.name
+		"	}
+		"
+		"	func rename = (ref self { name }) {
+		"		self.name = \"renamed\".copy()
+		"	}
+		"
+		"	func either = (self, view string s, out view string) {
+		"		return if self.count > 0 -> self.name else -> s
+		"	}
+		"}
+		"
+		"struct Line {
+		"	var view string text
+		"	var n = 0
+		"}
+		"
+		"mv struct Note {
+		"	var view string text
+		"	mv string title
+		"}
+		"
+		"struct Page {
+		"	var n = 0
+		"	var line = Line(\"blank\")
+		"}
+		"
+		"pub func main = () {
+		"	var s = \"abc\".copy()
+		"	var t = \"def\".copy()
+		"	var h = Holder(\"n\".copy(), \"o\".copy(), Tag(\"t\".copy()))
+		"	var xs = List<int>()
+		"	xs.push(1)
+		"view v = same(same(s))
+		" s = \"x\".copy()
+		" Console.write_line(\"\\{v.length}\")
+		"}",
+		"borrow_invalidated_mutation",
+		54,
+	)
+}
+
+pub func test_either_argument = (ref Tester t) {
+	t.expect_error(
+		"func same = (view string s, out view string) => s
+		"
+		"func first_of = (view string a, view string b, out view string) {
+		"	return if a.length > 0 -> a else -> b
+		"}
+		"
+		"mv struct Tag {
+		"	mv string text
+		"}
+		"
+		"mv struct Holder {
+		"	mv string name
+		"	mv string other
+		"	mv Tag tag
+		"	mv List<int> xs = List<int>()
+		"	var count = 0
+		"
+		"	func label = (self, out view string) {
+		"		return self.name
+		"	}
+		"
+		"	func rename = (ref self { name }) {
+		"		self.name = \"renamed\".copy()
+		"	}
+		"
+		"	func either = (self, view string s, out view string) {
+		"		return if self.count > 0 -> self.name else -> s
+		"	}
+		"}
+		"
+		"struct Line {
+		"	var view string text
+		"	var n = 0
+		"}
+		"
+		"mv struct Note {
+		"	var view string text
+		"	mv string title
+		"}
+		"
+		"struct Page {
+		"	var n = 0
+		"	var line = Line(\"blank\")
+		"}
+		"
+		"pub func main = () {
+		"	var s = \"abc\".copy()
+		"	var t = \"def\".copy()
+		"	var h = Holder(\"n\".copy(), \"o\".copy(), Tag(\"t\".copy()))
+		"	var xs = List<int>()
+		"	xs.push(1)
+		"view v = first_of(t, s)
+		" s = \"x\".copy()
+		" Console.write_line(\"\\{v.length}\")
+		"}",
+		"borrow_invalidated_mutation",
+		54,
+	)
+}
+
+pub func test_a_function_value = (ref Tester t) {
+	t.expect_error(
+		"func same = (view string s, out view string) => s
+		"
+		"func first_of = (view string a, view string b, out view string) {
+		"	return if a.length > 0 -> a else -> b
+		"}
+		"
+		"mv struct Tag {
+		"	mv string text
+		"}
+		"
+		"mv struct Holder {
+		"	mv string name
+		"	mv string other
+		"	mv Tag tag
+		"	mv List<int> xs = List<int>()
+		"	var count = 0
+		"
+		"	func label = (self, out view string) {
+		"		return self.name
+		"	}
+		"
+		"	func rename = (ref self { name }) {
+		"		self.name = \"renamed\".copy()
+		"	}
+		"
+		"	func either = (self, view string s, out view string) {
+		"		return if self.count > 0 -> self.name else -> s
+		"	}
+		"}
+		"
+		"struct Line {
+		"	var view string text
+		"	var n = 0
+		"}
+		"
+		"mv struct Note {
+		"	var view string text
+		"	mv string title
+		"}
+		"
+		"struct Page {
+		"	var n = 0
+		"	var line = Line(\"blank\")
+		"}
+		"
+		"pub func main = () {
+		"	var s = \"abc\".copy()
+		"	var t = \"def\".copy()
+		"	var h = Holder(\"n\".copy(), \"o\".copy(), Tag(\"t\".copy()))
+		"	var xs = List<int>()
+		"	xs.push(1)
+		"const f = same
+		" view v = f(s)
+		" s = \"x\".copy()
+		" Console.write_line(\"\\{v.length}\")
+		"}",
+		"borrow_invalidated_mutation",
+		55,
+	)
+}
+
+pub func test_a_method_s_argument = (ref Tester t) {
+	t.expect_error(
+		"func same = (view string s, out view string) => s
+		"
+		"func first_of = (view string a, view string b, out view string) {
+		"	return if a.length > 0 -> a else -> b
+		"}
+		"
+		"mv struct Tag {
+		"	mv string text
+		"}
+		"
+		"mv struct Holder {
+		"	mv string name
+		"	mv string other
+		"	mv Tag tag
+		"	mv List<int> xs = List<int>()
+		"	var count = 0
+		"
+		"	func label = (self, out view string) {
+		"		return self.name
+		"	}
+		"
+		"	func rename = (ref self { name }) {
+		"		self.name = \"renamed\".copy()
+		"	}
+		"
+		"	func either = (self, view string s, out view string) {
+		"		return if self.count > 0 -> self.name else -> s
+		"	}
+		"}
+		"
+		"struct Line {
+		"	var view string text
+		"	var n = 0
+		"}
+		"
+		"mv struct Note {
+		"	var view string text
+		"	mv string title
+		"}
+		"
+		"struct Page {
+		"	var n = 0
+		"	var line = Line(\"blank\")
+		"}
+		"
+		"pub func main = () {
+		"	var s = \"abc\".copy()
+		"	var t = \"def\".copy()
+		"	var h = Holder(\"n\".copy(), \"o\".copy(), Tag(\"t\".copy()))
+		"	var xs = List<int>()
+		"	xs.push(1)
+		"view v = h.either(s)
+		" s = \"x\".copy()
+		" Console.write_line(\"\\{v.length}\")
+		"}",
+		"borrow_invalidated_mutation",
+		54,
+	)
+}
+
+pub func test_a_method_s_receiver = (ref Tester t) {
+	t.expect_error(
+		"func same = (view string s, out view string) => s
+		"
+		"func first_of = (view string a, view string b, out view string) {
+		"	return if a.length > 0 -> a else -> b
+		"}
+		"
+		"mv struct Tag {
+		"	mv string text
+		"}
+		"
+		"mv struct Holder {
+		"	mv string name
+		"	mv string other
+		"	mv Tag tag
+		"	mv List<int> xs = List<int>()
+		"	var count = 0
+		"
+		"	func label = (self, out view string) {
+		"		return self.name
+		"	}
+		"
+		"	func rename = (ref self { name }) {
+		"		self.name = \"renamed\".copy()
+		"	}
+		"
+		"	func either = (self, view string s, out view string) {
+		"		return if self.count > 0 -> self.name else -> s
+		"	}
+		"}
+		"
+		"struct Line {
+		"	var view string text
+		"	var n = 0
+		"}
+		"
+		"mv struct Note {
+		"	var view string text
+		"	mv string title
+		"}
+		"
+		"struct Page {
+		"	var n = 0
+		"	var line = Line(\"blank\")
+		"}
+		"
+		"pub func main = () {
+		"	var s = \"abc\".copy()
+		"	var t = \"def\".copy()
+		"	var h = Holder(\"n\".copy(), \"o\".copy(), Tag(\"t\".copy()))
+		"	var xs = List<int>()
+		"	xs.push(1)
+		"view v = h.either(s)
+		" h.rename()
+		" Console.write_line(\"\\{v.length}\")
+		"}",
+		"borrow_invalidated_mutation",
+		54,
+	)
+}
+
+pub func test_assigned_later = (ref Tester t) {
+	t.expect_error(
+		"func same = (view string s, out view string) => s
+		"
+		"func first_of = (view string a, view string b, out view string) {
+		"	return if a.length > 0 -> a else -> b
+		"}
+		"
+		"mv struct Tag {
+		"	mv string text
+		"}
+		"
+		"mv struct Holder {
+		"	mv string name
+		"	mv string other
+		"	mv Tag tag
+		"	mv List<int> xs = List<int>()
+		"	var count = 0
+		"
+		"	func label = (self, out view string) {
+		"		return self.name
+		"	}
+		"
+		"	func rename = (ref self { name }) {
+		"		self.name = \"renamed\".copy()
+		"	}
+		"
+		"	func either = (self, view string s, out view string) {
+		"		return if self.count > 0 -> self.name else -> s
+		"	}
+		"}
+		"
+		"struct Line {
+		"	var view string text
+		"	var n = 0
+		"}
+		"
+		"mv struct Note {
+		"	var view string text
+		"	mv string title
+		"}
+		"
+		"struct Page {
+		"	var n = 0
+		"	var line = Line(\"blank\")
+		"}
+		"
+		"pub func main = () {
+		"	var s = \"abc\".copy()
+		"	var t = \"def\".copy()
+		"	var h = Holder(\"n\".copy(), \"o\".copy(), Tag(\"t\".copy()))
+		"	var xs = List<int>()
+		"	xs.push(1)
+		"var view v = t.slice(0, 0)
+		" v = same(s)
+		" s = \"x\".copy()
+		" Console.write_line(\"\\{v.length}\")
+		"}",
+		"borrow_invalidated_mutation",
+		55,
+	)
+}
+
+pub func test_in_parentheses = (ref Tester t) {
+	t.expect_error(
+		"func same = (view string s, out view string) => s
+		"
+		"func first_of = (view string a, view string b, out view string) {
+		"	return if a.length > 0 -> a else -> b
+		"}
+		"
+		"mv struct Tag {
+		"	mv string text
+		"}
+		"
+		"mv struct Holder {
+		"	mv string name
+		"	mv string other
+		"	mv Tag tag
+		"	mv List<int> xs = List<int>()
+		"	var count = 0
+		"
+		"	func label = (self, out view string) {
+		"		return self.name
+		"	}
+		"
+		"	func rename = (ref self { name }) {
+		"		self.name = \"renamed\".copy()
+		"	}
+		"
+		"	func either = (self, view string s, out view string) {
+		"		return if self.count > 0 -> self.name else -> s
+		"	}
+		"}
+		"
+		"struct Line {
+		"	var view string text
+		"	var n = 0
+		"}
+		"
+		"mv struct Note {
+		"	var view string text
+		"	mv string title
+		"}
+		"
+		"struct Page {
+		"	var n = 0
+		"	var line = Line(\"blank\")
+		"}
+		"
+		"pub func main = () {
+		"	var s = \"abc\".copy()
+		"	var t = \"def\".copy()
+		"	var h = Holder(\"n\".copy(), \"o\".copy(), Tag(\"t\".copy()))
+		"	var xs = List<int>()
+		"	xs.push(1)
+		"view v = (s.slice(0, 0))
+		" s = \"x\".copy()
+		" Console.write_line(\"\\{v.length}\")
+		"}",
+		"borrow_invalidated_mutation",
+		54,
+	)
+}
+
+pub func test_either_arm = (ref Tester t) {
+	t.expect_error(
+		"func same = (view string s, out view string) => s
+		"
+		"func first_of = (view string a, view string b, out view string) {
+		"	return if a.length > 0 -> a else -> b
+		"}
+		"
+		"mv struct Tag {
+		"	mv string text
+		"}
+		"
+		"mv struct Holder {
+		"	mv string name
+		"	mv string other
+		"	mv Tag tag
+		"	mv List<int> xs = List<int>()
+		"	var count = 0
+		"
+		"	func label = (self, out view string) {
+		"		return self.name
+		"	}
+		"
+		"	func rename = (ref self { name }) {
+		"		self.name = \"renamed\".copy()
+		"	}
+		"
+		"	func either = (self, view string s, out view string) {
+		"		return if self.count > 0 -> self.name else -> s
+		"	}
+		"}
+		"
+		"struct Line {
+		"	var view string text
+		"	var n = 0
+		"}
+		"
+		"mv struct Note {
+		"	var view string text
+		"	mv string title
+		"}
+		"
+		"struct Page {
+		"	var n = 0
+		"	var line = Line(\"blank\")
+		"}
+		"
+		"pub func main = () {
+		"	var s = \"abc\".copy()
+		"	var t = \"def\".copy()
+		"	var h = Holder(\"n\".copy(), \"o\".copy(), Tag(\"t\".copy()))
+		"	var xs = List<int>()
+		"	xs.push(1)
+		"view v = if t.length > 1 -> t.slice(0, 0) else -> s.slice(0, 0)
+		" s = \"x\".copy()
+		" Console.write_line(\"\\{v.length}\")
+		"}",
+		"borrow_invalidated_mutation",
+		54,
+	)
+}
+
+pub func test_a_view_of_a_list_grown_afterwards = (ref Tester t) {
+	t.expect_error(
+		"func same = (view int xs, out view int) => xs
+		"
+		"pub func main = () {
+		"	var xs = List<int>()
+		"	xs.push(7)
+		"	view v = same(xs.slice(0, 1))
+		"	for i of 0..1000 {
+		"		xs.push(i)
+		"	}
+		"	Console.write_line(\"\\{v.length}\")
+		"}",
+		"borrow_invalidated_mutation",
+		10,
+	)
+}
+
+// a view of a list grown afterwards
+pub func test_a_view_of_a_list_grown_afterwards_2 = (ref Tester t) {
+	t.expect_compiles(
+		"func same = (view int xs, out view int) => xs
+		"
+		"pub func main = () {
+		"	var xs = List<int>()
+		"	xs.push(7)
+		"	const v = same(xs.slice(0, 1)).length
+		"	for i of 0..1000 {
+		"		xs.push(i)
+		"	}
+		"	Console.write_line(\"\\{v}\")
+		"}",
+	)
+}
+
+pub func test_a_function_parameter_that_returns_a_view = (ref Tester t) {
+	t.expect_error(
+		"func run = (func (view string s, out view string) pick) {
+		"	var s = \"abc\".copy()
+		"	view v = pick(s)
+		"	s = \"x\".copy()
+		"	Console.write_line(\"\\{v.length}\")
+		"}",
+		"borrow_invalidated_mutation",
+		5,
+	)
+}
+
+// a function parameter that returns a view
+pub func test_a_function_parameter_that_returns_a_view_2 = (ref Tester t) {
+	t.expect_compiles(
+		"func run = (func (view string s, out view string) pick) {
+		"	var s = \"abc\".copy()
+		"	view v = pick(s)
+		"	Console.write_line(\"\\{s}\")
+		"	Console.write_line(\"\\{v.length}\")
+		"}",
+	)
+}
+
+pub func test_a_lent_fallback = (ref Tester t) {
+	t.expect_error(
+		"func same = (view string s, out view string) => s
+		"
+		"func first_of = (view string a, view string b, out view string) {
+		"	return if a.length > 0 -> a else -> b
+		"}
+		"
+		"mv struct Tag {
+		"	mv string text
+		"}
+		"
+		"mv struct Holder {
+		"	mv string name
+		"	mv string other
+		"	mv Tag tag
+		"	mv List<int> xs = List<int>()
+		"	var count = 0
+		"
+		"	func label = (self, out view string) {
+		"		return self.name
+		"	}
+		"
+		"	func rename = (ref self { name }) {
+		"		self.name = \"renamed\".copy()
+		"	}
+		"
+		"	func either = (self, view string s, out view string) {
+		"		return if self.count > 0 -> self.name else -> s
+		"	}
+		"}
+		"
+		"struct Line {
+		"	var view string text
+		"	var n = 0
+		"}
+		"
+		"mv struct Note {
+		"	var view string text
+		"	mv string title
+		"}
+		"
+		"struct Page {
+		"	var n = 0
+		"	var line = Line(\"blank\")
+		"}
+		"
+		"pub func main = () {
+		"	var s = \"abc\".copy()
+		"	var t = \"def\".copy()
+		"	var h = Holder(\"n\".copy(), \"o\".copy(), Tag(\"t\".copy()))
+		"	var xs = List<int>()
+		"	xs.push(1)
+		"
+		"	const names = List<string>()
+		"	const name = names.at_or(0, s)
+		"	s = \"x\".copy()
+		"	Console.write_line(name)
+		"}",
+		"borrow_invalidated_mutation",
+		56,
+	)
+}
+
+// a lent fallback
+pub func test_a_lent_fallback_2 = (ref Tester t) {
+	t.expect_compiles(
+		"func same = (view string s, out view string) => s
+		"
+		"func first_of = (view string a, view string b, out view string) {
+		"	return if a.length > 0 -> a else -> b
+		"}
+		"
+		"mv struct Tag {
+		"	mv string text
+		"}
+		"
+		"mv struct Holder {
+		"	mv string name
+		"	mv string other
+		"	mv Tag tag
+		"	mv List<int> xs = List<int>()
+		"	var count = 0
+		"
+		"	func label = (self, out view string) {
+		"		return self.name
+		"	}
+		"
+		"	func rename = (ref self { name }) {
+		"		self.name = \"renamed\".copy()
+		"	}
+		"
+		"	func either = (self, view string s, out view string) {
+		"		return if self.count > 0 -> self.name else -> s
+		"	}
+		"}
+		"
+		"struct Line {
+		"	var view string text
+		"	var n = 0
+		"}
+		"
+		"mv struct Note {
+		"	var view string text
+		"	mv string title
+		"}
+		"
+		"struct Page {
+		"	var n = 0
+		"	var line = Line(\"blank\")
+		"}
+		"
+		"pub func main = () {
+		"	var s = \"abc\".copy()
+		"	var t = \"def\".copy()
+		"	var h = Holder(\"n\".copy(), \"o\".copy(), Tag(\"t\".copy()))
+		"	var xs = List<int>()
+		"	xs.push(1)
+		"
+		"	const names = List<string>()
+		"	const name = names.at_or(0, s)
+		"	t = \"x\".copy()
+		"	Console.write_line(name)
+		"}",
+	)
+}
+
+pub func test_a_slice_passed_through_a_call_beside_a_ref_to_its_source = (ref Tester t) {
+	t.expect_error(
+		"func same = (view int xs, out view int) => xs
+		"
+		"func grow = (ref List<int> dst, view int src) {
+		"	for i of 0..1000 {
+		"		dst.push(i)
+		"	}
+		"	Console.write_line(\"\\{src.length}\")
+		"}
+		"
+		"pub func main = () {
+		"	var xs = List<int>()
+		"	var ys = List<int>()
+		"	xs.push(7)
+		"	ys.push(7)
+		"	grow(ref xs, same(xs.slice(0, 1)))
+		"}",
+		"mutable_parameter_aliasing",
+		15,
+	)
+}
+
+// a slice passed through a call beside a ref to its source
+pub func test_a_slice_passed_through_a_call_beside_a_ref_to_its_source_2 = (ref Tester t) {
+	t.expect_compiles(
+		"func same = (view int xs, out view int) => xs
+		"
+		"func grow = (ref List<int> dst, view int src) {
+		"	for i of 0..1000 {
+		"		dst.push(i)
+		"	}
+		"	Console.write_line(\"\\{src.length}\")
+		"}
+		"
+		"pub func main = () {
+		"	var xs = List<int>()
+		"	var ys = List<int>()
+		"	xs.push(7)
+		"	ys.push(7)
+		"	grow(ref xs, same(ys.slice(0, 1)))
+		"}",
+	)
+}
+
+pub func test_a_view_can_t_leave_the_scope_of_an_argument = (ref Tester t) {
+	t.expect_error(
+		"func same = (view string s, out view string) => s
+		"
+		"func first_of = (view string a, view string b, out view string) {
+		"	return if a.length > 0 -> a else -> b
+		"}
+		"
+		"mv struct Tag {
+		"	mv string text
+		"}
+		"
+		"mv struct Holder {
+		"	mv string name
+		"	mv string other
+		"	mv Tag tag
+		"	mv List<int> xs = List<int>()
+		"	var count = 0
+		"
+		"	func label = (self, out view string) {
+		"		return self.name
+		"	}
+		"
+		"	func rename = (ref self { name }) {
+		"		self.name = \"renamed\".copy()
+		"	}
+		"
+		"	func either = (self, view string s, out view string) {
+		"		return if self.count > 0 -> self.name else -> s
+		"	}
+		"}
+		"
+		"struct Line {
+		"	var view string text
+		"	var n = 0
+		"}
+		"
+		"mv struct Note {
+		"	var view string text
+		"	mv string title
+		"}
+		"
+		"struct Page {
+		"	var n = 0
+		"	var line = Line(\"blank\")
+		"}
+		"
+		"pub func main = () {
+		"	var s = \"abc\".copy()
+		"	var t = \"def\".copy()
+		"	var h = Holder(\"n\".copy(), \"o\".copy(), Tag(\"t\".copy()))
+		"	var xs = List<int>()
+		"	xs.push(1)
+		"
+		"	var view v = same(t)
+		"	if t.length > 1 {
+		"		var inner = \"in\".copy()
+		"		v = same(inner)
+		"		Console.write_line(\"\\{inner}\")
+		"	}
+		"	Console.write_line(\"\\{v.length}\")
+		"}",
+		"borrow_invalidated_mutation",
+		59,
+	)
+}
+
+// a view can't leave the scope of an argument
+pub func test_a_view_can_t_leave_the_scope_of_an_argument_2 = (ref Tester t) {
+	t.expect_compiles(
+		"func same = (view string s, out view string) => s
+		"
+		"func first_of = (view string a, view string b, out view string) {
+		"	return if a.length > 0 -> a else -> b
+		"}
+		"
+		"mv struct Tag {
+		"	mv string text
+		"}
+		"
+		"mv struct Holder {
+		"	mv string name
+		"	mv string other
+		"	mv Tag tag
+		"	mv List<int> xs = List<int>()
+		"	var count = 0
+		"
+		"	func label = (self, out view string) {
+		"		return self.name
+		"	}
+		"
+		"	func rename = (ref self { name }) {
+		"		self.name = \"renamed\".copy()
+		"	}
+		"
+		"	func either = (self, view string s, out view string) {
+		"		return if self.count > 0 -> self.name else -> s
+		"	}
+		"}
+		"
+		"struct Line {
+		"	var view string text
+		"	var n = 0
+		"}
+		"
+		"mv struct Note {
+		"	var view string text
+		"	mv string title
+		"}
+		"
+		"struct Page {
+		"	var n = 0
+		"	var line = Line(\"blank\")
+		"}
+		"
+		"pub func main = () {
+		"	var s = \"abc\".copy()
+		"	var t = \"def\".copy()
+		"	var h = Holder(\"n\".copy(), \"o\".copy(), Tag(\"t\".copy()))
+		"	var xs = List<int>()
+		"	xs.push(1)
+		"
+		"	var view v = same(t)
+		"	if t.length > 1 {
+		"		var inner = \"in\".copy()
+		"		v = same(s)
+		"		Console.write_line(\"\\{inner}\")
+		"	}
+		"	Console.write_line(\"\\{v.length}\")
+		"}",
+	)
+}
+
+pub func test_a_lookup_s_key_isn_t_lent = (ref Tester t) {
+	t.expect_compiles(
+		"func same = (view string s, out view string) => s
+		"
+		"func first_of = (view string a, view string b, out view string) {
+		"	return if a.length > 0 -> a else -> b
+		"}
+		"
+		"mv struct Tag {
+		"	mv string text
+		"}
+		"
+		"mv struct Holder {
+		"	mv string name
+		"	mv string other
+		"	mv Tag tag
+		"	mv List<int> xs = List<int>()
+		"	var count = 0
+		"
+		"	func label = (self, out view string) {
+		"		return self.name
+		"	}
+		"
+		"	func rename = (ref self { name }) {
+		"		self.name = \"renamed\".copy()
+		"	}
+		"
+		"	func either = (self, view string s, out view string) {
+		"		return if self.count > 0 -> self.name else -> s
+		"	}
+		"}
+		"
+		"struct Line {
+		"	var view string text
+		"	var n = 0
+		"}
+		"
+		"mv struct Note {
+		"	var view string text
+		"	mv string title
+		"}
+		"
+		"struct Page {
+		"	var n = 0
+		"	var line = Line(\"blank\")
+		"}
+		"
+		"pub func main = () {
+		"	var s = \"abc\".copy()
+		"	var t = \"def\".copy()
+		"	var h = Holder(\"n\".copy(), \"o\".copy(), Tag(\"t\".copy()))
+		"	var xs = List<int>()
+		"	xs.push(1)
+		"
+		"	const names = Map<string, string>()
+		"	const name = names.get_or(s, \"none\")
+		"	s = \"x\".copy()
+		"	Console.write_line(name)
+		"}",
+	)
+}
+
+pub func test_valid_a_literal = (ref Tester t) {
+	t.expect_compiles(
+		"func same = (view string s, out view string) => s
+		"
+		"func first_of = (view string a, view string b, out view string) {
+		"	return if a.length > 0 -> a else -> b
+		"}
+		"
+		"mv struct Tag {
+		"	mv string text
+		"}
+		"
+		"mv struct Holder {
+		"	mv string name
+		"	mv string other
+		"	mv Tag tag
+		"	mv List<int> xs = List<int>()
+		"	var count = 0
+		"
+		"	func label = (self, out view string) {
+		"		return self.name
+		"	}
+		"
+		"	func rename = (ref self { name }) {
+		"		self.name = \"renamed\".copy()
+		"	}
+		"
+		"	func either = (self, view string s, out view string) {
+		"		return if self.count > 0 -> self.name else -> s
+		"	}
+		"}
+		"
+		"struct Line {
+		"	var view string text
+		"	var n = 0
+		"}
+		"
+		"mv struct Note {
+		"	var view string text
+		"	mv string title
+		"}
+		"
+		"struct Page {
+		"	var n = 0
+		"	var line = Line(\"blank\")
+		"}
+		"
+		"pub func main = () {
+		"	var s = \"abc\".copy()
+		"	var t = \"def\".copy()
+		"	var h = Holder(\"n\".copy(), \"o\".copy(), Tag(\"t\".copy()))
+		"	var xs = List<int>()
+		"	xs.push(1)
+		"view v = same(\"lit\")
+		" s = \"x\".copy()
+		" Console.write_line(\"\\{v.length}\")
+		"}",
+	)
+}
+
+pub func test_valid_another_variable_changes = (ref Tester t) {
+	t.expect_compiles(
+		"func same = (view string s, out view string) => s
+		"
+		"func first_of = (view string a, view string b, out view string) {
+		"	return if a.length > 0 -> a else -> b
+		"}
+		"
+		"mv struct Tag {
+		"	mv string text
+		"}
+		"
+		"mv struct Holder {
+		"	mv string name
+		"	mv string other
+		"	mv Tag tag
+		"	mv List<int> xs = List<int>()
+		"	var count = 0
+		"
+		"	func label = (self, out view string) {
+		"		return self.name
+		"	}
+		"
+		"	func rename = (ref self { name }) {
+		"		self.name = \"renamed\".copy()
+		"	}
+		"
+		"	func either = (self, view string s, out view string) {
+		"		return if self.count > 0 -> self.name else -> s
+		"	}
+		"}
+		"
+		"struct Line {
+		"	var view string text
+		"	var n = 0
+		"}
+		"
+		"mv struct Note {
+		"	var view string text
+		"	mv string title
+		"}
+		"
+		"struct Page {
+		"	var n = 0
+		"	var line = Line(\"blank\")
+		"}
+		"
+		"pub func main = () {
+		"	var s = \"abc\".copy()
+		"	var t = \"def\".copy()
+		"	var h = Holder(\"n\".copy(), \"o\".copy(), Tag(\"t\".copy()))
+		"	var xs = List<int>()
+		"	xs.push(1)
+		"view v = same(t)
+		" s = \"x\".copy()
+		" Console.write_line(\"\\{v.length}\")
+		"}",
+	)
+}
+
+pub func test_valid_taken_again = (ref Tester t) {
+	t.expect_compiles(
+		"func same = (view string s, out view string) => s
+		"
+		"func first_of = (view string a, view string b, out view string) {
+		"	return if a.length > 0 -> a else -> b
+		"}
+		"
+		"mv struct Tag {
+		"	mv string text
+		"}
+		"
+		"mv struct Holder {
+		"	mv string name
+		"	mv string other
+		"	mv Tag tag
+		"	mv List<int> xs = List<int>()
+		"	var count = 0
+		"
+		"	func label = (self, out view string) {
+		"		return self.name
+		"	}
+		"
+		"	func rename = (ref self { name }) {
+		"		self.name = \"renamed\".copy()
+		"	}
+		"
+		"	func either = (self, view string s, out view string) {
+		"		return if self.count > 0 -> self.name else -> s
+		"	}
+		"}
+		"
+		"struct Line {
+		"	var view string text
+		"	var n = 0
+		"}
+		"
+		"mv struct Note {
+		"	var view string text
+		"	mv string title
+		"}
+		"
+		"struct Page {
+		"	var n = 0
+		"	var line = Line(\"blank\")
+		"}
+		"
+		"pub func main = () {
+		"	var s = \"abc\".copy()
+		"	var t = \"def\".copy()
+		"	var h = Holder(\"n\".copy(), \"o\".copy(), Tag(\"t\".copy()))
+		"	var xs = List<int>()
+		"	xs.push(1)
+		"var view v = same(s)
+		" s = \"x\".copy()
+		" v = same(s)
+		" Console.write_line(\"\\{v.length}\")
+		"}",
+	)
+}
+
+pub func test_valid_used_up_in_one_statement = (ref Tester t) {
+	t.expect_compiles(
+		"func same = (view string s, out view string) => s
+		"
+		"func first_of = (view string a, view string b, out view string) {
+		"	return if a.length > 0 -> a else -> b
+		"}
+		"
+		"mv struct Tag {
+		"	mv string text
+		"}
+		"
+		"mv struct Holder {
+		"	mv string name
+		"	mv string other
+		"	mv Tag tag
+		"	mv List<int> xs = List<int>()
+		"	var count = 0
+		"
+		"	func label = (self, out view string) {
+		"		return self.name
+		"	}
+		"
+		"	func rename = (ref self { name }) {
+		"		self.name = \"renamed\".copy()
+		"	}
+		"
+		"	func either = (self, view string s, out view string) {
+		"		return if self.count > 0 -> self.name else -> s
+		"	}
+		"}
+		"
+		"struct Line {
+		"	var view string text
+		"	var n = 0
+		"}
+		"
+		"mv struct Note {
+		"	var view string text
+		"	mv string title
+		"}
+		"
+		"struct Page {
+		"	var n = 0
+		"	var line = Line(\"blank\")
+		"}
+		"
+		"pub func main = () {
+		"	var s = \"abc\".copy()
+		"	var t = \"def\".copy()
+		"	var h = Holder(\"n\".copy(), \"o\".copy(), Tag(\"t\".copy()))
+		"	var xs = List<int>()
+		"	xs.push(1)
+		"view v = same(t)
+		" Console.write_line(\"\\{same(s)}\")
+		" s = \"x\".copy()
+		" Console.write_line(\"\\{v.length}\")
+		"}",
+	)
+}
+
+pub func test_from_a_method = (ref Tester t) {
+	t.expect_error(
+		"func same = (view string s, out view string) => s
+		"
+		"func first_of = (view string a, view string b, out view string) {
+		"	return if a.length > 0 -> a else -> b
+		"}
+		"
+		"mv struct Tag {
+		"	mv string text
+		"}
+		"
+		"mv struct Holder {
+		"	mv string name
+		"	mv string other
+		"	mv Tag tag
+		"	mv List<int> xs = List<int>()
+		"	var count = 0
+		"
+		"	func label = (self, out view string) {
+		"		return self.name
+		"	}
+		"
+		"	func rename = (ref self { name }) {
+		"		self.name = \"renamed\".copy()
+		"	}
+		"
+		"	func either = (self, view string s, out view string) {
+		"		return if self.count > 0 -> self.name else -> s
+		"	}
+		"}
+		"
+		"struct Line {
+		"	var view string text
+		"	var n = 0
+		"}
+		"
+		"mv struct Note {
+		"	var view string text
+		"	mv string title
+		"}
+		"
+		"struct Page {
+		"	var n = 0
+		"	var line = Line(\"blank\")
+		"}
+		"
+		"pub func main = () {
+		"	var s = \"abc\".copy()
+		"	var t = \"def\".copy()
+		"	var h = Holder(\"n\".copy(), \"o\".copy(), Tag(\"t\".copy()))
+		"	var xs = List<int>()
+		"	xs.push(1)
+		"view v = h.label()
+		" h.name = \"x\".copy()
+		" Console.write_line(\"\\{v.length}\")
+		"}",
+		"borrow_invalidated_mutation",
+		54,
+	)
+}
+
+pub func test_from_a_slice = (ref Tester t) {
+	t.expect_error(
+		"func same = (view string s, out view string) => s
+		"
+		"func first_of = (view string a, view string b, out view string) {
+		"	return if a.length > 0 -> a else -> b
+		"}
+		"
+		"mv struct Tag {
+		"	mv string text
+		"}
+		"
+		"mv struct Holder {
+		"	mv string name
+		"	mv string other
+		"	mv Tag tag
+		"	mv List<int> xs = List<int>()
+		"	var count = 0
+		"
+		"	func label = (self, out view string) {
+		"		return self.name
+		"	}
+		"
+		"	func rename = (ref self { name }) {
+		"		self.name = \"renamed\".copy()
+		"	}
+		"
+		"	func either = (self, view string s, out view string) {
+		"		return if self.count > 0 -> self.name else -> s
+		"	}
+		"}
+		"
+		"struct Line {
+		"	var view string text
+		"	var n = 0
+		"}
+		"
+		"mv struct Note {
+		"	var view string text
+		"	mv string title
+		"}
+		"
+		"struct Page {
+		"	var n = 0
+		"	var line = Line(\"blank\")
+		"}
+		"
+		"pub func main = () {
+		"	var s = \"abc\".copy()
+		"	var t = \"def\".copy()
+		"	var h = Holder(\"n\".copy(), \"o\".copy(), Tag(\"t\".copy()))
+		"	var xs = List<int>()
+		"	xs.push(1)
+		"view v = h.name.slice(0, 0)
+		" h.name = \"x\"
+		" Console.write_line(\"\\{v.length}\")
+		"}",
+		"borrow_invalidated_mutation",
+		54,
+	)
+}
+
+pub func test_added_to = (ref Tester t) {
+	t.expect_error(
+		"func same = (view string s, out view string) => s
+		"
+		"func first_of = (view string a, view string b, out view string) {
+		"	return if a.length > 0 -> a else -> b
+		"}
+		"
+		"mv struct Tag {
+		"	mv string text
+		"}
+		"
+		"mv struct Holder {
+		"	mv string name
+		"	mv string other
+		"	mv Tag tag
+		"	mv List<int> xs = List<int>()
+		"	var count = 0
+		"
+		"	func label = (self, out view string) {
+		"		return self.name
+		"	}
+		"
+		"	func rename = (ref self { name }) {
+		"		self.name = \"renamed\".copy()
+		"	}
+		"
+		"	func either = (self, view string s, out view string) {
+		"		return if self.count > 0 -> self.name else -> s
+		"	}
+		"}
+		"
+		"struct Line {
+		"	var view string text
+		"	var n = 0
+		"}
+		"
+		"mv struct Note {
+		"	var view string text
+		"	mv string title
+		"}
+		"
+		"struct Page {
+		"	var n = 0
+		"	var line = Line(\"blank\")
+		"}
+		"
+		"pub func main = () {
+		"	var s = \"abc\".copy()
+		"	var t = \"def\".copy()
+		"	var h = Holder(\"n\".copy(), \"o\".copy(), Tag(\"t\".copy()))
+		"	var xs = List<int>()
+		"	xs.push(1)
+		"view v = h.label()
+		" h.name += \"x\"
+		" Console.write_line(\"\\{v.length}\")
+		"}",
+		"borrow_invalidated_mutation",
+		54,
+	)
+}
+
+pub func test_a_list_field = (ref Tester t) {
+	t.expect_error(
+		"func same = (view string s, out view string) => s
+		"
+		"func first_of = (view string a, view string b, out view string) {
+		"	return if a.length > 0 -> a else -> b
+		"}
+		"
+		"mv struct Tag {
+		"	mv string text
+		"}
+		"
+		"mv struct Holder {
+		"	mv string name
+		"	mv string other
+		"	mv Tag tag
+		"	mv List<int> xs = List<int>()
+		"	var count = 0
+		"
+		"	func label = (self, out view string) {
+		"		return self.name
+		"	}
+		"
+		"	func rename = (ref self { name }) {
+		"		self.name = \"renamed\".copy()
+		"	}
+		"
+		"	func either = (self, view string s, out view string) {
+		"		return if self.count > 0 -> self.name else -> s
+		"	}
+		"}
+		"
+		"struct Line {
+		"	var view string text
+		"	var n = 0
+		"}
+		"
+		"mv struct Note {
+		"	var view string text
+		"	mv string title
+		"}
+		"
+		"struct Page {
+		"	var n = 0
+		"	var line = Line(\"blank\")
+		"}
+		"
+		"pub func main = () {
+		"	var s = \"abc\".copy()
+		"	var t = \"def\".copy()
+		"	var h = Holder(\"n\".copy(), \"o\".copy(), Tag(\"t\".copy()))
+		"	var xs = List<int>()
+		"	xs.push(1)
+		"view v = h.xs.slice(0, 0)
+		" h.xs = List<int>()
+		" Console.write_line(\"\\{v.length}\")
+		"}",
+		"borrow_invalidated_mutation",
+		54,
+	)
+}
+
+pub func test_a_field_below = (ref Tester t) {
+	t.expect_error(
+		"func same = (view string s, out view string) => s
+		"
+		"func first_of = (view string a, view string b, out view string) {
+		"	return if a.length > 0 -> a else -> b
+		"}
+		"
+		"mv struct Tag {
+		"	mv string text
+		"}
+		"
+		"mv struct Holder {
+		"	mv string name
+		"	mv string other
+		"	mv Tag tag
+		"	mv List<int> xs = List<int>()
+		"	var count = 0
+		"
+		"	func label = (self, out view string) {
+		"		return self.name
+		"	}
+		"
+		"	func rename = (ref self { name }) {
+		"		self.name = \"renamed\".copy()
+		"	}
+		"
+		"	func either = (self, view string s, out view string) {
+		"		return if self.count > 0 -> self.name else -> s
+		"	}
+		"}
+		"
+		"struct Line {
+		"	var view string text
+		"	var n = 0
+		"}
+		"
+		"mv struct Note {
+		"	var view string text
+		"	mv string title
+		"}
+		"
+		"struct Page {
+		"	var n = 0
+		"	var line = Line(\"blank\")
+		"}
+		"
+		"pub func main = () {
+		"	var s = \"abc\".copy()
+		"	var t = \"def\".copy()
+		"	var h = Holder(\"n\".copy(), \"o\".copy(), Tag(\"t\".copy()))
+		"	var xs = List<int>()
+		"	xs.push(1)
+		"view v = h.tag.text.slice(0, 0)
+		" h.tag.text = \"x\".copy()
+		" Console.write_line(\"\\{v.length}\")
+		"}",
+		"borrow_invalidated_mutation",
+		54,
+	)
+}
+
+pub func test_the_struct_around_it = (ref Tester t) {
+	t.expect_error(
+		"func same = (view string s, out view string) => s
+		"
+		"func first_of = (view string a, view string b, out view string) {
+		"	return if a.length > 0 -> a else -> b
+		"}
+		"
+		"mv struct Tag {
+		"	mv string text
+		"}
+		"
+		"mv struct Holder {
+		"	mv string name
+		"	mv string other
+		"	mv Tag tag
+		"	mv List<int> xs = List<int>()
+		"	var count = 0
+		"
+		"	func label = (self, out view string) {
+		"		return self.name
+		"	}
+		"
+		"	func rename = (ref self { name }) {
+		"		self.name = \"renamed\".copy()
+		"	}
+		"
+		"	func either = (self, view string s, out view string) {
+		"		return if self.count > 0 -> self.name else -> s
+		"	}
+		"}
+		"
+		"struct Line {
+		"	var view string text
+		"	var n = 0
+		"}
+		"
+		"mv struct Note {
+		"	var view string text
+		"	mv string title
+		"}
+		"
+		"struct Page {
+		"	var n = 0
+		"	var line = Line(\"blank\")
+		"}
+		"
+		"pub func main = () {
+		"	var s = \"abc\".copy()
+		"	var t = \"def\".copy()
+		"	var h = Holder(\"n\".copy(), \"o\".copy(), Tag(\"t\".copy()))
+		"	var xs = List<int>()
+		"	xs.push(1)
+		"view v = h.tag.text.slice(0, 0)
+		" h.tag = Tag(\"x\".copy())
+		" Console.write_line(\"\\{v.length}\")
+		"}",
+		"borrow_invalidated_mutation",
+		54,
+	)
+}
+
+pub func test_a_view_of_the_view = (ref Tester t) {
+	t.expect_error(
+		"func same = (view string s, out view string) => s
+		"
+		"func first_of = (view string a, view string b, out view string) {
+		"	return if a.length > 0 -> a else -> b
+		"}
+		"
+		"mv struct Tag {
+		"	mv string text
+		"}
+		"
+		"mv struct Holder {
+		"	mv string name
+		"	mv string other
+		"	mv Tag tag
+		"	mv List<int> xs = List<int>()
+		"	var count = 0
+		"
+		"	func label = (self, out view string) {
+		"		return self.name
+		"	}
+		"
+		"	func rename = (ref self { name }) {
+		"		self.name = \"renamed\".copy()
+		"	}
+		"
+		"	func either = (self, view string s, out view string) {
+		"		return if self.count > 0 -> self.name else -> s
+		"	}
+		"}
+		"
+		"struct Line {
+		"	var view string text
+		"	var n = 0
+		"}
+		"
+		"mv struct Note {
+		"	var view string text
+		"	mv string title
+		"}
+		"
+		"struct Page {
+		"	var n = 0
+		"	var line = Line(\"blank\")
+		"}
+		"
+		"pub func main = () {
+		"	var s = \"abc\".copy()
+		"	var t = \"def\".copy()
+		"	var h = Holder(\"n\".copy(), \"o\".copy(), Tag(\"t\".copy()))
+		"	var xs = List<int>()
+		"	xs.push(1)
+		"view w = h.label()
+		" view v = w.slice(0, 0)
+		" h.name = \"x\".copy()
+		" Console.write_line(\"\\{v.length}\")
+		"}",
+		"borrow_invalidated_mutation",
+		55,
+	)
+}
+
+pub func test_in_a_branch = (ref Tester t) {
+	t.expect_error(
+		"func same = (view string s, out view string) => s
+		"
+		"func first_of = (view string a, view string b, out view string) {
+		"	return if a.length > 0 -> a else -> b
+		"}
+		"
+		"mv struct Tag {
+		"	mv string text
+		"}
+		"
+		"mv struct Holder {
+		"	mv string name
+		"	mv string other
+		"	mv Tag tag
+		"	mv List<int> xs = List<int>()
+		"	var count = 0
+		"
+		"	func label = (self, out view string) {
+		"		return self.name
+		"	}
+		"
+		"	func rename = (ref self { name }) {
+		"		self.name = \"renamed\".copy()
+		"	}
+		"
+		"	func either = (self, view string s, out view string) {
+		"		return if self.count > 0 -> self.name else -> s
+		"	}
+		"}
+		"
+		"struct Line {
+		"	var view string text
+		"	var n = 0
+		"}
+		"
+		"mv struct Note {
+		"	var view string text
+		"	mv string title
+		"}
+		"
+		"struct Page {
+		"	var n = 0
+		"	var line = Line(\"blank\")
+		"}
+		"
+		"pub func main = () {
+		"	var s = \"abc\".copy()
+		"	var t = \"def\".copy()
+		"	var h = Holder(\"n\".copy(), \"o\".copy(), Tag(\"t\".copy()))
+		"	var xs = List<int>()
+		"	xs.push(1)
+		"view v = h.label()
+		" if s.length > 1 {
+		" h.name = \"x\".copy()
+		" }
+		" Console.write_line(\"\\{v.length}\")
+		"}",
+		"borrow_invalidated_mutation",
+		56,
+	)
+}
+
+pub func test_held_in_a_struct = (ref Tester t) {
+	t.expect_error(
+		"func same = (view string s, out view string) => s
+		"
+		"func first_of = (view string a, view string b, out view string) {
+		"	return if a.length > 0 -> a else -> b
+		"}
+		"
+		"mv struct Tag {
+		"	mv string text
+		"}
+		"
+		"mv struct Holder {
+		"	mv string name
+		"	mv string other
+		"	mv Tag tag
+		"	mv List<int> xs = List<int>()
+		"	var count = 0
+		"
+		"	func label = (self, out view string) {
+		"		return self.name
+		"	}
+		"
+		"	func rename = (ref self { name }) {
+		"		self.name = \"renamed\".copy()
+		"	}
+		"
+		"	func either = (self, view string s, out view string) {
+		"		return if self.count > 0 -> self.name else -> s
+		"	}
+		"}
+		"
+		"struct Line {
+		"	var view string text
+		"	var n = 0
+		"}
+		"
+		"mv struct Note {
+		"	var view string text
+		"	mv string title
+		"}
+		"
+		"struct Page {
+		"	var n = 0
+		"	var line = Line(\"blank\")
+		"}
+		"
+		"pub func main = () {
+		"	var s = \"abc\".copy()
+		"	var t = \"def\".copy()
+		"	var h = Holder(\"n\".copy(), \"o\".copy(), Tag(\"t\".copy()))
+		"	var xs = List<int>()
+		"	xs.push(1)
+		"const l = Line(h.name.slice(0, 0))
+		" h.name = \"x\".copy()
+		" Console.write_line(\"\\{l.text.length}\")
+		"}",
+		"borrow_invalidated_mutation",
+		54,
+	)
+}
+
+pub func test_later_in_a_loop = (ref Tester t) {
+	t.expect_error(
+		"func same = (view string s, out view string) => s
+		"
+		"func first_of = (view string a, view string b, out view string) {
+		"	return if a.length > 0 -> a else -> b
+		"}
+		"
+		"mv struct Tag {
+		"	mv string text
+		"}
+		"
+		"mv struct Holder {
+		"	mv string name
+		"	mv string other
+		"	mv Tag tag
+		"	mv List<int> xs = List<int>()
+		"	var count = 0
+		"
+		"	func label = (self, out view string) {
+		"		return self.name
+		"	}
+		"
+		"	func rename = (ref self { name }) {
+		"		self.name = \"renamed\".copy()
+		"	}
+		"
+		"	func either = (self, view string s, out view string) {
+		"		return if self.count > 0 -> self.name else -> s
+		"	}
+		"}
+		"
+		"struct Line {
+		"	var view string text
+		"	var n = 0
+		"}
+		"
+		"mv struct Note {
+		"	var view string text
+		"	mv string title
+		"}
+		"
+		"struct Page {
+		"	var n = 0
+		"	var line = Line(\"blank\")
+		"}
+		"
+		"pub func main = () {
+		"	var s = \"abc\".copy()
+		"	var t = \"def\".copy()
+		"	var h = Holder(\"n\".copy(), \"o\".copy(), Tag(\"t\".copy()))
+		"	var xs = List<int>()
+		"	xs.push(1)
+		"
+		"	view v = h.label()
+		"	for i of 0..3 {
+		"		Console.write_line(\"\\{v.length}\")
+		"		h.name = \"pass \\{i}\"
+		"	}
+		"}",
+		"borrow_invalidated_mutation",
+		55,
+	)
+}
+
+pub func test_in_a_method_through_self = (ref Tester t) {
+	t.expect_error(
+		"mv struct Pair {
+		"	mv string a
+		"	mv string b
+		"
+		"	func change = (ref self) {
+		"		view v = self.a.slice(0, 0)
+		"		self.a = \"x\".copy()
+		"		Console.write_line(\"\\{v.length}\")
+		"	}
+		"}",
+		"borrow_invalidated_mutation",
+		8,
+	)
+}
+
+// in a method, through self
+pub func test_in_a_method_through_self_2 = (ref Tester t) {
+	t.expect_compiles(
+		"mv struct Pair {
+		"	mv string a
+		"	mv string b
+		"
+		"	func change = (ref self) {
+		"		view v = self.a.slice(0, 0)
+		"		self.b = \"x\".copy()
+		"		Console.write_line(\"\\{v.length}\")
+		"	}
+		"}",
+	)
+}
+
+pub func test_valid_a_slice_of_another_field = (ref Tester t) {
+	t.expect_compiles(
+		"func same = (view string s, out view string) => s
+		"
+		"func first_of = (view string a, view string b, out view string) {
+		"	return if a.length > 0 -> a else -> b
+		"}
+		"
+		"mv struct Tag {
+		"	mv string text
+		"}
+		"
+		"mv struct Holder {
+		"	mv string name
+		"	mv string other
+		"	mv Tag tag
+		"	mv List<int> xs = List<int>()
+		"	var count = 0
+		"
+		"	func label = (self, out view string) {
+		"		return self.name
+		"	}
+		"
+		"	func rename = (ref self { name }) {
+		"		self.name = \"renamed\".copy()
+		"	}
+		"
+		"	func either = (self, view string s, out view string) {
+		"		return if self.count > 0 -> self.name else -> s
+		"	}
+		"}
+		"
+		"struct Line {
+		"	var view string text
+		"	var n = 0
+		"}
+		"
+		"mv struct Note {
+		"	var view string text
+		"	mv string title
+		"}
+		"
+		"struct Page {
+		"	var n = 0
+		"	var line = Line(\"blank\")
+		"}
+		"
+		"pub func main = () {
+		"	var s = \"abc\".copy()
+		"	var t = \"def\".copy()
+		"	var h = Holder(\"n\".copy(), \"o\".copy(), Tag(\"t\".copy()))
+		"	var xs = List<int>()
+		"	xs.push(1)
+		"view v = h.name.slice(0, 0)
+		" h.other = \"x\".copy()
+		" Console.write_line(\"\\{v.length}\")
+		"}",
+	)
+}
+
+pub func test_valid_a_struct_over_another_field = (ref Tester t) {
+	t.expect_compiles(
+		"func same = (view string s, out view string) => s
+		"
+		"func first_of = (view string a, view string b, out view string) {
+		"	return if a.length > 0 -> a else -> b
+		"}
+		"
+		"mv struct Tag {
+		"	mv string text
+		"}
+		"
+		"mv struct Holder {
+		"	mv string name
+		"	mv string other
+		"	mv Tag tag
+		"	mv List<int> xs = List<int>()
+		"	var count = 0
+		"
+		"	func label = (self, out view string) {
+		"		return self.name
+		"	}
+		"
+		"	func rename = (ref self { name }) {
+		"		self.name = \"renamed\".copy()
+		"	}
+		"
+		"	func either = (self, view string s, out view string) {
+		"		return if self.count > 0 -> self.name else -> s
+		"	}
+		"}
+		"
+		"struct Line {
+		"	var view string text
+		"	var n = 0
+		"}
+		"
+		"mv struct Note {
+		"	var view string text
+		"	mv string title
+		"}
+		"
+		"struct Page {
+		"	var n = 0
+		"	var line = Line(\"blank\")
+		"}
+		"
+		"pub func main = () {
+		"	var s = \"abc\".copy()
+		"	var t = \"def\".copy()
+		"	var h = Holder(\"n\".copy(), \"o\".copy(), Tag(\"t\".copy()))
+		"	var xs = List<int>()
+		"	xs.push(1)
+		"const l = Line(h.name.slice(0, 0))
+		" h.other = \"x\".copy()
+		" view v = l.text
+		" Console.write_line(\"\\{v.length}\")
+		"}",
+	)
+}
+
+pub func test_valid_a_scalar_field = (ref Tester t) {
+	t.expect_compiles(
+		"func same = (view string s, out view string) => s
+		"
+		"func first_of = (view string a, view string b, out view string) {
+		"	return if a.length > 0 -> a else -> b
+		"}
+		"
+		"mv struct Tag {
+		"	mv string text
+		"}
+		"
+		"mv struct Holder {
+		"	mv string name
+		"	mv string other
+		"	mv Tag tag
+		"	mv List<int> xs = List<int>()
+		"	var count = 0
+		"
+		"	func label = (self, out view string) {
+		"		return self.name
+		"	}
+		"
+		"	func rename = (ref self { name }) {
+		"		self.name = \"renamed\".copy()
+		"	}
+		"
+		"	func either = (self, view string s, out view string) {
+		"		return if self.count > 0 -> self.name else -> s
+		"	}
+		"}
+		"
+		"struct Line {
+		"	var view string text
+		"	var n = 0
+		"}
+		"
+		"mv struct Note {
+		"	var view string text
+		"	mv string title
+		"}
+		"
+		"struct Page {
+		"	var n = 0
+		"	var line = Line(\"blank\")
+		"}
+		"
+		"pub func main = () {
+		"	var s = \"abc\".copy()
+		"	var t = \"def\".copy()
+		"	var h = Holder(\"n\".copy(), \"o\".copy(), Tag(\"t\".copy()))
+		"	var xs = List<int>()
+		"	xs.push(1)
+		"view v = h.label()
+		" h.count = 2
+		" Console.write_line(\"\\{v.length}\")
+		"}",
+	)
+}
+
+pub func test_valid_read_first = (ref Tester t) {
+	t.expect_compiles(
+		"func same = (view string s, out view string) => s
+		"
+		"func first_of = (view string a, view string b, out view string) {
+		"	return if a.length > 0 -> a else -> b
+		"}
+		"
+		"mv struct Tag {
+		"	mv string text
+		"}
+		"
+		"mv struct Holder {
+		"	mv string name
+		"	mv string other
+		"	mv Tag tag
+		"	mv List<int> xs = List<int>()
+		"	var count = 0
+		"
+		"	func label = (self, out view string) {
+		"		return self.name
+		"	}
+		"
+		"	func rename = (ref self { name }) {
+		"		self.name = \"renamed\".copy()
+		"	}
+		"
+		"	func either = (self, view string s, out view string) {
+		"		return if self.count > 0 -> self.name else -> s
+		"	}
+		"}
+		"
+		"struct Line {
+		"	var view string text
+		"	var n = 0
+		"}
+		"
+		"mv struct Note {
+		"	var view string text
+		"	mv string title
+		"}
+		"
+		"struct Page {
+		"	var n = 0
+		"	var line = Line(\"blank\")
+		"}
+		"
+		"pub func main = () {
+		"	var s = \"abc\".copy()
+		"	var t = \"def\".copy()
+		"	var h = Holder(\"n\".copy(), \"o\".copy(), Tag(\"t\".copy()))
+		"	var xs = List<int>()
+		"	xs.push(1)
+		"view w = h.label()
+		" Console.write_line(\"\\{w.length}\")
+		" h.name = \"x\".copy()
+		" view v = h.label()
+		" Console.write_line(\"\\{v.length}\")
+		"}",
+	)
+}
+
+pub func test_valid_copied_first = (ref Tester t) {
+	t.expect_compiles(
+		"func same = (view string s, out view string) => s
+		"
+		"func first_of = (view string a, view string b, out view string) {
+		"	return if a.length > 0 -> a else -> b
+		"}
+		"
+		"mv struct Tag {
+		"	mv string text
+		"}
+		"
+		"mv struct Holder {
+		"	mv string name
+		"	mv string other
+		"	mv Tag tag
+		"	mv List<int> xs = List<int>()
+		"	var count = 0
+		"
+		"	func label = (self, out view string) {
+		"		return self.name
+		"	}
+		"
+		"	func rename = (ref self { name }) {
+		"		self.name = \"renamed\".copy()
+		"	}
+		"
+		"	func either = (self, view string s, out view string) {
+		"		return if self.count > 0 -> self.name else -> s
+		"	}
+		"}
+		"
+		"struct Line {
+		"	var view string text
+		"	var n = 0
+		"}
+		"
+		"mv struct Note {
+		"	var view string text
+		"	mv string title
+		"}
+		"
+		"struct Page {
+		"	var n = 0
+		"	var line = Line(\"blank\")
+		"}
+		"
+		"pub func main = () {
+		"	var s = \"abc\".copy()
+		"	var t = \"def\".copy()
+		"	var h = Holder(\"n\".copy(), \"o\".copy(), Tag(\"t\".copy()))
+		"	var xs = List<int>()
+		"	xs.push(1)
+		"const v = h.label().to_string()
+		" h.name = \"x\".copy()
+		" Console.write_line(\"\\{v.length}\")
+		"}",
+	)
+}
+
+pub func test_a_copy = (ref Tester t) {
+	t.expect_error(
+		"func same = (view string s, out view string) => s
+		"
+		"func first_of = (view string a, view string b, out view string) {
+		"	return if a.length > 0 -> a else -> b
+		"}
+		"
+		"mv struct Tag {
+		"	mv string text
+		"}
+		"
+		"mv struct Holder {
+		"	mv string name
+		"	mv string other
+		"	mv Tag tag
+		"	mv List<int> xs = List<int>()
+		"	var count = 0
+		"
+		"	func label = (self, out view string) {
+		"		return self.name
+		"	}
+		"
+		"	func rename = (ref self { name }) {
+		"		self.name = \"renamed\".copy()
+		"	}
+		"
+		"	func either = (self, view string s, out view string) {
+		"		return if self.count > 0 -> self.name else -> s
+		"	}
+		"}
+		"
+		"struct Line {
+		"	var view string text
+		"	var n = 0
+		"}
+		"
+		"mv struct Note {
+		"	var view string text
+		"	mv string title
+		"}
+		"
+		"struct Page {
+		"	var n = 0
+		"	var line = Line(\"blank\")
+		"}
+		"
+		"pub func main = () {
+		"	var s = \"abc\".copy()
+		"	var t = \"def\".copy()
+		"	var h = Holder(\"n\".copy(), \"o\".copy(), Tag(\"t\".copy()))
+		"	var xs = List<int>()
+		"	xs.push(1)
+		"var a = Note(s.slice(0, 0), \"t\".copy())
+		" var b = a.copy()
+		" s = \"x\".copy()
+		" Console.write_line(\"\\{b.text.length}\")
+		"}",
+		"borrow_invalidated_mutation",
+		55,
+	)
+}
+
+pub func test_a_copy_of_a_copy = (ref Tester t) {
+	t.expect_error(
+		"func same = (view string s, out view string) => s
+		"
+		"func first_of = (view string a, view string b, out view string) {
+		"	return if a.length > 0 -> a else -> b
+		"}
+		"
+		"mv struct Tag {
+		"	mv string text
+		"}
+		"
+		"mv struct Holder {
+		"	mv string name
+		"	mv string other
+		"	mv Tag tag
+		"	mv List<int> xs = List<int>()
+		"	var count = 0
+		"
+		"	func label = (self, out view string) {
+		"		return self.name
+		"	}
+		"
+		"	func rename = (ref self { name }) {
+		"		self.name = \"renamed\".copy()
+		"	}
+		"
+		"	func either = (self, view string s, out view string) {
+		"		return if self.count > 0 -> self.name else -> s
+		"	}
+		"}
+		"
+		"struct Line {
+		"	var view string text
+		"	var n = 0
+		"}
+		"
+		"mv struct Note {
+		"	var view string text
+		"	mv string title
+		"}
+		"
+		"struct Page {
+		"	var n = 0
+		"	var line = Line(\"blank\")
+		"}
+		"
+		"pub func main = () {
+		"	var s = \"abc\".copy()
+		"	var t = \"def\".copy()
+		"	var h = Holder(\"n\".copy(), \"o\".copy(), Tag(\"t\".copy()))
+		"	var xs = List<int>()
+		"	xs.push(1)
+		"var a = Note(s.slice(0, 0), \"t\".copy())
+		" var b = a.copy().copy()
+		" s = \"x\".copy()
+		" Console.write_line(\"\\{b.text.length}\")
+		"}",
+		"borrow_invalidated_mutation",
+		55,
+	)
+}
+
+pub func test_a_copy_of_a_new_struct = (ref Tester t) {
+	t.expect_error(
+		"func same = (view string s, out view string) => s
+		"
+		"func first_of = (view string a, view string b, out view string) {
+		"	return if a.length > 0 -> a else -> b
+		"}
+		"
+		"mv struct Tag {
+		"	mv string text
+		"}
+		"
+		"mv struct Holder {
+		"	mv string name
+		"	mv string other
+		"	mv Tag tag
+		"	mv List<int> xs = List<int>()
+		"	var count = 0
+		"
+		"	func label = (self, out view string) {
+		"		return self.name
+		"	}
+		"
+		"	func rename = (ref self { name }) {
+		"		self.name = \"renamed\".copy()
+		"	}
+		"
+		"	func either = (self, view string s, out view string) {
+		"		return if self.count > 0 -> self.name else -> s
+		"	}
+		"}
+		"
+		"struct Line {
+		"	var view string text
+		"	var n = 0
+		"}
+		"
+		"mv struct Note {
+		"	var view string text
+		"	mv string title
+		"}
+		"
+		"struct Page {
+		"	var n = 0
+		"	var line = Line(\"blank\")
+		"}
+		"
+		"pub func main = () {
+		"	var s = \"abc\".copy()
+		"	var t = \"def\".copy()
+		"	var h = Holder(\"n\".copy(), \"o\".copy(), Tag(\"t\".copy()))
+		"	var xs = List<int>()
+		"	xs.push(1)
+		"var b = Note(s.slice(0, 0), \"t\".copy()).copy()
+		" s = \"x\".copy()
+		" Console.write_line(\"\\{b.text.length}\")
+		"}",
+		"borrow_invalidated_mutation",
+		54,
+	)
+}
+
+pub func test_a_copy_made_too_late = (ref Tester t) {
+	t.expect_error(
+		"func same = (view string s, out view string) => s
+		"
+		"func first_of = (view string a, view string b, out view string) {
+		"	return if a.length > 0 -> a else -> b
+		"}
+		"
+		"mv struct Tag {
+		"	mv string text
+		"}
+		"
+		"mv struct Holder {
+		"	mv string name
+		"	mv string other
+		"	mv Tag tag
+		"	mv List<int> xs = List<int>()
+		"	var count = 0
+		"
+		"	func label = (self, out view string) {
+		"		return self.name
+		"	}
+		"
+		"	func rename = (ref self { name }) {
+		"		self.name = \"renamed\".copy()
+		"	}
+		"
+		"	func either = (self, view string s, out view string) {
+		"		return if self.count > 0 -> self.name else -> s
+		"	}
+		"}
+		"
+		"struct Line {
+		"	var view string text
+		"	var n = 0
+		"}
+		"
+		"mv struct Note {
+		"	var view string text
+		"	mv string title
+		"}
+		"
+		"struct Page {
+		"	var n = 0
+		"	var line = Line(\"blank\")
+		"}
+		"
+		"pub func main = () {
+		"	var s = \"abc\".copy()
+		"	var t = \"def\".copy()
+		"	var h = Holder(\"n\".copy(), \"o\".copy(), Tag(\"t\".copy()))
+		"	var xs = List<int>()
+		"	xs.push(1)
+		"var a = Note(s.slice(0, 0), \"t\".copy())
+		" s = \"x\".copy()
+		" var b = a.copy()
+		" Console.write_line(\"\\{b.text.length}\")
+		"}",
+		"borrow_invalidated_mutation",
+		54,
+	)
+}
+
+pub func test_an_assigned_copy = (ref Tester t) {
+	t.expect_error(
+		"func same = (view string s, out view string) => s
+		"
+		"func first_of = (view string a, view string b, out view string) {
+		"	return if a.length > 0 -> a else -> b
+		"}
+		"
+		"mv struct Tag {
+		"	mv string text
+		"}
+		"
+		"mv struct Holder {
+		"	mv string name
+		"	mv string other
+		"	mv Tag tag
+		"	mv List<int> xs = List<int>()
+		"	var count = 0
+		"
+		"	func label = (self, out view string) {
+		"		return self.name
+		"	}
+		"
+		"	func rename = (ref self { name }) {
+		"		self.name = \"renamed\".copy()
+		"	}
+		"
+		"	func either = (self, view string s, out view string) {
+		"		return if self.count > 0 -> self.name else -> s
+		"	}
+		"}
+		"
+		"struct Line {
+		"	var view string text
+		"	var n = 0
+		"}
+		"
+		"mv struct Note {
+		"	var view string text
+		"	mv string title
+		"}
+		"
+		"struct Page {
+		"	var n = 0
+		"	var line = Line(\"blank\")
+		"}
+		"
+		"pub func main = () {
+		"	var s = \"abc\".copy()
+		"	var t = \"def\".copy()
+		"	var h = Holder(\"n\".copy(), \"o\".copy(), Tag(\"t\".copy()))
+		"	var xs = List<int>()
+		"	xs.push(1)
+		"var a = Note(s.slice(0, 0), \"t\".copy())
+		" var b = Note(\"u\", \"u\".copy())
+		" b = a.copy()
+		" s = \"x\".copy()
+		" Console.write_line(\"\\{b.text.length}\")
+		"}",
+		"borrow_invalidated_mutation",
+		56,
+	)
+}
+
+pub func test_a_switch_s_arm = (ref Tester t) {
+	t.expect_error(
+		"func same = (view string s, out view string) => s
+		"
+		"func first_of = (view string a, view string b, out view string) {
+		"	return if a.length > 0 -> a else -> b
+		"}
+		"
+		"mv struct Tag {
+		"	mv string text
+		"}
+		"
+		"mv struct Holder {
+		"	mv string name
+		"	mv string other
+		"	mv Tag tag
+		"	mv List<int> xs = List<int>()
+		"	var count = 0
+		"
+		"	func label = (self, out view string) {
+		"		return self.name
+		"	}
+		"
+		"	func rename = (ref self { name }) {
+		"		self.name = \"renamed\".copy()
+		"	}
+		"
+		"	func either = (self, view string s, out view string) {
+		"		return if self.count > 0 -> self.name else -> s
+		"	}
+		"}
+		"
+		"struct Line {
+		"	var view string text
+		"	var n = 0
+		"}
+		"
+		"mv struct Note {
+		"	var view string text
+		"	mv string title
+		"}
+		"
+		"struct Page {
+		"	var n = 0
+		"	var line = Line(\"blank\")
+		"}
+		"
+		"pub func main = () {
+		"	var s = \"abc\".copy()
+		"	var t = \"def\".copy()
+		"	var h = Holder(\"n\".copy(), \"o\".copy(), Tag(\"t\".copy()))
+		"	var xs = List<int>()
+		"	xs.push(1)
+		"const l = Line(s.slice(0, 0))
+		" const b = switch {
+		" case t.length > 1 -> l
+		" case _ -> Line(\"z\")
+		" }
+		" s = \"x\".copy()
+		" Console.write_line(\"\\{b.text.length}\")
+		"}",
+		"borrow_invalidated_mutation",
+		58,
+	)
+}
+
+pub func test_a_view_read_out_of_the_struct = (ref Tester t) {
+	t.expect_error(
+		"func same = (view string s, out view string) => s
+		"
+		"func first_of = (view string a, view string b, out view string) {
+		"	return if a.length > 0 -> a else -> b
+		"}
+		"
+		"mv struct Tag {
+		"	mv string text
+		"}
+		"
+		"mv struct Holder {
+		"	mv string name
+		"	mv string other
+		"	mv Tag tag
+		"	mv List<int> xs = List<int>()
+		"	var count = 0
+		"
+		"	func label = (self, out view string) {
+		"		return self.name
+		"	}
+		"
+		"	func rename = (ref self { name }) {
+		"		self.name = \"renamed\".copy()
+		"	}
+		"
+		"	func either = (self, view string s, out view string) {
+		"		return if self.count > 0 -> self.name else -> s
+		"	}
+		"}
+		"
+		"struct Line {
+		"	var view string text
+		"	var n = 0
+		"}
+		"
+		"mv struct Note {
+		"	var view string text
+		"	mv string title
+		"}
+		"
+		"struct Page {
+		"	var n = 0
+		"	var line = Line(\"blank\")
+		"}
+		"
+		"pub func main = () {
+		"	var s = \"abc\".copy()
+		"	var t = \"def\".copy()
+		"	var h = Holder(\"n\".copy(), \"o\".copy(), Tag(\"t\".copy()))
+		"	var xs = List<int>()
+		"	xs.push(1)
+		"
+		"	const l = Line(s.slice(0, 0))
+		"	view v = l.text
+		"	s = \"x\".copy()
+		"	Console.write_line(\"\\{v.length}\")
+		"}",
+		"borrow_invalidated_mutation",
+		56,
+	)
+}
+
+pub func test_a_struct_inside_a_struct = (ref Tester t) {
+	t.expect_error(
+		"func same = (view string s, out view string) => s
+		"
+		"func first_of = (view string a, view string b, out view string) {
+		"	return if a.length > 0 -> a else -> b
+		"}
+		"
+		"mv struct Tag {
+		"	mv string text
+		"}
+		"
+		"mv struct Holder {
+		"	mv string name
+		"	mv string other
+		"	mv Tag tag
+		"	mv List<int> xs = List<int>()
+		"	var count = 0
+		"
+		"	func label = (self, out view string) {
+		"		return self.name
+		"	}
+		"
+		"	func rename = (ref self { name }) {
+		"		self.name = \"renamed\".copy()
+		"	}
+		"
+		"	func either = (self, view string s, out view string) {
+		"		return if self.count > 0 -> self.name else -> s
+		"	}
+		"}
+		"
+		"struct Line {
+		"	var view string text
+		"	var n = 0
+		"}
+		"
+		"mv struct Note {
+		"	var view string text
+		"	mv string title
+		"}
+		"
+		"struct Page {
+		"	var n = 0
+		"	var line = Line(\"blank\")
+		"}
+		"
+		"pub func main = () {
+		"	var s = \"abc\".copy()
+		"	var t = \"def\".copy()
+		"	var h = Holder(\"n\".copy(), \"o\".copy(), Tag(\"t\".copy()))
+		"	var xs = List<int>()
+		"	xs.push(1)
+		"
+		"	var page = Page()
+		"	page.line = Line(s.slice(0, 0))
+		"	s = \"x\".copy()
+		"	Console.write_line(\"\\{page.line.text.length}\")
+		"}",
+		"borrow_invalidated_mutation",
+		56,
+	)
+}
+
+// a struct inside a struct
+pub func test_a_struct_inside_a_struct_2 = (ref Tester t) {
+	t.expect_compiles(
+		"func same = (view string s, out view string) => s
+		"
+		"func first_of = (view string a, view string b, out view string) {
+		"	return if a.length > 0 -> a else -> b
+		"}
+		"
+		"mv struct Tag {
+		"	mv string text
+		"}
+		"
+		"mv struct Holder {
+		"	mv string name
+		"	mv string other
+		"	mv Tag tag
+		"	mv List<int> xs = List<int>()
+		"	var count = 0
+		"
+		"	func label = (self, out view string) {
+		"		return self.name
+		"	}
+		"
+		"	func rename = (ref self { name }) {
+		"		self.name = \"renamed\".copy()
+		"	}
+		"
+		"	func either = (self, view string s, out view string) {
+		"		return if self.count > 0 -> self.name else -> s
+		"	}
+		"}
+		"
+		"struct Line {
+		"	var view string text
+		"	var n = 0
+		"}
+		"
+		"mv struct Note {
+		"	var view string text
+		"	mv string title
+		"}
+		"
+		"struct Page {
+		"	var n = 0
+		"	var line = Line(\"blank\")
+		"}
+		"
+		"pub func main = () {
+		"	var s = \"abc\".copy()
+		"	var t = \"def\".copy()
+		"	var h = Holder(\"n\".copy(), \"o\".copy(), Tag(\"t\".copy()))
+		"	var xs = List<int>()
+		"	xs.push(1)
+		"
+		"	var page = Page()
+		"	page.line = Line(s.slice(0, 0))
+		"	t = \"x\".copy()
+		"	Console.write_line(\"\\{page.line.text.length}\")
+		"}",
+	)
+}
+
+pub func test_valid_another_source_changes = (ref Tester t) {
+	t.expect_compiles(
+		"func same = (view string s, out view string) => s
+		"
+		"func first_of = (view string a, view string b, out view string) {
+		"	return if a.length > 0 -> a else -> b
+		"}
+		"
+		"mv struct Tag {
+		"	mv string text
+		"}
+		"
+		"mv struct Holder {
+		"	mv string name
+		"	mv string other
+		"	mv Tag tag
+		"	mv List<int> xs = List<int>()
+		"	var count = 0
+		"
+		"	func label = (self, out view string) {
+		"		return self.name
+		"	}
+		"
+		"	func rename = (ref self { name }) {
+		"		self.name = \"renamed\".copy()
+		"	}
+		"
+		"	func either = (self, view string s, out view string) {
+		"		return if self.count > 0 -> self.name else -> s
+		"	}
+		"}
+		"
+		"struct Line {
+		"	var view string text
+		"	var n = 0
+		"}
+		"
+		"mv struct Note {
+		"	var view string text
+		"	mv string title
+		"}
+		"
+		"struct Page {
+		"	var n = 0
+		"	var line = Line(\"blank\")
+		"}
+		"
+		"pub func main = () {
+		"	var s = \"abc\".copy()
+		"	var t = \"def\".copy()
+		"	var h = Holder(\"n\".copy(), \"o\".copy(), Tag(\"t\".copy()))
+		"	var xs = List<int>()
+		"	xs.push(1)
+		"var a = Note(s.slice(0, 0), \"t\".copy())
+		" var b = a.copy()
+		" t = \"x\".copy()
+		" Console.write_line(\"\\{b.text.length}\")
+		"}",
+	)
+}
+
+pub func test_valid_given_a_new_value = (ref Tester t) {
+	t.expect_error(
+		"func same = (view string s, out view string) => s
+		"
+		"func first_of = (view string a, view string b, out view string) {
+		"	return if a.length > 0 -> a else -> b
+		"}
+		"
+		"mv struct Tag {
+		"	mv string text
+		"}
+		"
+		"mv struct Holder {
+		"	mv string name
+		"	mv string other
+		"	mv Tag tag
+		"	mv List<int> xs = List<int>()
+		"	var count = 0
+		"
+		"	func label = (self, out view string) {
+		"		return self.name
+		"	}
+		"
+		"	func rename = (ref self { name }) {
+		"		self.name = \"renamed\".copy()
+		"	}
+		"
+		"	func either = (self, view string s, out view string) {
+		"		return if self.count > 0 -> self.name else -> s
+		"	}
+		"}
+		"
+		"struct Line {
+		"	var view string text
+		"	var n = 0
+		"}
+		"
+		"mv struct Note {
+		"	var view string text
+		"	mv string title
+		"}
+		"
+		"struct Page {
+		"	var n = 0
+		"	var line = Line(\"blank\")
+		"}
+		"
+		"pub func main = () {
+		"	var s = \"abc\".copy()
+		"	var t = \"def\".copy()
+		"	var h = Holder(\"n\".copy(), \"o\".copy(), Tag(\"t\".copy()))
+		"	var xs = List<int>()
+		"	xs.push(1)
+		"var a = Note(s.slice(0, 0), \"t\".copy())
+		" var b = a.copy()
+		" b = Note(\"u\", \"u\".copy())
+		" s = \"x\".copy()
+		" Console.write_line(\"\\{b.text.length}\")
+		"}",
+		"borrow_invalidated_mutation",
+		56,
+	)
+}
+
+pub func test_valid_a_field_that_isn_t_a_view = (ref Tester t) {
+	t.expect_error(
+		"func same = (view string s, out view string) => s
+		"
+		"func first_of = (view string a, view string b, out view string) {
+		"	return if a.length > 0 -> a else -> b
+		"}
+		"
+		"mv struct Tag {
+		"	mv string text
+		"}
+		"
+		"mv struct Holder {
+		"	mv string name
+		"	mv string other
+		"	mv Tag tag
+		"	mv List<int> xs = List<int>()
+		"	var count = 0
+		"
+		"	func label = (self, out view string) {
+		"		return self.name
+		"	}
+		"
+		"	func rename = (ref self { name }) {
+		"		self.name = \"renamed\".copy()
+		"	}
+		"
+		"	func either = (self, view string s, out view string) {
+		"		return if self.count > 0 -> self.name else -> s
+		"	}
+		"}
+		"
+		"struct Line {
+		"	var view string text
+		"	var n = 0
+		"}
+		"
+		"mv struct Note {
+		"	var view string text
+		"	mv string title
+		"}
+		"
+		"struct Page {
+		"	var n = 0
+		"	var line = Line(\"blank\")
+		"}
+		"
+		"pub func main = () {
+		"	var s = \"abc\".copy()
+		"	var t = \"def\".copy()
+		"	var h = Holder(\"n\".copy(), \"o\".copy(), Tag(\"t\".copy()))
+		"	var xs = List<int>()
+		"	xs.push(1)
+		"var a = Note(s.slice(0, 0), \"t\".copy())
+		"
+		"	var b = a.copy()
+		"	s = \"x\".copy()
+		"	Console.write_line(\"\\{b.title}\")
+		"}",
+		"borrow_invalidated_mutation",
+		56,
+	)
+}
+
+pub func test_has_the_owners_of_both_paths = (ref Tester t) {
+	t.expect_error(
+		"func same = (view string s, out view string) => s
+		"
+		"func first_of = (view string a, view string b, out view string) {
+		"	return if a.length > 0 -> a else -> b
+		"}
+		"
+		"mv struct Tag {
+		"	mv string text
+		"}
+		"
+		"mv struct Holder {
+		"	mv string name
+		"	mv string other
+		"	mv Tag tag
+		"	mv List<int> xs = List<int>()
+		"	var count = 0
+		"
+		"	func label = (self, out view string) {
+		"		return self.name
+		"	}
+		"
+		"	func rename = (ref self { name }) {
+		"		self.name = \"renamed\".copy()
+		"	}
+		"
+		"	func either = (self, view string s, out view string) {
+		"		return if self.count > 0 -> self.name else -> s
+		"	}
+		"}
+		"
+		"struct Line {
+		"	var view string text
+		"	var n = 0
+		"}
+		"
+		"mv struct Note {
+		"	var view string text
+		"	mv string title
+		"}
+		"
+		"struct Page {
+		"	var n = 0
+		"	var line = Line(\"blank\")
+		"}
+		"
+		"pub func main = () {
+		"	var s = \"abc\".copy()
+		"	var t = \"def\".copy()
+		"	var h = Holder(\"n\".copy(), \"o\".copy(), Tag(\"t\".copy()))
+		"	var xs = List<int>()
+		"	xs.push(1)
+		"
+		"	var view v = s.slice(0, 0)
+		"	if h.count > 0 {
+		"		v = t.slice(0, 0)
+		"	}
+		"	s = \"x\".copy()
+		"	Console.write_line(\"\\{v.length}\")
+		"}",
+		"borrow_invalidated_mutation",
+		58,
+	)
+}
+
+// has the owners of both paths
+pub func test_has_the_owners_of_both_paths_2 = (ref Tester t) {
+	t.expect_error(
+		"func same = (view string s, out view string) => s
+		"
+		"func first_of = (view string a, view string b, out view string) {
+		"	return if a.length > 0 -> a else -> b
+		"}
+		"
+		"mv struct Tag {
+		"	mv string text
+		"}
+		"
+		"mv struct Holder {
+		"	mv string name
+		"	mv string other
+		"	mv Tag tag
+		"	mv List<int> xs = List<int>()
+		"	var count = 0
+		"
+		"	func label = (self, out view string) {
+		"		return self.name
+		"	}
+		"
+		"	func rename = (ref self { name }) {
+		"		self.name = \"renamed\".copy()
+		"	}
+		"
+		"	func either = (self, view string s, out view string) {
+		"		return if self.count > 0 -> self.name else -> s
+		"	}
+		"}
+		"
+		"struct Line {
+		"	var view string text
+		"	var n = 0
+		"}
+		"
+		"mv struct Note {
+		"	var view string text
+		"	mv string title
+		"}
+		"
+		"struct Page {
+		"	var n = 0
+		"	var line = Line(\"blank\")
+		"}
+		"
+		"pub func main = () {
+		"	var s = \"abc\".copy()
+		"	var t = \"def\".copy()
+		"	var h = Holder(\"n\".copy(), \"o\".copy(), Tag(\"t\".copy()))
+		"	var xs = List<int>()
+		"	xs.push(1)
+		"
+		"	var view v = s.slice(0, 0)
+		"	if h.count > 0 {
+		"		v = t.slice(0, 0)
+		"	}
+		"	t = \"x\".copy()
+		"	Console.write_line(\"\\{v.length}\")
+		"}",
+		"borrow_invalidated_mutation",
+		58,
+	)
+}
+
+pub func test_for_i_of_0_h_count = (ref Tester t) {
+	t.expect_error(
+		"func same = (view string s, out view string) => s
+		"
+		"func first_of = (view string a, view string b, out view string) {
+		"	return if a.length > 0 -> a else -> b
+		"}
+		"
+		"mv struct Tag {
+		"	mv string text
+		"}
+		"
+		"mv struct Holder {
+		"	mv string name
+		"	mv string other
+		"	mv Tag tag
+		"	mv List<int> xs = List<int>()
+		"	var count = 0
+		"
+		"	func label = (self, out view string) {
+		"		return self.name
+		"	}
+		"
+		"	func rename = (ref self { name }) {
+		"		self.name = \"renamed\".copy()
+		"	}
+		"
+		"	func either = (self, view string s, out view string) {
+		"		return if self.count > 0 -> self.name else -> s
+		"	}
+		"}
+		"
+		"struct Line {
+		"	var view string text
+		"	var n = 0
+		"}
+		"
+		"mv struct Note {
+		"	var view string text
+		"	mv string title
+		"}
+		"
+		"struct Page {
+		"	var n = 0
+		"	var line = Line(\"blank\")
+		"}
+		"
+		"pub func main = () {
+		"	var s = \"abc\".copy()
+		"	var t = \"def\".copy()
+		"	var h = Holder(\"n\".copy(), \"o\".copy(), Tag(\"t\".copy()))
+		"	var xs = List<int>()
+		"	xs.push(1)
+		"
+		"	var view v = s.slice(0, 0)
+		"	for i of 0..h.count {
+		"		v = t.slice(0, 0)
+		"	}
+		"	t = \"x\".copy()
+		"	Console.write_line(\"\\{v.length}\")
+		"}",
+		"borrow_invalidated_mutation",
+		58,
+	)
+}
+
+pub func test_0_h_count_1 = (ref Tester t) {
+	t.expect_error(
+		"func same = (view string s, out view string) => s
+		"
+		"func first_of = (view string a, view string b, out view string) {
+		"	return if a.length > 0 -> a else -> b
+		"}
+		"
+		"mv struct Tag {
+		"	mv string text
+		"}
+		"
+		"mv struct Holder {
+		"	mv string name
+		"	mv string other
+		"	mv Tag tag
+		"	mv List<int> xs = List<int>()
+		"	var count = 0
+		"
+		"	func label = (self, out view string) {
+		"		return self.name
+		"	}
+		"
+		"	func rename = (ref self { name }) {
+		"		self.name = \"renamed\".copy()
+		"	}
+		"
+		"	func either = (self, view string s, out view string) {
+		"		return if self.count > 0 -> self.name else -> s
+		"	}
+		"}
+		"
+		"struct Line {
+		"	var view string text
+		"	var n = 0
+		"}
+		"
+		"mv struct Note {
+		"	var view string text
+		"	mv string title
+		"}
+		"
+		"struct Page {
+		"	var n = 0
+		"	var line = Line(\"blank\")
+		"}
+		"
+		"pub func main = () {
+		"	var s = \"abc\".copy()
+		"	var t = \"def\".copy()
+		"	var h = Holder(\"n\".copy(), \"o\".copy(), Tag(\"t\".copy()))
+		"	var xs = List<int>()
+		"	xs.push(1)
+		"
+		"	var view v = s.slice(0, 0)
+		"	while h.count > 0 {
+		" h.count -= 1
+		"		v = t.slice(0, 0)
+		"	}
+		"	t = \"x\".copy()
+		"	Console.write_line(\"\\{v.length}\")
+		"}",
+		"borrow_invalidated_mutation",
+		59,
+	)
+}
+
+pub func test_for_i_of_0_h_count_break = (ref Tester t) {
+	t.expect_error(
+		"func same = (view string s, out view string) => s
+		"
+		"func first_of = (view string a, view string b, out view string) {
+		"	return if a.length > 0 -> a else -> b
+		"}
+		"
+		"mv struct Tag {
+		"	mv string text
+		"}
+		"
+		"mv struct Holder {
+		"	mv string name
+		"	mv string other
+		"	mv Tag tag
+		"	mv List<int> xs = List<int>()
+		"	var count = 0
+		"
+		"	func label = (self, out view string) {
+		"		return self.name
+		"	}
+		"
+		"	func rename = (ref self { name }) {
+		"		self.name = \"renamed\".copy()
+		"	}
+		"
+		"	func either = (self, view string s, out view string) {
+		"		return if self.count > 0 -> self.name else -> s
+		"	}
+		"}
+		"
+		"struct Line {
+		"	var view string text
+		"	var n = 0
+		"}
+		"
+		"mv struct Note {
+		"	var view string text
+		"	mv string title
+		"}
+		"
+		"struct Page {
+		"	var n = 0
+		"	var line = Line(\"blank\")
+		"}
+		"
+		"pub func main = () {
+		"	var s = \"abc\".copy()
+		"	var t = \"def\".copy()
+		"	var h = Holder(\"n\".copy(), \"o\".copy(), Tag(\"t\".copy()))
+		"	var xs = List<int>()
+		"	xs.push(1)
+		"
+		"	var view v = s.slice(0, 0)
+		"	for i of 0..h.count {
+		"		v = t.slice(0, 0)
+		"	break
+		" }
+		"	t = \"x\".copy()
+		"	Console.write_line(\"\\{v.length}\")
+		"}",
+		"borrow_invalidated_mutation",
+		59,
+	)
+}
+
+pub func test_match_h_count_case_1_case = (ref Tester t) {
+	t.expect_error(
+		"func same = (view string s, out view string) => s
+		"
+		"func first_of = (view string a, view string b, out view string) {
+		"	return if a.length > 0 -> a else -> b
+		"}
+		"
+		"mv struct Tag {
+		"	mv string text
+		"}
+		"
+		"mv struct Holder {
+		"	mv string name
+		"	mv string other
+		"	mv Tag tag
+		"	mv List<int> xs = List<int>()
+		"	var count = 0
+		"
+		"	func label = (self, out view string) {
+		"		return self.name
+		"	}
+		"
+		"	func rename = (ref self { name }) {
+		"		self.name = \"renamed\".copy()
+		"	}
+		"
+		"	func either = (self, view string s, out view string) {
+		"		return if self.count > 0 -> self.name else -> s
+		"	}
+		"}
+		"
+		"struct Line {
+		"	var view string text
+		"	var n = 0
+		"}
+		"
+		"mv struct Note {
+		"	var view string text
+		"	mv string title
+		"}
+		"
+		"struct Page {
+		"	var n = 0
+		"	var line = Line(\"blank\")
+		"}
+		"
+		"pub func main = () {
+		"	var s = \"abc\".copy()
+		"	var t = \"def\".copy()
+		"	var h = Holder(\"n\".copy(), \"o\".copy(), Tag(\"t\".copy()))
+		"	var xs = List<int>()
+		"	xs.push(1)
+		"
+		"	var view v = s.slice(0, 0)
+		"	match h.count {
+		" case 1 {
+		"		v = t.slice(0, 0)
+		"	}
+		" case _ {
+		" }
+		" }
+		"	t = \"x\".copy()
+		"	Console.write_line(\"\\{v.length}\")
+		"}",
+		"borrow_invalidated_mutation",
+		62,
+	)
+}
+
+pub func test_1 = (ref Tester t) {
+	t.expect_error(
+		"func same = (view string s, out view string) => s
+		"
+		"func first_of = (view string a, view string b, out view string) {
+		"	return if a.length > 0 -> a else -> b
+		"}
+		"
+		"mv struct Tag {
+		"	mv string text
+		"}
+		"
+		"mv struct Holder {
+		"	mv string name
+		"	mv string other
+		"	mv Tag tag
+		"	mv List<int> xs = List<int>()
+		"	var count = 0
+		"
+		"	func label = (self, out view string) {
+		"		return self.name
+		"	}
+		"
+		"	func rename = (ref self { name }) {
+		"		self.name = \"renamed\".copy()
+		"	}
+		"
+		"	func either = (self, view string s, out view string) {
+		"		return if self.count > 0 -> self.name else -> s
+		"	}
+		"}
+		"
+		"struct Line {
+		"	var view string text
+		"	var n = 0
+		"}
+		"
+		"mv struct Note {
+		"	var view string text
+		"	mv string title
+		"}
+		"
+		"struct Page {
+		"	var n = 0
+		"	var line = Line(\"blank\")
+		"}
+		"
+		"pub func main = () {
+		"	var s = \"abc\".copy()
+		"	var t = \"def\".copy()
+		"	var h = Holder(\"n\".copy(), \"o\".copy(), Tag(\"t\".copy()))
+		"	var xs = List<int>()
+		"	xs.push(1)
+		"
+		"	var view v = s.slice(0, 0)
+		"	switch {
+		" case h.count > 1 {
+		"		v = t.slice(0, 0)
+		"	}
+		" }
+		"	t = \"x\".copy()
+		"	Console.write_line(\"\\{v.length}\")
+		"}",
+		"borrow_invalidated_mutation",
+		60,
+	)
+}
+
+pub func test_a_struct_s_view_field = (ref Tester t) {
+	t.expect_error(
+		"func same = (view string s, out view string) => s
+		"
+		"func first_of = (view string a, view string b, out view string) {
+		"	return if a.length > 0 -> a else -> b
+		"}
+		"
+		"mv struct Tag {
+		"	mv string text
+		"}
+		"
+		"mv struct Holder {
+		"	mv string name
+		"	mv string other
+		"	mv Tag tag
+		"	mv List<int> xs = List<int>()
+		"	var count = 0
+		"
+		"	func label = (self, out view string) {
+		"		return self.name
+		"	}
+		"
+		"	func rename = (ref self { name }) {
+		"		self.name = \"renamed\".copy()
+		"	}
+		"
+		"	func either = (self, view string s, out view string) {
+		"		return if self.count > 0 -> self.name else -> s
+		"	}
+		"}
+		"
+		"struct Line {
+		"	var view string text
+		"	var n = 0
+		"}
+		"
+		"mv struct Note {
+		"	var view string text
+		"	mv string title
+		"}
+		"
+		"struct Page {
+		"	var n = 0
+		"	var line = Line(\"blank\")
+		"}
+		"
+		"pub func main = () {
+		"	var s = \"abc\".copy()
+		"	var t = \"def\".copy()
+		"	var h = Holder(\"n\".copy(), \"o\".copy(), Tag(\"t\".copy()))
+		"	var xs = List<int>()
+		"	xs.push(1)
+		"
+		"	var l = Line(s.slice(0, 0))
+		"	if h.count > 0 {
+		"		l.text = t.slice(0, 0)
+		"	}
+		"	t = \"x\".copy()
+		"	Console.write_line(\"\\{l.text.length}\")
+		"}",
+		"borrow_invalidated_mutation",
+		58,
+	)
+}
+
+pub func test_valid_taken_again_on_every_path = (ref Tester t) {
+	t.expect_compiles(
+		"func same = (view string s, out view string) => s
+		"
+		"func first_of = (view string a, view string b, out view string) {
+		"	return if a.length > 0 -> a else -> b
+		"}
+		"
+		"mv struct Tag {
+		"	mv string text
+		"}
+		"
+		"mv struct Holder {
+		"	mv string name
+		"	mv string other
+		"	mv Tag tag
+		"	mv List<int> xs = List<int>()
+		"	var count = 0
+		"
+		"	func label = (self, out view string) {
+		"		return self.name
+		"	}
+		"
+		"	func rename = (ref self { name }) {
+		"		self.name = \"renamed\".copy()
+		"	}
+		"
+		"	func either = (self, view string s, out view string) {
+		"		return if self.count > 0 -> self.name else -> s
+		"	}
+		"}
+		"
+		"struct Line {
+		"	var view string text
+		"	var n = 0
+		"}
+		"
+		"mv struct Note {
+		"	var view string text
+		"	mv string title
+		"}
+		"
+		"struct Page {
+		"	var n = 0
+		"	var line = Line(\"blank\")
+		"}
+		"
+		"pub func main = () {
+		"	var s = \"abc\".copy()
+		"	var t = \"def\".copy()
+		"	var h = Holder(\"n\".copy(), \"o\".copy(), Tag(\"t\".copy()))
+		"	var xs = List<int>()
+		"	xs.push(1)
+		"
+		"	var view v = s.slice(0, 0)
+		"	s = \"x\".copy()
+		"	if h.count > 0 {
+		"		v = t.slice(0, 0)
+		"	} else {
+		"		v = s.slice(0, 0)
+		"	}
+		"	Console.write_line(\"\\{v.length}\")
+		"}",
+	)
+}
+
+pub func test_valid_no_path_left_it_pointing_there = (ref Tester t) {
+	t.expect_error(
+		"func same = (view string s, out view string) => s
+		"
+		"func first_of = (view string a, view string b, out view string) {
+		"	return if a.length > 0 -> a else -> b
+		"}
+		"
+		"mv struct Tag {
+		"	mv string text
+		"}
+		"
+		"mv struct Holder {
+		"	mv string name
+		"	mv string other
+		"	mv Tag tag
+		"	mv List<int> xs = List<int>()
+		"	var count = 0
+		"
+		"	func label = (self, out view string) {
+		"		return self.name
+		"	}
+		"
+		"	func rename = (ref self { name }) {
+		"		self.name = \"renamed\".copy()
+		"	}
+		"
+		"	func either = (self, view string s, out view string) {
+		"		return if self.count > 0 -> self.name else -> s
+		"	}
+		"}
+		"
+		"struct Line {
+		"	var view string text
+		"	var n = 0
+		"}
+		"
+		"mv struct Note {
+		"	var view string text
+		"	mv string title
+		"}
+		"
+		"struct Page {
+		"	var n = 0
+		"	var line = Line(\"blank\")
+		"}
+		"
+		"pub func main = () {
+		"	var s = \"abc\".copy()
+		"	var t = \"def\".copy()
+		"	var h = Holder(\"n\".copy(), \"o\".copy(), Tag(\"t\".copy()))
+		"	var xs = List<int>()
+		"	xs.push(1)
+		"
+		"	var view v = s.slice(0, 0)
+		"	if h.count > 0 {
+		"		v = t.slice(0, 0)
+		"	} else {
+		"		v = t.slice(0, 1)
+		"	}
+		"	s = \"x\".copy()
+		"	Console.write_line(\"\\{v.length}\")
+		"}",
+		"borrow_invalidated_mutation",
+		60,
+	)
+}
+
+pub func test_valid_the_branch_that_changed_it_returned = (ref Tester t) {
+	t.expect_compiles(
+		"func same = (view string s, out view string) => s
+		"
+		"func first_of = (view string a, view string b, out view string) {
+		"	return if a.length > 0 -> a else -> b
+		"}
+		"
+		"mv struct Tag {
+		"	mv string text
+		"}
+		"
+		"mv struct Holder {
+		"	mv string name
+		"	mv string other
+		"	mv Tag tag
+		"	mv List<int> xs = List<int>()
+		"	var count = 0
+		"
+		"	func label = (self, out view string) {
+		"		return self.name
+		"	}
+		"
+		"	func rename = (ref self { name }) {
+		"		self.name = \"renamed\".copy()
+		"	}
+		"
+		"	func either = (self, view string s, out view string) {
+		"		return if self.count > 0 -> self.name else -> s
+		"	}
+		"}
+		"
+		"struct Line {
+		"	var view string text
+		"	var n = 0
+		"}
+		"
+		"mv struct Note {
+		"	var view string text
+		"	mv string title
+		"}
+		"
+		"struct Page {
+		"	var n = 0
+		"	var line = Line(\"blank\")
+		"}
+		"
+		"pub func main = () {
+		"	var s = \"abc\".copy()
+		"	var t = \"def\".copy()
+		"	var h = Holder(\"n\".copy(), \"o\".copy(), Tag(\"t\".copy()))
+		"	var xs = List<int>()
+		"	xs.push(1)
+		"
+		"	view v = s.slice(0, 0)
+		"	if h.count > 0 {
+		"		s = \"x\".copy()
+		"		return
+		"	}
+		"	Console.write_line(\"\\{v.length}\")
+		"}",
+	)
+}
+
+pub func test_its_new_owner_changes_at_the_top_of_the_body = (ref Tester t) {
+	t.expect_error(
+		"struct Line {
+		"	var view string text
+		"}
+		"pub func main = () {
+		"	var s = \"abc \\{1}\"
+		"	var t = \"x\"
+		"	var line = Line(s.slice(0, s.length))
+		"	for i of 0..3 {
+		"		t = \"new \\{i}\"
+		"		Console.write_line(\"\\{line.text}\")
+		"		line.text = t.slice(0, t.length)
+		"	}
+		"}",
+		"borrow_invalidated_mutation",
+		10,
+	)
+}
+
+pub func test_the_whole_struct_is_replaced = (ref Tester t) {
+	t.expect_error(
+		"struct Line {
+		"	var view string text
+		"}
+		"pub func main = () {
+		"	var s = \"abc \\{1}\"
+		"	var t = \"x\"
+		"	var line = Line(s.slice(0, s.length))
+		"	var i = 0
+		"	while i < 3 {
+		"		t = \"new \\{i}\"
+		"		Console.write_line(\"\\{line.text}\")
+		"		line = Line(t.slice(0, t.length))
+		"		i += 1
+		"	}
+		"}",
+		"borrow_invalidated_mutation",
+		11,
+	)
+}
+
+pub func test_valid_the_owner_changes_before_the_field_is_retaken = (ref Tester t) {
+	t.expect_compiles(
+		"struct Line {
+		"	var view string text
+		"}
+		"pub func main = () {
+		"	var s = \"abc \\{1}\"
+		"	var t = \"x\"
+		"	var line = Line(s.slice(0, s.length))
+		"	for i of 0..3 {
+		"		Console.write_line(\"\\{line.text}\")
+		"		t = \"new \\{i}\"
+		"		line.text = t.slice(0, t.length)
+		"	}
+		"	Console.write_line(\"\\{line.text}\")
+		"}",
+	)
+}
+
+pub func test_into_a_call = (ref Tester t) {
+	t.expect_error(
+		"func eat = (mv string s) {
+		"	Console.write_line(s)
+		"}
+		"pub func main = () {
+		"	var s = \"abc \\{1}\"
+		"	view v = s.slice(0, s.length)
+		"	eat(mv s)
+		"	Console.write_line(\"\\{v}\")
+		"}",
+		"borrow_invalidated_mutation",
+		8,
+	)
+}
+
+pub func test_into_a_list = (ref Tester t) {
+	t.expect_error(
+		"pub func main = () {
+		"	var s = \"abc \\{1}\"
+		"	var xs = List<string>()
+		"	view v = s.slice(0, s.length)
+		"	xs.push(mv s)
+		"	xs.clear()
+		"	Console.write_line(\"\\{v}\")
+		"}",
+		"borrow_invalidated_mutation",
+		7,
+	)
+}
+
+pub func test_into_another_variable = (ref Tester t) {
+	t.expect_error(
+		"pub func main = () {
+		"	var s = \"abc \\{1}\"
+		"	view v = s.slice(0, s.length)
+		"	var t = mv s
+		"	t = \"other\"
+		"	Console.write_line(\"\\{v}\")
+		"}",
+		"borrow_invalidated_mutation",
+		6,
+	)
+}
+
+pub func test_valid_the_view_was_read_before = (ref Tester t) {
+	t.expect_compiles(
+		"func eat = (mv string s) {
+		"	Console.write_line(s)
+		"}
+		"pub func main = () {
+		"	var s = \"abc \\{1}\"
+		"	view v = s.slice(0, s.length)
+		"	Console.write_line(\"\\{v}\")
+		"	eat(mv s)
+		"}",
+	)
+}
+
+pub func test_valid_a_container_that_can_t_hold_the_result_isn_t_its_owner = (ref Tester t) {
+	t.expect_compiles(
+		"func firsts = (view int xs, List<string> names, out view int) {
+		"	return xs
+		"}
+		"pub func main = () {
+		"	var xs = [1, 2, 3]
+		"	var names = List<string>()
+		"	view v = firsts(xs.slice(0, xs.length), names)
+		"	names.push(\"a\")
+		"	Console.write_line(\"\\{v.length}\")
+		"}",
+	)
+}

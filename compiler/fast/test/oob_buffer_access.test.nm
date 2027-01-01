@@ -1,0 +1,187 @@
+import System
+import System::Test
+
+pub func test_negative_constant_index_is_caught_at_compile_time = (ref Tester t) {
+	t.expect_error(
+		"var Buffer<int> buf = Buffer<int>()
+		"buf.grow_int(4)
+		"buf.store_int(0, 111)
+		"var int neg = buf.load_int(-1)
+		"Console.write(\"\\{neg}\\n\")",
+		"cannot_access_function",
+		2,
+	)
+}
+
+pub func test_index_past_capacity_is_caught_at_compile_time = (ref Tester t) {
+	t.expect_error(
+		"var Buffer<int> buf = Buffer<int>()
+		"buf.grow_int(4)
+		"buf.store_int(0, 111)
+		"var int past = buf.load_int(100)
+		"Console.write(\"past=\\{past}\\n\")",
+		"cannot_access_function",
+		2,
+	)
+}
+
+pub func test_write_past_capacity_is_caught_at_compile_time = (ref Tester t) {
+	t.expect_error(
+		"var Buffer<int> buf = Buffer<int>()
+		"buf.grow_int(2)
+		"buf.store_int(0, 11)
+		"buf.store_int(1, 22)
+		"buf.store_int(5, 999)
+		"Console.write(\"\\{buf.load_int(0)}\\n\")",
+		"cannot_access_function",
+		2,
+	)
+}
+
+pub func test_verifiable_in_bounds_access_compiles_clean = (ref Tester t) {
+	t.expect_error(
+		"var Buffer<int> buf = Buffer<int>()
+		"buf.grow_int(4)
+		"buf.store_int(0, 111)
+		"buf.store_int(1, 222)
+		"buf.store_int(2, 333)
+		"buf.store_int(3, 444)
+		"var int a = buf.load_int(0)
+		"var int b = buf.load_int(3)
+		"Console.write(\"\\{a} \\{b}\\n\")",
+		"cannot_access_function",
+		2,
+	)
+}
+
+pub func test_runtime_index_inside_if_i_cap_verifies = (ref Tester t) {
+	t.expect_error(
+		"var Buffer<int> buf = Buffer<int>()
+		"buf.grow_int(4)
+		"buf.store_int(0, 10)
+		"buf.store_int(1, 20)
+		"buf.store_int(2, 30)
+		"buf.store_int(3, 40)
+		"var int i = 0
+		"var int sum = 0
+		"while i < buf.cap {
+		"	sum = sum + buf.load_int(i)
+		"	i = i + 1
+		"}
+		"Console.write(\"\\{sum}\\n\")",
+		"cannot_access_function",
+		2,
+	)
+}
+
+pub func test_load_int_slot_count_where_slot_count_cap_is_rejected = (ref Tester t) {
+	t.expect_error(
+		"var int slot_count = 10
+		"var Buffer<int> flags = Buffer<int>()
+		"flags.alloc_int(slot_count)
+		"var int x = flags.load_int(slot_count)
+		"Console.write(\"\\{x}\\n\")",
+		"cannot_access_function",
+		3,
+	)
+}
+
+pub func test_while_i_slot_count_lets_i_reach_cap_off_by_one_is_rejected = (ref Tester t) {
+	t.expect_error(
+		"var int slot_count = 10
+		"var Buffer<int> flags = Buffer<int>()
+		"flags.alloc_int(slot_count)
+		"var int i = 0
+		"var int sum = 0
+		"while i <= slot_count {
+		"	sum = sum + flags.load_int(i)
+		"	i = i + 1
+		"}
+		"Console.write(\"\\{sum}\\n\")",
+		"cannot_access_function",
+		3,
+	)
+}
+
+pub func test_cap_is_rejected_needs_a_guard = (ref Tester t) {
+	t.expect_error(
+		"var Buffer<int> flags = Buffer<int>()
+		"flags.alloc_int(10)
+		"var int n = 100
+		"for i of 0 .. n {
+		"	Console.write(\"\\{flags.load_int(i)}\")
+		"}",
+		"cannot_access_function",
+		2,
+	)
+}
+
+pub func test_nsieve_style_loop_with_slot_derived_from_a_runtime_n_is_rejected = (ref Tester t) {
+	t.expect_error(
+		"var int slot_count = 10
+		"var Buffer<int> flags = Buffer<int>()
+		"flags.alloc_int(slot_count)
+		"var int n = 100
+		"var int i = 3
+		"while i < n {
+		"	var int slot = i >> 6
+		"	if (flags.load_int(slot) & 1) == 0 {
+		"		Console.write(\"x\")
+		"	}
+		"	i = i + 2
+		"}",
+		"cannot_access_function",
+		3,
+	)
+}
+
+pub func test_capacity_is_forgotten_when_a_loop_path_leaves_it_unknown = (ref Tester t) {
+	t.expect_error(
+		"var buf = Buffer<uint64>()
+		"buf.alloc_int(8)
+		"var i = 0
+		"var n = 8
+		"while i < 4; i += 1 {
+		"	buf = Buffer<uint64>()
+		"	buf.alloc_int(n)
+		"	n = 2
+		"}
+		"Console.write(\"\\{buf.load_int(7)}\")",
+		"cannot_access_function",
+		2,
+	)
+}
+
+// capacity is forgotten when a loop path leaves it unknown
+pub func test_capacity_is_forgotten_when_a_loop_path_leaves_it_unknown_2 = (ref Tester t) {
+	t.expect_error(
+		"var buf = Buffer<uint64>()
+		"buf.alloc_int(8)
+		"var i = 0
+		"while i < 4; i += 1 {
+		"	buf = Buffer<uint64>()
+		"	if i == 2 {
+		"		continue
+		"	}
+		"	buf.alloc_int(8)
+		"}
+		"Console.write(\"\\{buf.load_int(7)}\")",
+		"cannot_access_function",
+		2,
+	)
+}
+
+// capacity is forgotten when a loop path leaves it unknown
+pub func test_capacity_is_forgotten_when_a_loop_path_leaves_it_unknown_3 = (ref Tester t) {
+	t.expect_error(
+		"var buf = Buffer<uint64>()
+		"buf.alloc_int(8)
+		"var i = 0
+		"while i < 4; i += 1 {
+		"	buf.alloc_int(4)
+		"}
+		"Console.write(\"\\{buf.load_int(7)}\")",
+		"cannot_access_function",
+		2,
+	)
+}

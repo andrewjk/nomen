@@ -1,0 +1,2966 @@
+import System
+import System::Test
+
+pub func test_field_write_through_extracted_const_ref_is_rejected = (ref Tester t) {
+	t.expect_error(
+		"import System
+		"
+		"pub mv struct Widget {
+		"	mv string title = \"default\"
+		"	pub func set_title = (ref self, string t) {
+		"		self.title = t.copy()
+		"	}
+		"}
+		"
+		"func leak = (List<Box<Widget>> list) {
+		"	var w = list.at(0)
+		"	w.title = \"mutated\"
+		"}",
+		"parameter_constraint_not_verified",
+		11,
+	)
+}
+
+pub func test_ref_param_forwarding_of_const_ref_is_rejected = (ref Tester t) {
+	t.expect_error(
+		"import System
+		"
+		"pub mv struct Widget {
+		"	mv string title = \"default\"
+		"	pub func set_title = (ref self, string t) {
+		"		self.title = t.copy()
+		"	}
+		"}
+		"
+		"func take_ref = (ref Box<Widget> w) {
+		"	w.title = \"changed\"
+		"}
+		"func leak = (List<Box<Widget>> list) {
+		"	take_ref(ref list.at(0))
+		"}",
+		"cannot_pass_ref",
+		14,
+	)
+}
+
+pub func test_mv_param_forwarding_of_const_ref_is_rejected = (ref Tester t) {
+	t.expect_error(
+		"import System
+		"
+		"pub mv struct Widget {
+		"	mv string title = \"default\"
+		"	pub func set_title = (ref self, string t) {
+		"		self.title = t.copy()
+		"	}
+		"}
+		"
+		"func take_mov = (mv Box<Widget> w) {
+		"	w.title = \"changed\"
+		"}
+		"func leak = (List<Box<Widget>> list) {
+		"	take_mov(mv list.at(0))
+		"}",
+		"mv_field_needs_swap",
+		14,
+	)
+}
+
+pub func test_mutating_method_dispatch_on_const_ref_is_rejected = (ref Tester t) {
+	t.expect_error(
+		"import System
+		"
+		"pub mv struct Widget {
+		"	mv string title = \"default\"
+		"	pub func set_title = (ref self, string t) {
+		"		self.title = t.copy()
+		"	}
+		"}
+		"
+		"func leak = (List<Box<Widget>> list) {
+		"	var w = list.at(0)
+		"	w.set_title(\"x\")
+		"}",
+		"parameter_constraint_not_verified",
+		11,
+	)
+}
+
+pub func test_explicit_type_annotation_cannot_strip_const_ref = (ref Tester t) {
+	t.expect_error(
+		"import System
+		"
+		"pub mv struct Widget {
+		"	mv string title = \"default\"
+		"	pub func set_title = (ref self, string t) {
+		"		self.title = t.copy()
+		"	}
+		"}
+		"
+		"func leak = (List<Box<Widget>> list) {
+		"	var Box<Widget> w = list.at(0)
+		"	w.title = \"mutated\"
+		"}",
+		"parameter_constraint_not_verified",
+		11,
+	)
+}
+
+pub func test_value_type_elements_are_not_const_ified_int_list = (ref Tester t) {
+	t.expect_error(
+		"import System
+		"func ok = (List<int> list) {
+		"	var n = list.at(0)
+		"	n = 5
+		"}",
+		"parameter_constraint_not_verified",
+		3,
+	)
+}
+
+pub func test_ref_mutable_borrow_list_extraction_is_not_const_ified = (ref Tester t) {
+	t.expect_error(
+		"import System
+		"
+		"pub mv struct Widget {
+		"	mv string title = \"default\"
+		"	pub func set_title = (ref self, string t) {
+		"		self.title = t.copy()
+		"	}
+		"}
+		"
+		"func ok = (ref List<Box<Widget>> list) {
+		"	var Box<Widget> w = list.at(0)
+		"	w.title = \"ok\"
+		"}",
+		"parameter_constraint_not_verified",
+		11,
+	)
+}
+
+pub func test_reading_a_field_through_const_ref_is_allowed = (ref Tester t) {
+	t.expect_error(
+		"import System
+		"
+		"pub mv struct Widget {
+		"	mv string title = \"default\"
+		"	pub func set_title = (ref self, string t) {
+		"		self.title = t.copy()
+		"	}
+		"}
+		"
+		"func read = (List<Box<Widget>> list) {
+		"	var t = list.at(0).title.copy()
+		"	Console.write(t)
+		"}",
+		"parameter_constraint_not_verified",
+		11,
+	)
+}
+
+// The reader's const once landed on the field's own type, so every later
+// read of a `Box<Widget>`, in any function, was const as well.
+pub func test_a_const_read_in_one_function_leaves_other_functions_alone = (ref Tester t) {
+	t.expect_error(
+		"import System
+		"
+		"pub mv struct Widget {
+		"	mv string title = \"default\"
+		"	pub func set_title = (ref self, string t) {
+		"		self.title = t.copy()
+		"	}
+		"}
+		"
+		"mv struct Shelf {
+		"	mv widgets = Arena<Box<Widget>>()
+		"	var ArenaRef<Box<Widget>> top = ArenaRef<Box<Widget>>()
+		"}
+		"
+		"func read = (Shelf shelf) {
+		"	const Box<Widget> w = shelf.widgets.get(shelf.top)
+		"	Console.write(w.title)
+		"}
+		"
+		"func change = (ref Shelf shelf) {
+		"	const Box<Widget> w = shelf.widgets.get(shelf.top)
+		"	w.set_title(\"ok\")
+		"}",
+		"cannot_mutate_field",
+		22,
+	)
+}
+
+// a const read in one function leaves other functions alone
+// The reader's const once landed on the field's own type, so every later
+// read of a `Box<Widget>`, in any function, was const as well.
+pub func test_a_const_read_in_one_function_leaves_other_functions_alone_2 = (ref Tester t) {
+	t.expect_error(
+		"import System
+		"
+		"pub mv struct Widget {
+		"	mv string title = \"default\"
+		"	pub func set_title = (ref self, string t) {
+		"		self.title = t.copy()
+		"	}
+		"}
+		"
+		"mv struct Shelf {
+		"	mv widgets = Arena<Box<Widget>>()
+		"	var ArenaRef<Box<Widget>> top = ArenaRef<Box<Widget>>()
+		"}
+		"
+		"func read = (Shelf shelf) {
+		"	const Box<Widget> w = shelf.widgets.get(shelf.top)
+		"	w.set_title(\"no\")
+		"}
+		"
+		"func change = (ref Shelf shelf) {
+		"	const Box<Widget> w = shelf.widgets.get(shelf.top)
+		"	w.set_title(\"ok\")
+		"}",
+		"cannot_mutate_field",
+		17,
+	)
+}
+
+pub func test_a_field_passed_to_a_ref_parameter_is_rejected = (ref Tester t) {
+	t.expect_error(
+		"import System
+		"
+		"mv struct Leaf {
+		"	var int v = 0
+		"	pub func bump = (ref self {}) {
+		"		self.v += 1
+		"	}
+		"}
+		"
+		"mv enum Pick {
+		"	case some(Leaf leaf)
+		"	case number(int n)
+		"	case none
+		"}
+		"
+		"func set_int = (ref int n) {
+		"	n = 4
+		"}
+		"
+		"func set_leaf = (ref Box<Leaf> leaf) {
+		"	leaf.v = 4
+		"}
+		"
+		"mv struct State {
+		"	mv Box<Leaf> root = mv Box<Leaf>(mv Leaf())
+		"	mv Box<Leaf>? maybe = null
+		"	mv Leaf inline = mv Leaf()
+		"	mv nums = List<int>()
+		"	mv nodes = List<Box<Leaf>>()
+		"	mv Pick pick = Pick.none
+		"	var int i = 0
+		"}
+		"func f = (State x) {
+		"	set_int(ref x.i)
+		"}",
+		"cannot_mutate_field",
+		34,
+	)
+}
+
+// a field passed to a ref parameter is rejected
+pub func test_a_field_passed_to_a_ref_parameter_is_rejected_2 = (ref Tester t) {
+	t.expect_error(
+		"import System
+		"
+		"mv struct Leaf {
+		"	var int v = 0
+		"	pub func bump = (ref self {}) {
+		"		self.v += 1
+		"	}
+		"}
+		"
+		"mv enum Pick {
+		"	case some(Leaf leaf)
+		"	case number(int n)
+		"	case none
+		"}
+		"
+		"func set_int = (ref int n) {
+		"	n = 4
+		"}
+		"
+		"func set_leaf = (ref Box<Leaf> leaf) {
+		"	leaf.v = 4
+		"}
+		"
+		"mv struct State {
+		"	mv Box<Leaf> root = mv Box<Leaf>(mv Leaf())
+		"	mv Box<Leaf>? maybe = null
+		"	mv Leaf inline = mv Leaf()
+		"	mv nums = List<int>()
+		"	mv nodes = List<Box<Leaf>>()
+		"	mv Pick pick = Pick.none
+		"	var int i = 0
+		"
+		"	func f = (self) {
+		"		set_int(ref self.i)
+		"	}
+		"}",
+		"cannot_mutate_self",
+		34,
+	)
+}
+
+// a field passed to a ref parameter is rejected
+pub func test_a_field_passed_to_a_ref_parameter_is_rejected_3 = (ref Tester t) {
+	t.expect_error(
+		"import System
+		"
+		"mv struct Leaf {
+		"	var int v = 0
+		"	pub func bump = (ref self {}) {
+		"		self.v += 1
+		"	}
+		"}
+		"
+		"mv enum Pick {
+		"	case some(Leaf leaf)
+		"	case number(int n)
+		"	case none
+		"}
+		"
+		"func set_int = (ref int n) {
+		"	n = 4
+		"}
+		"
+		"func set_leaf = (ref Box<Leaf> leaf) {
+		"	leaf.v = 4
+		"}
+		"
+		"mv struct State {
+		"	mv Box<Leaf> root = mv Box<Leaf>(mv Leaf())
+		"	mv Box<Leaf>? maybe = null
+		"	mv Leaf inline = mv Leaf()
+		"	mv nums = List<int>()
+		"	mv nodes = List<Box<Leaf>>()
+		"	mv Pick pick = Pick.none
+		"	var int i = 0
+		"}
+		"func f = () {
+		"	const x = State()
+		"	set_int(ref x.i)
+		"}",
+		"cannot_mutate_field",
+		35,
+	)
+}
+
+// a field passed to a ref parameter is rejected
+pub func test_a_field_passed_to_a_ref_parameter_is_rejected_4 = (ref Tester t) {
+	t.expect_compiles(
+		"import System
+		"
+		"mv struct Leaf {
+		"	var int v = 0
+		"	pub func bump = (ref self {}) {
+		"		self.v += 1
+		"	}
+		"}
+		"
+		"mv enum Pick {
+		"	case some(Leaf leaf)
+		"	case number(int n)
+		"	case none
+		"}
+		"
+		"func set_int = (ref int n) {
+		"	n = 4
+		"}
+		"
+		"func set_leaf = (ref Box<Leaf> leaf) {
+		"	leaf.v = 4
+		"}
+		"
+		"mv struct State {
+		"	mv Box<Leaf> root = mv Box<Leaf>(mv Leaf())
+		"	mv Box<Leaf>? maybe = null
+		"	mv Leaf inline = mv Leaf()
+		"	mv nums = List<int>()
+		"	mv nodes = List<Box<Leaf>>()
+		"	mv Pick pick = Pick.none
+		"	var int i = 0
+		"}
+		"func f = (ref State x) {
+		"	set_int(ref x.i)
+		"}",
+	)
+}
+
+pub func test_a_box_field_passed_to_a_ref_parameter_is_rejected = (ref Tester t) {
+	t.expect_error(
+		"import System
+		"
+		"mv struct Leaf {
+		"	var int v = 0
+		"	pub func bump = (ref self {}) {
+		"		self.v += 1
+		"	}
+		"}
+		"
+		"mv enum Pick {
+		"	case some(Leaf leaf)
+		"	case number(int n)
+		"	case none
+		"}
+		"
+		"func set_int = (ref int n) {
+		"	n = 4
+		"}
+		"
+		"func set_leaf = (ref Box<Leaf> leaf) {
+		"	leaf.v = 4
+		"}
+		"
+		"mv struct State {
+		"	mv Box<Leaf> root = mv Box<Leaf>(mv Leaf())
+		"	mv Box<Leaf>? maybe = null
+		"	mv Leaf inline = mv Leaf()
+		"	mv nums = List<int>()
+		"	mv nodes = List<Box<Leaf>>()
+		"	mv Pick pick = Pick.none
+		"	var int i = 0
+		"}
+		"func f = (State x) {
+		"	set_leaf(ref x.root)
+		"}",
+		"cannot_mutate_field",
+		34,
+	)
+}
+
+// a Box field passed to a ref parameter is rejected
+pub func test_a_box_field_passed_to_a_ref_parameter_is_rejected_2 = (ref Tester t) {
+	t.expect_error(
+		"import System
+		"
+		"mv struct Leaf {
+		"	var int v = 0
+		"	pub func bump = (ref self {}) {
+		"		self.v += 1
+		"	}
+		"}
+		"
+		"mv enum Pick {
+		"	case some(Leaf leaf)
+		"	case number(int n)
+		"	case none
+		"}
+		"
+		"func set_int = (ref int n) {
+		"	n = 4
+		"}
+		"
+		"func set_leaf = (ref Box<Leaf> leaf) {
+		"	leaf.v = 4
+		"}
+		"
+		"mv struct State {
+		"	mv Box<Leaf> root = mv Box<Leaf>(mv Leaf())
+		"	mv Box<Leaf>? maybe = null
+		"	mv Leaf inline = mv Leaf()
+		"	mv nums = List<int>()
+		"	mv nodes = List<Box<Leaf>>()
+		"	mv Pick pick = Pick.none
+		"	var int i = 0
+		"
+		"	func f = (self) {
+		"		set_leaf(ref self.root)
+		"	}
+		"}",
+		"cannot_mutate_self",
+		34,
+	)
+}
+
+// a Box field passed to a ref parameter is rejected
+pub func test_a_box_field_passed_to_a_ref_parameter_is_rejected_3 = (ref Tester t) {
+	t.expect_error(
+		"import System
+		"
+		"mv struct Leaf {
+		"	var int v = 0
+		"	pub func bump = (ref self {}) {
+		"		self.v += 1
+		"	}
+		"}
+		"
+		"mv enum Pick {
+		"	case some(Leaf leaf)
+		"	case number(int n)
+		"	case none
+		"}
+		"
+		"func set_int = (ref int n) {
+		"	n = 4
+		"}
+		"
+		"func set_leaf = (ref Box<Leaf> leaf) {
+		"	leaf.v = 4
+		"}
+		"
+		"mv struct State {
+		"	mv Box<Leaf> root = mv Box<Leaf>(mv Leaf())
+		"	mv Box<Leaf>? maybe = null
+		"	mv Leaf inline = mv Leaf()
+		"	mv nums = List<int>()
+		"	mv nodes = List<Box<Leaf>>()
+		"	mv Pick pick = Pick.none
+		"	var int i = 0
+		"}
+		"func f = () {
+		"	const x = State()
+		"	set_leaf(ref x.root)
+		"}",
+		"cannot_mutate_field",
+		35,
+	)
+}
+
+// a Box field passed to a ref parameter is rejected
+pub func test_a_box_field_passed_to_a_ref_parameter_is_rejected_4 = (ref Tester t) {
+	t.expect_compiles(
+		"import System
+		"
+		"mv struct Leaf {
+		"	var int v = 0
+		"	pub func bump = (ref self {}) {
+		"		self.v += 1
+		"	}
+		"}
+		"
+		"mv enum Pick {
+		"	case some(Leaf leaf)
+		"	case number(int n)
+		"	case none
+		"}
+		"
+		"func set_int = (ref int n) {
+		"	n = 4
+		"}
+		"
+		"func set_leaf = (ref Box<Leaf> leaf) {
+		"	leaf.v = 4
+		"}
+		"
+		"mv struct State {
+		"	mv Box<Leaf> root = mv Box<Leaf>(mv Leaf())
+		"	mv Box<Leaf>? maybe = null
+		"	mv Leaf inline = mv Leaf()
+		"	mv nums = List<int>()
+		"	mv nodes = List<Box<Leaf>>()
+		"	mv Pick pick = Pick.none
+		"	var int i = 0
+		"}
+		"func f = (ref State x) {
+		"	set_leaf(ref x.root)
+		"}",
+	)
+}
+
+pub func test_a_mutating_method_on_a_box_field_is_rejected = (ref Tester t) {
+	t.expect_error(
+		"import System
+		"
+		"mv struct Leaf {
+		"	var int v = 0
+		"	pub func bump = (ref self {}) {
+		"		self.v += 1
+		"	}
+		"}
+		"
+		"mv enum Pick {
+		"	case some(Leaf leaf)
+		"	case number(int n)
+		"	case none
+		"}
+		"
+		"func set_int = (ref int n) {
+		"	n = 4
+		"}
+		"
+		"func set_leaf = (ref Box<Leaf> leaf) {
+		"	leaf.v = 4
+		"}
+		"
+		"mv struct State {
+		"	mv Box<Leaf> root = mv Box<Leaf>(mv Leaf())
+		"	mv Box<Leaf>? maybe = null
+		"	mv Leaf inline = mv Leaf()
+		"	mv nums = List<int>()
+		"	mv nodes = List<Box<Leaf>>()
+		"	mv Pick pick = Pick.none
+		"	var int i = 0
+		"}
+		"func f = (State x) {
+		"	x.root.bump()
+		"}",
+		"cannot_mutate_field",
+		34,
+	)
+}
+
+// a mutating method on a Box field is rejected
+pub func test_a_mutating_method_on_a_box_field_is_rejected_2 = (ref Tester t) {
+	t.expect_error(
+		"import System
+		"
+		"mv struct Leaf {
+		"	var int v = 0
+		"	pub func bump = (ref self {}) {
+		"		self.v += 1
+		"	}
+		"}
+		"
+		"mv enum Pick {
+		"	case some(Leaf leaf)
+		"	case number(int n)
+		"	case none
+		"}
+		"
+		"func set_int = (ref int n) {
+		"	n = 4
+		"}
+		"
+		"func set_leaf = (ref Box<Leaf> leaf) {
+		"	leaf.v = 4
+		"}
+		"
+		"mv struct State {
+		"	mv Box<Leaf> root = mv Box<Leaf>(mv Leaf())
+		"	mv Box<Leaf>? maybe = null
+		"	mv Leaf inline = mv Leaf()
+		"	mv nums = List<int>()
+		"	mv nodes = List<Box<Leaf>>()
+		"	mv Pick pick = Pick.none
+		"	var int i = 0
+		"
+		"	func f = (self) {
+		"		self.root.bump()
+		"	}
+		"}",
+		"cannot_mutate_self",
+		34,
+	)
+}
+
+// a mutating method on a Box field is rejected
+pub func test_a_mutating_method_on_a_box_field_is_rejected_3 = (ref Tester t) {
+	t.expect_error(
+		"import System
+		"
+		"mv struct Leaf {
+		"	var int v = 0
+		"	pub func bump = (ref self {}) {
+		"		self.v += 1
+		"	}
+		"}
+		"
+		"mv enum Pick {
+		"	case some(Leaf leaf)
+		"	case number(int n)
+		"	case none
+		"}
+		"
+		"func set_int = (ref int n) {
+		"	n = 4
+		"}
+		"
+		"func set_leaf = (ref Box<Leaf> leaf) {
+		"	leaf.v = 4
+		"}
+		"
+		"mv struct State {
+		"	mv Box<Leaf> root = mv Box<Leaf>(mv Leaf())
+		"	mv Box<Leaf>? maybe = null
+		"	mv Leaf inline = mv Leaf()
+		"	mv nums = List<int>()
+		"	mv nodes = List<Box<Leaf>>()
+		"	mv Pick pick = Pick.none
+		"	var int i = 0
+		"}
+		"func f = () {
+		"	const x = State()
+		"	x.root.bump()
+		"}",
+		"cannot_mutate_field",
+		35,
+	)
+}
+
+// a mutating method on a Box field is rejected
+pub func test_a_mutating_method_on_a_box_field_is_rejected_4 = (ref Tester t) {
+	t.expect_compiles(
+		"import System
+		"
+		"mv struct Leaf {
+		"	var int v = 0
+		"	pub func bump = (ref self {}) {
+		"		self.v += 1
+		"	}
+		"}
+		"
+		"mv enum Pick {
+		"	case some(Leaf leaf)
+		"	case number(int n)
+		"	case none
+		"}
+		"
+		"func set_int = (ref int n) {
+		"	n = 4
+		"}
+		"
+		"func set_leaf = (ref Box<Leaf> leaf) {
+		"	leaf.v = 4
+		"}
+		"
+		"mv struct State {
+		"	mv Box<Leaf> root = mv Box<Leaf>(mv Leaf())
+		"	mv Box<Leaf>? maybe = null
+		"	mv Leaf inline = mv Leaf()
+		"	mv nums = List<int>()
+		"	mv nodes = List<Box<Leaf>>()
+		"	mv Pick pick = Pick.none
+		"	var int i = 0
+		"}
+		"func f = (ref State x) {
+		"	x.root.bump()
+		"}",
+	)
+}
+
+pub func test_a_mutating_method_on_an_inline_field_is_rejected = (ref Tester t) {
+	t.expect_error(
+		"import System
+		"
+		"mv struct Leaf {
+		"	var int v = 0
+		"	pub func bump = (ref self {}) {
+		"		self.v += 1
+		"	}
+		"}
+		"
+		"mv enum Pick {
+		"	case some(Leaf leaf)
+		"	case number(int n)
+		"	case none
+		"}
+		"
+		"func set_int = (ref int n) {
+		"	n = 4
+		"}
+		"
+		"func set_leaf = (ref Box<Leaf> leaf) {
+		"	leaf.v = 4
+		"}
+		"
+		"mv struct State {
+		"	mv Box<Leaf> root = mv Box<Leaf>(mv Leaf())
+		"	mv Box<Leaf>? maybe = null
+		"	mv Leaf inline = mv Leaf()
+		"	mv nums = List<int>()
+		"	mv nodes = List<Box<Leaf>>()
+		"	mv Pick pick = Pick.none
+		"	var int i = 0
+		"}
+		"func f = (State x) {
+		"	x.inline.bump()
+		"}",
+		"cannot_mutate_field",
+		34,
+	)
+}
+
+// a mutating method on an inline field is rejected
+pub func test_a_mutating_method_on_an_inline_field_is_rejected_2 = (ref Tester t) {
+	t.expect_error(
+		"import System
+		"
+		"mv struct Leaf {
+		"	var int v = 0
+		"	pub func bump = (ref self {}) {
+		"		self.v += 1
+		"	}
+		"}
+		"
+		"mv enum Pick {
+		"	case some(Leaf leaf)
+		"	case number(int n)
+		"	case none
+		"}
+		"
+		"func set_int = (ref int n) {
+		"	n = 4
+		"}
+		"
+		"func set_leaf = (ref Box<Leaf> leaf) {
+		"	leaf.v = 4
+		"}
+		"
+		"mv struct State {
+		"	mv Box<Leaf> root = mv Box<Leaf>(mv Leaf())
+		"	mv Box<Leaf>? maybe = null
+		"	mv Leaf inline = mv Leaf()
+		"	mv nums = List<int>()
+		"	mv nodes = List<Box<Leaf>>()
+		"	mv Pick pick = Pick.none
+		"	var int i = 0
+		"
+		"	func f = (self) {
+		"		self.inline.bump()
+		"	}
+		"}",
+		"cannot_mutate_self",
+		34,
+	)
+}
+
+// a mutating method on an inline field is rejected
+pub func test_a_mutating_method_on_an_inline_field_is_rejected_3 = (ref Tester t) {
+	t.expect_error(
+		"import System
+		"
+		"mv struct Leaf {
+		"	var int v = 0
+		"	pub func bump = (ref self {}) {
+		"		self.v += 1
+		"	}
+		"}
+		"
+		"mv enum Pick {
+		"	case some(Leaf leaf)
+		"	case number(int n)
+		"	case none
+		"}
+		"
+		"func set_int = (ref int n) {
+		"	n = 4
+		"}
+		"
+		"func set_leaf = (ref Box<Leaf> leaf) {
+		"	leaf.v = 4
+		"}
+		"
+		"mv struct State {
+		"	mv Box<Leaf> root = mv Box<Leaf>(mv Leaf())
+		"	mv Box<Leaf>? maybe = null
+		"	mv Leaf inline = mv Leaf()
+		"	mv nums = List<int>()
+		"	mv nodes = List<Box<Leaf>>()
+		"	mv Pick pick = Pick.none
+		"	var int i = 0
+		"}
+		"func f = () {
+		"	const x = State()
+		"	x.inline.bump()
+		"}",
+		"cannot_mutate_field",
+		35,
+	)
+}
+
+// a mutating method on an inline field is rejected
+pub func test_a_mutating_method_on_an_inline_field_is_rejected_4 = (ref Tester t) {
+	t.expect_compiles(
+		"import System
+		"
+		"mv struct Leaf {
+		"	var int v = 0
+		"	pub func bump = (ref self {}) {
+		"		self.v += 1
+		"	}
+		"}
+		"
+		"mv enum Pick {
+		"	case some(Leaf leaf)
+		"	case number(int n)
+		"	case none
+		"}
+		"
+		"func set_int = (ref int n) {
+		"	n = 4
+		"}
+		"
+		"func set_leaf = (ref Box<Leaf> leaf) {
+		"	leaf.v = 4
+		"}
+		"
+		"mv struct State {
+		"	mv Box<Leaf> root = mv Box<Leaf>(mv Leaf())
+		"	mv Box<Leaf>? maybe = null
+		"	mv Leaf inline = mv Leaf()
+		"	mv nums = List<int>()
+		"	mv nodes = List<Box<Leaf>>()
+		"	mv Pick pick = Pick.none
+		"	var int i = 0
+		"}
+		"func f = (ref State x) {
+		"	x.inline.bump()
+		"}",
+	)
+}
+
+pub func test_a_mutating_method_on_a_collection_field_is_rejected = (ref Tester t) {
+	t.expect_error(
+		"import System
+		"
+		"mv struct Leaf {
+		"	var int v = 0
+		"	pub func bump = (ref self {}) {
+		"		self.v += 1
+		"	}
+		"}
+		"
+		"mv enum Pick {
+		"	case some(Leaf leaf)
+		"	case number(int n)
+		"	case none
+		"}
+		"
+		"func set_int = (ref int n) {
+		"	n = 4
+		"}
+		"
+		"func set_leaf = (ref Box<Leaf> leaf) {
+		"	leaf.v = 4
+		"}
+		"
+		"mv struct State {
+		"	mv Box<Leaf> root = mv Box<Leaf>(mv Leaf())
+		"	mv Box<Leaf>? maybe = null
+		"	mv Leaf inline = mv Leaf()
+		"	mv nums = List<int>()
+		"	mv nodes = List<Box<Leaf>>()
+		"	mv Pick pick = Pick.none
+		"	var int i = 0
+		"}
+		"func f = (State x) {
+		"	x.nums.push(1)
+		"}",
+		"cannot_mutate_field",
+		34,
+	)
+}
+
+// a mutating method on a collection field is rejected
+pub func test_a_mutating_method_on_a_collection_field_is_rejected_2 = (ref Tester t) {
+	t.expect_error(
+		"import System
+		"
+		"mv struct Leaf {
+		"	var int v = 0
+		"	pub func bump = (ref self {}) {
+		"		self.v += 1
+		"	}
+		"}
+		"
+		"mv enum Pick {
+		"	case some(Leaf leaf)
+		"	case number(int n)
+		"	case none
+		"}
+		"
+		"func set_int = (ref int n) {
+		"	n = 4
+		"}
+		"
+		"func set_leaf = (ref Box<Leaf> leaf) {
+		"	leaf.v = 4
+		"}
+		"
+		"mv struct State {
+		"	mv Box<Leaf> root = mv Box<Leaf>(mv Leaf())
+		"	mv Box<Leaf>? maybe = null
+		"	mv Leaf inline = mv Leaf()
+		"	mv nums = List<int>()
+		"	mv nodes = List<Box<Leaf>>()
+		"	mv Pick pick = Pick.none
+		"	var int i = 0
+		"
+		"	func f = (self) {
+		"		self.nums.push(1)
+		"	}
+		"}",
+		"cannot_mutate_self",
+		34,
+	)
+}
+
+// a mutating method on a collection field is rejected
+pub func test_a_mutating_method_on_a_collection_field_is_rejected_3 = (ref Tester t) {
+	t.expect_error(
+		"import System
+		"
+		"mv struct Leaf {
+		"	var int v = 0
+		"	pub func bump = (ref self {}) {
+		"		self.v += 1
+		"	}
+		"}
+		"
+		"mv enum Pick {
+		"	case some(Leaf leaf)
+		"	case number(int n)
+		"	case none
+		"}
+		"
+		"func set_int = (ref int n) {
+		"	n = 4
+		"}
+		"
+		"func set_leaf = (ref Box<Leaf> leaf) {
+		"	leaf.v = 4
+		"}
+		"
+		"mv struct State {
+		"	mv Box<Leaf> root = mv Box<Leaf>(mv Leaf())
+		"	mv Box<Leaf>? maybe = null
+		"	mv Leaf inline = mv Leaf()
+		"	mv nums = List<int>()
+		"	mv nodes = List<Box<Leaf>>()
+		"	mv Pick pick = Pick.none
+		"	var int i = 0
+		"}
+		"func f = () {
+		"	const x = State()
+		"	x.nums.push(1)
+		"}",
+		"cannot_mutate_field",
+		35,
+	)
+}
+
+// a mutating method on a collection field is rejected
+pub func test_a_mutating_method_on_a_collection_field_is_rejected_4 = (ref Tester t) {
+	t.expect_compiles(
+		"import System
+		"
+		"mv struct Leaf {
+		"	var int v = 0
+		"	pub func bump = (ref self {}) {
+		"		self.v += 1
+		"	}
+		"}
+		"
+		"mv enum Pick {
+		"	case some(Leaf leaf)
+		"	case number(int n)
+		"	case none
+		"}
+		"
+		"func set_int = (ref int n) {
+		"	n = 4
+		"}
+		"
+		"func set_leaf = (ref Box<Leaf> leaf) {
+		"	leaf.v = 4
+		"}
+		"
+		"mv struct State {
+		"	mv Box<Leaf> root = mv Box<Leaf>(mv Leaf())
+		"	mv Box<Leaf>? maybe = null
+		"	mv Leaf inline = mv Leaf()
+		"	mv nums = List<int>()
+		"	mv nodes = List<Box<Leaf>>()
+		"	mv Pick pick = Pick.none
+		"	var int i = 0
+		"}
+		"func f = (ref State x) {
+		"	x.nums.push(1)
+		"}",
+	)
+}
+
+pub func test_a_mutating_method_on_an_element_is_rejected = (ref Tester t) {
+	t.expect_error(
+		"import System
+		"
+		"mv struct Leaf {
+		"	var int v = 0
+		"	pub func bump = (ref self {}) {
+		"		self.v += 1
+		"	}
+		"}
+		"
+		"mv enum Pick {
+		"	case some(Leaf leaf)
+		"	case number(int n)
+		"	case none
+		"}
+		"
+		"func set_int = (ref int n) {
+		"	n = 4
+		"}
+		"
+		"func set_leaf = (ref Box<Leaf> leaf) {
+		"	leaf.v = 4
+		"}
+		"
+		"mv struct State {
+		"	mv Box<Leaf> root = mv Box<Leaf>(mv Leaf())
+		"	mv Box<Leaf>? maybe = null
+		"	mv Leaf inline = mv Leaf()
+		"	mv nums = List<int>()
+		"	mv nodes = List<Box<Leaf>>()
+		"	mv Pick pick = Pick.none
+		"	var int i = 0
+		"}
+		"func f = (State x) {
+		"	if x.nodes.length > 0 {
+		"		x.nodes.at(0).bump()
+		"	}
+		"}",
+		"cannot_mutate_field",
+		35,
+	)
+}
+
+// a mutating method on an element is rejected
+pub func test_a_mutating_method_on_an_element_is_rejected_2 = (ref Tester t) {
+	t.expect_error(
+		"import System
+		"
+		"mv struct Leaf {
+		"	var int v = 0
+		"	pub func bump = (ref self {}) {
+		"		self.v += 1
+		"	}
+		"}
+		"
+		"mv enum Pick {
+		"	case some(Leaf leaf)
+		"	case number(int n)
+		"	case none
+		"}
+		"
+		"func set_int = (ref int n) {
+		"	n = 4
+		"}
+		"
+		"func set_leaf = (ref Box<Leaf> leaf) {
+		"	leaf.v = 4
+		"}
+		"
+		"mv struct State {
+		"	mv Box<Leaf> root = mv Box<Leaf>(mv Leaf())
+		"	mv Box<Leaf>? maybe = null
+		"	mv Leaf inline = mv Leaf()
+		"	mv nums = List<int>()
+		"	mv nodes = List<Box<Leaf>>()
+		"	mv Pick pick = Pick.none
+		"	var int i = 0
+		"
+		"	func f = (self) {
+		"		if self.nodes.length > 0 {
+		"		self.nodes.at(0).bump()
+		"	}
+		"	}
+		"}",
+		"cannot_mutate_self",
+		35,
+	)
+}
+
+// a mutating method on an element is rejected
+pub func test_a_mutating_method_on_an_element_is_rejected_3 = (ref Tester t) {
+	t.expect_error(
+		"import System
+		"
+		"mv struct Leaf {
+		"	var int v = 0
+		"	pub func bump = (ref self {}) {
+		"		self.v += 1
+		"	}
+		"}
+		"
+		"mv enum Pick {
+		"	case some(Leaf leaf)
+		"	case number(int n)
+		"	case none
+		"}
+		"
+		"func set_int = (ref int n) {
+		"	n = 4
+		"}
+		"
+		"func set_leaf = (ref Box<Leaf> leaf) {
+		"	leaf.v = 4
+		"}
+		"
+		"mv struct State {
+		"	mv Box<Leaf> root = mv Box<Leaf>(mv Leaf())
+		"	mv Box<Leaf>? maybe = null
+		"	mv Leaf inline = mv Leaf()
+		"	mv nums = List<int>()
+		"	mv nodes = List<Box<Leaf>>()
+		"	mv Pick pick = Pick.none
+		"	var int i = 0
+		"}
+		"func f = () {
+		"	const x = State()
+		"	if x.nodes.length > 0 {
+		"		x.nodes.at(0).bump()
+		"	}
+		"}",
+		"cannot_mutate_field",
+		36,
+	)
+}
+
+// a mutating method on an element is rejected
+pub func test_a_mutating_method_on_an_element_is_rejected_4 = (ref Tester t) {
+	t.expect_compiles(
+		"import System
+		"
+		"mv struct Leaf {
+		"	var int v = 0
+		"	pub func bump = (ref self {}) {
+		"		self.v += 1
+		"	}
+		"}
+		"
+		"mv enum Pick {
+		"	case some(Leaf leaf)
+		"	case number(int n)
+		"	case none
+		"}
+		"
+		"func set_int = (ref int n) {
+		"	n = 4
+		"}
+		"
+		"func set_leaf = (ref Box<Leaf> leaf) {
+		"	leaf.v = 4
+		"}
+		"
+		"mv struct State {
+		"	mv Box<Leaf> root = mv Box<Leaf>(mv Leaf())
+		"	mv Box<Leaf>? maybe = null
+		"	mv Leaf inline = mv Leaf()
+		"	mv nums = List<int>()
+		"	mv nodes = List<Box<Leaf>>()
+		"	mv Pick pick = Pick.none
+		"	var int i = 0
+		"}
+		"func f = (ref State x) {
+		"	if x.nodes.length > 0 {
+		"		x.nodes.at(0).bump()
+		"	}
+		"}",
+	)
+}
+
+pub func test_a_narrowed_nullable_field_is_rejected = (ref Tester t) {
+	t.expect_error(
+		"import System
+		"
+		"mv struct Leaf {
+		"	var int v = 0
+		"	pub func bump = (ref self {}) {
+		"		self.v += 1
+		"	}
+		"}
+		"
+		"mv enum Pick {
+		"	case some(Leaf leaf)
+		"	case number(int n)
+		"	case none
+		"}
+		"
+		"func set_int = (ref int n) {
+		"	n = 4
+		"}
+		"
+		"func set_leaf = (ref Box<Leaf> leaf) {
+		"	leaf.v = 4
+		"}
+		"
+		"mv struct State {
+		"	mv Box<Leaf> root = mv Box<Leaf>(mv Leaf())
+		"	mv Box<Leaf>? maybe = null
+		"	mv Leaf inline = mv Leaf()
+		"	mv nums = List<int>()
+		"	mv nodes = List<Box<Leaf>>()
+		"	mv Pick pick = Pick.none
+		"	var int i = 0
+		"}
+		"func f = (State x) {
+		"	if x.maybe != null {
+		"		x.maybe.bump()
+		"	}
+		"}",
+		"cannot_mutate_field",
+		35,
+	)
+}
+
+// a narrowed nullable field is rejected
+pub func test_a_narrowed_nullable_field_is_rejected_2 = (ref Tester t) {
+	t.expect_error(
+		"import System
+		"
+		"mv struct Leaf {
+		"	var int v = 0
+		"	pub func bump = (ref self {}) {
+		"		self.v += 1
+		"	}
+		"}
+		"
+		"mv enum Pick {
+		"	case some(Leaf leaf)
+		"	case number(int n)
+		"	case none
+		"}
+		"
+		"func set_int = (ref int n) {
+		"	n = 4
+		"}
+		"
+		"func set_leaf = (ref Box<Leaf> leaf) {
+		"	leaf.v = 4
+		"}
+		"
+		"mv struct State {
+		"	mv Box<Leaf> root = mv Box<Leaf>(mv Leaf())
+		"	mv Box<Leaf>? maybe = null
+		"	mv Leaf inline = mv Leaf()
+		"	mv nums = List<int>()
+		"	mv nodes = List<Box<Leaf>>()
+		"	mv Pick pick = Pick.none
+		"	var int i = 0
+		"
+		"	func f = (self) {
+		"		if self.maybe != null {
+		"		self.maybe.bump()
+		"	}
+		"	}
+		"}",
+		"cannot_mutate_self",
+		35,
+	)
+}
+
+// a narrowed nullable field is rejected
+pub func test_a_narrowed_nullable_field_is_rejected_3 = (ref Tester t) {
+	t.expect_error(
+		"import System
+		"
+		"mv struct Leaf {
+		"	var int v = 0
+		"	pub func bump = (ref self {}) {
+		"		self.v += 1
+		"	}
+		"}
+		"
+		"mv enum Pick {
+		"	case some(Leaf leaf)
+		"	case number(int n)
+		"	case none
+		"}
+		"
+		"func set_int = (ref int n) {
+		"	n = 4
+		"}
+		"
+		"func set_leaf = (ref Box<Leaf> leaf) {
+		"	leaf.v = 4
+		"}
+		"
+		"mv struct State {
+		"	mv Box<Leaf> root = mv Box<Leaf>(mv Leaf())
+		"	mv Box<Leaf>? maybe = null
+		"	mv Leaf inline = mv Leaf()
+		"	mv nums = List<int>()
+		"	mv nodes = List<Box<Leaf>>()
+		"	mv Pick pick = Pick.none
+		"	var int i = 0
+		"}
+		"func f = () {
+		"	const x = State()
+		"	if x.maybe != null {
+		"		x.maybe.bump()
+		"	}
+		"}",
+		"cannot_mutate_field",
+		36,
+	)
+}
+
+// a narrowed nullable field is rejected
+pub func test_a_narrowed_nullable_field_is_rejected_4 = (ref Tester t) {
+	t.expect_compiles(
+		"import System
+		"
+		"mv struct Leaf {
+		"	var int v = 0
+		"	pub func bump = (ref self {}) {
+		"		self.v += 1
+		"	}
+		"}
+		"
+		"mv enum Pick {
+		"	case some(Leaf leaf)
+		"	case number(int n)
+		"	case none
+		"}
+		"
+		"func set_int = (ref int n) {
+		"	n = 4
+		"}
+		"
+		"func set_leaf = (ref Box<Leaf> leaf) {
+		"	leaf.v = 4
+		"}
+		"
+		"mv struct State {
+		"	mv Box<Leaf> root = mv Box<Leaf>(mv Leaf())
+		"	mv Box<Leaf>? maybe = null
+		"	mv Leaf inline = mv Leaf()
+		"	mv nums = List<int>()
+		"	mv nodes = List<Box<Leaf>>()
+		"	mv Pick pick = Pick.none
+		"	var int i = 0
+		"}
+		"func f = (ref State x) {
+		"	if x.maybe != null {
+		"		x.maybe.bump()
+		"	}
+		"}",
+	)
+}
+
+pub func test_a_mutating_method_through_a_ref_alias_is_rejected = (ref Tester t) {
+	t.expect_error(
+		"import System
+		"
+		"mv struct Leaf {
+		"	var int v = 0
+		"	pub func bump = (ref self {}) {
+		"		self.v += 1
+		"	}
+		"}
+		"
+		"mv enum Pick {
+		"	case some(Leaf leaf)
+		"	case number(int n)
+		"	case none
+		"}
+		"
+		"func set_int = (ref int n) {
+		"	n = 4
+		"}
+		"
+		"func set_leaf = (ref Box<Leaf> leaf) {
+		"	leaf.v = 4
+		"}
+		"
+		"mv struct State {
+		"	mv Box<Leaf> root = mv Box<Leaf>(mv Leaf())
+		"	mv Box<Leaf>? maybe = null
+		"	mv Leaf inline = mv Leaf()
+		"	mv nums = List<int>()
+		"	mv nodes = List<Box<Leaf>>()
+		"	mv Pick pick = Pick.none
+		"	var int i = 0
+		"}
+		"func f = (State x) {
+		"	ref r = x.root
+		"	r.bump()
+		"}",
+		"cannot_mutate_field",
+		35,
+	)
+}
+
+// a mutating method through a ref alias is rejected
+pub func test_a_mutating_method_through_a_ref_alias_is_rejected_2 = (ref Tester t) {
+	t.expect_error(
+		"import System
+		"
+		"mv struct Leaf {
+		"	var int v = 0
+		"	pub func bump = (ref self {}) {
+		"		self.v += 1
+		"	}
+		"}
+		"
+		"mv enum Pick {
+		"	case some(Leaf leaf)
+		"	case number(int n)
+		"	case none
+		"}
+		"
+		"func set_int = (ref int n) {
+		"	n = 4
+		"}
+		"
+		"func set_leaf = (ref Box<Leaf> leaf) {
+		"	leaf.v = 4
+		"}
+		"
+		"mv struct State {
+		"	mv Box<Leaf> root = mv Box<Leaf>(mv Leaf())
+		"	mv Box<Leaf>? maybe = null
+		"	mv Leaf inline = mv Leaf()
+		"	mv nums = List<int>()
+		"	mv nodes = List<Box<Leaf>>()
+		"	mv Pick pick = Pick.none
+		"	var int i = 0
+		"
+		"	func f = (self) {
+		"		ref r = self.root
+		"	r.bump()
+		"	}
+		"}",
+		"cannot_mutate_field",
+		35,
+	)
+}
+
+// a mutating method through a ref alias is rejected
+pub func test_a_mutating_method_through_a_ref_alias_is_rejected_3 = (ref Tester t) {
+	t.expect_error(
+		"import System
+		"
+		"mv struct Leaf {
+		"	var int v = 0
+		"	pub func bump = (ref self {}) {
+		"		self.v += 1
+		"	}
+		"}
+		"
+		"mv enum Pick {
+		"	case some(Leaf leaf)
+		"	case number(int n)
+		"	case none
+		"}
+		"
+		"func set_int = (ref int n) {
+		"	n = 4
+		"}
+		"
+		"func set_leaf = (ref Box<Leaf> leaf) {
+		"	leaf.v = 4
+		"}
+		"
+		"mv struct State {
+		"	mv Box<Leaf> root = mv Box<Leaf>(mv Leaf())
+		"	mv Box<Leaf>? maybe = null
+		"	mv Leaf inline = mv Leaf()
+		"	mv nums = List<int>()
+		"	mv nodes = List<Box<Leaf>>()
+		"	mv Pick pick = Pick.none
+		"	var int i = 0
+		"}
+		"func f = () {
+		"	const x = State()
+		"	ref r = x.root
+		"	r.bump()
+		"}",
+		"cannot_mutate_field",
+		36,
+	)
+}
+
+// a mutating method through a ref alias is rejected
+pub func test_a_mutating_method_through_a_ref_alias_is_rejected_4 = (ref Tester t) {
+	t.expect_compiles(
+		"import System
+		"
+		"mv struct Leaf {
+		"	var int v = 0
+		"	pub func bump = (ref self {}) {
+		"		self.v += 1
+		"	}
+		"}
+		"
+		"mv enum Pick {
+		"	case some(Leaf leaf)
+		"	case number(int n)
+		"	case none
+		"}
+		"
+		"func set_int = (ref int n) {
+		"	n = 4
+		"}
+		"
+		"func set_leaf = (ref Box<Leaf> leaf) {
+		"	leaf.v = 4
+		"}
+		"
+		"mv struct State {
+		"	mv Box<Leaf> root = mv Box<Leaf>(mv Leaf())
+		"	mv Box<Leaf>? maybe = null
+		"	mv Leaf inline = mv Leaf()
+		"	mv nums = List<int>()
+		"	mv nodes = List<Box<Leaf>>()
+		"	mv Pick pick = Pick.none
+		"	var int i = 0
+		"}
+		"func f = (ref State x) {
+		"	ref r = x.root
+		"	r.bump()
+		"}",
+	)
+}
+
+pub func test_a_ref_alias_passed_to_a_ref_parameter_is_rejected = (ref Tester t) {
+	t.expect_error(
+		"import System
+		"
+		"mv struct Leaf {
+		"	var int v = 0
+		"	pub func bump = (ref self {}) {
+		"		self.v += 1
+		"	}
+		"}
+		"
+		"mv enum Pick {
+		"	case some(Leaf leaf)
+		"	case number(int n)
+		"	case none
+		"}
+		"
+		"func set_int = (ref int n) {
+		"	n = 4
+		"}
+		"
+		"func set_leaf = (ref Box<Leaf> leaf) {
+		"	leaf.v = 4
+		"}
+		"
+		"mv struct State {
+		"	mv Box<Leaf> root = mv Box<Leaf>(mv Leaf())
+		"	mv Box<Leaf>? maybe = null
+		"	mv Leaf inline = mv Leaf()
+		"	mv nums = List<int>()
+		"	mv nodes = List<Box<Leaf>>()
+		"	mv Pick pick = Pick.none
+		"	var int i = 0
+		"}
+		"func f = (State x) {
+		"	ref r = x.root
+		"	set_leaf(ref r)
+		"}",
+		"cannot_mutate_field",
+		35,
+	)
+}
+
+// a ref alias passed to a ref parameter is rejected
+pub func test_a_ref_alias_passed_to_a_ref_parameter_is_rejected_2 = (ref Tester t) {
+	t.expect_error(
+		"import System
+		"
+		"mv struct Leaf {
+		"	var int v = 0
+		"	pub func bump = (ref self {}) {
+		"		self.v += 1
+		"	}
+		"}
+		"
+		"mv enum Pick {
+		"	case some(Leaf leaf)
+		"	case number(int n)
+		"	case none
+		"}
+		"
+		"func set_int = (ref int n) {
+		"	n = 4
+		"}
+		"
+		"func set_leaf = (ref Box<Leaf> leaf) {
+		"	leaf.v = 4
+		"}
+		"
+		"mv struct State {
+		"	mv Box<Leaf> root = mv Box<Leaf>(mv Leaf())
+		"	mv Box<Leaf>? maybe = null
+		"	mv Leaf inline = mv Leaf()
+		"	mv nums = List<int>()
+		"	mv nodes = List<Box<Leaf>>()
+		"	mv Pick pick = Pick.none
+		"	var int i = 0
+		"
+		"	func f = (self) {
+		"		ref r = self.root
+		"	set_leaf(ref r)
+		"	}
+		"}",
+		"cannot_mutate_field",
+		35,
+	)
+}
+
+// a ref alias passed to a ref parameter is rejected
+pub func test_a_ref_alias_passed_to_a_ref_parameter_is_rejected_3 = (ref Tester t) {
+	t.expect_error(
+		"import System
+		"
+		"mv struct Leaf {
+		"	var int v = 0
+		"	pub func bump = (ref self {}) {
+		"		self.v += 1
+		"	}
+		"}
+		"
+		"mv enum Pick {
+		"	case some(Leaf leaf)
+		"	case number(int n)
+		"	case none
+		"}
+		"
+		"func set_int = (ref int n) {
+		"	n = 4
+		"}
+		"
+		"func set_leaf = (ref Box<Leaf> leaf) {
+		"	leaf.v = 4
+		"}
+		"
+		"mv struct State {
+		"	mv Box<Leaf> root = mv Box<Leaf>(mv Leaf())
+		"	mv Box<Leaf>? maybe = null
+		"	mv Leaf inline = mv Leaf()
+		"	mv nums = List<int>()
+		"	mv nodes = List<Box<Leaf>>()
+		"	mv Pick pick = Pick.none
+		"	var int i = 0
+		"}
+		"func f = () {
+		"	const x = State()
+		"	ref r = x.root
+		"	set_leaf(ref r)
+		"}",
+		"cannot_mutate_field",
+		36,
+	)
+}
+
+// a ref alias passed to a ref parameter is rejected
+pub func test_a_ref_alias_passed_to_a_ref_parameter_is_rejected_4 = (ref Tester t) {
+	t.expect_compiles(
+		"import System
+		"
+		"mv struct Leaf {
+		"	var int v = 0
+		"	pub func bump = (ref self {}) {
+		"		self.v += 1
+		"	}
+		"}
+		"
+		"mv enum Pick {
+		"	case some(Leaf leaf)
+		"	case number(int n)
+		"	case none
+		"}
+		"
+		"func set_int = (ref int n) {
+		"	n = 4
+		"}
+		"
+		"func set_leaf = (ref Box<Leaf> leaf) {
+		"	leaf.v = 4
+		"}
+		"
+		"mv struct State {
+		"	mv Box<Leaf> root = mv Box<Leaf>(mv Leaf())
+		"	mv Box<Leaf>? maybe = null
+		"	mv Leaf inline = mv Leaf()
+		"	mv nums = List<int>()
+		"	mv nodes = List<Box<Leaf>>()
+		"	mv Pick pick = Pick.none
+		"	var int i = 0
+		"}
+		"func f = (ref State x) {
+		"	ref r = x.root
+		"	set_leaf(ref r)
+		"}",
+	)
+}
+
+pub func test_a_ref_alias_s_field_passed_to_a_ref_parameter_is_rejected = (ref Tester t) {
+	t.expect_error(
+		"import System
+		"
+		"mv struct Leaf {
+		"	var int v = 0
+		"	pub func bump = (ref self {}) {
+		"		self.v += 1
+		"	}
+		"}
+		"
+		"mv enum Pick {
+		"	case some(Leaf leaf)
+		"	case number(int n)
+		"	case none
+		"}
+		"
+		"func set_int = (ref int n) {
+		"	n = 4
+		"}
+		"
+		"func set_leaf = (ref Box<Leaf> leaf) {
+		"	leaf.v = 4
+		"}
+		"
+		"mv struct State {
+		"	mv Box<Leaf> root = mv Box<Leaf>(mv Leaf())
+		"	mv Box<Leaf>? maybe = null
+		"	mv Leaf inline = mv Leaf()
+		"	mv nums = List<int>()
+		"	mv nodes = List<Box<Leaf>>()
+		"	mv Pick pick = Pick.none
+		"	var int i = 0
+		"}
+		"func f = (State x) {
+		"	ref r = x.root
+		"	set_int(ref r.v)
+		"}",
+		"cannot_mutate_field",
+		35,
+	)
+}
+
+// a ref alias's field passed to a ref parameter is rejected
+pub func test_a_ref_alias_s_field_passed_to_a_ref_parameter_is_rejected_2 = (ref Tester t) {
+	t.expect_error(
+		"import System
+		"
+		"mv struct Leaf {
+		"	var int v = 0
+		"	pub func bump = (ref self {}) {
+		"		self.v += 1
+		"	}
+		"}
+		"
+		"mv enum Pick {
+		"	case some(Leaf leaf)
+		"	case number(int n)
+		"	case none
+		"}
+		"
+		"func set_int = (ref int n) {
+		"	n = 4
+		"}
+		"
+		"func set_leaf = (ref Box<Leaf> leaf) {
+		"	leaf.v = 4
+		"}
+		"
+		"mv struct State {
+		"	mv Box<Leaf> root = mv Box<Leaf>(mv Leaf())
+		"	mv Box<Leaf>? maybe = null
+		"	mv Leaf inline = mv Leaf()
+		"	mv nums = List<int>()
+		"	mv nodes = List<Box<Leaf>>()
+		"	mv Pick pick = Pick.none
+		"	var int i = 0
+		"
+		"	func f = (self) {
+		"		ref r = self.root
+		"	set_int(ref r.v)
+		"	}
+		"}",
+		"cannot_mutate_field",
+		35,
+	)
+}
+
+// a ref alias's field passed to a ref parameter is rejected
+pub func test_a_ref_alias_s_field_passed_to_a_ref_parameter_is_rejected_3 = (ref Tester t) {
+	t.expect_error(
+		"import System
+		"
+		"mv struct Leaf {
+		"	var int v = 0
+		"	pub func bump = (ref self {}) {
+		"		self.v += 1
+		"	}
+		"}
+		"
+		"mv enum Pick {
+		"	case some(Leaf leaf)
+		"	case number(int n)
+		"	case none
+		"}
+		"
+		"func set_int = (ref int n) {
+		"	n = 4
+		"}
+		"
+		"func set_leaf = (ref Box<Leaf> leaf) {
+		"	leaf.v = 4
+		"}
+		"
+		"mv struct State {
+		"	mv Box<Leaf> root = mv Box<Leaf>(mv Leaf())
+		"	mv Box<Leaf>? maybe = null
+		"	mv Leaf inline = mv Leaf()
+		"	mv nums = List<int>()
+		"	mv nodes = List<Box<Leaf>>()
+		"	mv Pick pick = Pick.none
+		"	var int i = 0
+		"}
+		"func f = () {
+		"	const x = State()
+		"	ref r = x.root
+		"	set_int(ref r.v)
+		"}",
+		"cannot_mutate_field",
+		36,
+	)
+}
+
+// a ref alias's field passed to a ref parameter is rejected
+pub func test_a_ref_alias_s_field_passed_to_a_ref_parameter_is_rejected_4 = (ref Tester t) {
+	t.expect_compiles(
+		"import System
+		"
+		"mv struct Leaf {
+		"	var int v = 0
+		"	pub func bump = (ref self {}) {
+		"		self.v += 1
+		"	}
+		"}
+		"
+		"mv enum Pick {
+		"	case some(Leaf leaf)
+		"	case number(int n)
+		"	case none
+		"}
+		"
+		"func set_int = (ref int n) {
+		"	n = 4
+		"}
+		"
+		"func set_leaf = (ref Box<Leaf> leaf) {
+		"	leaf.v = 4
+		"}
+		"
+		"mv struct State {
+		"	mv Box<Leaf> root = mv Box<Leaf>(mv Leaf())
+		"	mv Box<Leaf>? maybe = null
+		"	mv Leaf inline = mv Leaf()
+		"	mv nums = List<int>()
+		"	mv nodes = List<Box<Leaf>>()
+		"	mv Pick pick = Pick.none
+		"	var int i = 0
+		"}
+		"func f = (ref State x) {
+		"	ref r = x.root
+		"	set_int(ref r.v)
+		"}",
+	)
+}
+
+pub func test_a_field_moved_out_with_swap_is_rejected = (ref Tester t) {
+	t.expect_error(
+		"import System
+		"
+		"mv struct Leaf {
+		"	var int v = 0
+		"	pub func bump = (ref self {}) {
+		"		self.v += 1
+		"	}
+		"}
+		"
+		"mv enum Pick {
+		"	case some(Leaf leaf)
+		"	case number(int n)
+		"	case none
+		"}
+		"
+		"func set_int = (ref int n) {
+		"	n = 4
+		"}
+		"
+		"func set_leaf = (ref Box<Leaf> leaf) {
+		"	leaf.v = 4
+		"}
+		"
+		"mv struct State {
+		"	mv Box<Leaf> root = mv Box<Leaf>(mv Leaf())
+		"	mv Box<Leaf>? maybe = null
+		"	mv Leaf inline = mv Leaf()
+		"	mv nums = List<int>()
+		"	mv nodes = List<Box<Leaf>>()
+		"	mv Pick pick = Pick.none
+		"	var int i = 0
+		"}
+		"func f = (State x) {
+		"	mv old = x.root swap Box<Leaf>(mv Leaf())
+		"}",
+		"cannot_mutate_field",
+		34,
+	)
+}
+
+// a field moved out with swap is rejected
+pub func test_a_field_moved_out_with_swap_is_rejected_2 = (ref Tester t) {
+	t.expect_error(
+		"import System
+		"
+		"mv struct Leaf {
+		"	var int v = 0
+		"	pub func bump = (ref self {}) {
+		"		self.v += 1
+		"	}
+		"}
+		"
+		"mv enum Pick {
+		"	case some(Leaf leaf)
+		"	case number(int n)
+		"	case none
+		"}
+		"
+		"func set_int = (ref int n) {
+		"	n = 4
+		"}
+		"
+		"func set_leaf = (ref Box<Leaf> leaf) {
+		"	leaf.v = 4
+		"}
+		"
+		"mv struct State {
+		"	mv Box<Leaf> root = mv Box<Leaf>(mv Leaf())
+		"	mv Box<Leaf>? maybe = null
+		"	mv Leaf inline = mv Leaf()
+		"	mv nums = List<int>()
+		"	mv nodes = List<Box<Leaf>>()
+		"	mv Pick pick = Pick.none
+		"	var int i = 0
+		"
+		"	func f = (self) {
+		"		mv old = self.root swap Box<Leaf>(mv Leaf())
+		"	}
+		"}",
+		"cannot_mutate_self",
+		34,
+	)
+}
+
+// a field moved out with swap is rejected
+pub func test_a_field_moved_out_with_swap_is_rejected_3 = (ref Tester t) {
+	t.expect_error(
+		"import System
+		"
+		"mv struct Leaf {
+		"	var int v = 0
+		"	pub func bump = (ref self {}) {
+		"		self.v += 1
+		"	}
+		"}
+		"
+		"mv enum Pick {
+		"	case some(Leaf leaf)
+		"	case number(int n)
+		"	case none
+		"}
+		"
+		"func set_int = (ref int n) {
+		"	n = 4
+		"}
+		"
+		"func set_leaf = (ref Box<Leaf> leaf) {
+		"	leaf.v = 4
+		"}
+		"
+		"mv struct State {
+		"	mv Box<Leaf> root = mv Box<Leaf>(mv Leaf())
+		"	mv Box<Leaf>? maybe = null
+		"	mv Leaf inline = mv Leaf()
+		"	mv nums = List<int>()
+		"	mv nodes = List<Box<Leaf>>()
+		"	mv Pick pick = Pick.none
+		"	var int i = 0
+		"}
+		"func f = () {
+		"	const x = State()
+		"	mv old = x.root swap Box<Leaf>(mv Leaf())
+		"}",
+		"cannot_mutate_field",
+		35,
+	)
+}
+
+// a field moved out with swap is rejected
+pub func test_a_field_moved_out_with_swap_is_rejected_4 = (ref Tester t) {
+	t.expect_compiles(
+		"import System
+		"
+		"mv struct Leaf {
+		"	var int v = 0
+		"	pub func bump = (ref self {}) {
+		"		self.v += 1
+		"	}
+		"}
+		"
+		"mv enum Pick {
+		"	case some(Leaf leaf)
+		"	case number(int n)
+		"	case none
+		"}
+		"
+		"func set_int = (ref int n) {
+		"	n = 4
+		"}
+		"
+		"func set_leaf = (ref Box<Leaf> leaf) {
+		"	leaf.v = 4
+		"}
+		"
+		"mv struct State {
+		"	mv Box<Leaf> root = mv Box<Leaf>(mv Leaf())
+		"	mv Box<Leaf>? maybe = null
+		"	mv Leaf inline = mv Leaf()
+		"	mv nums = List<int>()
+		"	mv nodes = List<Box<Leaf>>()
+		"	mv Pick pick = Pick.none
+		"	var int i = 0
+		"}
+		"func f = (ref State x) {
+		"	mv old = x.root swap Box<Leaf>(mv Leaf())
+		"}",
+	)
+}
+
+pub func test_a_field_write_through_a_borrowed_local_is_rejected = (ref Tester t) {
+	t.expect_error(
+		"import System
+		"
+		"mv struct Leaf {
+		"	var int v = 0
+		"	pub func bump = (ref self {}) {
+		"		self.v += 1
+		"	}
+		"}
+		"
+		"mv enum Pick {
+		"	case some(Leaf leaf)
+		"	case number(int n)
+		"	case none
+		"}
+		"
+		"func set_int = (ref int n) {
+		"	n = 4
+		"}
+		"
+		"func set_leaf = (ref Box<Leaf> leaf) {
+		"	leaf.v = 4
+		"}
+		"
+		"mv struct State {
+		"	mv Box<Leaf> root = mv Box<Leaf>(mv Leaf())
+		"	mv Box<Leaf>? maybe = null
+		"	mv Leaf inline = mv Leaf()
+		"	mv nums = List<int>()
+		"	mv nodes = List<Box<Leaf>>()
+		"	mv Pick pick = Pick.none
+		"	var int i = 0
+		"}
+		"func f = (State x) {
+		"	var r = x.root
+		"	r.v += 10
+		"}",
+		"cannot_mutate_field",
+		35,
+	)
+}
+
+// a field write through a borrowed local is rejected
+pub func test_a_field_write_through_a_borrowed_local_is_rejected_2 = (ref Tester t) {
+	t.expect_error(
+		"import System
+		"
+		"mv struct Leaf {
+		"	var int v = 0
+		"	pub func bump = (ref self {}) {
+		"		self.v += 1
+		"	}
+		"}
+		"
+		"mv enum Pick {
+		"	case some(Leaf leaf)
+		"	case number(int n)
+		"	case none
+		"}
+		"
+		"func set_int = (ref int n) {
+		"	n = 4
+		"}
+		"
+		"func set_leaf = (ref Box<Leaf> leaf) {
+		"	leaf.v = 4
+		"}
+		"
+		"mv struct State {
+		"	mv Box<Leaf> root = mv Box<Leaf>(mv Leaf())
+		"	mv Box<Leaf>? maybe = null
+		"	mv Leaf inline = mv Leaf()
+		"	mv nums = List<int>()
+		"	mv nodes = List<Box<Leaf>>()
+		"	mv Pick pick = Pick.none
+		"	var int i = 0
+		"
+		"	func f = (self) {
+		"		var r = self.root
+		"	r.v += 10
+		"	}
+		"}",
+		"cannot_mutate_field",
+		35,
+	)
+}
+
+// a field write through a borrowed local is rejected
+pub func test_a_field_write_through_a_borrowed_local_is_rejected_3 = (ref Tester t) {
+	t.expect_error(
+		"import System
+		"
+		"mv struct Leaf {
+		"	var int v = 0
+		"	pub func bump = (ref self {}) {
+		"		self.v += 1
+		"	}
+		"}
+		"
+		"mv enum Pick {
+		"	case some(Leaf leaf)
+		"	case number(int n)
+		"	case none
+		"}
+		"
+		"func set_int = (ref int n) {
+		"	n = 4
+		"}
+		"
+		"func set_leaf = (ref Box<Leaf> leaf) {
+		"	leaf.v = 4
+		"}
+		"
+		"mv struct State {
+		"	mv Box<Leaf> root = mv Box<Leaf>(mv Leaf())
+		"	mv Box<Leaf>? maybe = null
+		"	mv Leaf inline = mv Leaf()
+		"	mv nums = List<int>()
+		"	mv nodes = List<Box<Leaf>>()
+		"	mv Pick pick = Pick.none
+		"	var int i = 0
+		"}
+		"func f = () {
+		"	const x = State()
+		"	var r = x.root
+		"	r.v += 10
+		"}",
+		"cannot_mutate_field",
+		36,
+	)
+}
+
+// a field write through a borrowed local is rejected
+pub func test_a_field_write_through_a_borrowed_local_is_rejected_4 = (ref Tester t) {
+	t.expect_compiles(
+		"import System
+		"
+		"mv struct Leaf {
+		"	var int v = 0
+		"	pub func bump = (ref self {}) {
+		"		self.v += 1
+		"	}
+		"}
+		"
+		"mv enum Pick {
+		"	case some(Leaf leaf)
+		"	case number(int n)
+		"	case none
+		"}
+		"
+		"func set_int = (ref int n) {
+		"	n = 4
+		"}
+		"
+		"func set_leaf = (ref Box<Leaf> leaf) {
+		"	leaf.v = 4
+		"}
+		"
+		"mv struct State {
+		"	mv Box<Leaf> root = mv Box<Leaf>(mv Leaf())
+		"	mv Box<Leaf>? maybe = null
+		"	mv Leaf inline = mv Leaf()
+		"	mv nums = List<int>()
+		"	mv nodes = List<Box<Leaf>>()
+		"	mv Pick pick = Pick.none
+		"	var int i = 0
+		"}
+		"func f = (ref State x) {
+		"	var r = x.root
+		"	r.v += 10
+		"}",
+	)
+}
+
+pub func test_a_mutating_method_on_a_match_payload_is_rejected = (ref Tester t) {
+	t.expect_error(
+		"import System
+		"
+		"mv struct Leaf {
+		"	var int v = 0
+		"	pub func bump = (ref self {}) {
+		"		self.v += 1
+		"	}
+		"}
+		"
+		"mv enum Pick {
+		"	case some(Leaf leaf)
+		"	case number(int n)
+		"	case none
+		"}
+		"
+		"func set_int = (ref int n) {
+		"	n = 4
+		"}
+		"
+		"func set_leaf = (ref Box<Leaf> leaf) {
+		"	leaf.v = 4
+		"}
+		"
+		"mv struct State {
+		"	mv Box<Leaf> root = mv Box<Leaf>(mv Leaf())
+		"	mv Box<Leaf>? maybe = null
+		"	mv Leaf inline = mv Leaf()
+		"	mv nums = List<int>()
+		"	mv nodes = List<Box<Leaf>>()
+		"	mv Pick pick = Pick.none
+		"	var int i = 0
+		"}
+		"func f = (State x) {
+		"	match x.pick {
+		"		case .some(leaf) -> leaf.bump()
+		"		case _ -> Console.write(\"\")
+		"	}
+		"}",
+		"update_const",
+		35,
+	)
+}
+
+// a mutating method on a match payload is rejected
+pub func test_a_mutating_method_on_a_match_payload_is_rejected_2 = (ref Tester t) {
+	t.expect_error(
+		"import System
+		"
+		"mv struct Leaf {
+		"	var int v = 0
+		"	pub func bump = (ref self {}) {
+		"		self.v += 1
+		"	}
+		"}
+		"
+		"mv enum Pick {
+		"	case some(Leaf leaf)
+		"	case number(int n)
+		"	case none
+		"}
+		"
+		"func set_int = (ref int n) {
+		"	n = 4
+		"}
+		"
+		"func set_leaf = (ref Box<Leaf> leaf) {
+		"	leaf.v = 4
+		"}
+		"
+		"mv struct State {
+		"	mv Box<Leaf> root = mv Box<Leaf>(mv Leaf())
+		"	mv Box<Leaf>? maybe = null
+		"	mv Leaf inline = mv Leaf()
+		"	mv nums = List<int>()
+		"	mv nodes = List<Box<Leaf>>()
+		"	mv Pick pick = Pick.none
+		"	var int i = 0
+		"
+		"	func f = (self) {
+		"		match self.pick {
+		"		case .some(leaf) -> leaf.bump()
+		"		case _ -> Console.write(\"\")
+		"	}
+		"	}
+		"}",
+		"update_const",
+		35,
+	)
+}
+
+// a mutating method on a match payload is rejected
+pub func test_a_mutating_method_on_a_match_payload_is_rejected_3 = (ref Tester t) {
+	t.expect_error(
+		"import System
+		"
+		"mv struct Leaf {
+		"	var int v = 0
+		"	pub func bump = (ref self {}) {
+		"		self.v += 1
+		"	}
+		"}
+		"
+		"mv enum Pick {
+		"	case some(Leaf leaf)
+		"	case number(int n)
+		"	case none
+		"}
+		"
+		"func set_int = (ref int n) {
+		"	n = 4
+		"}
+		"
+		"func set_leaf = (ref Box<Leaf> leaf) {
+		"	leaf.v = 4
+		"}
+		"
+		"mv struct State {
+		"	mv Box<Leaf> root = mv Box<Leaf>(mv Leaf())
+		"	mv Box<Leaf>? maybe = null
+		"	mv Leaf inline = mv Leaf()
+		"	mv nums = List<int>()
+		"	mv nodes = List<Box<Leaf>>()
+		"	mv Pick pick = Pick.none
+		"	var int i = 0
+		"}
+		"func f = () {
+		"	const x = State()
+		"	match x.pick {
+		"		case .some(leaf) -> leaf.bump()
+		"		case _ -> Console.write(\"\")
+		"	}
+		"}",
+		"update_const",
+		36,
+	)
+}
+
+// a mutating method on a match payload is rejected
+pub func test_a_mutating_method_on_a_match_payload_is_rejected_4 = (ref Tester t) {
+	t.expect_compiles(
+		"import System
+		"
+		"mv struct Leaf {
+		"	var int v = 0
+		"	pub func bump = (ref self {}) {
+		"		self.v += 1
+		"	}
+		"}
+		"
+		"mv enum Pick {
+		"	case some(Leaf leaf)
+		"	case number(int n)
+		"	case none
+		"}
+		"
+		"func set_int = (ref int n) {
+		"	n = 4
+		"}
+		"
+		"func set_leaf = (ref Box<Leaf> leaf) {
+		"	leaf.v = 4
+		"}
+		"
+		"mv struct State {
+		"	mv Box<Leaf> root = mv Box<Leaf>(mv Leaf())
+		"	mv Box<Leaf>? maybe = null
+		"	mv Leaf inline = mv Leaf()
+		"	mv nums = List<int>()
+		"	mv nodes = List<Box<Leaf>>()
+		"	mv Pick pick = Pick.none
+		"	var int i = 0
+		"}
+		"func f = (ref State x) {
+		"	match x.pick {
+		"		case .some(leaf) -> leaf.bump()
+		"		case _ -> Console.write(\"\")
+		"	}
+		"}",
+	)
+}
+
+pub func test_a_field_write_to_a_match_payload_is_rejected = (ref Tester t) {
+	t.expect_error(
+		"import System
+		"
+		"mv struct Leaf {
+		"	var int v = 0
+		"	pub func bump = (ref self {}) {
+		"		self.v += 1
+		"	}
+		"}
+		"
+		"mv enum Pick {
+		"	case some(Leaf leaf)
+		"	case number(int n)
+		"	case none
+		"}
+		"
+		"func set_int = (ref int n) {
+		"	n = 4
+		"}
+		"
+		"func set_leaf = (ref Box<Leaf> leaf) {
+		"	leaf.v = 4
+		"}
+		"
+		"mv struct State {
+		"	mv Box<Leaf> root = mv Box<Leaf>(mv Leaf())
+		"	mv Box<Leaf>? maybe = null
+		"	mv Leaf inline = mv Leaf()
+		"	mv nums = List<int>()
+		"	mv nodes = List<Box<Leaf>>()
+		"	mv Pick pick = Pick.none
+		"	var int i = 0
+		"}
+		"func f = (State x) {
+		"	match x.pick {
+		"		case .some(leaf) {
+		"			leaf.v = 1
+		"		}
+		"		case _ -> Console.write(\"\")
+		"	}
+		"}",
+		"cannot_mutate_field",
+		36,
+	)
+}
+
+// a field write to a match payload is rejected
+pub func test_a_field_write_to_a_match_payload_is_rejected_2 = (ref Tester t) {
+	t.expect_error(
+		"import System
+		"
+		"mv struct Leaf {
+		"	var int v = 0
+		"	pub func bump = (ref self {}) {
+		"		self.v += 1
+		"	}
+		"}
+		"
+		"mv enum Pick {
+		"	case some(Leaf leaf)
+		"	case number(int n)
+		"	case none
+		"}
+		"
+		"func set_int = (ref int n) {
+		"	n = 4
+		"}
+		"
+		"func set_leaf = (ref Box<Leaf> leaf) {
+		"	leaf.v = 4
+		"}
+		"
+		"mv struct State {
+		"	mv Box<Leaf> root = mv Box<Leaf>(mv Leaf())
+		"	mv Box<Leaf>? maybe = null
+		"	mv Leaf inline = mv Leaf()
+		"	mv nums = List<int>()
+		"	mv nodes = List<Box<Leaf>>()
+		"	mv Pick pick = Pick.none
+		"	var int i = 0
+		"
+		"	func f = (self) {
+		"		match self.pick {
+		"		case .some(leaf) {
+		"			leaf.v = 1
+		"		}
+		"		case _ -> Console.write(\"\")
+		"	}
+		"	}
+		"}",
+		"cannot_mutate_field",
+		36,
+	)
+}
+
+// a field write to a match payload is rejected
+pub func test_a_field_write_to_a_match_payload_is_rejected_3 = (ref Tester t) {
+	t.expect_error(
+		"import System
+		"
+		"mv struct Leaf {
+		"	var int v = 0
+		"	pub func bump = (ref self {}) {
+		"		self.v += 1
+		"	}
+		"}
+		"
+		"mv enum Pick {
+		"	case some(Leaf leaf)
+		"	case number(int n)
+		"	case none
+		"}
+		"
+		"func set_int = (ref int n) {
+		"	n = 4
+		"}
+		"
+		"func set_leaf = (ref Box<Leaf> leaf) {
+		"	leaf.v = 4
+		"}
+		"
+		"mv struct State {
+		"	mv Box<Leaf> root = mv Box<Leaf>(mv Leaf())
+		"	mv Box<Leaf>? maybe = null
+		"	mv Leaf inline = mv Leaf()
+		"	mv nums = List<int>()
+		"	mv nodes = List<Box<Leaf>>()
+		"	mv Pick pick = Pick.none
+		"	var int i = 0
+		"}
+		"func f = () {
+		"	const x = State()
+		"	match x.pick {
+		"		case .some(leaf) {
+		"			leaf.v = 1
+		"		}
+		"		case _ -> Console.write(\"\")
+		"	}
+		"}",
+		"cannot_mutate_field",
+		37,
+	)
+}
+
+// a field write to a match payload is rejected
+pub func test_a_field_write_to_a_match_payload_is_rejected_4 = (ref Tester t) {
+	t.expect_compiles(
+		"import System
+		"
+		"mv struct Leaf {
+		"	var int v = 0
+		"	pub func bump = (ref self {}) {
+		"		self.v += 1
+		"	}
+		"}
+		"
+		"mv enum Pick {
+		"	case some(Leaf leaf)
+		"	case number(int n)
+		"	case none
+		"}
+		"
+		"func set_int = (ref int n) {
+		"	n = 4
+		"}
+		"
+		"func set_leaf = (ref Box<Leaf> leaf) {
+		"	leaf.v = 4
+		"}
+		"
+		"mv struct State {
+		"	mv Box<Leaf> root = mv Box<Leaf>(mv Leaf())
+		"	mv Box<Leaf>? maybe = null
+		"	mv Leaf inline = mv Leaf()
+		"	mv nums = List<int>()
+		"	mv nodes = List<Box<Leaf>>()
+		"	mv Pick pick = Pick.none
+		"	var int i = 0
+		"}
+		"func f = (ref State x) {
+		"	match x.pick {
+		"		case .some(leaf) {
+		"			leaf.v = 1
+		"		}
+		"		case _ -> Console.write(\"\")
+		"	}
+		"}",
+	)
+}
+
+pub func test_reads_copies_and_scalar_payload_copies_still_compile = (ref Tester t) {
+	t.expect_compiles(
+		"import System
+		"
+		"mv struct Leaf {
+		"	var int v = 0
+		"	pub func bump = (ref self {}) {
+		"		self.v += 1
+		"	}
+		"}
+		"
+		"mv enum Pick {
+		"	case some(Leaf leaf)
+		"	case number(int n)
+		"	case none
+		"}
+		"
+		"func set_int = (ref int n) {
+		"	n = 4
+		"}
+		"
+		"func set_leaf = (ref Box<Leaf> leaf) {
+		"	leaf.v = 4
+		"}
+		"
+		"mv struct State {
+		"	mv Box<Leaf> root = mv Box<Leaf>(mv Leaf())
+		"	mv Box<Leaf>? maybe = null
+		"	mv Leaf inline = mv Leaf()
+		"	mv nums = List<int>()
+		"	mv nodes = List<Box<Leaf>>()
+		"	mv Pick pick = Pick.none
+		"	var int i = 0
+		"}
+		"func f = (State x) {
+		"	Console.write(\"\\{x.i} \\{x.root.v} \\{x.nums.length}\")
+		"	for node of x.nodes {
+		"		Console.write(\"\\{node.v}\")
+		"	}
+		"	var nums = x.nums.copy()
+		"	nums.push(1)
+		"	match x.pick {
+		"		case .some(leaf) -> Console.write(\"\\{leaf.v}\")
+		"		case .number(n) {
+		"			n += 1
+		"			Console.write(\"\\{n}\")
+		"		}
+		"		case .none -> Console.write(\"none\")
+		"	}
+		"}",
+	)
+}
+
+// reads, copies and scalar payload copies still compile
+pub func test_reads_copies_and_scalar_payload_copies_still_compile_2 = (ref Tester t) {
+	t.expect_compiles(
+		"import System
+		"
+		"mv struct Leaf {
+		"	var int v = 0
+		"	pub func bump = (ref self {}) {
+		"		self.v += 1
+		"	}
+		"}
+		"
+		"mv enum Pick {
+		"	case some(Leaf leaf)
+		"	case number(int n)
+		"	case none
+		"}
+		"
+		"func set_int = (ref int n) {
+		"	n = 4
+		"}
+		"
+		"func set_leaf = (ref Box<Leaf> leaf) {
+		"	leaf.v = 4
+		"}
+		"
+		"mv struct State {
+		"	mv Box<Leaf> root = mv Box<Leaf>(mv Leaf())
+		"	mv Box<Leaf>? maybe = null
+		"	mv Leaf inline = mv Leaf()
+		"	mv nums = List<int>()
+		"	mv nodes = List<Box<Leaf>>()
+		"	mv Pick pick = Pick.none
+		"	var int i = 0
+		"
+		"	func f = (self) {
+		"		Console.write(\"\\{self.i} \\{self.root.v} \\{self.nums.length}\")
+		"	for node of self.nodes {
+		"		Console.write(\"\\{node.v}\")
+		"	}
+		"	var nums = self.nums.copy()
+		"	nums.push(1)
+		"	match self.pick {
+		"		case .some(leaf) -> Console.write(\"\\{leaf.v}\")
+		"		case .number(n) {
+		"			n += 1
+		"			Console.write(\"\\{n}\")
+		"		}
+		"		case .none -> Console.write(\"none\")
+		"	}
+		"	}
+		"}",
+	)
+}
+
+// reads, copies and scalar payload copies still compile
+pub func test_reads_copies_and_scalar_payload_copies_still_compile_3 = (ref Tester t) {
+	t.expect_compiles(
+		"import System
+		"
+		"mv struct Leaf {
+		"	var int v = 0
+		"	pub func bump = (ref self {}) {
+		"		self.v += 1
+		"	}
+		"}
+		"
+		"mv enum Pick {
+		"	case some(Leaf leaf)
+		"	case number(int n)
+		"	case none
+		"}
+		"
+		"func set_int = (ref int n) {
+		"	n = 4
+		"}
+		"
+		"func set_leaf = (ref Box<Leaf> leaf) {
+		"	leaf.v = 4
+		"}
+		"
+		"mv struct State {
+		"	mv Box<Leaf> root = mv Box<Leaf>(mv Leaf())
+		"	mv Box<Leaf>? maybe = null
+		"	mv Leaf inline = mv Leaf()
+		"	mv nums = List<int>()
+		"	mv nodes = List<Box<Leaf>>()
+		"	mv Pick pick = Pick.none
+		"	var int i = 0
+		"}
+		"func f = () {
+		"	const x = State()
+		"	Console.write(\"\\{x.i} \\{x.root.v} \\{x.nums.length}\")
+		"	for node of x.nodes {
+		"		Console.write(\"\\{node.v}\")
+		"	}
+		"	var nums = x.nums.copy()
+		"	nums.push(1)
+		"	match x.pick {
+		"		case .some(leaf) -> Console.write(\"\\{leaf.v}\")
+		"		case .number(n) {
+		"			n += 1
+		"			Console.write(\"\\{n}\")
+		"		}
+		"		case .none -> Console.write(\"none\")
+		"	}
+		"}",
+	)
+}
+
+// reads, copies and scalar payload copies still compile
+pub func test_reads_copies_and_scalar_payload_copies_still_compile_4 = (ref Tester t) {
+	t.expect_compiles(
+		"import System
+		"
+		"mv struct Leaf {
+		"	var int v = 0
+		"	pub func bump = (ref self {}) {
+		"		self.v += 1
+		"	}
+		"}
+		"
+		"mv enum Pick {
+		"	case some(Leaf leaf)
+		"	case number(int n)
+		"	case none
+		"}
+		"
+		"func set_int = (ref int n) {
+		"	n = 4
+		"}
+		"
+		"func set_leaf = (ref Box<Leaf> leaf) {
+		"	leaf.v = 4
+		"}
+		"
+		"mv struct State {
+		"	mv Box<Leaf> root = mv Box<Leaf>(mv Leaf())
+		"	mv Box<Leaf>? maybe = null
+		"	mv Leaf inline = mv Leaf()
+		"	mv nums = List<int>()
+		"	mv nodes = List<Box<Leaf>>()
+		"	mv Pick pick = Pick.none
+		"	var int i = 0
+		"}
+		"func f = (ref State x) {
+		"	Console.write(\"\\{x.i} \\{x.root.v} \\{x.nums.length}\")
+		"	for node of x.nodes {
+		"		Console.write(\"\\{node.v}\")
+		"	}
+		"	var nums = x.nums.copy()
+		"	nums.push(1)
+		"	match x.pick {
+		"		case .some(leaf) -> Console.write(\"\\{leaf.v}\")
+		"		case .number(n) {
+		"			n += 1
+		"			Console.write(\"\\{n}\")
+		"		}
+		"		case .none -> Console.write(\"none\")
+		"	}
+		"}",
+	)
+}
+
+pub func test_a_ref_alias_pointed_at_its_own_value_is_no_longer_read_only = (ref Tester t) {
+	t.expect_error(
+		"import System
+		"
+		"mv struct Leaf {
+		"	var int v = 0
+		"	pub func bump = (ref self {}) {
+		"		self.v += 1
+		"	}
+		"}
+		"
+		"mv enum Pick {
+		"	case some(Leaf leaf)
+		"	case number(int n)
+		"	case none
+		"}
+		"
+		"func set_int = (ref int n) {
+		"	n = 4
+		"}
+		"
+		"func set_leaf = (ref Box<Leaf> leaf) {
+		"	leaf.v = 4
+		"}
+		"
+		"mv struct State {
+		"	mv Box<Leaf> root = mv Box<Leaf>(mv Leaf())
+		"	mv Box<Leaf>? maybe = null
+		"	mv Leaf inline = mv Leaf()
+		"	mv nums = List<int>()
+		"	mv nodes = List<Box<Leaf>>()
+		"	mv Pick pick = Pick.none
+		"	var int i = 0
+		"}
+		"func f = (State x) {
+		"	ref r = x.root
+		"	r = Box<Leaf>(mv Leaf())
+		"	r.bump()
+		"}",
+		"cannot_mutate_field",
+		35,
+	)
+}
+
+pub func test_destructuring_takes_the_parts_out_of_a_const_temporary = (ref Tester t) {
+	func pair = (mv out [List<int>, string]) {
+		return [List<int>(), "a".copy()]
+	}
+	func main = () {
+		const [mv xs, s] = pair()
+		Console.write("\{xs.length} \{s}")
+	}
+	main()
+	t.expect_output("0 a")
+}
+
+pub func test_an_atomic_is_there_to_be_shared_so_it_can_still_change = (ref Tester t) {
+	t.expect_compiles(
+		"import System
+		"mv struct Server {
+		"	var requests = Atomic<int>()
+		"}
+		"func handle = (Server server) {
+		"	var _ = server.requests.fetch_add(1)
+		"}",
+	)
+}

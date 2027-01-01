@@ -1,0 +1,46 @@
+import System
+import System::Test
+
+pub func test_minimum_maximum_and_several_bounds = (ref Tester t) {
+	func lowest = (ref List<int> xs, List<int> order, int from, int end, out int) {
+		var best = 1000
+		var changes = 0
+		var i = from
+		while i >= 0 && i < end && i < order.length {
+			const k = order.at(i)
+			if k >= 0 && k < xs.length {
+				const x = xs.at(k)
+				if x < best {
+					best = x
+					xs.set(k, x + 1)
+					changes += 1
+				}
+			}
+			i += 1
+		}
+		return best * 100 + changes
+	}
+	func highest = (List<float> xs, out float) {
+		var best = -1.0
+		var at = 0
+		for i of 0..xs.length {
+			if xs.at(i) > best {
+				best = xs.at(i)
+				at = i
+			}
+		}
+		return best + at as float
+	}
+	var xs = List<int>()
+	var order = List<int>()
+	var fs = List<float>()
+	for i of 0..9 {
+		xs.push((i * 7 + 5) % 11)
+		order.push((i * 4) % 10)
+		fs.push(((i * 5) % 7) as float * 0.5)
+	}
+	Console.write_line("\{lowest(ref xs, order, 0, 9)} \{lowest(ref xs, order, 0, 100)}")
+	Console.write_line("\{lowest(ref xs, order, -1, 9)} \{lowest(ref xs, order, 5, 5)} \{lowest(ref xs, order, 3, 7)}")
+	Console.write_line("\{highest(fs)} \{highest(List<float>())}")
+	t.expect_output("2 102\n100000 100000 203\n7.0 -1.0\n")
+}

@@ -1,0 +1,32 @@
+import System
+import System::Test
+
+const NONE = 0 - 5
+var counter = NONE
+var other = NONE + 1
+const FOUR = 4
+const third = FOUR
+const name = "n"
+const same = "m"
+const half = 0.5
+const more = half * 3.0 - (half + 1.0)
+const wide = third * FOUR
+const yes = true
+const also = yes
+const sum = FOUR + 1
+const also_sum = sum
+func up = () {
+	counter += 1
+	other += 1
+}
+func program = () {
+	up()
+	Console.write_line("\{counter} \{other} \{third} \{same} \{more} \{wide} \{also} \{also_sum}")
+}
+
+// A global set from a constant became a local of `main`, and a constant set
+// from another wasn't a compile-time value.
+pub func test_globals_and_constants_set_from_other_constants = (ref Tester t) {
+	t.expect_output("-4 -3 4 m 0.0 16 true 5\n")
+	program()
+}

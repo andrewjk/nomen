@@ -1,0 +1,45 @@
+import System
+import System::Test
+import System::Text
+
+type Count = int: self >= 1
+type Label = string: self.length > 0
+type Ratio = float: self >= 0.0 && self <= 1.0
+
+struct Pos {
+	var i = 0
+}
+
+mv struct Doc {
+	var Pos p: p.i >= 0
+	mv counts = StableList<Count>()
+	mv labels = StableList<Label>()
+	mv ratios = StableList<Ratio>()
+	mv spots = StableList<Pos>()
+	mv StableList<int> few: few.length <= 3
+}
+
+func show = (ref Doc d) {
+	Console.write_line(json_encode(ref d))
+}
+
+func program = () {
+	const at = Pos()
+	const few = StableList<int>()
+	if at.i < 0 || few.length > 3 { return }
+	var d = Doc(at, mv few)
+	json_decode_into(
+		"{\"p\":{\"i\":4},\"counts\":[1,0,3,-2,5],\"labels\":[\"a\",\"\",\"c\"],\"ratios\":[0.5,2,1],\"spots\":[{\"i\":-7}],\"few\":[1,2]}",
+		ref d,
+	)
+	show(ref d)
+	json_decode_into("{\"p\":{\"i\":-4},\"counts\":[0,8,9],\"labels\":[],\"few\":[1,2,3,4]}", ref d)
+	show(ref d)
+}
+
+pub func test_a_named_type_s_elements_and_constrained_fields_in_json = (ref Tester t) {
+	t.expect_output("{\"p\":{\"i\":4},\"counts\":[1,3,5],\"labels\":[\"a\",\"c\"],\"ratios\":[0.5,1.0],\"spots\":[{\"i\":-7}],\"few\":[1,2]}
+		"{\"p\":{\"i\":4},\"counts\":[8,9],\"labels\":[],\"ratios\":[0.5,1.0],\"spots\":[{\"i\":-7}],\"few\":[1,2]}
+	"")
+program()
+}

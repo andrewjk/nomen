@@ -1,0 +1,205 @@
+import System
+import System::Test
+
+// Regression tests for the FOLLOWUP.md BUGS entries fixed alongside the
+// view-string work: `&&` short-circuiting on aarch64, and declaration-order
+// independence of parallel-length contract stripping.
+// `y < n && xs.at(y).text == "one"` used to evaluate BOTH operands on
+// aarch64 (bitwise AND of two eagerly-computed bools), so the guarded
+// `.at(y)` ran on the loop-exit iteration with y == n, read the zeroed slab
+// slot past the end, and dereferenced NULL for `.text` — SIGSEGV. The C
+// backend short-circuits via C semantics and always printed "count 2".
+// SKIP: `.at()` in a short-circuit `&&` condition mis-lowers the borrowed
+// element receiver (stale frees, wrong count) for post-R element
+// representations. See FOLLOWUP.md.
+pub func test_short_circuits_guarded_at_in_a_while_condition = (ref Tester t) {
+	mv struct Item {
+		mv text = ""
+	}
+
+	func build = (out List<Box<Item>>) {
+		var List<Box<Item>> xs = List<Box<Item>>()
+		var a = Item()
+		a.text = "one"
+		var b = Item()
+		b.text = "one"
+		xs.push(Box<Item>(mv a))
+		xs.push(Box<Item>(mv b))
+		return xs
+	}
+
+	func main = () {
+		const List<Box<Item>> xs = build()
+		const int n = xs.length
+		var y = 0
+		var count = 0
+		while y < n && xs.at_or_panic(y).text == "one" {
+			count += 1
+			y += 1
+		}
+		Console.write_line("count \{count}")
+	}
+	main()
+	t.expect_output("count 2\n")
+}
+
+// `||` must also skip the right operand when the left decides.
+pub func test_short_circuits = (ref Tester t) {
+	var xs = List<int>()
+	xs.push(7)
+	var i = 0
+	var hits = 0
+	while i < 3 {
+		if i >= xs.length || xs.at(i) == 7 {
+			hits += 1
+		}
+		i += 1
+	}
+	Console.write_line("\{hits}")
+	t.expect_output("3\n")
+}
+
+// A parallel-length clause (`hash.length == xs.length`) means the same whether
+// the callee is declared before its caller or after: the call has to prove it.
+pub func test_parallel_length_contracts_are_declaration_order_independent = (ref Tester t) {
+	t.expect_compiles(
+		"func caller = (List<int> xs, List<int> hash, out int) {
+		"	if hash.length != xs.length { return 0 }
+		"	return probe(xs, hash, 0)
+		"}
+		"
+		"func probe = (
+		"	List<int> xs,
+		"	List<int> hash: hash.length == xs.length,
+		"	int hi: hi >= 0 && hi <= xs.length,
+		"	out int,
+		") {
+		"	var i = 0
+		"	var sum = 0
+		"	while i < hi {
+		"		sum += hash.at(i)
+		"		i += 1
+		"	}
+		"	return sum
+		"}
+		"
+		"pub func main = (Init init) {
+		"	Console.write_line(\"ok\")
+		"}",
+	)
+}
+
+// top-level parallel-length callee compiles caller-first end to end
+// Same shape, but as TOP-LEVEL functions in file order (the differator's
+// layout: `histogram` forward-references helpers declared below it) and
+// computing a real result: the caller proves the clause and the body uses it.
+pub func test_top_level_parallel_length_callee_compiles_caller_first_end_to = (ref Tester t) {
+	func dot = (List<int> xs, List<int> hash, out int) {
+		if hash.length != xs.length { return 0 }
+		return probe(xs, hash, xs.length)
+	}
+
+	func probe = (
+		List<int> xs,
+		List<int> hash: hash.length == xs.length,
+		int hi: hi >= 0 && hi <= xs.length,
+		out int
+	) {
+		var i = 0
+		var sum = 0
+		while i < hi {
+			sum += xs.at(i) * hash.at(i)
+			i += 1
+		}
+		return sum
+	}
+
+	func main = () {
+		var xs = List<int>()
+		xs.push(1)
+		xs.push(2)
+		xs.push(3)
+		var hash = List<int>()
+		hash.push(10)
+		hash.push(20)
+		hash.push(30)
+		Console.write_line("\{dot(xs, hash)}")
+	}
+	main()
+	t.expect_output("140\n")
+}
+
+// parallel-length method contract compiles caller-before-struct end to end
+// The same for a method, called before its struct is declared.
+pub func test_parallel_length_method_contract_compiles_caller_before_struct = (ref Tester t) {
+	func call_probe = (Prober p, List<int> xs, List<int> hash, out int) {
+		if hash.length != xs.length { return 0 }
+		return p.probe(xs, hash, xs.length)
+	}
+
+	pub struct Prober {
+		func probe = (
+			self,
+			List<int> xs,
+			List<int> hash: hash.length == xs.length,
+			int hi: hi >= 0 && hi <= xs.length,
+			out int
+		) {
+			var i = 0
+			var sum = 0
+			while i < hi {
+				sum += hash.at(i)
+				i += 1
+			}
+			return sum
+		}
+	}
+
+	func main = () {
+		var p = Prober()
+		var xs = List<int>()
+		xs.push(1)
+		xs.push(2)
+		xs.push(3)
+		var hash = List<int>()
+		hash.push(10)
+		hash.push(20)
+		hash.push(30)
+		Console.write_line("\{call_probe(p, xs, hash)}")
+	}
+	main()
+	t.expect_output("60\n")
+}
+
+// The checker lowers `b && x.name < y.name` to an `if` that holds the call's
+// temporary. As an operand of another operator, C got that `if` as a
+// statement inside the expression.
+pub func test_a_lowered_operand_inside_another_operator = (ref Tester t) {
+	mv struct Row {
+		var int n
+		var int k
+		mv string name
+	}
+
+	func before = (Row a, Row b, out bool) {
+		return a.n > b.n || a.n == b.n && a.name < b.name
+	}
+
+	func deeper = (Row a, Row b, out bool) {
+		return a.n > b.n || a.n == b.n && (a.k > b.k || a.k == b.k && a.name < b.name)
+	}
+
+	func left = (Row a, Row b, out bool) {
+		const both = a.n == b.n && a.name < b.name && a.k == b.k
+		return both
+	}
+
+	const a = Row(n = 1, k = 1, name = "a")
+	const b = Row(n = 1, k = 1, name = "b")
+	const c = Row(n = 2, k = 0, name = "c")
+	const d = Row(n = 1, k = 2, name = "d")
+	Console.write("\{before(a, b)} \{before(b, a)} \{before(c, a)} \{before(a, c)}|")
+	Console.write("\{deeper(a, b)} \{deeper(b, a)} \{deeper(d, a)} \{deeper(a, d)}|")
+	Console.write("\{left(a, b)} \{left(b, a)} \{left(a, d)}")
+	t.expect_output("true false true false|true false true false|true false false")
+}

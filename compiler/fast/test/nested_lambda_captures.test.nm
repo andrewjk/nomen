@@ -1,0 +1,53 @@
+import System
+import System::Test
+
+pub func test_read_by_the_inner_lambda = (ref Tester t) {
+	func call = (func() f) {
+		f()
+	}
+	func twice = (func() f) {
+		f()
+		f()
+	}
+
+	func test = () {
+		const s = "abc".to_string()
+		twice(() => twice(() => Console.write("\{s} ")))
+	}
+	test()
+	t.expect_output("abc abc abc abc ")
+}
+
+pub func test_three_deep_with_a_number = (ref Tester t) {
+	func call = (func() f) {
+		f()
+	}
+	func twice = (func() f) {
+		f()
+		f()
+	}
+
+	func test = () {
+		const s = "abc".to_string()
+		const n = 4
+		twice(() => call(() => call(() => Console.write("\{s}\{n} "))))
+	}
+	test()
+	t.expect_output("abc4 abc4 ")
+}
+
+pub func test_from_an_owned_parameter = (ref Tester t) {
+	func call = (func() f) {
+		f()
+	}
+	func twice = (func() f) {
+		f()
+		f()
+	}
+
+	func test = (mv string s) {
+		twice(() => call(() => Console.write("\{s} ")))
+	}
+	test("own".to_string())
+	t.expect_output("own own ")
+}

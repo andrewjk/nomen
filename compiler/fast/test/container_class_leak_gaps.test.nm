@@ -1,0 +1,149 @@
+import System
+import System::Test
+
+// List.pop() leaves a stale slot that double-frees when re-inserted
+// #1 — pop() relinquishes a pointer but does not clear the slot. If that
+// pointer is then moved into a second container, both containers free it on
+// destroy → double free.
+pub func test_list_pop_leaves_a_stale_slot_that_double_frees_when_re_inserted = (ref Tester t) {
+	mv struct Animal { var char letter }
+	var l1 = List<Animal>()
+	var l2 = List<Animal>()
+	l1.push(mv Animal('A'))
+	var Animal x = l1.pop()
+	l2.push(mv x)
+	Console.write("ok\n")
+	t.expect_output("ok\n")
+}
+
+// #2 — set() overwrites the slot without freeing the previous element, so
+// the replaced class instance leaks.
+pub func test_list_set_leaks_the_overwritten_class_element = (ref Tester t) {
+	mv struct Animal { var char letter }
+	if true {
+		var list = List<Animal>()
+		list.push(mv Animal('A'))
+		if list.length > 0 {
+			list.set(0, mv Animal('B'))
+			Console.write("\{list.at(0).letter}")
+		}
+	}
+	Console.write("\n")
+	t.expect_output("B\n")
+}
+
+// #3 — A value struct's user #destroy must run exactly once per element
+// that was actually stored. The inline mv-buffer destroy walks the
+// `cap` slots, so it skips empty ones via the constructed stamp every
+// `_init` writes into word 0 (the traits table for conformers, constant 1
+// otherwise) — the inline counterpart of HandleBuffer's NULL pointer-slot
+// guard.
+pub func test_class_destroy_is_not_invoked_for_container_stored_elements = (ref Tester t) {
+	mv struct Resource {
+		var int handle
+		func #destroy = (ref self) {
+			Console.write("destroyed\n")
+		}
+	}
+	if true {
+		var list = List<Resource>()
+		list.push(mv Resource(1))
+	}
+	Console.write("done\n")
+	t.expect_output("destroyed\ndone\n")
+}
+
+// container-stored class with owned class field leaks the inner class
+// #4 — A class mv another class (mv Box) freed correctly when held as a
+// local, but when stored in a container the raw free() does not recurse, so
+// the owned inner class leaks.
+pub func test_container_stored_class_with_owned_class_field_leaks_the_inner = (ref Tester t) {
+	mv struct Box { var int v }
+	mv struct Holder { mv Box content }
+	if true {
+		var list = List<Holder>()
+		list.push(mv Holder(mv Box(7)))
+	}
+	Console.write("done\n")
+	t.expect_output("done\n")
+}
+
+// #5 — has_class_refs/destroy_fn are wired only on declaration-init paths
+// (build_declaration_node). A container obtained via reassignment is a fresh
+// instance whose buffer carries no destroy callback, so its elements leak.
+pub func test_reassigned_list_animal_does_not_reclaim_its_elements = (ref Tester t) {
+	mv struct Animal { var char letter }
+	if true {
+		var list = List<Animal>()
+		list = List<Animal>()
+		list.push(mv Animal('Z'))
+	}
+	Console.write("done\n")
+	t.expect_output("done\n")
+}
+
+// #6 — A container built inside and returned from a factory function. The
+// returned struct should carry its destroy callback through to the caller.
+pub func test_list_animal_returned_from_a_factory_is_reclaimed_declaration = (ref Tester t) {
+	mv struct Animal { var char letter }
+	func make_list = (out List<Animal>) {
+		var result = List<Animal>()
+		result.push(mv Animal('Z'))
+		return result
+	}
+	if true {
+		var List<Animal> list = make_list()
+	}
+	Console.write("done\n")
+	t.expect_output("done\n")
+}
+
+pub func test_list_animal_returned_from_a_factory_is_reclaimed_assignment = (ref Tester t) {
+	mv struct Animal { var char letter }
+	func make_list = (out List<Animal>) {
+		var result = List<Animal>()
+		result.push(mv Animal('Z'))
+		return result
+	}
+	if true {
+		var list = List<Animal>()
+		list = make_list()
+	}
+	Console.write("done\n")
+	t.expect_output("done\n")
+}
+
+// #8 — A container constructed via a struct field default initializer never
+// passes through declaration/assignment/factory construction, so its buffer
+// may carry no destroy callback.
+pub func test_list_animal_as_a_struct_field_default_is_reclaimed = (ref Tester t) {
+	mv struct Animal { var char letter }
+	mv struct Zoo {
+		mv animals = List<Animal>()
+	}
+	if true {
+		var z = Zoo()
+		z.animals.push(mv Animal('Z'))
+	}
+	Console.write("done\n")
+	t.expect_output("done\n")
+}
+
+// #9 — Same gap as #8 but via a custom #init: the container field is zeroed
+// by the field-default handling and populated in the user init body, yet the
+// destroy callback still must be wired up.
+pub func test_list_animal_field_populated_in_a_custom_init_is_reclaimed = (ref Tester t) {
+	mv struct Animal { var char letter }
+	mv struct Zoo {
+		mv animals = List<Animal>()
+
+		func #init = (ref self) {
+			self.animals.push(mv Animal('Z'))
+		}
+	}
+	if true {
+		var z = Zoo()
+	}
+	Console.write("done\n")
+	t.expect_output("done\n")
+}

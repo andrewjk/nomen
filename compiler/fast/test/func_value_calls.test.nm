@@ -1,0 +1,492 @@
+import System
+import System::Test
+
+pub func test_no_return_signature_from_a_user_function = (ref Tester t) {
+	func shout = (string s) {
+		Console.write(s)
+	}
+
+	func main = () {
+		var func(string,) f1 = shout
+		f1("hey\n")
+		Console.write("done\n")
+	}
+	main()
+	t.expect_output("hey\ndone\n")
+}
+
+pub func test_out_returning_signature_dispatches_with_the_result = (ref Tester t) {
+	func gt3 = (int i, out bool) => i > 3
+	func len_of = (string s, out int) => s.length
+
+	func main = () {
+		var func(int, out bool) f2 = gt3
+		var bool big = f2(5)
+		Console.write("big=\{big}\n")
+		var func(string, out int) f3 = len_of
+		var int n = f3("abcd")
+		Console.write("n=\{n}\n")
+		Console.write("done\n")
+	}
+	main()
+	t.expect_output("big=true\nn=4\ndone\n")
+}
+
+pub func test_reassignment_swaps_the_target_mismatched_signature_rejected = (ref Tester t) {
+	func gt3 = (int i, out bool) => i > 3
+	func gt10 = (int i, out bool) => i > 10
+
+	func main = () {
+		var func(int, out bool) f = gt3
+		var bool a = f(5)
+		f = gt10
+		var bool b = f(5)
+		Console.write("a=\{a} b=\{b}\n")
+		Console.write("done\n")
+	}
+	main()
+	t.expect_output("a=true b=false\ndone\n")
+}
+
+// reassignment swaps the target; mismatched signature rejected (checks)
+pub func test_reassignment_swaps_the_target_mismatched_signature_rejected_2 = (ref Tester t) {
+	t.expect_error(
+		"import System
+		"
+		"func gt3 = (int i, out bool) => i > 3
+		"func wrong = (string s, out bool) => s.length > 3
+		"
+		"pub func main = (Init init) {
+		"	var func (int, out bool) f = gt3
+		"	f = wrong
+		"	Console.write(\"done\\n\")
+		"}",
+		"type_mismatch",
+		8,
+	)
+}
+
+// an inline lambda with extra params is rejected against a zero-param func type
+pub func test_an_inline_lambda_with_extra_params_is_rejected_against_a_zero = (ref Tester t) {
+	t.expect_error(
+		"import System
+		"
+		"struct Shout {
+		"	func exclaim = (self, func (out string) f, out string) { return f() + \"!\" }
+		"}
+		"
+		"pub func main = (Init init) {
+		"	var Shout s = Shout()
+		"	Console.write_line(s.exclaim((extra, out string) => \"lit\"))
+		"}",
+		"lambda_needs_parameter_types",
+		9,
+	)
+}
+
+// SKIPPED (D3 endgame): strings move at bindings, so the lambda env
+// OWNS the captured `prefix` — but env disposal does not free the
+// owned capture: every string-capturing lambda leaks 1 allocation
+// (compiler gap, src/). Re-enable when env string disposal is fixed.
+pub func test_an_inline_lambda_s_inferred_parameter_type_is_stamped = (ref Tester t) {
+	struct Shout {
+		func exclaim = (self, func(string, out string) f, out string) { return f("x") + "!" }
+	}
+
+	func main = () {
+		var prefix = "L> "
+		var s = Shout()
+		Console.write_line(s.exclaim((w, out string) => prefix + w))
+	}
+	main()
+	t.expect_output("L> x!\n")
+}
+
+pub func test_bare_func_ref_console_write_with_explicit_type = (ref Tester t) {
+	var func(string,) print = Console.write
+	print("hello world\n")
+	t.expect_output("hello world\n")
+}
+
+pub func test_bare_func_ref_console_write_inferred_type = (ref Tester t) {
+	var f = Console.write
+	f("inferred!\n")
+	t.expect_output("inferred!\n")
+}
+
+pub func test_a_func_value_called_through_its_descriptor_gets_positional_args = (ref Tester t) {
+	struct Runner {
+		func run = (self, func(int, int, out int) f, out int) { return f(10, 3) }
+	}
+
+	func main = () {
+		var r = Runner()
+		Console.write_line(r.run((a, b, out int) => a - b).to_string())
+	}
+	main()
+	t.expect_output("7\n")
+}
+
+pub func test_a_named_function_value_with_more_than_8_int_args_is_callable = (ref Tester t) {
+	func sum9 = (int a, int b, int c, int d, int e, int f0, int g, int h, int i, out int) {
+		return a + b + c + d + e + f0 + g + h + i
+	}
+
+	func main = () {
+		var func(int, int, int, int, int, int, int, int, int, out int) f = sum9
+		Console.write_line(f(1, 2, 3, 4, 5, 6, 7, 8, 9).to_string())
+	}
+	main()
+	t.expect_output("45\n")
+}
+
+// a named function value with a string arg past the registers is callable
+pub func test_a_named_function_value_with_a_string_arg_past_the_registers_is = (ref Tester t) {
+	func pick = (int a, int b, int c, int d, int e, int f0, int g, int h, string s, out string) {
+		return s
+	}
+
+	func main = () {
+		var func(int, int, int, int, int, int, int, int, string, out string) f = pick
+		Console.write_line("\{f(1, 2, 3, 4, 5, 6, 7, 8, "ok") + "!"}")
+	}
+	main()
+	t.expect_output("ok!\n")
+}
+
+// for x of call(): call-returned arrays iterate once, freed at exit
+pub func test_for_x_of_call_call_returned_arrays_iterate_once_freed_at_exit = (ref Tester t) {
+	func triple = (out int[]) {
+		return [4, 5, 6]
+	}
+
+	func main = () {
+		var sum = 0
+		for v of triple() {
+			if v == 5 {
+				continue
+			}
+			sum = sum + v
+		}
+		Console.write("\{sum}\n")
+	}
+	main()
+	t.expect_output("10\n")
+}
+
+// A zero-argument func parameter (`func (out int) make`) shadows a free
+// function of the same name. The shadowing check only matched signatures
+// with parameters, so `make()` resolved to the free `make(int)` ("Parameters
+// missing for function: make"), and the C closure call took that
+// function's parameter list. A program with its own `make` broke
+// `Map.get_or_insert`, whose parameter has that name.
+pub func test_func_param_shadows_a_same_named_function = (ref Tester t) {
+	func make = (int i, out int) {
+		return i
+	}
+
+	func run = (func(out int) make, out int) {
+		return make()
+	}
+
+	func main = () {
+		var groups = Map<int, List<int>>()
+		ref g = groups.get_or_insert(1, () => List<int>())
+		g.push(make(3))
+		Console.write_line("\{run(() => 5)} \{make(2)} \{groups.get_or_panic(1).length}")
+	}
+	main()
+	t.expect_output("5 2 1\n")
+}
+
+// Calling a func value that returns a value struct. The callee writes its
+// result through x8 (AAPCS64 indirect result), but on aarch64 the call
+// loaded the code pointer into x8 and never pointed x8 at a result buffer,
+// so the lambda wrote through a code address (SIGBUS). Covers a fresh
+// result temp, a declaration that presets x8, and a capturing lambda.
+pub func test_func_value_returning_a_struct = (ref Tester t) {
+	struct Stat {
+		var count = 3
+		var total = 4
+	}
+
+	func build = (func(out Stat) make, out int) {
+		const s = make()
+		return s.count + s.total
+	}
+
+	func twice = (func(out Stat) make, out int) {
+		return make().count + make().total
+	}
+
+	func main = () {
+		var extra = Stat()
+		extra.count = 10
+		Console.write_line("\{build(() => Stat())} \{twice(() => Stat())} \{build(() => extra)}")
+	}
+	main()
+	t.expect_output("7 7 14\n")
+}
+
+// Structs, traits, payload enums and `ref`s ride as addresses through a
+// func value, whether the argument is a local, a parameter, a temporary,
+// a field or a list element.
+pub func test_func_value_taking_structs_traits_enums_and_refs = (ref Tester tester) {
+	pub struct Star {
+		pub var int x
+		pub var int y
+	}
+
+	pub mv struct Named {
+		pub mv string name
+	}
+
+	pub trait Shape {
+		func area = (self, out int)
+	}
+
+	pub struct Square: Shape {
+		pub var int side
+		pub func area = (self, out int) {
+			return self.side * self.side
+		}
+	}
+
+	pub struct Holder {
+		pub var Star star
+	}
+
+	func with_local = (func(Star, out int) pick, out int) {
+		const s = Star(1, 2)
+		return pick(s)
+	}
+
+	func with_param = (Star s, func(Star, out int) pick, out int) {
+		return pick(s)
+	}
+
+	func with_temp = (func(Star, out int) pick, out int) {
+		return pick(Star(3, 4))
+	}
+
+	func with_field = (Holder h, func(Star, out int) pick, out int) {
+		return pick(h.star)
+	}
+
+	func with_rows = (List<Star> rows, func(Star, out int) pick, out int) {
+		var total = 0
+		for row of rows {
+			total += pick(row)
+		}
+		for i of 0..rows.length {
+			total += pick(rows.at(i))
+		}
+		return total
+	}
+
+	func with_named = (Named n, func(Named, out int) pick, out int) {
+		const own = Named("abc")
+		return pick(n) + pick(own)
+	}
+
+	func with_two = (Star a, func(Star, int, Star, out int) pick, out int) {
+		const b = Star(10, 20)
+		return pick(a, 5, b)
+	}
+
+	func with_ref = (func(ref Star) change, out int) {
+		var s = Star(1, 1)
+		change(ref s)
+		return s.x
+	}
+
+	func with_ref_param = (ref Star s, func(ref Star) change) {
+		change(ref s)
+	}
+
+	func with_shape = (func(Shape, out int) pick, out int) {
+		const sq = Square(3)
+		return pick(sq)
+	}
+
+	func generic<T> = (T value, func(T, out int) pick, out int) {
+		return pick(value)
+	}
+
+	func bump = (func(ref int) change, out int) {
+		var n = 1
+		change(ref n)
+		return n
+	}
+
+	pub enum Res {
+		case ok(int n)
+		case bad
+	}
+	func use_enum = (func(Res, out int) pick, out int) {
+		const r = Res.ok(5)
+		return pick(r) + pick(Res.ok(6))
+	}
+
+	func fwd = (Shape s, func(Shape, out int) pick, out int) {
+		return pick(s)
+	}
+
+	pub mv struct Op {
+		pub mv func(Star, out int) run
+	}
+
+	func say = (string n, func(string, Star, out int) pick, out int) {
+		const s = Star(2, 3)
+		return pick(n, s)
+	}
+
+	func swap = (Star s, func(Star, out Star) f, out Star) {
+		const t = f(s)
+		return f(t)
+	}
+
+	pub mv struct Change {
+		pub mv func(ref Star) run
+	}
+
+	func main = () {
+		const sum = (Star s, out int) => s.x * 10 + s.y
+		Console.write_line("\{with_local(sum)}")
+		Console.write_line("\{with_param(Star(5, 6), sum)}")
+		Console.write_line("\{with_temp(sum)}")
+		Console.write_line("\{with_field(Holder(Star(7, 8)), sum)}")
+		var rows = List<Star>()
+		rows.push(Star(1, 1))
+		rows.push(Star(2, 2))
+		Console.write_line("\{with_rows(rows, sum)}")
+		Console.write_line("\{with_named(Named("ab"), (Named n, out int) => n.name.length)}")
+		Console.write_line("\{with_two(Star(1, 2), (Star a, int k, Star b, out int) => a.x + k + b.y)}")
+		Console.write_line("\{with_ref(func (ref Star s) { s.x = 42 })}")
+		var held = Star(0, 0)
+		with_ref_param(ref held, func(ref Star s) { s.x = 9 })
+		Console.write_line("\{held.x}")
+		Console.write_line("\{with_shape((Shape s, out int) => s.area())}")
+		Console.write_line("\{generic(Star(4, 4), (Star s, out int) => s.x)}")
+		const f = sum
+		const local = Star(6, 1)
+		Console.write_line("\{f(local)}")
+		Console.write_line("\{bump(func (ref int n) { n = 7 })}")
+		Console.write_line("\{use_enum(func (Res r, out int) {
+		return match r {
+			case .ok(n) -> n
+			case .bad -> 0
+		}
+		})}")
+		Console.write_line("\{fwd(Square(4), (Shape s, out int) => s.area())}")
+		const op = Op((Star s, out int) => s.x * 10 + s.y)
+		const st = Star(3, 9)
+		Console.write_line("\{op.run(st)}")
+		Console.write_line("\{op.run(Star(1, 5))}")
+		Console.write_line("\{say("four", (string n, Star s, out int) => n.length + s.y)}")
+		const r = swap (Star(1, 2), (Star s, out Star) => Star(s.y, s.x + 10))
+		Console.write_line("\{r.x} \{r.y}")
+		const change = Change(func(ref Star s) { s.x = 88 })
+		var changed = Star(1, 1)
+		change.run(ref changed)
+		Console.write_line("\{changed.x}")
+	}
+	main()
+	tester.expect_output("12
+		"56
+		"34
+		"78
+		"66
+		"5
+		"26
+		"42
+		"9
+		"9
+		"4
+		"61
+		"7
+		"11
+		"16
+		"39
+		"15
+		"7
+		"11 12
+		"88
+	"")
+}
+
+// A `ref string` is one address, so the argument after it stays in place.
+pub func test_func_value_taking_a_ref_string_before_another_argument = (ref Tester t) {
+	func rename = (ref string s, int k) {
+		s = "\{s}\{k}"
+	}
+
+	func apply = (ref string s, func(ref string, int) f) {
+		f(ref s, 7)
+	}
+
+	func word = (int n, out string) {
+		return "a\{n}"
+	}
+
+	func main = () {
+		var s = word(1)
+		apply(ref s, rename)
+		Console.write_line(s)
+	}
+	main()
+	t.expect_output("a17\n")
+}
+
+// The C call casts the code pointer to a type that has to name the concrete
+// struct: a bare `List` isn't a C type.
+pub func test_func_value_and_field_returning_a_generic_struct = (ref Tester t) {
+	struct Dot {
+		var int x
+		var int y
+	}
+
+	mv struct Maker {
+		mv func(int, out List<int>) make
+		mv func(int, out Dot) dot
+	}
+
+	func up_to = (int n, out List<int>) {
+		var xs = List<int>()
+		for i of 0..n {
+			xs.push(i)
+		}
+		return xs
+	}
+
+	func dot_at = (int n, out Dot) => Dot(n, n + 1)
+
+	func twice = (Dot d, out List<Dot>) {
+		var ds = List<Dot>()
+		ds.push(d)
+		ds.push(Dot(d.x * 2, d.y * 2))
+		return ds
+	}
+
+	func total<T> = (T start, func(T, out List<T>) next, func(T, out int) score, out int) {
+		const items = next(start)
+		var sum = 0
+		for item of items {
+			sum += score(item)
+		}
+		return sum
+	}
+
+	func main = () {
+		const func(int, out List<int>) f = up_to
+		const xs = f(3)
+		Console.write_line("\{xs.length}")
+		const m = Maker(up_to, dot_at)
+		const ys = m.make(4)
+		const d = m.dot(5)
+		Console.write_line("\{ys.length} \{d.y}")
+		Console.write_line("\{total(Dot(1, 2), twice, (Dot p, out int) => p.x + p.y)}")
+	}
+	main()
+	t.expect_output("3\n4 6\n9\n")
+}

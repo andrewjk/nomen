@@ -1,0 +1,537 @@
+import System
+import System::Test
+
+pub func test_a_func_typed_local_holding_a_higher_order_function = (ref Tester t) {
+	func apply = (func(out int) f, out int) { return f() }
+	func twice = (func(out int) f, out int) { return f() + f() }
+
+	func main = () {
+		var func(func(out int), out int) g = twice
+		var func(out int) v = () => 21
+		Console.write_line("\{g(v)}")
+	}
+	main()
+	t.expect_output("42\n")
+}
+
+pub func test_higher_order_parameter_passing_a_function_to_a_function = (ref Tester t) {
+	func apply = (func(out int) f, out int) { return f() }
+	func run_with = (func(func(out int), out int) g, func(out int) v, out int) { return g(v) + 1 }
+
+	func main = () {
+		var base = 3
+		Console.write_line("\{run_with(apply, () => base * 2)}")
+	}
+	main()
+	t.expect_output("7\n")
+}
+
+pub func test_a_named_function_as_a_nested_argument_through_a_local_binding = (ref Tester t) {
+	func twice = (func(out int) f, out int) { return f() + f() }
+	func inc = (out int) { return 1 }
+
+	func main = () {
+		var func(func(out int), out int) g = twice
+		Console.write_line("\{g(inc)}")
+	}
+	main()
+	t.expect_output("2\n")
+}
+
+pub func test_closure_factory_a_function_returning_a_lambda = (ref Tester t) {
+	func make_adder = (int n, out func(out int)) {
+		return () => n
+	}
+
+	func main = () {
+		var func(out int) a = make_adder(7)
+		Console.write_line("\{a()} \{a()}")
+	}
+	main()
+	t.expect_output("7 7\n")
+}
+
+pub func test_method_taking_a_higher_order_parameter = (ref Tester t) {
+	struct Engine {
+		var int n
+
+		func run = (
+			self,
+			func(func(out int), out int) g,
+			func(out int) v,
+			out int
+		) { return g(v) + self.n }
+	}
+
+	func apply = (func(out int) f, out int) { return f() }
+
+	func main = () {
+		var e = Engine(5)
+		Console.write_line("\{e.run(apply, () => 10)}")
+	}
+	main()
+	t.expect_output("15\n")
+}
+
+pub func test_a_capturing_inline_lambda_argument_to_a_higher_order_parameter = (ref Tester t) {
+	func apply = (func(out int) f, out int) { return f() }
+	func run_with = (func(func(out int), out int) g, func(out int) v, out int) { return g(v) }
+
+	func main = () {
+		var base = 10
+		Console.write_line("\{run_with(apply, func (out int) { return base * 3 })}")
+	}
+	main()
+	t.expect_output("30\n")
+}
+
+pub func test_a_capturing_lambda_argument_to_a_func_typed_field_call = (ref Tester t) {
+	struct Plug {
+		var func(func(out int), out int) f
+	}
+
+	func apply = (func(out int) g, out int) { return g() }
+
+	func main = () {
+		var base = 10
+		var p = Plug(apply)
+		Console.write_line("\{p.f(func (out int) { return base * 3 })}")
+	}
+	main()
+	t.expect_output("30\n")
+}
+
+pub func test_a_factory_returning_a_named_function = (ref Tester t) {
+	func five = (out int) { return 5 }
+	func make = (out func(out int)) { return five }
+
+	func main = () {
+		var func(out int) f = make()
+		Console.write_line("\{f()}")
+	}
+	main()
+	t.expect_output("5\n")
+}
+
+pub func test_a_trait_method_returning_a_closure_vtable_dispatch = (ref Tester t) {
+	trait Maker {
+		func make = (self, int n, out func(out int))
+	}
+
+	mv struct Adder: Maker {
+		func make = (self, int n, out func(out int)) { return () => n }
+	}
+
+	func main = () {
+		var Maker m = Adder()
+		var func(out int) f = m.make(9)
+		Console.write_line("\{f()}")
+	}
+	main()
+	t.expect_output("9\n")
+}
+
+pub func test_a_factory_produced_closure_is_move_only = (ref Tester t) {
+	t.expect_error(
+		"import System
+		"
+		"func make_adder = (int n, out func (out int)) {
+		"	return () => n
+		"}
+		"
+		"pub func main = (Init init) {
+		"	var func (out int) a = make_adder(7)
+		"	var func (out int) b = a
+		"	Console.write_line(\"\\{a()}\")
+		"}",
+		"use_after_mv",
+		10,
+	)
+}
+
+pub func test_a_local_declared_with_a_func_type = (ref Tester t) {
+	func main = () {
+		var func(int, out int) f = (x) => x * 2
+		Console.write_line("\{f(3)}")
+	}
+	main()
+	t.expect_output("6\n")
+}
+
+pub func test_a_zero_argument_func_type = (ref Tester t) {
+	func main = () {
+		var func(out int) f = () => 7
+		Console.write_line("\{f()}")
+	}
+	main()
+	t.expect_output("7\n")
+}
+
+pub func test_a_void_result_func_type_parameter_and_call = (ref Tester t) {
+	func apply_void = (func(int) f, int x) { f(x) }
+
+	func main = () {
+		apply_void(func(int x) { Console.write_line("\{x}") }, 5)
+	}
+	main()
+	t.expect_output("5\n")
+}
+
+pub func test_a_func_type_parameter_and_return_closure_factory = (ref Tester t) {
+	func run = (func(int, out int) f, int x, out int) { return f(x) }
+
+	func make = (int n, out func(out int)) {
+		return () => n
+	}
+
+	func main = () {
+		var func(out int) make9 = make(9)
+		Console.write_line("\{make9()} \{run((y) => y + 9, 0)}")
+	}
+	main()
+	t.expect_output("9 9\n")
+}
+
+pub func test_higher_order_func_type_nesting = (ref Tester t) {
+	func apply_to = (func(int, out int) f, out int) { return f(2) }
+
+	func main = () {
+		var base = 3
+		Console.write_line("\{apply_to((x) => x * base)}")
+	}
+	main()
+	t.expect_output("6\n")
+}
+
+pub func test_a_deep_nesting_func_inside_func_and_func_inside_func = (ref Tester t) {
+	func apply_to = (func(int, out int) f, out int) { return f(1) }
+	func run = (func(func(int, out int), out int) h, func(int, out int) f, out int) { return h(f) }
+
+	func main = () {
+		var base = 3
+		Console.write_line("\{run(apply_to, (x) => x * base)}")
+	}
+	main()
+	t.expect_output("3\n")
+}
+
+pub func test_the_func_alias_spelling_is_retired = (ref Tester t) {
+	t.expect_error(
+		"import System
+		"
+		"pub func main = (Init init) {
+		"	var Func<int, int> f = (x) => x * 2
+		"	Console.write_line(\"\\{f(3)}\")
+		"}",
+		"unknown_type",
+		4,
+	)
+}
+
+pub func test_out_void_is_rejected = (ref Tester t) {
+	t.expect_error(
+		"import System
+		"
+		"func make = (out void) { }
+		"
+		"pub func main = (Init init) {
+		"	Console.write_line(\"keep\")
+		"}",
+		"void_no_value",
+		3,
+	)
+}
+
+pub func test_the_retired_alias_inside_a_container_argument_is_rejected = (ref Tester t) {
+	t.expect_error(
+		"import System
+		"
+		"pub func main = (Init init) {
+		"	var List<Func<int, int>> fs = List<Func<int, int>>()
+		"	Console.write_line(\"keep\")
+		"}",
+		"unknown_type",
+		4,
+	)
+}
+
+pub func test_arity_mismatch = (ref Tester t) {
+	t.expect_error(
+		"import System
+		"
+		"func two_params = (func (out int) f, int x, out int) { return f() + x }
+		"func run = (func (func (out int), out int) g, func (out int) v, out int) { return g(v) }
+		"pub func main = (Init init) {
+		"	run(two_params, () => 3)
+		"}",
+		"type_mismatch",
+		6,
+	)
+}
+
+pub func test_parameter_type_mismatch_named_function = (ref Tester t) {
+	t.expect_error(
+		"import System
+		"
+		"func takes_int = (int x, out int) => x
+		"func takes_string = (string s, out int) => s.length
+		"func returns_string = (int x, out string) => x.to_string()
+		"
+		"func apply = (func (int, out int) f, int x, out int) { return f(x) }
+		"
+		"pub func main = (Init init) {
+		"	apply(takes_string, 3)
+		"}",
+		"type_mismatch",
+		10,
+	)
+}
+
+pub func test_return_type_mismatch = (ref Tester t) {
+	t.expect_error(
+		"import System
+		"
+		"func takes_int = (int x, out int) => x
+		"func takes_string = (string s, out int) => s.length
+		"func returns_string = (int x, out string) => x.to_string()
+		"
+		"func apply = (func (int, out int) f, int x, out int) { return f(x) }
+		"
+		"pub func main = (Init init) {
+		"	apply(returns_string, 3)
+		"}",
+		"type_mismatch",
+		10,
+	)
+}
+
+pub func test_nested_func_parameter_mismatch = (ref Tester t) {
+	t.expect_error(
+		"import System
+		"
+		"func gives = (func (string, out int) h, out int) { return h(\"x\") }
+		"func wants = (func (func (int, out int), out int) g, out int) { return g(gives) }
+		"pub func main = (Init init) {
+		"	Console.write_line(\"\\{wants(gives)}\")
+		"}",
+		"type_mismatch",
+		6,
+	)
+}
+
+pub func test_func_typed_binding_argument_mismatch = (ref Tester t) {
+	t.expect_error(
+		"import System
+		"
+		"func takes_int = (int x, out int) => x
+		"func takes_string = (string s, out int) => s.length
+		"func returns_string = (int x, out string) => x.to_string()
+		"
+		"func apply = (func (int, out int) f, int x, out int) { return f(x) }
+		"
+		"pub func main = (Init init) {
+		"	var func (string, out int) g = takes_string
+		"	apply(g, 3)
+		"}",
+		"type_mismatch",
+		11,
+	)
+}
+
+pub func test_method_argument_mismatch = (ref Tester t) {
+	t.expect_error(
+		"import System
+		"
+		"func takes_int = (int x, out int) => x
+		"func takes_string = (string s, out int) => s.length
+		"func returns_string = (int x, out string) => x.to_string()
+		"
+		"func apply = (func (int, out int) f, int x, out int) { return f(x) }
+		"
+		"struct Engine {
+		"	func run = (self, func (int, out int) f, int x, out int) { return f(x) }
+		"}
+		"pub func main = (Init init) {
+		"	var Engine e = Engine()
+		"	e.run(takes_string, 3)
+		"}",
+		"type_mismatch",
+		14,
+	)
+}
+
+pub func test_func_typed_field_call_argument_mismatch = (ref Tester t) {
+	t.expect_error(
+		"import System
+		"
+		"func takes_int = (int x, out int) => x
+		"func takes_string = (string s, out int) => s.length
+		"func returns_string = (int x, out string) => x.to_string()
+		"
+		"func apply = (func (int, out int) f, int x, out int) { return f(x) }
+		"
+		"struct Plug {
+		"	var func (func (string, out int), out int) f
+		"}
+		"func apply_s = (func (string, out int) g, out int) { return g(\"x\") }
+		"pub func main = (Init init) {
+		"	var Plug p = Plug(apply_s)
+		"	p.f(takes_int)
+		"}",
+		"type_mismatch",
+		15,
+	)
+}
+
+pub func test_matching_signatures_still_compile = (ref Tester t) {
+	func takes_int = (int x, out int) => x
+	func apply = (func(int, out int) f, int x, out int) { return f(x) }
+	func run = (func(int, out int) g, int x, out int) { return g(x) }
+	func main = () {
+		Console.write_line("\{apply(takes_int, 1)} \{run(takes_int, 2)} \{apply((y) => y + 1, 3)}")
+	}
+	main()
+	t.expect_output("1 2 4\n")
+}
+
+pub func test_returned_named_function_parameter_mismatch = (ref Tester t) {
+	t.expect_error(
+		"import System
+		"
+		"func takes_string = (string s, out int) => s.length
+		"func make = (out func (int, out int)) { return takes_string }
+		"pub func main = (Init init) {
+		"	const f = make()
+		"	Console.write_line(\"\\{f(1)}\")
+		"}",
+		"type_mismatch",
+		4,
+	)
+}
+
+pub func test_returned_function_arity_mismatch = (ref Tester t) {
+	t.expect_error(
+		"import System
+		"
+		"func two = (int a, int b, out int) { return a + b }
+		"func make = (out func (out int)) { return two }
+		"pub func main = (Init init) {
+		"	const f = make()
+		"	Console.write_line(\"\\{f()}\")
+		"}",
+		"type_mismatch",
+		4,
+	)
+}
+
+pub func test_declaration_named_function_return_mismatch = (ref Tester t) {
+	t.expect_error(
+		"import System
+		"
+		"func takes_int = (int x, out int) => x
+		"func takes_string = (string s, out int) => s.length
+		"func returns_string = (int x, out string) => x.to_string()
+		"func two_params = (int a, int b, out int) { return a + b }
+		"
+		"pub func main = (Init init) {
+		"	var func (int, out int) f = returns_string
+		"	Console.write_line(\"\\{f(1)}\")
+		"}",
+		"type_mismatch",
+		9,
+	)
+}
+
+pub func test_declaration_named_function_parameter_mismatch = (ref Tester t) {
+	t.expect_error(
+		"import System
+		"
+		"func takes_int = (int x, out int) => x
+		"func takes_string = (string s, out int) => s.length
+		"func returns_string = (int x, out string) => x.to_string()
+		"func two_params = (int a, int b, out int) { return a + b }
+		"
+		"pub func main = (Init init) {
+		"	var func (int, out int) f = takes_string
+		"	Console.write_line(\"\\{f(1)}\")
+		"}",
+		"type_mismatch",
+		9,
+	)
+}
+
+pub func test_declaration_self_typed_lambda_parameter_mismatch = (ref Tester t) {
+	t.expect_error(
+		"import System
+		"
+		"func takes_int = (int x, out int) => x
+		"func takes_string = (string s, out int) => s.length
+		"func returns_string = (int x, out string) => x.to_string()
+		"func two_params = (int a, int b, out int) { return a + b }
+		"
+		"pub func main = (Init init) {
+		"	var func (int, out int) f = (string s, out int) => 0
+		"	Console.write_line(\"\\{f(1)}\")
+		"}",
+		"type_mismatch",
+		9,
+	)
+}
+
+pub func test_assignment_named_function_return_mismatch = (ref Tester t) {
+	t.expect_error(
+		"import System
+		"
+		"func takes_int = (int x, out int) => x
+		"func takes_string = (string s, out int) => s.length
+		"func returns_string = (int x, out string) => x.to_string()
+		"func two_params = (int a, int b, out int) { return a + b }
+		"
+		"pub func main = (Init init) {
+		"	var func (int, out int) f = takes_int
+		"	f = returns_string
+		"	Console.write_line(\"\\{f(1)}\")
+		"}",
+		"type_mismatch",
+		10,
+	)
+}
+
+pub func test_assignment_func_typed_value_mismatch = (ref Tester t) {
+	t.expect_error(
+		"import System
+		"
+		"func takes_int = (int x, out int) => x
+		"func takes_string = (string s, out int) => s.length
+		"func returns_string = (int x, out string) => x.to_string()
+		"func two_params = (int a, int b, out int) { return a + b }
+		"
+		"pub func main = (Init init) {
+		"	var func (int, out int) f = takes_int
+		"	var func (string, out int) g = takes_string
+		"	f = g
+		"	Console.write_line(\"\\{f(1)}\")
+		"}",
+		"type_mismatch",
+		11,
+	)
+}
+
+pub func test_assignment_arity_mismatch = (ref Tester t) {
+	t.expect_error(
+		"import System
+		"
+		"func takes_int = (int x, out int) => x
+		"func takes_string = (string s, out int) => s.length
+		"func returns_string = (int x, out string) => x.to_string()
+		"func two_params = (int a, int b, out int) { return a + b }
+		"
+		"pub func main = (Init init) {
+		"	var func (int, out int) f = takes_int
+		"	f = two_params
+		"	Console.write_line(\"\\{f(1)}\")
+		"}",
+		"type_mismatch",
+		10,
+	)
+}

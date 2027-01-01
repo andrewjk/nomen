@@ -1,0 +1,68 @@
+import System
+import System::Test
+
+pub func test_loops_that_skip_branch_both_ways_nest_and_leave_early = (ref Tester t) {
+	func sieve = (int n, out int) {
+		if n < 0 {
+			return 0
+		}
+		var flags = Array.with(0 as uint8, n)
+		var count = 0
+		var i = 2
+		while i < n; i += 1 {
+			if i >= 0 && i < flags.length && flags.at(i) == 0 {
+				count += 1
+				var j = i * 2
+				while j < n; j += i {
+					if j >= 0 && j < flags.length {
+						flags.set(j, 1)
+					}
+				}
+			}
+		}
+		return count
+	}
+	func arms = (int n, out int) {
+		var a = 0
+		for i of 0..n {
+			switch {
+				case i % 3 == 0 {
+					a += i
+				}
+				case i % 5 == 0 {
+					a -= 1
+				}
+			}
+		}
+		return a
+	}
+	func pairs = (int n, out int) {
+		var hits = 0
+		for i of 0..n {
+			for j of 0..i {
+				if (i + j) % 7 != 0 {
+					continue
+				}
+				if i * j > 900 {
+					break
+				}
+				hits += 1
+			}
+		}
+		return hits
+	}
+	func countdown = (int n, out int) {
+		var i = n
+		var odd = 0
+		while i > 0; i -= 1 {
+			if i & 1 == 1 {
+				odd += i
+			}
+		}
+		return odd
+	}
+	Console.write_line("\{sieve(10000)} \{sieve(3)} \{sieve(2)} \{sieve(0)}")
+	Console.write_line("\{arms(100)} \{arms(1)} \{arms(0)}")
+	Console.write_line("\{pairs(60)} \{countdown(99)} \{countdown(0)}")
+	t.expect_output("1229 1 0 0\n1670 0 0\n152 2500 0\n")
+}

@@ -1,0 +1,50 @@
+import System
+import System::Test
+
+func drop = (ref List<int> x, out int) {
+	x.clear()
+	return 0
+}
+func bump = (ref int n, out int) {
+	n += 1
+	return 0
+}
+func cut = (ref string s, out int) {
+	s = ""
+	return 0
+}
+func trim = (ref List<int> x, ref int n, out int) {
+	x.clear()
+	x.push(1)
+	n = 0
+	return 0
+}
+func pure = (int n, out int) { return n }
+func item = (List<int> xs, int i: i >= 0 && i < xs.length, int z, out int) { return xs.at(i) + z }
+func same = (List<int> xs, List<int> ys: ys.length == xs.length, int z, out int) { return z }
+func letter = (string s, int i: i >= 0 && i < s.length, int z, out int) { return i + z }
+var shared = List<int>()
+var count = 0
+func wipe = (out int) {
+	shared.clear()
+	return 0
+}
+func tally = (out int) {
+	count += 1
+	return count
+}
+
+func program = () {
+	var a = List<int>()
+	a.push(7)
+	var b = List<int>()
+	b.push(8)
+	var i = 0
+	var t = "abc"
+	if count >= 0 && count < a.length { Console.write("\{item(a, count, tally())}") }
+}
+
+pub func test_a_later_argument_that_writes_another_global = (ref Tester tester) {
+	tester.expect_output("8")
+	program()
+}

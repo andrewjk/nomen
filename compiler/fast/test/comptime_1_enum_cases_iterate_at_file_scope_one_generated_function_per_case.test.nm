@@ -1,0 +1,27 @@
+import System
+import System::Test
+
+pub enum Shape {
+	case circle
+	case square
+}
+
+#for c of META.info(Shape).cases {
+	pub func describe_#{c.name} = (out string) {
+		return "shape: " + c.name
+	}
+}
+
+func program = () {
+	Console.write_line(describe_circle())
+	Console.write_line(describe_square())
+}
+
+// enum cases iterate at file scope — one generated function per case
+// Stage-6 iterable: enum cases. Two halves — `META.info(E).cases` as a
+// `#for` iterable (generate per-case members anywhere), and `#for` inside
+// an enum body generating the enum's own cases (`case #{c.name}`).
+pub func test_enum_cases_iterate_at_file_scope_one_generated_function_per_case = (ref Tester t) {
+	t.expect_output("shape: circle\nshape: square\n")
+	program()
+}

@@ -59,6 +59,17 @@ Time against the current compiler's C through `clang -O2` (best of 3; more than 
 `nbody` is behind because `clang` puts unrelated sums in one vector instruction, and this doesn't. Through C, `particles` is: numbers that
 are written could be a list's length as far as `clang` can tell, so it reads that again each time.
 
+### The tests
+
+`build/nomenf test --in test` runs 8,435 tests in about 25 seconds, where the current compiler's took 13 minutes. They are
+the programs in the tests of the current compiler, with what each has to print or which error it has to have. `--arch c`
+takes 55 seconds (6 files ask for `META.arch`) and `--arch js` 80 (17 files need threads, sockets, TLS or a small stack).
+
+They come from `dev/record.sh`, which runs the current compiler's tests and writes down what each compiles, and
+`dev/convert_tests.mjs test`, which makes a file of each of its files. A program that this compiler treats otherwise is
+left out unless it is in `dev/agreed_tests.txt`; `build/convert_differs.txt` lists them and `dev/new_differs.mjs` shows those that
+`dev/suite.sh` doesn't have.
+
 ### What it was checked against
 
 - The port built by it writes the same code as the port built through `clang`: C for 205 of 205 files, aarch64 for
@@ -154,7 +165,7 @@ It needs the port first (`compiler/tools/dev/build.sh`).
 - `build/nomenf target x.nm -o x`: compile a program. `--release` takes about 4 times as long and makes faster
   programs, without debug information. `--c` goes through C (and with `--names` leaves it there, in `x.c`). `--js` writes JavaScript. `--no-debug` only leaves that out. `--times` shows where the time goes, and `--names` keeps names for crash reports.
 
-In `dev/`:
+`build/nomenf test --in test -f NAME` runs some of the tests. In `dev/`:
 
 - `self.sh`: does it make itself, and the port?
 - `port.sh`: compile the port. `pcmp.sh LIST [aarch64]`: does that port write the same code?

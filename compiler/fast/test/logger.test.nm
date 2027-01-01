@@ -1,0 +1,41 @@
+import System
+import System::IO
+import System::Test
+
+pub func test_levels_named_values_quoting_and_json_in_a_file = (ref Tester tester) {
+	var log = Logger()
+	log.path = "logger_lines.log"
+	var _ = File.delete(log.path)
+	log.debug("hidden")
+	log.info("listening", ["port", "\{8080}"])
+	log.warning("two\nlines \x1b[31m", ["a b", "x y"], ["q", "say \"hi\""], ["e", ""])
+	const child = log.with(["id", "7f3a"])
+	child.error("failed", ["why", "a=b"])
+	log.level = LogLevel.debug
+	log.debug("shown")
+	log.level = LogLevel.off
+	log.error("nothing")
+	Console.write_line("\{log.writes(LogLevel.error)} \{child.writes(LogLevel.info)} \{child.writes(LogLevel.debug)}")
+	const text = File.read_all(log.path) !! ""
+	for line of text.split("\n") {
+		// Without the time, which is always as long.
+		Console.write_line(line.substring(24, line.length))
+	}
+	var json = Logger()
+	json.path = "logger_json.log"
+	json.json = true
+	var _ = File.delete(json.path)
+	json.with(["id", "1"]).info("j\"son\\", ["ü", "tab\t"])
+	const object = File.read_all(json.path) !! ""
+	const start = object.starts_with("{\"time\":\"2")
+	Console.write_line("\{start} " + object.substring(33, object.length))
+	tester.expect_output("false true false
+		" INFO listening port=8080
+		" WARNING two\\nlines \\u001b[31m a b=\"x y\" q=\"say \\\"hi\\\"\" e=\"\"
+		" ERROR failed id=7f3a why=\"a=b\"
+		" DEBUG shown
+		"
+		"true \",\"level\":\"info\",\"message\":\"j\\\"son\\\\\",\"id\":\"1\",\"ü\":\"tab\\t\"}
+		"
+	"")
+}

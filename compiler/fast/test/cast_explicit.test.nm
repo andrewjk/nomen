@@ -1,0 +1,114 @@
+import System
+import System::Test
+
+pub func test_struct_to_struct_cast = (ref Tester t) {
+	struct Dog {
+		var int value
+
+		func #op_as = (self, out Cat) {
+			return Cat(self.value + 1)
+		}
+	}
+
+	struct Cat {
+		var int value
+
+		func to_string = (self, out string) {
+			return "\{self.value}"
+		}
+	}
+
+	const d = Dog(5)
+	const c = d as Cat
+	Console.write(c.to_string())
+	t.expect_output("6")
+}
+
+pub func test_struct_cast_with_field_access = (ref Tester t) {
+	struct Id {
+		var int value
+
+		func #op_as = (self, out Name) {
+			return Name(self.value + 100)
+		}
+	}
+
+	struct Name {
+		var int value
+
+		func to_string = (self, out string) {
+			return "\{self.value}"
+		}
+	}
+
+	const id = Id(5)
+	const name = id as Name
+	Console.write(name.to_string())
+	t.expect_output("105")
+}
+
+pub func test_cast_inside_function = (ref Tester t) {
+	struct Dog {
+		var int value
+
+		func #op_as = (self, out Cat) {
+			return Cat(self.value + 1)
+		}
+	}
+
+	struct Cat {
+		var int value
+
+		func to_string = (self, out string) {
+			return "\{self.value}"
+		}
+	}
+
+	func convert = (Dog d, out string) {
+		const c = d as Cat
+		return c.to_string()
+	}
+
+	const dog = Dog(9)
+	const result = convert(dog)
+	Console.write(result)
+	t.expect_output("10")
+}
+
+pub func test_cast_with_same_value = (ref Tester t) {
+	struct A {
+		var int value
+
+		func #op_as = (self, out B) {
+			return B(self.value)
+		}
+	}
+
+	struct B {
+		var int value
+
+		func to_string = (self, out string) {
+			return "\{self.value}"
+		}
+	}
+
+	const a = A(42)
+	const b = a as B
+	Console.write(b.to_string())
+	t.expect_output("42")
+}
+
+pub func test_cast_with_int_field_directly = (ref Tester t) {
+	struct Wrapped {
+		var int value
+
+		func #op_as = (self, out int) {
+			return self.value
+		}
+	}
+
+	const w = Wrapped(99)
+	const v = w as int
+	Console.write("\{v}")
+	t.expect_output("99")
+}

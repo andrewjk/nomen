@@ -1,0 +1,103 @@
+import System
+import System::Test
+
+pub func test_in_place_push_fast_reserve_end_to_end = (ref Tester t) {
+	mv struct Node {
+		var kind = 1
+		var a = 0
+		var b = -1
+		var c = -1
+	}
+
+	struct Pt {
+		var int kind
+		var int a
+		var int b
+		var int c
+	}
+
+	mv struct Rec {
+		mv string name
+		var int n
+	}
+
+	mv struct Pool {
+		mv nodes = StableList<Node>()
+
+		func add = (ref self { nodes }, int k, out int) {
+			self.nodes.push(Node())
+			const idx = self.nodes.length - 1
+			if idx >= 0 && idx < self.nodes.length {
+				ref Node n = self.nodes.at(idx)
+				n.a = k
+			}
+			return idx
+		}
+	}
+
+	func make = (int i, out Pt) {
+		return Pt(2, i, i * 2, i * 3)
+	}
+
+	func label = (int i, out string) {
+		return "r\{i}"
+	}
+
+	func main = () {
+		var list = List<Pt>()
+		var stable = StableList<Pt>()
+		var names = StableList<string>()
+		var recs = List<Rec>()
+		var pool = Pool()
+		var round = 0
+		while round < 2; round += 1 {
+			var i = 0
+			while i < 600; i += 1 {
+				list.push(make(i))
+				stable.push(make(i + round))
+				names.push(label(i))
+				recs.push(Rec(label(i), i))
+				pool.add(i)
+			}
+			var donor = make(7)
+			stable.push(mv donor)
+			var sum = 0
+			var j = 0
+			while j < stable.length {
+				if j >= 0 && j < stable.length {
+					sum += stable.at(j).a + stable.at(j).c + stable.at(j).kind
+				}
+				j += 1
+			}
+			var k = 0
+			while k < list.length {
+				if k >= 0 && k < list.length {
+					sum += list.at(k).b
+				}
+				k += 1
+			}
+			var m = 0
+			while m < names.length {
+				if m >= 0 && m < names.length && m < recs.length && m < pool.nodes.length {
+					sum += names.at(m).length + recs.at(m).n + pool.nodes.at(m).a + pool.nodes.at(m).b
+				}
+				m += 1
+			}
+			Console.write_line("\{list.length} \{stable.length} \{names.length} \{sum}")
+			// Back into chunk 0: the refill pushes take the inline path again.
+			if 100 <= stable.length {
+				stable.truncate(100)
+			}
+			if 3 <= names.length {
+				names.truncate(3)
+			}
+			if 10 <= pool.nodes.length {
+				pool.nodes.truncate(10)
+			}
+			list = List<Pt>()
+			recs = List<Rec>()
+		}
+	}
+	main()
+	t.expect_output("600 601 600 1440520\n600 701 603 1457014\n")
+}

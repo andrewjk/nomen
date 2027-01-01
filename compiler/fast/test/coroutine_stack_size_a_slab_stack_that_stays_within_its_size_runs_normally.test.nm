@@ -1,0 +1,23 @@
+import System
+import System::Test
+
+func depth = (int n, out int) {
+	if n == 0 {
+		return 0
+	}
+	const below = depth(n - 1)
+	return below + 1
+}
+
+func program = () {
+	Coroutine.set_stack_size(16)
+	async {
+		var t = Coroutine(depth(200)).start()
+		Console.write_line("depth \{t.result() !! 0}")
+	}
+}
+
+pub func test_a_slab_stack_that_stays_within_its_size_runs_normally = (ref Tester tester) {
+	tester.expect_output("depth 200\n")
+	program()
+}

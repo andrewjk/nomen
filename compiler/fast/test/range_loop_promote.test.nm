@@ -1,0 +1,30 @@
+import System
+import System::Test
+
+pub func test_range_loops_with_calls_continue_break_and_a_moving_bound = (ref Tester t) {
+	var items = List<int>()
+	var total = 0
+	const n = items.length + 7
+	for i of 0..n {
+		items.push(i * 3)
+		for _ of 0..i {
+			items.push(1)
+		}
+		if i == 2 {
+			continue
+		}
+		for k of 1..i {
+			total += k
+			if k > 4 {
+				break
+			}
+		}
+	}
+	var m = 3
+	for j of 0..m {
+		m += 1
+		total += j
+	}
+	Console.write("\{items.length} \{total} \{m}\n")
+	t.expect_output("28 37 6\n")
+}

@@ -1,0 +1,41 @@
+import System
+import System::Test
+
+pub func test_is_digit_and_is_alpha_are_ascii_only = (ref Tester t) {
+	var zero = '0'
+	var nine = '9'
+	var slash = '/'
+	var colon = ':'
+	var upper = 'Z'
+	var lower = 'z'
+	var at = '@'
+	var bracket = '['
+	Console.write("\{zero.is_digit()} \{nine.is_digit()} \{slash.is_digit()} \{colon.is_digit()}\n")
+	Console.write("\{upper.is_alpha()} \{lower.is_alpha()} \{at.is_alpha()} \{bracket.is_alpha()}\n")
+	Console.write("\{upper.is_digit()} \{slash.is_alpha()}\n")
+	t.expect_output("true true false false\ntrue true false false\nfalse false\n")
+}
+
+pub func test_is_ascii_space_covers_tab_cr_and_space = (ref Tester tester) {
+	var space = ' '
+	var tab = '\t'
+	var nl = '\n'
+	var cr = '\r'
+	var x = 'x'
+	Console.write("\{space.is_ascii_space()} \{tab.is_ascii_space()} \{nl.is_ascii_space()} \{cr.is_ascii_space()} \{x.is_ascii_space()}\n")
+	tester.expect_output("true true true true false\n")
+}
+
+pub func test_is_alphanumeric_joins_the_two = (ref Tester t) {
+	var d = '7'
+	var a = 'Q'
+	var s = '-'
+	Console.write("\{d.is_alphanumeric()} \{a.is_alphanumeric()} \{s.is_alphanumeric()}\n")
+	t.expect_output("true true false\n")
+}
+
+pub func test_string_trim_uses_the_shared_classifier = (ref Tester tester) {
+	Console.write("[" + "  hi  ".trim() + "]\n")
+	Console.write("[" + "\t\n\r hi \013\014".trim() + "]\n")
+	tester.expect_output("[hi]\n[hi]\n")
+}

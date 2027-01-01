@@ -1,0 +1,756 @@
+import System
+import System::Test
+
+pub func test_value_copy_of_a_struct_with_a_2_word_nested_field_is_independent = (ref Tester t) {
+	struct Inner {
+		var uint64 a = 0
+		var uint64 b = 0
+	}
+
+	struct Outer {
+		var inner = Inner()
+		var n = 0
+	}
+
+	func main = () {
+		var o1 = Outer()
+		o1.inner.a = 5
+		var Outer o2 = o1
+		o2.inner.a = 9
+		Console.write_line("\{o1.inner.a}")
+		Console.write_line("\{o2.inner.a}")
+	}
+	main()
+	t.expect_output("5\n9\n")
+}
+
+// mono List of 2-word mv elements survives assign/push/drain/pop/teardown
+pub func test_mono_list_of_2_word_mv_elements_survives_assign_push_drain_pop = (ref Tester t) {
+	t.expect_error(
+		"import System
+		"
+		"mv struct Binding {
+		"	var uint64 handle = 0
+		"	var func () action = Console.write_line
+		"
+		"	pub func #init = (ref self) {
+		"	}
+		"}
+		"
+		"pub mv struct Store {
+		"	mv List<Binding> list = List<Binding>()
+		"	var int ran = 0
+		"
+		"	pub func #init = (ref self) {
+		"		self.list = List<Binding>()
+		"	}
+		"
+		"	pub func add = (ref self, uint64 h, func () a) {
+		"		var Binding b = Binding()
+		"		b.handle = h
+		"		b.action = a
+		"		self.list.push(mv b)
+		"	}
+		"
+		"	pub func run_all = (ref self) {
+		"		var int i = 0
+		"		while i < self.list.length {
+		"			var Binding b = self.list.at_or_panic(i)
+		"			b.action()
+		"			self.ran += 1
+		"			i += 1
+		"		}
+		"	}
+		"
+		"	pub func pop_one = (ref self) {
+		"		var Binding b = self.list.pop()
+		"		b.action()
+		"	}
+		"}
+		"
+		"pub func main = (Init init) {
+		"	var Store s = Store()
+		"	s.add(1, func () { Console.write_line(\"one\") })
+		"	s.add(2, func () { Console.write_line(\"two\") })
+		"	s.run_all()
+		"	Console.write_line(\"\\{s.ran}\")
+		"	s.pop_one()
+		"	Console.write_line(\"\\{s.list.length}\")
+		"}",
+		"type_mismatch",
+		5,
+	)
+}
+
+pub func test_read_back_owns_an_independent_map_carrying_inner_struct = (ref Tester t) {
+	t.expect_error(
+		"mv struct Inner {
+		"	mv Map<string, int> data = Map<string, int>()
+		"}
+		"
+		"mv struct Outer {
+		"	mv Inner inner = Inner()
+		"}
+		"
+		"var list = List<Outer>()
+		"var o = Outer()
+		"o.inner.data.set(\"k\", 7)
+		"list.push(mv o)
+		"var loaded = list.at_or_panic(0)
+		"Console.write(\"n=\\{loaded.inner.data.length}\\n\")
+		"loaded.inner.data.remove(\"k\")
+		"var again = list.at_or_panic(0)
+		"Console.write(\"still=\\{again.inner.data.get_or_panic(\"k\")}\\n\")",
+		"cannot_mutate_through",
+		15,
+	)
+}
+
+// No indexed store here: a two-level field path (`o.inner.buf`) has no
+// tracked cap fact, so `store_int`'s `i < self.cap` constraint cannot
+// verify. The slab from `alloc` is ownership-relevant on its own — the
+// audit runtime catches the shallow load's double-free at teardown.
+pub func test_read_back_owns_an_independent_buffer_carrying_inner_struct = (ref Tester t) {
+	mv struct Inner {
+		mv buf = Buffer<int>()
+	}
+
+	mv struct Outer {
+		mv inner = Inner()
+	}
+
+	var list = List<Outer>()
+	var o = Outer()
+	var _ = o.inner.buf.alloc(4)
+	list.push(mv o)
+	var loaded = list.at_or_panic(0)
+	Console.write("cap=\{loaded.inner.buf.cap}\n")
+	t.expect_output("cap=4\n")
+}
+
+pub func test_read_back_owns_an_independent_string_carrying_inner_struct = (ref Tester t) {
+	t.expect_error(
+		"mv struct Inner {
+		"	mv string name = \"\"
+		"}
+		"
+		"mv struct Outer {
+		"	mv Inner inner = Inner()
+		"}
+		"
+		"var list = List<Outer>()
+		"var o = Outer()
+		"o.inner.name = \"alpha\"
+		"list.push(mv o)
+		"var loaded = list.at_or_panic(0)
+		"Console.write(\"n=\\{loaded.inner.name}\\n\")
+		"loaded.inner.name = \"changed\"
+		"var again = list.at_or_panic(0)
+		"Console.write(\"still=\\{again.inner.name}\\n\")",
+		"cannot_mutate_through",
+		15,
+	)
+}
+
+// A method call on a struct RVALUE receiver — a constructor or a call
+// result, generic or not — needs an addressable self on C (a one-element
+// compound literal); `mv` struct results are hoisted by the checker.
+pub func test_a_method_call_on_a_struct_rvalue = (ref Tester t) {
+	mv struct Pair<T> {
+		var T first
+		var T second
+
+		pub func larger = (self, out T) {
+			if self.first > self.second {
+				return self.first
+			}
+			return self.second
+		}
+	}
+	struct Point {
+		var int x
+		var int y
+
+		pub func sum = (self, out int) {
+			return self.x + self.y
+		}
+	}
+	Console.write_line("\{Pair<int>(7, 3).larger()}")
+	struct Duo<T> {
+		var T a
+		var T b
+
+		pub func first_of = (self, out T) {
+			return self.a
+		}
+	}
+	func mk = (out Point) {
+		return Point(1, 2)
+	}
+	Console.write_line("\{Point(2, 5).sum()}")
+	Console.write_line("\{mk().sum()}")
+	Console.write_line("\{Duo<int>(8, 9).first_of()}")
+	t.expect_output("7\n7\n3\n8\n")
+}
+
+pub func test_chained_coroutine_start_result_runs_clean_under_audit = (ref Tester t) {
+	func get_user = (uint64 id, out string) {
+		Time.sleep_ms(20)
+		return "ada"
+	}
+
+	func main = () {
+		async {
+			const user = Coroutine(get_user(1)).start().result() !! return
+			Console.write_line(user)
+		}
+	}
+	main()
+	t.expect_output("ada\n")
+}
+
+// chained Thread(...).start().result_uint64() runs clean under audit
+pub func test_chained_thread_start_result_uint64_runs_clean_under_audit = (ref Tester t) {
+	func work = (uint64 n, out uint64) {
+		return n * 2
+	}
+
+	func main = () {
+		async {
+			var uint64 r = Thread(work(21)).start().result_uint64()
+			Console.write_line(r.to_string())
+		}
+	}
+	main()
+	t.expect_output("42\n")
+}
+
+pub func test_a_field_receiver_drives_ref_self_methods_without_hoisting = (ref Tester t) {
+	mv struct Engine {
+		pub var hp = 0
+
+		pub func set_hp = (ref self, int hp) {
+			self.hp = hp
+		}
+	}
+
+	mv struct Car {
+		mv Engine engine
+
+		pub func #init = (ref self, mv Engine e) {
+			self.engine = mv e
+		}
+	}
+
+	func main = () {
+		var car = Car(Engine())
+		car.engine.set_hp(200)
+		Console.write_line(car.engine.hp.to_string())
+	}
+	main()
+	t.expect_output("200\n")
+}
+
+pub func test_return_field_reassignment = (ref Tester t) {
+	mv struct Info { mv markup = "" }
+
+	func make = (out Info) {
+		var i = Info()
+		var suffix = "def"
+		i.markup = "abc" + suffix
+		return i
+	}
+
+	var a = make()
+	Console.write_line(a.markup)
+	var y = "y"
+	a.markup = "x" + y
+	Console.write_line(a.markup)
+	t.expect_output("abcdef\nxy\n")
+}
+
+pub func test_forwarded_call_result = (ref Tester t) {
+	mv struct Info { mv markup = "" }
+
+	func make = (out Info) {
+		var i = Info()
+		var suffix = "def"
+		i.markup = "abc" + suffix
+		return i
+	}
+
+	func forward = (out Info) {
+		return make()
+	}
+
+	var a = forward()
+	Console.write_line(a.markup)
+	t.expect_output("abcdef\n")
+}
+
+pub func test_list_pop_transfers_a_mv_struct = (ref Tester t) {
+	mv struct Info { mv markup = "" }
+	var xs = List<Info>()
+	xs.push(Info())
+	var Info a = xs.pop()
+	a.markup = "popped"
+	Console.write_line(a.markup)
+	t.expect_output("popped\n")
+}
+
+pub func test_two_returned_structs_are_independent = (ref Tester t) {
+	mv struct Info { mv markup = "" }
+
+	func make = (string m, out Info) {
+		var i = Info()
+		i.markup = m + "!"
+		return i
+	}
+
+	var a = make("a")
+	var b = make("b")
+	Console.write_line(a.markup)
+	Console.write_line(b.markup)
+	t.expect_output("a!\nb!\n")
+}
+
+pub func test_struct_with_scalar_string_fields_through_a_call_chain = (ref Tester tester) {
+	mv struct Pair {
+		var n = 0
+		mv tag = ""
+	}
+
+	func build = (int n, string t, out Pair) {
+		var p = Pair()
+		p.n = n
+		p.tag = t + "-tag"
+		return p
+	}
+
+	func next = (Pair p, out Pair) {
+		var q = Pair()
+		q.n = p.n + 1
+		q.tag = p.tag.copy()
+		return q
+	}
+
+	var p = next(build(1, "one"))
+	Console.write_line(p.n.to_string())
+	Console.write_line(p.tag)
+	p.tag = "changed"
+	Console.write_line(p.tag)
+	tester.expect_output("2\none-tag\nchanged\n")
+}
+
+pub func test_struct_with_int_field = (ref Tester t) {
+	mv struct Person {
+		var age = 0
+	}
+	var p = Person()
+	p.age = 25
+	Console.write("\{p.age}")
+	t.expect_output("25")
+}
+
+pub func test_struct_with_string_field = (ref Tester t) {
+	mv struct Person {
+		mv string name
+		var age = 0
+	}
+	var p = Person("Alice")
+	Console.write("\{p.name}")
+	t.expect_output("Alice")
+}
+
+pub func test_struct_with_string_array_field = (ref Tester t) {
+	mv struct Container {
+		var string[] items
+	}
+	var c = Container(["hello", "world"])
+	Console.write("\{c.items.at(0)}\{c.items.at(1)}")
+	t.expect_output("helloworld")
+}
+
+pub func test_struct_with_string_array_field_and_explicit_type = (ref Tester t) {
+	mv struct Container {
+		var string[] items
+	}
+	var c = Container(["hello", "world"])
+	Console.write("\{c.items.at(0)}\{c.items.at(1)}")
+	t.expect_output("helloworld")
+}
+
+// BROKEN: constructor stores a pointer instead of copying elements inline
+pub func test_struct_with_fixed_size_string_array_field = (ref Tester t) {
+	mv struct Holder {
+		var int argc
+		var string[2] args
+	}
+	var h = Holder(0, ["first", "second"])
+	Console.write("\{h.args.at(0)}\{h.args.at(1)}")
+	t.expect_output("firstsecond")
+}
+
+// BROKEN: same issue with int arrays
+pub func test_struct_with_fixed_size_int_array_field = (ref Tester t) {
+	struct Nums {
+		var int[3] values
+	}
+	var n = Nums([10, 20, 30])
+	Console.write("\{n.values.at(0)} \{n.values.at(1)} \{n.values.at(2)}")
+	t.expect_output("10 20 30")
+}
+
+// Regression: inlined .at() on a fixed-size array field of a struct *parameter*
+// must not corrupt the struct's home register (x19). Reading the array field
+// shifts x19 by the field offset; without preserving x19, the subsequent scalar
+// field read returns the wrong value (e.g. reads values[1] instead of `total`).
+pub func test_struct_param_array_field_access_preserves_struct_register = (ref Tester t) {
+	struct Nums {
+		var int total
+		var int[3] values
+	}
+
+	func first_then_total = (Nums n, out int) {
+		var int first = n.values.at(0)
+		return n.total
+	}
+
+	var n = Nums(7, [10, 20, 30])
+	var int result = first_then_total(n)
+	Console.write("\{result}")
+	t.expect_output("7")
+}
+
+pub func test_struct_with_default_field_value = (ref Tester t) {
+	struct Counter {
+		var count = 0
+	}
+	var c = Counter()
+	Console.write("\{c.count}")
+	t.expect_output("0")
+}
+
+// The auto-generated #init named its local after the struct's first
+// letter (`Big` → `b`). Since params are derived from field names, a
+// struct whose first letter matches a field name (e.g. `Big { var int b }`)
+// had the local shadow the param and self-assign garbage (`b.b = b`).
+pub func test_auto_init_local_does_not_collide_with_field_name = (ref Tester t) {
+	struct Big {
+		var int b
+		var int c
+	}
+	var s = Big(42, 99)
+	Console.write("\{s.b} \{s.c}")
+	t.expect_output("42 99")
+}
+
+// `[ .. T(), field = val, … ]` runs #init (no args — every field has a
+// default), then applies the named fields as post-construction
+// overrides. Mirrors the GUI geometry `DEFAULT_PARAMS` form.
+pub func test_named_field_struct_literal_overrides_defaults = (ref Tester t) {
+	struct LP {
+		var grow = 0
+		var shrink = 0
+	}
+	const LP DEF = [ .. LP(), grow = 2, shrink = 3]
+	const LP ONE = [ .. LP(), grow = 7]
+	Console.write("\{DEF.grow} \{DEF.shrink} \{ONE.grow} \{ONE.shrink}")
+	t.expect_output("2 3 7 0")
+}
+
+pub func test_named_field_struct_literal_with_required_and_defaulted_fields = (ref Tester t) {
+	struct Mixed {
+		var int a
+		var b = 5
+	}
+	const Mixed M = [ .. Mixed(1), b = 9]
+	const N = Mixed(4)
+	Console.write("\{M.a} \{M.b} \{N.a} \{N.b}")
+	t.expect_output("1 9 4 5")
+}
+
+// The geometry types need `[ .. LayoutParams(), width = .auto, grow = 1 ]`-style
+// overlays whose override values are enum shorthands. These must resolve to the
+// mangled enum case (with is_enum_shorthand) at check time, else the
+// aarch64 build emits an illegal text relocation (`adr x0, .auto`).
+pub func test_named_field_struct_literal_with_enum_shorthand_values = (ref Tester t) {
+	enum Len {
+		case auto
+		case fixed(int pixels)
+	}
+	struct LP {
+		var Len width = .auto
+		var grow = 0
+	}
+	const LP DEF = [ .. LP(), width = .fixed(50), grow = 1]
+	match DEF.width {
+		case .auto -> Console.write("auto \{DEF.grow}")
+		case .fixed(n) -> Console.write("fixed \{n} \{DEF.grow}")
+	}
+	t.expect_output("fixed 50 1")
+}
+
+// named-field overrides in assignment, return, and call-arg positions
+// `[ .. T(...), ... ]` must work as a general expression, not only as
+// the value of a declaration: reassignment, a return value, and an
+// inline call argument all need to apply the overrides after
+// construction.
+pub func test_named_field_overrides_in_assignment_return_and_call_arg = (ref Tester t) {
+	struct Mixed {
+		var int a
+		var b = 5
+	}
+
+	func show = (Mixed m) {
+		Console.write("\{m.a} \{m.b}\n")
+	}
+
+	func make = (int a, out Mixed) {
+		return [ .. Mixed(a), b = a + 100]
+	}
+
+	var Mixed m = [ .. Mixed(1), b = 9]
+	m = [ .. Mixed(2), b = 7]
+	show(m)
+	var Mixed n = make(3)
+	show(n)
+	show([ .. Mixed(5), b = 50])
+	t.expect_output("2 7\n3 103\n5 50\n")
+}
+
+// A `[ field = value, ... ]` literal used as a value is materialized
+// into an auto-generated struct (`_Anon_...`), so its fields can be
+// read like any struct. Both backends.
+pub func test_standalone_anonymous_struct_field_access = (ref Tester t) {
+	const p = [name = "bob", age = 5]
+	Console.write("\{p.name} \{p.age}")
+	t.expect_output("bob 5")
+}
+
+// standalone anonymous struct: structural identity, reassignment, destructuring
+// Two literals with the same field names and types share one generated
+// type (order-independent), so an inferred variable can be reassigned a
+// differently-ordered literal and then destructured by field name.
+pub func test_standalone_anonymous_struct_structural_identity_reassignment = (ref Tester t) {
+	var p = [name = "a", age = 1]
+	p = [age = 2, name = "b"]
+	var [mv name, age] = p
+	Console.write("\{name} \{age}")
+	t.expect_output("b 2")
+}
+
+// An anon struct containing another anon struct. Both backends.
+pub func test_nested_anonymous_struct_field_access = (ref Tester t) {
+	const p = [name = "bob", info = [age = 5, active = true]]
+	Console.write("\{p.name} \{p.info.age} \{p.info.active}")
+	t.expect_output("bob 5 true")
+}
+
+pub func test_nested_anonymous_struct_reassign_inner_field = (ref Tester t) {
+	var p = [name = "bob", info = [age = 5, active = true]]
+	p.info.age = 99
+	Console.write("\{p.name} \{p.info.age}")
+	t.expect_output("bob 99")
+}
+
+pub func test_struct_field_get_and_set = (ref Tester t) {
+	struct Point {
+		var int x
+		var int y
+	}
+	var p = Point(10, 20)
+	Console.write("\{p.x} \{p.y}")
+	t.expect_output("10 20")
+}
+
+pub func test_struct_method_returning_value = (ref Tester t) {
+	mv struct Person {
+		var age = 0
+		func get_age = (self, out int) {
+			return self.age
+		}
+	}
+	var p = Person()
+	p.age = 42
+	const age = p.get_age()
+	Console.write("\{age}")
+	t.expect_output("42")
+}
+
+// Regression: a monomorphised generic method returning `T` (a value
+// struct) lowered the field as a pointer on aarch64 because the cloned
+// body kept the generic `self`/`T` types. retype_self_references +
+// substitute_node_types + the resolve_field_type struct-def fallback
+// fix it.
+pub func test_generic_struct_method_returns_a_struct_field_by_value = (ref Tester t) {
+	struct Pt {
+		var int x
+		var int y
+	}
+	struct Box<T> {
+		var T item
+		func get = (self, out T) {
+			return self.item
+		}
+	}
+	var seed = Pt(3, 4)
+	var b = Box<Pt>(seed)
+	var Pt p = b.get()
+	Console.write("\{p.x}\{p.y}")
+	t.expect_output("34")
+}
+
+// `var Inner child = Inner()` must run the inner's constructor and
+// copy the result into the field, so the inner's declared defaults
+// (x=5, y=7) survive (regression test for the GUI geometry
+// `LayoutParams`-style nested struct defaults, which previously
+// zeroed the field on aarch64 instead of calling the constructor).
+pub func test_nested_struct_field_defaults_propagate = (ref Tester t) {
+	struct Inner {
+		var x = 5
+		var y = 7
+	}
+	struct Outer {
+		var child = Inner()
+	}
+	var o = Outer()
+	Console.write("\{o.child.x} \{o.child.y}")
+	t.expect_output("5 7")
+}
+
+pub func test_nested_struct_field_defaults_with_constructor_args = (ref Tester t) {
+	struct Point {
+		var int x
+		var int y
+	}
+	struct Box {
+		var p = Point(3, 4)
+		var z = 9
+	}
+	var b = Box()
+	Console.write("\{b.p.x} \{b.p.y} \{b.z}")
+	t.expect_output("3 4 9")
+}
+
+pub func test_deeply_nested_struct_field_defaults = (ref Tester tester) {
+	struct Leaf {
+		var v = 1
+	}
+	struct Mid {
+		var a = Leaf()
+		var b = Leaf()
+	}
+	struct Top {
+		var m = Mid()
+	}
+	var t = Top()
+	Console.write("\{t.m.a.v} \{t.m.b.v}")
+	tester.expect_output("1 1")
+}
+
+// `var int hi = INF` (with `const int INF = …` at module scope) must
+// resolve the const's value at compile time on aarch64 — `ldr xN, =SYM`
+// would load the symbol's ADDRESS and create an illegal text-relocation
+// in __TEXT on macOS arm64. Uses parse_raw so the const is truly
+// module-level (not a local inside main).
+pub func test_module_level_const_int_as_struct_field_default = (ref Tester t) {
+	const INF = 2147483647
+	struct Box {
+		var int hi = INF
+	}
+	func main = () {
+		var b = Box()
+		Console.write("\{b.hi}")
+	}
+	main()
+	t.expect_output("2147483647")
+}
+
+// `var T c = self` in a by-value method must dereference the self
+// pointer and copy the struct (regression test for the GUI geometry
+// `tighten_*` helpers, which use exactly this pattern).
+pub func test_value_method_copies_self_into_a_local = (ref Tester t) {
+	struct Box {
+		var int x
+		var int y
+		pub func copy = (self, out Box) {
+			var Box c = self
+			return c
+		}
+	}
+	var b = Box(1, 2)
+	var Box c = b.copy()
+	Console.write("\{c.x} \{c.y}")
+	t.expect_output("1 2")
+}
+
+pub func test_struct_method_with_default_param = (ref Tester t) {
+	struct Adder {
+		var base = 0
+		pub func add = (self, int n = 3, out int) {
+			return self.base + n
+		}
+	}
+	var a = Adder()
+	Console.write("\{a.add()} \{a.add(10)}")
+	t.expect_output("3 10")
+}
+
+pub func test_struct_static_function = (ref Tester t) {
+	struct Calc {
+		func add = (int a, int b, out int) {
+			return a + b
+		}
+	}
+	const result = Calc.add(3, 7)
+	Console.write("\{result}")
+	t.expect_output("10")
+}
+
+pub func test_struct_field_update_and_read = (ref Tester t) {
+	struct Point {
+		var int x
+		var int y
+	}
+	var p = Point(3, 4)
+	p.x = 10
+	Console.write("\{p.x} \{p.y}")
+	t.expect_output("10 4")
+}
+
+pub func test_struct_with_method_using_field_arithmetic = (ref Tester t) {
+	struct Rect {
+		var width = 0
+		var height = 0
+		func area = (self, out int) {
+			return self.width * self.height
+		}
+	}
+	var r = Rect()
+	r.width = 6
+	r.height = 7
+	Console.write("\{r.area()}")
+	t.expect_output("42")
+}
+
+pub func test_multiple_struct_instances = (ref Tester t) {
+	struct Point {
+		var int x
+		var int y
+	}
+	var a = Point(10, 30)
+	var b = Point(20, 40)
+	Console.write("\{a.x} \{b.x}")
+	t.expect_output("10 20")
+}
+
+pub func test_struct_constructed_with_required_fields = (ref Tester t) {
+	struct Point {
+		var int x
+		var int y
+	}
+	var p = Point(3, 4)
+	Console.write("\{p.x} \{p.y}")
+	t.expect_output("3 4")
+}

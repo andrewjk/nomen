@@ -1,0 +1,24 @@
+import System
+import System::Test
+
+trait Greeter { func greet = (self, out string) }
+mv struct Dog: Greeter {
+	func greet = (self, out string) { return "woof" }
+}
+func make = (out Greeter) {
+	return Dog()
+}
+var Greeter g = make()
+var Greeter h = mv g
+func readg = (out string) {
+	return h.greet()
+}
+func program = () {
+	Console.write("\{readg()}")
+}
+
+// a trait global from a free-function return and a moved trait local
+pub func test_a_trait_global_from_a_free_function_return_and_a_moved_trait = (ref Tester t) {
+	t.expect_output("woof")
+	program()
+}

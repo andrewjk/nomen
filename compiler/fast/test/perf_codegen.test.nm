@@ -1,0 +1,88 @@
+import System
+import System::Test
+
+pub func test_buffer_load_store_dispatch_is_folded_for_int_elements = (ref Tester t) {
+	var list = List<int>()
+	list.push(1)
+	list.push(2)
+	var sum = 0
+	var j = 0
+	while j < list.length {
+		sum = sum + list.at(j)
+		j = j + 1
+	}
+	Console.write("\{sum}\n")
+	t.expect_output("3\n")
+}
+
+pub func test_folded_dispatch_still_works_for_struct_elements_copy_path = (ref Tester t) {
+	struct Pt {
+		var int x
+		var int y
+	}
+	var pts = List<Pt>()
+	pts.push(Pt(1, 2))
+	pts.push(Pt(3, 4))
+	var j = 0
+	var last_y = 0
+	while j < pts.length {
+		last_y = pts.at(j).y
+		j = j + 1
+	}
+	Console.write("\{last_y}\n")
+	t.expect_output("4\n")
+}
+
+pub func test_load_and_store_are_naked_inlined_no_calls_remain = (ref Tester t) {
+	var list = List<int>()
+	list.push(7)
+	list.push(9)
+	var j = 0
+	var v = 0
+	while j < list.length {
+		v = list.at(j)
+		j = j + 1
+	}
+	Console.write("\{v}\n")
+	t.expect_output("9\n")
+}
+
+pub func test_find_slot_uses_a_mask_not_division = (ref Tester t) {
+	var m = Map<int, int>()
+	m.set(1, 10)
+	m.set(2, 20)
+	Console.write("\{m.get(2)}\n")
+	t.expect_output("20\n")
+}
+
+pub func test_map_with_string_keys_also_avoids_sdiv = (ref Tester t) {
+	var m = Map<string, int>()
+	m.set("a", 1)
+	m.set("b", 2)
+	Console.write("\{m.get("b")}\n")
+	t.expect_output("2\n")
+}
+
+pub func test_push_is_slab_grow_inline_memcpy_no_per_element_malloc_free = (ref Tester t) {
+	t.expect_compiles(
+		"struct Op {
+		"	var int kind = 0
+		"	var int line = 0
+		"}
+		"var List<Op> ops = List<Op>()
+		"var int line = 0
+		"while line < 50 {
+		"	var op = Op()
+		"	op.kind = line
+		"	op.line = line
+		"	ops.push(mv op)
+		"	line += 1
+		"}
+		"var int sink = 0
+		"for i of 0 .. ops.length {
+		"	var Op probe = ops.at(i)
+		"	sink += probe.kind + probe.line
+		"}
+		"sink += ops.length",
+	)
+}

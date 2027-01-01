@@ -1,0 +1,733 @@
+import System
+import System::Test
+import System::Text
+
+pub func test_a_map_with_class_or_trait_values_rejects_copy = (ref Tester t) {
+	t.expect_error(
+		"trait Animal {
+		"	pub func speak = (self, out string)
+		"}
+		"
+		"mv struct Dog: Animal {
+		"	pub func speak = (self, out string) {
+		"		return \"woof\"
+		"	}
+		"}
+		"
+		"pub func main = () {
+		"	var m = Map<string, Animal>()
+		"	m.set(\"d\", Dog())
+		"	var c = m.copy()
+		"}",
+		"copy_shares_elements",
+		14,
+	)
+}
+
+pub func test_a_list_of_such_maps_rejects_copy_too = (ref Tester t) {
+	t.expect_error(
+		"trait Animal {
+		"	pub func speak = (self, out string)
+		"}
+		"
+		"mv struct Dog: Animal {
+		"	pub func speak = (self, out string) {
+		"		return \"woof\"
+		"	}
+		"}
+		"
+		"pub func main = () {
+		"	var l = List<Map<string, Animal>>()
+		"	var c = l.copy()
+		"}",
+		"copy_shares_elements",
+		13,
+	)
+}
+
+pub func test_a_struct_with_no_deep_copy_a_box_field_blocks_a_map_copy = (ref Tester t) {
+	t.expect_error(
+		"mv struct Handle {
+		"	mv Box<int> b
+		"}
+		"pub func main = () {
+		"	var m = Map<string, Handle>()
+		"	var c = m.copy()
+		"}",
+		"copy_shares_elements",
+		6,
+	)
+}
+
+pub func test_a_map_of_copyable_values_still_copies = (ref Tester t) {
+	mv struct Tag {
+		mv string name
+	}
+	func main = () {
+		var m = Map<string, Tag>()
+		m.set("a".copy(), Tag("x".copy()))
+		var c = m.copy()
+		m.set("a".copy(), Tag("y".copy()))
+		Console.write(c.get_or_panic("a").name + m.get_or_panic("a").name)
+	}
+	main()
+	t.expect_output("xy")
+}
+
+// behavioral: limb loop with carry ifs prints exact results on both backends
+pub func test_behavioral_limb_loop_with_carry_ifs_prints_exact_results_on = (ref Tester t) {
+	t.expect_error(
+		"var buf = Buffer<uint64>()
+		"buf.alloc_int(8)
+		"var carry = 0
+		"var i = 0
+		"while i < 6; i += 1 {
+		"	const uint64 v = buf.load_int(i) as uint64
+		"	const uint64 sum = v + (5 as uint64)
+		"	if sum < v {
+		"		carry += 1
+		"	}
+		"	buf.store_int(i, sum as int)
+		"}
+		"Console.write(\"\\{buf.load_int(0)} \\{buf.load_int(5)} \\{carry}\")",
+		"cannot_access_function",
+		2,
+	)
+}
+
+pub func test_copy_skips_the_user_s_init = (ref Tester t) {
+	mv struct S {
+		mv string s
+		var int k
+		var Array<int> xs = Array.with(0, 2)
+
+		#init = (ref self, int n) {
+			self.s = "x" + "y"
+			self.k = n
+		}
+	}
+
+	mv struct Outer {
+		mv S inner
+		mv string name
+	}
+
+	func show = (Array<S> a) {
+		for e of a {
+			Console.write("\{e.s}\{e.k}\{e.xs.length} ")
+		}
+	}
+
+	func run = () {
+		var a = S(3)
+		var b = a.copy()
+		b.k = 4
+		b.s = "q" + "r"
+		Console.write("\{a.s}\{a.k} \{b.s}\{b.k} ")
+	}
+
+	func main = () {
+		run()
+		Console.write_line("")
+	}
+	main()
+	t.expect_output("xy3 qr4 \n")
+}
+
+pub func test_a_nested_struct_field_copies_through_it = (ref Tester tester) {
+	mv struct S {
+		mv string s
+		var int k
+		var Array<int> xs = Array.with(0, 2)
+
+		#init = (ref self, int n) {
+			self.s = "x" + "y"
+			self.k = n
+		}
+	}
+
+	mv struct Outer {
+		mv S inner
+		mv string name
+	}
+
+	func show = (Array<S> a) {
+		for e of a {
+			Console.write("\{e.s}\{e.k}\{e.xs.length} ")
+		}
+	}
+
+	func run = () {
+		var t = Outer(S(4), "n" + "m")
+		const u = t.copy()
+		t.inner.k = 6
+		Console.write("\{u.inner.k}\{u.inner.s}\{u.name} \{t.inner.k} ")
+	}
+
+	func main = () {
+		run()
+		Console.write_line("")
+	}
+	main()
+	tester.expect_output("4xynm 6 \n")
+}
+
+pub func test_array_copy_with_and_set_copy_the_elements = (ref Tester t) {
+	mv struct S {
+		mv string s
+		var int k
+		var Array<int> xs = Array.with(0, 2)
+
+		#init = (ref self, int n) {
+			self.s = "x" + "y"
+			self.k = n
+		}
+	}
+
+	mv struct Outer {
+		mv S inner
+		mv string name
+	}
+
+	func show = (Array<S> a) {
+		for e of a {
+			Console.write("\{e.s}\{e.k}\{e.xs.length} ")
+		}
+	}
+
+	func run = () {
+		var a = Array.with(S(1), 2)
+		const b = a.copy()
+		a.set(0, S(5))
+		show(a)
+		show(b)
+	}
+
+	func main = () {
+		run()
+		Console.write_line("")
+	}
+	main()
+	t.expect_output("xy52 xy12 xy12 xy12 \n")
+}
+
+pub func test_and_copy_the_elements = (ref Tester t) {
+	mv struct S {
+		mv string s
+		var int k
+		var Array<int> xs = Array.with(0, 2)
+
+		#init = (ref self, int n) {
+			self.s = "x" + "y"
+			self.k = n
+		}
+	}
+
+	mv struct Outer {
+		mv S inner
+		mv string name
+	}
+
+	func show = (Array<S> a) {
+		for e of a {
+			Console.write("\{e.s}\{e.k}\{e.xs.length} ")
+		}
+	}
+
+	func run = () {
+		var a = Array.with(S(1), 1)
+		show(a + a)
+		show(a * 2)
+	}
+
+	func main = () {
+		run()
+		Console.write_line("")
+	}
+	main()
+	t.expect_output("xy12 xy12 xy12 xy12 \n")
+}
+
+pub func test_an_init_with_the_fields_own_parameter_types = (ref Tester t) {
+	mv struct N {
+		mv string s
+
+		#init = (ref self, string name) {
+			self.s = name + "!"
+		}
+	}
+
+	func run = () {
+		var a = N("a" + "b")
+		const b = a.copy()
+		var xs = Array.with(N("c"), 2)
+		const ys = xs.copy()
+		xs.set(0, N("d"))
+		Console.write("\{a.s} \{b.s} ")
+		for y of ys {
+			Console.write("\{y.s} ")
+		}
+		Console.write("\{xs.at(0).s}")
+	}
+
+	func main = () {
+		run()
+		Console.write_line("")
+	}
+	main()
+	t.expect_output("ab! ab! c! c! d!\n")
+}
+
+pub func test_the_field_wise_constructor_is_not_callable = (ref Tester t) {
+	t.expect_error(
+		"import System
+		"
+		"mv struct S {
+		"	mv string s
+		"	var int k
+		"	var Array<int> xs = Array.with(0, 2)
+		"
+		"	#init = (ref self, int n) {
+		"		self.s = \"x\" + \"y\"
+		"		self.k = n
+		"	}
+		"}
+		"
+		"mv struct Outer {
+		"	mv S inner
+		"	mv string name
+		"}
+		"
+		"func show = (Array<S> a) {
+		"	for e of a {
+		"		Console.write(\"\\{e.s}\\{e.k}\\{e.xs.length} \")
+		"	}
+		"}
+		"
+		"pub func main = () {
+		"	const a = S(\"a\", 1)
+		"}",
+		"type_mismatch",
+		26,
+	)
+}
+
+pub func test_copy_is_independent_writes_to_the_copy_don_t_escape = (ref Tester t) {
+	mv struct Info { mv string name = "" var int n = 0 }
+	var a = Info()
+	a.name = "x"
+	var Info b = a.copy()
+	b.name = "y"
+	b.n = 2
+	Console.write_line(a.name)
+	Console.write_line(b.name)
+	Console.write_line(a.n.to_string())
+	Console.write_line(b.n.to_string())
+	t.expect_output("x\ny\n0\n2\n")
+}
+
+pub func test_ref_argument_callee_writes_do_escape = (ref Tester t) {
+	mv struct Info { mv string name = "" }
+	func mutate = (ref Info p) {
+		p.name = "changed"
+	}
+	var a = Info()
+	a.name = "original"
+	mutate(ref a)
+	Console.write_line(a.name)
+	t.expect_output("changed\n")
+}
+
+pub func test_copy_argument_is_legal_and_equals_the_plain_by_value_form = (ref Tester t) {
+	mv struct Info { mv string name = "" }
+	func show = (Info p) {
+		Console.write_line(p.name)
+	}
+	var a = Info()
+	a.name = "kept"
+	show(a.copy())
+	Console.write_line(a.name)
+	t.expect_output("kept\nkept\n")
+}
+
+pub func test_mv_keyword_pairing_rules_are_kept_for_pbv_params = (ref Tester t) {
+	t.expect_error(
+		"mv struct Info { mv string name = \"\" }
+		"func take = (Info p) {
+		"	Console.write_line(p.name)
+		"}
+		"var Info a = Info()
+		"a.name = \"moved-in\"
+		"take(mv a)
+		"Console.write_line(a.name)",
+		"unexpected_mv_keyword",
+		7,
+	)
+}
+
+pub func test_fresh_values_construction_call_results_pass_copy_free = (ref Tester t) {
+	mv struct Info { mv string name = "" }
+	func make = (string s, out Info) {
+		var i = Info()
+		i.name = s + "!"
+		return i
+	}
+	func show = (Info p) {
+		Console.write_line("got: " + p.name)
+	}
+	show(Info())
+	show(make("built"))
+	t.expect_output("got: \ngot: built!\n")
+}
+
+// transfer: callee owns and frees the strings, no copy at the boundary
+pub func test_transfer_callee_owns_and_frees_the_strings_no_copy_at_the = (ref Tester t) {
+	mv struct Info { mv string name = "" }
+	func consume = (mv Info p) {
+		p.name = "consumed"
+		Console.write_line(p.name)
+	}
+	var a = Info()
+	a.name = "mine"
+	consume(mv a)
+	Console.write_line("done")
+	t.expect_output("consumed\ndone\n")
+}
+
+pub func test_transfer_param_requires_the_mv_keyword_for_owned_variables = (ref Tester t) {
+	t.expect_error(
+		"mv struct Info { mv string name = \"\" }
+		"func consume = (mv Info p) {
+		"	Console.write_line(p.name)
+		"}
+		"var Info a = Info()
+		"a.name = \"mine\"
+		"consume(a)",
+		"missing_mv_keyword",
+		7,
+	)
+}
+
+// an owned array into a mv Array<T> parameter requires the mv keyword
+pub func test_an_owned_array_into_a_mv_array_t_parameter_requires_the_mv = (ref Tester t) {
+	t.expect_error(
+		"func keep = (mv Array<int> xs, out int) {
+		"	return xs.length
+		"}
+		"var Array<int> v = [1, 2]
+		"const c = Array<int>.with(0, 4)
+		"Console.write_line(\"\\{keep(v)} \\{keep(c)}\")",
+		"missing_mv_keyword",
+		6,
+	)
+}
+
+pub func test_mv_array_t_arguments_moved_copied_fresh_or_fixed_size = (ref Tester tester) {
+	func keep = (mv Array<int> xs, out int) {
+		return xs.length
+	}
+	func make = (out Array<int>) {
+		return [4, 5, 6]
+	}
+	var Array<int> v = [1, 2]
+	const c = Array<int>.with(0, 4)
+	const Array<int> t = [7, 8, 9]
+	const fixed = [1, 2, 3, 4, 5]
+	Console.write_line("\{keep(mv v)} \{keep(mv c)} \{keep(t.copy())} \{keep([1])} \{keep(make())} \{keep(fixed)} \{fixed.length} \{t.length}")
+	tester.expect_output("2 4 3 1 3 5 5 3\n")
+}
+
+pub func test_transferred_source_is_invalidated = (ref Tester t) {
+	t.expect_error(
+		"mv struct Info { mv string name = \"\" }
+		"func consume = (mv Info p) {
+		"	Console.write_line(p.name)
+		"}
+		"var Info a = Info()
+		"a.name = \"mine\"
+		"consume(mv a)
+		"Console.write_line(a.name)",
+		"use_after_mv",
+		8,
+	)
+}
+
+// A borrowed holder can't give its field away (an owned local could:
+// that is a partial move — test/consuming_methods.test.ts).
+pub func test_moving_a_pbv_struct_out_of_a_borrowed_field_requires_swap = (ref Tester t) {
+	t.expect_error(
+		"mv struct Info { mv string name = \"\" }
+		"struct Holder { mv Info info = Info() }
+		"func consume = (mv Info p) {
+		"	Console.write_line(p.name)
+		"}
+		"func give = (Holder h) {
+		"	consume(mv h.info)
+		"}",
+		"copyable_owns_memory",
+		2,
+	)
+}
+
+pub func test_mono_struct_copy_is_independent_and_leak_free = (ref Tester t) {
+	mv struct Box<T> { var T value }
+	var b = Box<string>("x")
+	var Box<string> c = b.copy()
+	c.value = "y"
+	Console.write_line(b.value)
+	Console.write_line(c.value)
+	t.expect_output("x\ny\n")
+}
+
+pub func test_struct_with_a_required_non_defaulted_string_field_gets_copy = (ref Tester t) {
+	mv struct Info { mv string name }
+	var a = Info("n")
+	var Info b = a.copy()
+	b.name = "m"
+	Console.write_line(a.name)
+	Console.write_line(b.name)
+	t.expect_output("n\nm\n")
+}
+
+pub func test_an_mv_struct_that_writes_its_own_copy_must_declare_copyable = (ref Tester t) {
+	t.expect_error(
+		"mv struct Tag {
+		"	mv string name
+		"	func copy = (self, out Tag) {
+		"		return Tag(self.name.copy())
+		"	}
+		"}",
+		"copy_without_copyable",
+		3,
+	)
+}
+
+pub func test_a_synthesized_copy_satisfies_a_declared_copyable = (ref Tester t) {
+	t.expect_compiles(
+		"mv struct Name: Copyable {
+		"	mv string text
+		"}
+		"pub func main = () {
+		"	const a = Name(\"x\".copy())
+		"	const b = a.copy()
+		"	Console.write(b.text)
+		"}",
+	)
+}
+
+pub func test_a_copy_with_the_wrong_signature_doesn_t_conform = (ref Tester t) {
+	t.expect_error(
+		"mv struct Tag: Copyable {
+		"	mv string name
+		"	func copy = (self, int times, out Tag) {
+		"		return Tag(self.name.copy())
+		"	}
+		"}",
+		"type_not_conform_trait_method",
+		3,
+	)
+}
+
+pub func test_a_plain_struct_s_copy_method_is_an_ordinary_method = (ref Tester t) {
+	t.expect_compiles(
+		"struct Point {
+		"	var int x
+		"	func copy = (self, out Point) {
+		"		return Point(self.x + 1)
+		"	}
+		"}
+		"pub func main = () {
+		"	const p = Point(1).copy()
+		"	Console.write(\"\\{p.x}\")
+		"}",
+	)
+}
+
+pub func test_array_copy_calls_a_copyable_element_s_own_copy = (ref Tester t) {
+	mv struct Tag: Copyable {
+		mv string name
+		func copy = (self, out Tag) {
+			Console.write("copy ")
+			return Tag(self.name.copy())
+		}
+	}
+	func main = () {
+		var a = [Tag("x".copy()), Tag("y".copy())]
+		var b = a.copy()
+		a.set(0, Tag("z".copy()))
+		Console.write(b.at(0).name + b.at(1).name + a.at(0).name)
+	}
+	main()
+	t.expect_output("copy copy xyz")
+}
+
+// they copy, alone and in containers, and JSON decodes arrays of them
+pub func test_they_copy_alone_and_in_containers_and_json_decodes_arrays_of = (ref Tester t) {
+	mv struct Item {
+		var n = 0
+		var on = false
+	}
+
+	mv struct Point {
+		var int x
+		var float y
+	}
+
+	mv struct Outer {
+		mv Point p
+		mv item = Item()
+		var k = 0
+	}
+
+	mv struct Cell<T> {
+		mv T value
+	}
+
+	mv struct Order {
+		pub mv Array<Item> items = []
+		pub mv rows = List<Array<Item>>()
+		pub mv grid = StableList<Array<Item>>()
+		pub mv Array<Array<Item>> deep = []
+		pub mv list = List<Item>()
+		pub mv one = Item()
+	}
+
+	func twice<T: Copyable> = (T v, out List<T>) {
+		var l = List<T>()
+		l.push(v.copy())
+		l.push(v.copy())
+		return l
+	}
+
+	func main = () {
+		var a = Item()
+		a.n = 3
+		a.on = true
+		const b = a.copy()
+		a.n = 4
+		Console.write_line("\{a.n} \{b.n} \{b.on}")
+		const p = Point(1, 2.5)
+		const q = p.copy()
+		Console.write_line("\{q.x} \{q.y} \{p.x}")
+		var o = Outer(Point(7, 1.5))
+		o.item.n = 5
+		o.k = 2
+		const o2 = o.copy()
+		o.item.n = 6
+		Console.write_line("\{o2.p.x} \{o2.item.n} \{o2.k}")
+		const c = Cell<int>(8)
+		const c2 = c.copy()
+		Console.write_line("\{c.value + c2.value}")
+		var l = List<Point>()
+		l.push(Point(1, 0.5))
+		l.push(Point(2, 1.5))
+		const m = l.copy()
+		const arr = l.to_array()
+		const arr2 = arr.copy()
+		l.clear()
+		Console.write_line("\{l.length} \{m.length} \{arr.length} \{arr2.length}")
+		for i of arr2 {
+			Console.write_line("\{i.x} \{i.y}")
+		}
+		var mp = Map<string, Point>()
+		mp.set("k", Point(9, 9.5))
+		const mp2 = mp.copy()
+		Console.write_line("\{mp2.length} \{twice(p).length}")
+		var d = Order()
+		const text = "{\"items\":[{\"n\":1,\"on\":true},{\"n\":2}],\"rows\":[[{\"n\":3}],[]],\"grid\":[[{\"n\":4},{\"on\":true}]],\"deep\":[[],[{\"n\":5}]],\"list\":[{\"n\":6}],\"one\":{\"n\":7}}"
+		json_decode_into(text, ref d)
+		json_decode_into(text, ref d)
+		Console.write_line(json_encode(ref d))
+	}
+	main()
+	t.expect_output("4 3 true
+		"1 2.5 1
+		"7 5 2
+		"16
+		"0 2 2 2
+		"1 0.5
+		"2 1.5
+		"1 2
+		"{\"items\":[{\"n\":1,\"on\":true},{\"n\":2,\"on\":false}],\"rows\":[[{\"n\":3,\"on\":false}],[]],\"grid\":[[{\"n\":4,\"on\":false},{\"n\":0,\"on\":true}]],\"deep\":[[],[{\"n\":5,\"on\":false}]],\"list\":[{\"n\":6,\"on\":false}],\"one\":{\"n\":7,\"on\":false}}
+	"")
+}
+
+pub func test_a_struct_copies_when_it_holds_a_plain_struct_alone_or_in_a_list = (ref Tester t) {
+	enum Kind {
+		case a
+		case b
+	}
+	struct Point {
+		var int x
+		var int y
+	}
+	mv struct Item {
+		var Point p
+		var kind = Kind.a
+		var c = 'z'
+	}
+	mv struct Mixed {
+		mv string s
+		var Point p
+		mv ps = List<Point>()
+		mv items = List<Item>()
+	}
+	func main = () {
+		var i = Item(Point(1, 2))
+		i.kind = Kind.b
+		const j = i.copy()
+		i.p.x = 9
+		Console.write_line("\{j.p.x} \{j.p.y} \{j.kind == Kind.b} \{j.c} \{i.p.x}")
+		var m = Mixed("a", Point(3, 4))
+		m.ps.push(Point(5, 6))
+		m.items.push(mv i)
+		const n = m.copy()
+		m.p.y = 0
+		m.ps.clear()
+		m.items.clear()
+		Console.write("\{n.s} \{n.p.y} \{m.ps.length}")
+		for p of n.ps {
+			Console.write(" \{p.x}")
+		}
+		for k of n.items {
+			Console.write(" \{k.p.x}")
+		}
+	}
+	main()
+	t.expect_output("1 2 true z 9\na 4 0 5 9")
+}
+
+// Copying one would end the same handle twice, or leave two values to finish.
+pub func test_one_with_a_destroy_or_a_finisher_has_no_copy = (ref Tester t) {
+	t.expect_error(
+		"import System
+		"mv struct Handle {
+		"	var int fd
+		"	func #destroy = (self) {
+		"		Console.write_line(\"close \\{self.fd}\")
+		"	}
+		"}
+		"mv struct Holder {
+		"	mv Handle h
+		"}
+		"mv struct Order {
+		"	var int id
+		"	final func commit = (self) {
+		"	}
+		"}
+		"pub func main = () {
+		"	const a = Handle(1)
+		"	const _b = a.copy()
+		"	const c = Holder(Handle(2))
+		"	const _d = c.copy()
+		"	const e = Order(3)
+		"	const _f = e.copy()
+		"	e.commit()
+		"	var l = List<Handle>()
+		"	l.push(Handle(4))
+		"	const _m = l.to_array()
+		"}",
+		"copy_shares_elements",
+		26,
+	)
+}

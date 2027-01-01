@@ -1,0 +1,58 @@
+import System
+import System::Test
+
+pub func test_every_sized_type_prints_its_value = (ref Tester t) {
+	const a = 5 as int8
+	const b = -300 as int16
+	const c = -70000 as int32
+	const d = -5000000000 as int64
+	const e = 18446744073709551615 as uint
+	const f = 200 as uint8
+	const g = 65535 as uint16
+	const h = 4294967295 as uint32
+	const i = 18446744073709551615 as uint64
+	const j = 'x'
+	const k = true
+	Console.write_line(a.to_string() + " " + b.to_string() + " " + c.to_string() + " " + d.to_string() + " " + e.to_string())
+	Console.write_line(f.to_string() + " " + g.to_string() + " " + h.to_string() + " " + i.to_string() + " " + j.to_string() + " " + k.to_string() + " " + false.to_string())
+	const m = -128 as int8
+	const n = 9223372036854775808 as uint64
+	const o = 9223372036854775807 as uint
+	Console.write(m.to_string() + " " + n.to_string() + " " + o.to_string() + " " + (0 as uint).to_string() + " " + (10 as uint64).to_string())
+	t.expect_output("5 -300 -70000 -5000000000 18446744073709551615
+		"200 65535 4294967295 18446744073709551615 x true false
+	"-128 9223372036854775808 9223372036854775807 0 10")
+}
+
+// All 64 bits: C's `atoi` would wrap at 32.
+pub func test_int_parse_reads_the_whole_64_bit_range = (ref Tester t) {
+	Console.write(int.parse("3000000000").to_string() + " " + int.parse("-9223372036854775808").to_string())
+	t.expect_output("3000000000 -9223372036854775808")
+}
+
+// parse_int and int.parse agree up to and past the ends of the range
+// The native backends parse in Nomen, by the C function's rules: a number
+// out of range gives the nearest end of it.
+pub func test_parse_int_and_int_parse_agree_up_to_and_past_the_ends_of_the = (ref Tester tester) {
+	const texts = "3000000000|-9000000000|9223372036854775807|9223372036854775808|-9223372036854775807|-9223372036854775808|-9223372036854775809|99999999999999999999|922337203685477580|007|--3|- 5|-|-0".split("|")
+	for t of texts {
+		const a = parse_int(t)
+		Console.write("\{a} ")
+		if a != int.parse(t) {
+			Console.write("differs ")
+		}
+	}
+	tester.expect_output("3000000000 -9000000000 9223372036854775807 9223372036854775807 -9223372036854775807 -9223372036854775808 -9223372036854775808 9223372036854775807 922337203685477580 7 0 0 0 0 ")
+}
+
+// atoll's rules on every backend: leading whitespace and a sign, stop at
+// the first non-digit, no digits gives 0.
+pub func test_int_parse_skips_leading_whitespace_and_stops_at_a_non_digit = (ref Tester t) {
+	const a = int.parse("  42")
+	const b = int.parse("-17x")
+	const c = int.parse("+5 apples")
+	const d = int.parse("abc")
+	const e = int.parse("")
+	Console.write("\{a} \{b} \{c} \{d} \{e}\n")
+	t.expect_output("42 -17 5 0 0\n")
+}

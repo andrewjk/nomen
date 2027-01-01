@@ -1,0 +1,13 @@
+import System
+import System::Test
+
+pub const GREETING = "hel" + "lo"
+
+func program = () {
+	Console.write_line(GREETING)
+}
+
+pub func test_c_use_site_splices_the_merged_literal = (ref Tester t) {
+	t.expect_output("hello\n")
+	program()
+}

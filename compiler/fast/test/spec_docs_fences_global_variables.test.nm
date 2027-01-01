@@ -1,0 +1,19 @@
+import System
+import System::Test
+
+var total = 0
+
+func bump = () {
+	total += 1
+}
+
+func program = () {
+	bump()
+	bump()
+	Console.write_line("\{total}")   // 2
+}
+
+pub func test_global_variables = (ref Tester t) {
+	t.expect_output("2\n")
+	program()
+}

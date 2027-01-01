@@ -1,0 +1,136 @@
+import System
+import System::Test
+
+pub func test_attributes_attach_to_structs_and_fields_and_parse_all_shapes = (ref Tester t) {
+	t.expect_compiles(
+		"import System
+		"
+		"		@sql_table(\"users\")
+		"		mv pub struct User {
+		"			@rename(\"user_name\"), @sql_type(\"VARCHAR\")
+		"			mv string user_name
+		"			var int age
+		"			@deprecated
+		"			mv string old_field
+		"		}",
+	)
+}
+
+pub func test_int_float_and_bool_attribute_arguments_parse = (ref Tester t) {
+	t.expect_compiles(
+		"import System
+		"
+		"		struct Config {
+		"			@level(3)
+		"			var int tier
+		"			@weight(1.5)
+		"			var float weight
+		"		}",
+	)
+}
+
+pub func test_one_value_per_attribute_packed_arguments_are_rejected = (ref Tester t) {
+	t.expect_error(
+		"import System
+		"
+		"		struct Config {
+		"			@level(3, true, \"prod\")
+		"			var int tier
+		"		}",
+		"one_value_per_attribute",
+		4,
+	)
+}
+
+pub func test_repeated_attribute_names_are_rejected = (ref Tester t) {
+	t.expect_error(
+		"import System
+		"
+		"		struct Config {
+		"			@column(\"a\"), @column(\"b\")
+		"			var int tier
+		"		}",
+		"attribute_repeated",
+		4,
+	)
+}
+
+pub func test_negative_int_attribute_arguments_parse = (ref Tester t) {
+	t.expect_compiles(
+		"import System
+		"
+		"		struct Config {
+		"			@offset(-1)
+		"			var int tier
+		"		}",
+	)
+}
+
+pub func test_attributes_before_a_non_declaration_are_rejected = (ref Tester t) {
+	t.expect_error(
+		"import System
+		"
+		"		@rename(\"x\")
+		"		Console.write_line(\"hi\")",
+		"expected_declaration",
+		4,
+	)
+}
+
+pub func test_attributes_on_local_declarations_are_rejected = (ref Tester t) {
+	t.expect_error(
+		"import System
+		"
+		"		func f = () {
+		"			@rename(\"x\")
+		"			var y = 1
+		"		}",
+		"expected_token",
+		4,
+	)
+}
+
+pub func test_non_literal_attribute_arguments_are_rejected = (ref Tester t) {
+	t.expect_error(
+		"import System
+		"
+		"		struct P {
+		"			@rename(whatever)
+		"			var int x
+		"		}",
+		"attribute_arguments_comptime",
+		4,
+	)
+}
+
+pub func test_field_attr_without_the_attribute_errors_and_points_at_has_attr = (ref Tester t) {
+	t.expect_error(
+		"import System
+		"
+		"		struct Point {
+		"			var int x
+		"		}
+		"		func f = () {
+		"			#for field of META.info(Point).fields {
+		"				Console.write_line(field.attr(\"rename\"))
+		"			}
+		"		}",
+		"unknown_value",
+		8,
+	)
+}
+
+pub func test_struct_attr_without_the_attribute_errors_and_points_at_has_attr = (ref Tester t) {
+	t.expect_error(
+		"import System
+		"
+		"		struct Point {
+		"			var int x
+		"		}
+		"		func f = () {
+		"			Console.write_line(META.info(Point).attr(\"sql_table\"))
+		"		}",
+		"struct_no_attribute",
+		7,
+	)
+}

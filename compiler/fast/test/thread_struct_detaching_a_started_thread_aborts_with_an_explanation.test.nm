@@ -1,0 +1,21 @@
+import System
+import System::Test
+
+func work = (int n, out uint64) {
+	return n as uint64
+}
+
+func program = () {
+	async {
+		var t = Thread(work(1))
+		t.start()
+		Console.write_line("started")
+		t.detach()
+	}
+}
+
+pub func test_detaching_a_started_thread_aborts_with_an_explanation = (ref Tester tester) {
+	tester.expect_exit(134)
+	tester.expect_output("started\n")
+	program()
+}

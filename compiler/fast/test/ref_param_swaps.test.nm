@@ -1,0 +1,466 @@
+import System
+import System::Test
+
+// `mv s swap x`: the old value moves out and `x` takes its place. Run under --audit.
+pub func test_swap_a_ref_string = (ref Tester t) {
+	func f = (ref string s) {
+		const old = mv s swap "x"
+		Console.write_line("\{old} \{s}")
+	}
+	func g = (ref string s, int n) {
+		const old = mv s swap "new\{n}"
+		Console.write_line("\{old} \{s}")
+	}
+
+	var a = "abc\{1}"
+	f(ref a)
+	Console.write_line(a)
+	g(ref a, 3)
+	Console.write_line(a)
+	var b = "lit"
+	g(ref b, 4)
+	Console.write_line(b)
+	g(ref b, 5)
+	Console.write_line(b)
+	t.expect_output("abc1 x
+		"x
+		"x new3
+		"new3
+		"lit new4
+		"new4
+		"new4 new5
+		"new5
+	"")
+}
+
+pub func test_swap_a_ref_struct_and_locals = (ref Tester tester) {
+	mv struct Ow {
+		mv string s
+	}
+	func f = (ref Ow s) {
+		const old = mv s swap Ow("x")
+		Console.write_line("\{old.s} \{s.s}")
+	}
+	func take = (mv string a) {
+		Console.write_line(a)
+	}
+
+	var a = Ow("abc\{1}")
+	f(ref a)
+	Console.write_line(a.s)
+	var t = "q\{1}"
+	take(mv t swap "r")
+	Console.write_line(t)
+	const u = mv t swap "s\{1}"
+	Console.write_line("\{u} \{t}")
+	var v = "v\{1}"
+	v = mv t swap "k"
+	Console.write_line("\{v} \{t}")
+	tester.expect_output("abc1 x\nx\nq1\nr\nr s1\ns1 k\n")
+}
+
+pub func test_swap_a_ref_string_in_an_argument = (ref Tester tester) {
+	func take = (mv string a) {
+		Console.write_line(a)
+	}
+	func f = (ref string s) {
+		take(mv s swap "x\{1}")
+		Console.write_line(s)
+	}
+
+	var t = "q\{1}"
+	f(ref t)
+	Console.write_line(t)
+	tester.expect_output("q1\nx1\nx1\n")
+}
+
+pub func test_swap_a_ref_string_in_an_assignment = (ref Tester tester) {
+	func f = (ref string s) {
+		var v = "v"
+		v = mv s swap "x\{1}"
+		Console.write_line("\{s} \{v}")
+	}
+
+	var t = "q\{1}"
+	f(ref t)
+	Console.write_line(t)
+	tester.expect_output("x1 q1\nx1\n")
+}
+
+pub func test_take_a_ref_string_without_a_swap = (ref Tester tester) {
+	func f = (ref string s) {
+		const w = mv s
+		Console.write_line(w)
+	}
+
+	var t = "q\{1}"
+	f(ref t)
+	Console.write_line(t)
+	tester.expect_output("q1\nq1\n")
+}
+
+pub func test_take_a_ref_string_in_every_position = (ref Tester tester) {
+	func take = (mv string a, out int) => a.length
+	func g = (ref string s) {
+		Console.write_line("\{take(mv s)}")
+	}
+	func h = (ref string s) {
+		var t = "t"
+		t = mv s
+		Console.write_line(t)
+	}
+	func k = (ref string s) {
+		mv u = s
+		Console.write_line(u)
+	}
+
+	var a = "abc\{1}"
+	g(ref a)
+	h(ref a)
+	k(ref a)
+	Console.write_line(a)
+	tester.expect_output("4\nabc1\nabc1\nabc1\n")
+}
+
+pub func test_swap_a_ref_enum = (ref Tester t) {
+	mv struct Ow {
+		mv string s
+	}
+	mv enum En {
+		case none
+		case of (string s)
+	}
+	func h = (ref En s) {
+		const old = mv s swap En.none
+		const n = match old {
+			case .none -> "n"
+			case .of(v) -> v
+		}
+		Console.write_line("\{n}")
+	}
+
+	var b = En.of("q\{1}")
+	h(ref b)
+	h(ref b)
+	t.expect_output("q1\nn\n")
+}
+
+pub func test_swap_a_ref_list = (ref Tester t) {
+	mv struct Ow {
+		mv string s
+	}
+	mv enum En {
+		case none
+		case of (string s)
+	}
+	func h = (ref List<int> s) {
+		const old = mv s swap List<int>()
+		Console.write_line("\{old.length} \{s.length}")
+	}
+
+	var b = List<int>()
+	b.push(2)
+	h(ref b)
+	Console.write_line("\{b.length}")
+	t.expect_output("1 0\n0\n")
+}
+
+pub func test_swaps_in_arguments_and_loops = (ref Tester t) {
+	mv struct Ow {
+		mv string s
+	}
+	func take = (mv string a, out int) => a.length
+	func give = (mv Ow a, mv out Ow) => mv a
+	func f = (ref string s, ref Ow o, int n) {
+		if n > 0 {
+			const a = take(mv s swap "n\{n}") + 1
+			Console.write_line("\{a} \{s}")
+		}
+		for i of 0 .. 2 {
+			var old = mv s swap "i\{i}"
+			old += "?"
+			Console.write_line("\{old} \{s}")
+		}
+		const g = give(mv o swap Ow("g\{n}"))
+		Console.write_line("\{g.s} \{o.s}")
+		var h = Ow("h")
+		h = mv o swap Ow("h\{n}")
+		Console.write_line("\{h.s} \{o.s}")
+	}
+
+	var a = "lit"
+	var b = Ow("b")
+	f(ref a, ref b, 1)
+	f(ref a, ref b, 0)
+	Console.write_line("\{a} \{b.s}")
+	t.expect_output("4 n1
+		"n1? i0
+		"i0? i1
+		"b g1
+		"g1 h1
+		"i1? i0
+		"i0? i1
+		"h1 g0
+		"g0 h0
+		"i1 h0
+	"")
+}
+
+pub func test_swap_locals_and_fields_in_arguments = (ref Tester tester) {
+	mv struct Ow {
+		mv string s
+		var float f
+	}
+	func take = (mv string a, out int) => a.length
+	func len2 = (mv Ow a, out string) => a.s + "!"
+	func half = (mv string a, out float) => 0.5
+	func f = (int n) {
+		var t = "abc"
+		const a = take(mv t swap "r\{n}") + 1
+		Console.write_line("\{a} \{t}")
+		var o = Ow("oo\{n}", 1.5)
+		const b = take(mv o.s swap "z")
+		Console.write_line("\{b} \{o.s} \{o.f}")
+		const c = len2(mv o swap Ow("new", 2.5))
+		Console.write_line("\{c} \{o.s} \{o.f}")
+		const d = half(mv t swap "u")
+		Console.write_line("\{d} \{t}")
+		if n > 0 {
+			take(mv t swap "if\{n}")
+		}
+		Console.write_line(t)
+	}
+
+	f(1)
+	f(0)
+	tester.expect_output("4 r1
+		"3 z 1.5
+		"z! new 2.5
+		"0.5 u
+		"if1
+		"4 r0
+		"3 z 1.5
+		"z! new 2.5
+		"0.5 u
+		"u
+	"")
+}
+
+pub func test_swap_a_struct_with_no_strings = (ref Tester t) {
+	mv struct Ow {
+		mv string s
+	}
+	mv struct Pt {
+		var int x
+	}
+	func take = (mv Pt p, out int) => p.x
+	func f = (ref Pt p) {
+		const old = mv p swap Pt(7)
+		Console.write_line("\{old.x} \{p.x}")
+		const n = take(mv p swap Pt(8))
+		Console.write_line("\{n} \{p.x}")
+	}
+
+	var a = Pt(1)
+	f(ref a)
+	Console.write_line("\{a.x}")
+	t.expect_output("1 7\n7 8\n8\n")
+}
+
+pub func test_swap_copyable_values = (ref Tester t) {
+	mv struct Ow {
+		mv string s
+	}
+	struct Rec {
+		var int x
+	}
+	func f = (ref Rec p, ref int k) {
+		const old = mv p swap Rec(7)
+		const j = mv k swap 5
+		Console.write_line("\{old.x} \{p.x} \{j} \{k}")
+	}
+
+	var a = Rec(1)
+	var k = 3
+	f(ref a, ref k)
+	t.expect_output("1 7 3 5\n")
+}
+
+pub func test_swap_in_a_method = (ref Tester tester) {
+	mv struct Ow {
+		mv string s
+	}
+	mv struct Bx {
+		mv string s
+		func swap_out = (ref self, ref string t, out string) {
+			const old = mv t swap "n"
+			self.s = "in"
+			return mv old
+		}
+	}
+
+	var a = Bx("b\{1}")
+	var t = "t\{1}"
+	const r = a.swap_out(ref t)
+	Console.write_line("\{r} \{t} \{a.s}")
+	tester.expect_output("t1 n in\n")
+}
+
+pub func test_swap_locals_of_each_kind = (ref Tester tester) {
+	mv struct Ow {
+		mv string s
+	}
+	mv enum En {
+		case none
+		case of (string s)
+	}
+	func f = (int n) {
+		var t = "abc"
+		const a = mv t swap "r\{n}"
+		Console.write_line("\{a} \{t}")
+		var o = Ow("oo\{n}")
+		const b = mv o swap Ow("z")
+		Console.write_line("\{b.s} \{o.s}")
+		var i = 5
+		const c = mv i swap 6
+		Console.write_line("\{c} \{i}")
+		var e = En.of("e\{n}")
+		const d = mv e swap En.none
+		Console.write_line("\{d == .none} \{e == .none}")
+		var Ow? q = Ow("q\{n}")
+		const w = mv q swap null
+		Console.write_line("\{w == null} \{q == null}")
+		const g = mv o.s swap "g\{n}"
+		Console.write_line("\{g} \{o.s}")
+	}
+
+	f(1)
+	tester.expect_output("abc r1\noo1 z\n5 6\nfalse true\nfalse true\nz g1\n")
+}
+
+pub func test_swap_a_ref_enum_in_a_constructor = (ref Tester tester) {
+	mv enum En {
+		case none
+		case of (string s)
+	}
+	func name = (En e, out string) => match e {
+		case .none -> "none"
+		case .of(v) -> "of \{v}"
+	}
+	mv struct M {
+		mv string t
+		mv En e
+		func #init = (ref self, ref En e, int k) {
+			self.t = name(e)
+			self.e = mv e swap En.of("new\{k}")
+			match e {
+				case .none { self.t = "?" }
+				case .of(v) { Console.write_line(v) }
+			}
+			e = En.of("last\{k}")
+		}
+	}
+	func many = (int a, int _b, int _c, int _d, int _f, int _g, int _h, int _i, ref En e) {
+		const old = mv e swap En.of("m\{a}")
+		Console.write_line("\{name(old)} \{name(e)}")
+	}
+
+	var e = En.of("a\{1}")
+	const m = M(ref e, 3)
+	Console.write_line("\{m.t} \{name(m.e)} \{name(e)}")
+	many(1, 2, 3, 4, 5, 6, 7, 8, ref e)
+	Console.write_line(name(e))
+	tester.expect_output("new3\nof a1 of a1 of last3\nof last3 of m1\nof m1\n")
+}
+
+pub func test_store_to_a_ref_enum = (ref Tester t) {
+	mv enum En {
+		case none
+		case of (string s)
+	}
+	func set = (ref En e, int k) {
+		e = En.of("k\{k}")
+	}
+	func clear = (ref En e) {
+		const old = mv e
+		e = En.none
+		match old {
+			case .none -> Console.write_line("none")
+			case .of(v) -> Console.write_line(v)
+		}
+	}
+
+	var e = En.of("a\{1}")
+	set(ref e, 1)
+	set(ref e, 2)
+	match e {
+		case .none -> Console.write_line("none")
+		case .of(v) -> Console.write_line(v)
+	}
+	clear(ref e)
+	clear(ref e)
+	t.expect_output("k2\nk2\nnone\n")
+}
+
+pub func test_a_string_assigned_again_after_a_move = (ref Tester tester) {
+	func f = (int n) {
+		var t = "a\{n}"
+		var u = mv t
+		t = "b\{n}"
+		Console.write_line("\{u} \{t}")
+		var v = "c\{n}"
+		var string w = mv v
+		v = "d\{n}"
+		Console.write_line("\{w} \{v}")
+	}
+
+	f(1)
+	tester.expect_output("a1 b1\nc1 d1\n")
+}
+
+pub func test_a_var_of_a_ref_string_is_a_copy = (ref Tester tester) {
+	func f = (ref string s) {
+		var t = s
+		s = "x\{1}"
+		var old = mv t
+		old += "?"
+		Console.write_line("\{old} \{s}")
+	}
+
+	var a = "lit"
+	f(ref a)
+	f(ref a)
+	tester.expect_output("lit? x1\nx1? x1\n")
+}
+
+pub func test_a_big_struct_assigned_again_in_a_function_returning_a_small_one = (ref Tester tester) {
+	mv struct Big {
+		var a = 1
+		var b = 2
+		var c = 3
+		var d = 4
+		var e = 5
+		var f = 6
+		var g = 7
+		var h = 8
+	}
+	struct Small {
+		var x = 0
+	}
+	func build = (out Small) {
+		var local = Big()
+		local.h = 5
+		const t = mv local
+		local = Big()
+		var r = Small()
+		r.x = t.h + local.h
+		return r
+	}
+	func caller = () {
+		const s = build()
+		Console.write_line("\{s.x}")
+	}
+
+	caller()
+	tester.expect_output("13\n")
+}

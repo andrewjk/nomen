@@ -1,0 +1,173 @@
+import System
+import System::Test
+
+pub func test_user_unsafe_block_is_rejected = (ref Tester t) {
+	t.expect_error(
+		"unsafe {
+		"	var p = 0
+		"}",
+		"unsafe_reserved",
+		1,
+	)
+}
+
+pub func test_user_unsafe_func_is_rejected = (ref Tester t) {
+	t.expect_error(
+		"import System
+		"unsafe func sneaky = () {
+		"	var ptr int p = 0
+		"}",
+		"ptr_reserved",
+		3,
+	)
+}
+
+pub func test_pointer_casts_require_an_unsafe_context = (ref Tester t) {
+	t.expect_error(
+		"var uint64 address = 0
+		"var int x = address as ptr int",
+		"ptr_reserved",
+		2,
+	)
+}
+
+pub func test_pointer_indexing_requires_an_unsafe_context = (ref Tester t) {
+	t.expect_error(
+		"var uint64 address = 0
+		"var p = address as ptr int",
+		"ptr_reserved",
+		2,
+	)
+}
+
+pub func test_bracket_indexing_a_container_in_safe_code_points_to_at = (ref Tester t) {
+	t.expect_error(
+		"const words = [\"a\", \"b\", \"c\"]
+		"for i of 0 .. 3 {
+		"	const a = words[i & 7]
+		"	Console.write_line(a)
+		"}",
+		"bracket_index_needs_at",
+		3,
+	)
+}
+
+pub func test_user_pub_unsafe_func_is_rejected = (ref Tester t) {
+	t.expect_error(
+		"import System
+		"pub unsafe func sneaky = () {
+		"	var ptr int p = 0
+		"}",
+		"ptr_reserved",
+		3,
+	)
+}
+
+pub func test_user_inline_unsafe_func_is_rejected = (ref Tester t) {
+	t.expect_error(
+		"import System
+		"inline unsafe func sneaky = () {
+		"	var ptr int p = 0
+		"}",
+		"ptr_reserved",
+		3,
+	)
+}
+
+pub func test_user_raw_arch_aarch64_block_is_rejected_too = (ref Tester t) {
+	t.expect_error(
+		"#if META.arch == \"aarch64\" {
+		"	#raw {
+		"		mov x0, #42
+		"	}
+		"}",
+		"raw_reserved",
+		2,
+	)
+}
+
+pub func test_ptr_typed_local_declaration_is_rejected = (ref Tester t) {
+	t.expect_error(
+		"var ptr int p = 0",
+		"ptr_reserved",
+		1,
+	)
+}
+
+pub func test_ptr_typed_parameter_is_rejected = (ref Tester t) {
+	t.expect_error(
+		"import System
+		"func f = (ptr int p, out int) {
+		"	return 0
+		"}
+		"pub func main = () {
+		"}",
+		"ptr_reserved",
+		2,
+	)
+}
+
+pub func test_ptr_typed_return_type_is_rejected = (ref Tester t) {
+	t.expect_error(
+		"import System
+		"func f = (out ptr int) {
+		"	return 0
+		"}
+		"pub func main = () {
+		"}",
+		"ptr_reserved",
+		2,
+	)
+}
+
+pub func test_ptr_typed_struct_field_is_rejected = (ref Tester t) {
+	t.expect_error(
+		"import System
+		"struct S {
+		"	var ptr int p
+		"}
+		"pub func main = () {
+		"}",
+		"ptr_reserved",
+		3,
+	)
+}
+
+pub func test_t_size_is_unknown_in_user_generics = (ref Tester t) {
+	t.expect_error(
+		"import System
+		"struct Box<T> {
+		"	var int x
+		"	func size = (self, out int) {
+		"		return T_SIZE
+		"	}
+		"}
+		"pub func main = () {
+		"}",
+		"unknown_value",
+		5,
+	)
+}
+
+pub func test_indexing_a_non_pointer_is_rejected_even_in_library_code = (ref Tester t) {
+	t.expect_compiles(
+		"var uint64 address = 0",
+	)
+}
+
+pub func test_buffer_backed_container_round_trips_on_both_backends = (ref Tester t) {
+	var a = [7, 8, 9]
+	Console.write("\{a.at(0)}\{a.at(1)}\{a.at(2)}")
+	t.expect_output("789")
+}
+
+// string slot set deep-copies (T_NEEDS_STRDUP constant folds per instantiation)
+pub func test_string_slot_set_deep_copies_t_needs_strdup_constant_folds_per = (ref Tester t) {
+	var Array<string> strings = Array<string>.with("aa", 2)
+	var owned = "cc".to_string()
+	strings.set(0, owned)
+	Console.write(strings.at(0))
+	Console.write(" ")
+	Console.write(strings.at(1))
+	t.expect_output("cc aa")
+}

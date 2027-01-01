@@ -1,0 +1,216 @@
+import System
+import System::Test
+
+pub func test_ctor_overrides_declaration_and_factory_chaining = (ref Tester tester) {
+	mv struct Node {
+		mv node_type = ""
+		var index = 0
+		var is_block = false
+		mv content = ""
+	}
+
+	func new_block = (string t, int i) => [ .. Node(), node_type = t, index = i, is_block = true]
+
+	func main = () {
+		var Node n = [ .. Node(), node_type = "para", index = 7, is_block = true]
+		Console.write("\{n.node_type} \{n.index} \{n.is_block} '\{n.content}'")
+		var Node m = [ .. new_block("text", 3), content = "hi"]
+		Console.write("\{m.node_type} \{m.content} \{m.index} \{m.is_block}")
+	}
+	main()
+	tester.expect_output("para 7 true ''text hi 3 true")
+}
+
+// [ .. var, overrides ] across declaration/assignment/return/arg positions
+pub func test_var_overrides_across_declaration_assignment_return_arg_positions = (ref Tester t) {
+	struct Pnt {
+		var x = 0
+		var y = 0
+	}
+
+	func show = (Pnt p, out string) => "\{p.x},\{p.y}"
+
+	func make = (int x, out Pnt) {
+		return [ .. Pnt(), x = x, y = 9]
+	}
+
+	func main = () {
+		var Pnt a = [ .. Pnt()]
+		var Pnt b = [ .. a, x = 3]
+		Console.write(show(a))
+		Console.write("\n")
+		Console.write(show(b))
+		Console.write("\n")
+		b = [ .. b, y = 4]
+		Console.write(show(b))
+		Console.write("\n")
+		Console.write(show([ .. b, x = 5]))
+		Console.write("\n")
+		var Pnt r = make(8)
+		Console.write(show(r))
+		Console.write("\n")
+	}
+	main()
+	t.expect_output("0,0\n3,0\n3,4\n5,4\n8,9\n")
+}
+
+pub func test_mv_var_overrides_transfers_ownership = (ref Tester t) {
+	mv struct Node {
+		mv node_type = ""
+		var index = 0
+	}
+
+	func main = () {
+		var Node y = [ .. Node(), node_type = "moved", index = 5]
+		var Node x = [ .. mv y, index = 6]
+		Console.write("\{x.node_type} \{x.index}")
+	}
+	main()
+	t.expect_output("moved 6")
+}
+
+pub func test_base_literal_error_cases = (ref Tester t) {
+	t.expect_error(
+		"import System
+		"
+		"mv struct Node {
+		"    mv string node_type = \"\"
+		"    var int index = 0
+		"}
+		"
+		"pub func main = () {
+		"    var int i = 5
+		"    var Node n = [ .. i, index = 1 ]
+		"}",
+		"type_mismatch",
+		10,
+	)
+}
+
+// base literal error cases
+pub func test_base_literal_error_cases_2 = (ref Tester t) {
+	t.expect_error(
+		"import System
+		"
+		"mv struct Node {
+		"    mv string node_type = \"\"
+		"    var int index = 0
+		"}
+		"
+		"pub func main = () {
+		"    var Node n = [ .. Node(), nope = 1 ]
+		"}",
+		"field_not_found",
+		9,
+	)
+}
+
+// base literal error cases
+pub func test_base_literal_error_cases_3 = (ref Tester t) {
+	t.expect_error(
+		"import System
+		"
+		"mv struct Node {
+		"    mv string node_type = \"\"
+		"    var int index = 0
+		"}
+		"
+		"pub func main = () {
+		"    var Node o = [ .. Node() ]
+		"    var Node p = [ .. o ]
+		"}",
+		"cannot_copy_owning_value",
+		10,
+	)
+}
+
+pub func test_override_value_reading_the_destination_sees_pre_assignment_state = (ref Tester t) {
+	struct Meta {
+		var int id
+		var flags = 5
+	}
+	var m = Meta(1)
+	m.flags = 100
+	var x = Meta(2)
+	x.flags = 200
+	m = [ .. x, flags = m.flags]
+	Console.write_line(m.id.to_string())
+	Console.write_line(m.flags.to_string())
+	t.expect_output("2\n100\n")
+}
+
+// Regression: an override that READS THE DESTINATION (`label = m.label`) must
+// be evaluated before the base copy lands — the base overwrites the
+// destination's bytes, and the post-copy read observed the clobbered value
+// ("leaf:none" instead of "leaf:mine"). The value is hoisted into a temp that
+// OWNS a copy of the pre-assignment field (the base copy may displace/free
+// the old field, so a borrow alias would dangle).
+pub func test_mv_base_override_reading_destination = (ref Tester t) {
+	mv struct Rec {
+		mv string kind
+		mv label = "none"
+		var flags = 0
+	}
+
+	var m = Rec("branch")
+	m.label = "mine"
+	var x = Rec("leaf")
+	m = [ .. mv x, label = m.label]
+	Console.write_line("\{m.kind}:\{m.label}")
+	t.expect_output("leaf:mine\n")
+}
+
+// Same clobber hazard for a STRUCT-typed override (a snapshot of the
+// destination's pre-assignment field).
+pub func test_mv_base_struct_typed_override_reading_destination = (ref Tester t) {
+	struct Inner {
+		var v = 0
+	}
+
+	mv struct Rec {
+		var inner = Inner()
+		var flags = 0
+	}
+
+	var m = Rec()
+	m.inner.v = 7
+	var x = Rec()
+	m = [ .. mv x, inner = m.inner]
+	Console.write_line("\{m.inner.v}:\{m.flags}")
+	t.expect_output("7:0\n")
+}
+
+// Regression (C): `m = mv x` for a value struct mv heap string fields
+// freed the destination's recorded heap fields at the NEXT field write /
+// scope exit against the POST-COPY (base's) bytes — an invalid free of rodata
+// and a leak of the displaced copy. The recorded fields are now released
+// (and their records dropped) before the mv copy lands.
+pub func test_mv_reassignment_releases_displaced_heap_string_fields = (ref Tester t) {
+	mv struct Rec {
+		mv string kind
+		mv label = "none"
+		var flags = 0
+	}
+
+	var m = Rec("branch")
+	m.label = "mine"
+	var x = Rec("leaf")
+	m = mv x
+	Console.write_line("\{m.kind}:\{m.label}")
+	t.expect_output("leaf:none\n")
+}
+
+// A collection-typed field default initializes the field in `#init` and
+// reclaims it in the auto-destroy (both backends).
+pub func test_list_typed_field_default = (ref Tester tester) {
+	mv struct TreeNode {
+		var value = 0
+		mv children = List<int>()
+	}
+
+	var t = TreeNode()
+	Console.write_line("\{t.value}")
+	t.children.push(5)
+	Console.write_line("\{t.children.length}")
+	tester.expect_output("0\n1\n")
+}

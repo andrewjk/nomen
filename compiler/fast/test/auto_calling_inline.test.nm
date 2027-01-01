@@ -1,0 +1,208 @@
+import System
+import System::Test
+
+pub func test_on_the_ensure_grow_chain_splices_with_no_bl_at_the_hot_site = (ref Tester t) {
+	struct Store {
+		var cap = 0
+
+		func grow_to = (ref self, int needed, out int: out >= needed) {
+			if self.cap >= needed {
+				return self.cap
+			}
+			var int new_cap = self.cap
+			if new_cap == 0 {
+				new_cap = 4
+			}
+			while new_cap < needed; new_cap *= 2 {}
+			self.cap = new_cap
+			return self.cap
+		}
+
+		func ensure = (ref self, int needed) {
+			self.grow_to(needed)
+		}
+	}
+
+	func main = () {
+		var s = Store()
+		var i = 0
+		while i < 5; i += 1 {
+			s.ensure(i * 3)
+		}
+		Console.write("cap=\{s.cap}\n")
+	}
+	main()
+	t.expect_output("cap=16\n")
+}
+
+pub func test_a_call_to_a_non_spliceable_method_keeps_the_host_on_the_bl_path = (ref Tester t) {
+	t.expect_compiles(
+		"import System
+		"
+		"struct Tag {
+		"	var int n = 0
+		"
+		"	func render = (ref self) {
+		"		self.n = self.n.to_string().length
+		"	}
+		"}
+		"
+		"pub func main = (Init init) {
+		"	var t = Tag()
+		"	t.n = 7
+		"	t.render()
+		"}",
+	)
+}
+
+pub func test_the_depth_cap_refuses_a_chain_that_outlives_it = (ref Tester t) {
+	struct Chain {
+		var v = 0
+
+		func d = (ref self) {
+			self.v = self.v + 1
+			self.v = self.v + 2
+			self.v = self.v + 3
+			self.v = self.v + 4
+			self.v = self.v + 5
+			self.v = self.v + 6
+			self.v = self.v + 7
+			self.v = self.v + 8
+			self.v = self.v + 9
+			self.v = self.v + 10
+			self.v = self.v + 11
+			self.v = self.v + 12
+			self.v = self.v + 13
+			self.v = self.v + 14
+			self.v = self.v + 15
+		}
+
+		func c = (ref self) {
+			self.d()
+		}
+
+		func b = (ref self) {
+			self.c()
+		}
+
+		func a = (ref self) {
+			self.b()
+		}
+	}
+
+	func main = () {
+		var ch = Chain()
+		ch.a()
+		Console.write("\{ch.v}\n")
+	}
+	main()
+	t.expect_output("120\n")
+}
+
+// behavioral: the expanded chain keeps capacity semantics on both backends
+pub func test_behavioral_the_expanded_chain_keeps_capacity_semantics_on_both = (ref Tester t) {
+	struct Box {
+		var cap = 0
+
+		func grow_to = (ref self, int needed, out int: out >= needed) {
+			if self.cap >= needed {
+				return self.cap
+			}
+			var int new_cap = self.cap
+			if new_cap == 0 {
+				new_cap = 4
+			}
+			while new_cap < needed; new_cap *= 2 {}
+			self.cap = new_cap
+			return self.cap
+		}
+
+		func ensure = (ref self, int needed) {
+			self.grow_to(needed)
+		}
+
+		func ensure_report = (ref self, int needed, out int) {
+			self.grow_to(needed)
+			return self.cap
+		}
+	}
+
+	func main = () {
+		var b = Box()
+		b.ensure(4)
+		Console.write_line("cap after 4: \{b.cap}")
+		b.ensure(8)
+		Console.write_line("cap after 8: \{b.cap}")
+		b.ensure(16)
+		Console.write_line("cap after 16: \{b.cap}")
+		b.ensure(100)
+		Console.write_line("cap after 100: \{b.cap}")
+		b.ensure(3)
+		Console.write_line("cap after 3: \{b.cap}")
+		var i = 0
+		while i < 20; i += 1 {
+			b.ensure(i * 1000 + 1)
+		}
+		Console.write_line("cap after ramp: \{b.cap}")
+		var j = 0
+		while j < 4; j += 1 {
+			// The mark_dirty receipt shape: a DECLARATION whose initializer is
+			// a splicing call, inside a loop. The call site's dest hint (the
+			// declaration's planned register) must not leak into the spliced
+			// body — a leaked hint made the body's interior ops write the
+			// caller's callee-saved register and skipped the result writeback.
+			var int c = b.ensure_report(j * 100 + 1)
+			Console.write_line("cap at \{j}: \{c}")
+		}
+	}
+	main()
+	t.expect_output("cap after 4: 4
+		"cap after 8: 8
+		"cap after 16: 16
+		"cap after 100: 128
+		"cap after 3: 128
+		"cap after ramp: 32768
+		"cap at 0: 32768
+		"cap at 1: 32768
+		"cap at 2: 32768
+		"cap at 3: 32768
+	"")
+}
+
+// splice hygiene: a spliced call ahead of a loop leaves the loop untouched
+pub func test_splice_hygiene_a_spliced_call_ahead_of_a_loop_leaves_the_loop = (ref Tester t) {
+	func main = () {
+		var acc = 0
+		var i = 0
+		while i < 10; i += 1 {
+			acc = acc + i
+		}
+		Console.write("\{acc}\n")
+	}
+	main()
+	t.expect_output("45\n")
+}
+
+// splice hygiene: a spliced call ahead of a loop leaves the loop untouched
+pub func test_splice_hygiene_a_spliced_call_ahead_of_a_loop_leaves_the_loop_2 = (ref Tester tester) {
+	struct Holder {
+		var v = 0
+
+		pub inline func bump = (self, int x, out int) {
+			return self.v + x
+		}
+	}
+
+	func main = () {
+		var h = Holder()
+		var int t = h.bump(1)
+		var acc = 0
+		var i = 0
+		while i < 10; i += 1 {
+			acc = acc + i
+		}
+		Console.write("\{acc} \{t}\n")
+	}
+	main()
+	tester.expect_output("45 1\n")
+}

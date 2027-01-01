@@ -1,0 +1,21 @@
+import System
+import System::Test
+
+func work = (int n, out uint64) {
+	return n as uint64
+}
+
+func program = () {
+	async {
+		var f = Coroutine(work(1))
+		var h = f.start()
+		Console.write_line("started")
+		f.start()
+	}
+}
+
+pub func test_starting_a_coroutine_twice_aborts_with_an_explanation = (ref Tester t) {
+	t.expect_exit(134)
+	t.expect_output("started\n")
+	program()
+}

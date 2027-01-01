@@ -1,0 +1,56 @@
+import System
+import System::Test
+
+pub func test_bitwise_and = (ref Tester t) {
+	const a = 12
+	const b = 10
+	const int c = a & b
+	Console.write("\{c}")
+	t.expect_output("8")
+}
+
+pub func test_bitwise_or = (ref Tester t) {
+	const a = 12
+	const b = 10
+	const int c = a | b
+	Console.write("\{c}")
+	t.expect_output("14")
+}
+
+pub func test_bitwise_xor = (ref Tester t) {
+	const a = 12
+	const b = 10
+	const int c = a ^ b
+	Console.write("\{c}")
+	t.expect_output("6")
+}
+
+pub func test_left_shift = (ref Tester t) {
+	const a = 3
+	const int b = a << 2
+	Console.write("\{b}")
+	t.expect_output("12")
+}
+
+pub func test_right_shift = (ref Tester t) {
+	const a = 16
+	const int b = a >> 2
+	Console.write("\{b}")
+	t.expect_output("4")
+}
+
+pub func test_bitwise_with_comparison_and_and = (ref Tester t) {
+	const a = 15
+	const b = 6
+	const int c = a & b
+	Console.write("\{c}")
+	t.expect_output("6")
+}
+
+pub func test_bitwise_combined_with_arithmetic = (ref Tester t) {
+	const a = 5
+	const b = 3
+	const int c = (a | b) + 1
+	Console.write("\{c}")
+	t.expect_output("8")
+}

@@ -1,0 +1,20 @@
+import System
+import System::Test
+
+pub func test_get_has_set_remove_and_a_child_sees_the_change = (ref Tester t) {
+	t.expect_output("true unset false\ntwo=2 true false\n[]\nunset false\nseen\n")
+	const home = Env.get("HOME")
+	Console.write_line("\{home != null} \{Env.get("NOMEN_ENV_TEST") ?? "unset"} \{Env.has("NOMEN_ENV_TEST")}")
+	var _ = Env.set("NOMEN_ENV_TEST", "one")
+	var _ = Env.set("NOMEN_ENV_TEST", "two=2")
+	Console.write_line("\{Env.get("NOMEN_ENV_TEST") ?? "unset"} \{Env.has("NOMEN_ENV_TEST")} \{Env.set("A=B", "x")}")
+	var _ = Env.set("NOMEN_ENV_EMPTY", "")
+	Console.write_line("[\{Env.get("NOMEN_ENV_EMPTY") ?? "unset"}]")
+	var _ = Env.remove("NOMEN_ENV_TEST")
+	Console.write_line("\{Env.get("NOMEN_ENV_TEST") ?? "unset"} \{Env.has("NOMEN_ENV_TEST")}")
+	var _ = Env.set("NOMEN_ENV_CHILD", "seen")
+	match Process.shell("printf %s \"$NOMEN_ENV_CHILD\"") {
+		case .ok(out) -> Console.write_line(out.stdout)
+		case .fail(e) -> Console.write_line("spawn failed")
+	}
+}

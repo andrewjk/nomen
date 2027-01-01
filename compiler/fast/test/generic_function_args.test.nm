@@ -1,0 +1,621 @@
+import System
+import System::Test
+
+// A parameter whose type argument is itself generic (`List<Coroutine<T>>`)
+// binds T at any depth; the body's other `List<...>` keeps its own
+// arguments (it used to be rewritten to the parameter's instantiation).
+pub func test_nested_type_arguments_bind_t = (ref Tester tester) {
+	func slow = (int ms, int v, out int) {
+		for i of 0..ms {
+			if Task.current_cancelled() {
+				return -1
+			}
+			var _ = Task.sleep_ms(1)
+		}
+		return v
+	}
+
+	func race<T> = (mv List<Coroutine<T>> jobs, out T ! Cancelled) {
+		async {
+			var tasks = List<Task<T>>()
+			for i of 0..jobs.length {
+				ref j = jobs.at(i)
+				tasks.push(j.start())
+			}
+			var winner = -1
+			while winner < 0 {
+				for i of 0..tasks.length {
+					ref t = tasks.at(i)
+					if winner < 0 && t.is_done() {
+						winner = i
+					}
+				}
+				if winner < 0 {
+					Task.sleep_ms(1)!
+				}
+			}
+			for i of 0..tasks.length {
+				if i != winner {
+					ref t = tasks.at(i)
+					t.cancel()
+					t.wait()
+				}
+			}
+			for i of 0..tasks.length {
+				if i == winner {
+					ref w = tasks.at(i)
+					return w.result()!
+				}
+			}
+			return Cancelled.cancelled
+		}
+	}
+
+	func main = () {
+		var jobs = List<Coroutine<int>>()
+		for k of 0..5 {
+			jobs.push(Coroutine(slow(300 - k * 60, k)))
+		}
+		const v = race(mv jobs) !! 0
+		Console.write("winner: \{v}")
+	}
+	main()
+	tester.expect_output("winner: 4")
+}
+
+// T inferred from a spawn construction written straight into the call.
+pub func test_t_from_an_inline_coroutine_thread_argument = (ref Tester tester) {
+	func run<T> = (mv Coroutine<T> c, out T ! Cancelled) {
+		async {
+			var t = c.start()
+			return t.result()!
+		}
+	}
+
+	func run_thread<T> = (mv Thread<T> c, out T ! Cancelled) {
+		async {
+			var t = c.start()
+			return t.result()!
+		}
+	}
+
+	func work = (int v, out int) => v * 2
+	func triple = (int v, out int) => v * 3
+
+	func main = () {
+		const r = run(Coroutine(work(21))) !! 0
+		const s = run_thread(Thread(triple(5))) !! 0
+		Console.write("\{r} \{s}")
+	}
+	main()
+	tester.expect_output("42 15")
+}
+
+// Written type arguments bind in order; a return-only parameter still
+// names its own specialization; a generic-struct return is instantiated.
+pub func test_explicit_type_arguments_and_a_holder_t_return = (ref Tester tester) {
+	struct Holder<T> {
+		var T value
+	}
+
+	func run<T> = (mv Coroutine<T> c, out T ! Cancelled) {
+		async {
+			var t = c.start()
+			return t.result()!
+		}
+	}
+
+	func make<T> = (out T) {
+		return T()
+	}
+
+	func wrap<T> = (T v, out Holder<T>) => Holder<T>(v)
+
+	func work = (int v, out int) => v * 2
+
+	func main = () {
+		const s = run<int>(Coroutine(work(5))) !! 0
+		const a = make<int>()
+		const b = make<string>()
+		const w = wrap<int>(3)
+		const x = wrap(4)
+		Console.write("\{s} [\{a}] [\{b}] \{w.value} \{x.value}")
+	}
+	main()
+	tester.expect_output("10 [0] [] 3 4")
+}
+
+// A generic trait's method through a trait-typed receiver binds the
+// trait's T (it used to keep the trait's own unknown T).
+pub func test_generic_trait_method_through_a_trait_parameter = (ref Tester t) {
+	trait Maker<T> {
+		func peek = (self, out T)
+	}
+
+	struct IntMaker: Maker<int> {
+		var int n
+		func peek = (self, out int) => self.n
+	}
+
+	func use_peek = (Maker<int> m, out int) {
+		return m.peek()
+	}
+
+	func main = () {
+		var im = IntMaker(7)
+		Console.write("\{use_peek(im)}")
+	}
+	main()
+	t.expect_output("7")
+}
+
+// T inferred through a generic trait conformance (Thread<T> and
+// Coroutine<T> are Spawnable<T>), dispatching start() through the trait.
+pub func test_race_over_mv_spawnable_t_mixes_thread_and_coroutine = (ref Tester t) {
+	t.expect_error(
+		"import System
+		"
+		"func slow = (int ms, int v, out int) {
+		"	for i of 0..ms {
+		"		if Task.current_cancelled() {
+		"			return -1
+		"		}
+		"		var _ = Task.sleep_ms(1)
+		"	}
+		"	return v
+		"}
+		"
+		"func race<T> = (mv Spawnable<T> a, mv Spawnable<T> b, out T ! Cancelled) {
+		"	var ta = a.start()
+		"	var tb = b.start()
+		"	while !ta.is_done() && !tb.is_done() {
+		"		Task.sleep_ms(1)!
+		"	}
+		"	if ta.is_done() {
+		"		tb.cancel()
+		"		tb.wait()
+		"		return ta.result()!
+		"	}
+		"	ta.cancel()
+		"	ta.wait()
+		"	return tb.result()!
+		"}
+		"
+		"pub func main = () {
+		"	const v = race(Thread(slow(200, 1)), Coroutine(slow(20, 2))) !! 0
+		"	const a = Coroutine(slow(5, 3))
+		"	const b = Thread(slow(100, 4))
+		"	const w = race(mv a, mv b) !! 0
+		"	Console.write(\"\\{v} \\{w}\")
+		"}",
+		"cannot_infer_type_arguments",
+		30,
+	)
+}
+
+// The C for-loop over a variadic parameter used to run zero times.
+pub func test_for_over_a_variadic_parameter = (ref Tester t) {
+	func sum = (...int xs, out int) {
+		var total = 0
+		for x of xs {
+			total += x
+		}
+		return total
+	}
+
+	func main = () {
+		Console.write("\{sum(1, 2, 3)}")
+	}
+	main()
+	t.expect_output("6")
+}
+
+// A generic-struct element (`...Holder<int>`) names its specialization in
+// the pack, the loop and a copy.
+pub func test_variadic_of_a_generic_value_struct = (ref Tester t) {
+	struct Holder<T> {
+		var T value
+	}
+
+	func sum = (...Holder<int> bs, out int) {
+		var total = 0
+		for ref b of bs {
+			total += b.value
+		}
+		var cs = bs
+		for c of cs {
+			total += c.value
+		}
+		return total
+	}
+
+	func main = () {
+		Console.write("\{sum(Holder<int>(3), Holder<int>(4))}")
+	}
+	main()
+	t.expect_output("14")
+}
+
+// A `mv ...T` pack owns its elements: the callee tears down every one
+// it doesn't move out (they used to leak on C and crash aarch64).
+pub func test_mv_variadic_of_an_owning_struct = (ref Tester t) {
+	func total = (mv ...List<string> lists, out int) {
+		var n = 0
+		for l of lists {
+			n += l.length
+		}
+		return n
+	}
+
+	func main = () {
+		var a = List<string>()
+		a.push("x\{1}")
+		var b = List<string>()
+		b.push("y\{2}")
+		b.push("z\{3}")
+		Console.write("\{total(mv a, mv b)}")
+	}
+	main()
+	t.expect_output("3")
+}
+
+// A variadic race over Coroutines; `for ref` keeps the element's type
+// arguments (and survives the generic clone).
+pub func test_variadic_race_over_mv_coroutine_t = (ref Tester tester) {
+	func slow = (int ms, int v, out int) {
+		for i of 0..ms {
+			if Task.current_cancelled() {
+				return -1
+			}
+			var _ = Task.sleep_ms(1)
+		}
+		return v
+	}
+
+	func race<T> = (mv ...Coroutine<T> jobs, out T ! Cancelled) {
+		async {
+			var tasks = List<Task<T>>()
+			for ref j of jobs {
+				tasks.push(j.start())
+			}
+			var winner = -1
+			while winner < 0 {
+				for i of 0..tasks.length {
+					ref t = tasks.at(i)
+					if winner < 0 && t.is_done() {
+						winner = i
+					}
+				}
+				if winner < 0 {
+					Task.sleep_ms(1)!
+				}
+			}
+			for i of 0..tasks.length {
+				if i != winner {
+					ref t = tasks.at(i)
+					t.cancel()
+					t.wait()
+				}
+			}
+			for i of 0..tasks.length {
+				if i == winner {
+					ref w = tasks.at(i)
+					return w.result()!
+				}
+			}
+			return Cancelled.cancelled
+		}
+	}
+
+	func main = () {
+		const v = race(
+			Coroutine(slow(200, 1)),
+			Coroutine(slow(20, 2)),
+			Coroutine(slow(300, 3)),
+		) !! 0
+		Console.write("\{v}")
+	}
+	main()
+	tester.expect_output("2")
+}
+
+// A trait pack: each element is a trait-object pointer — heap-boxed
+// when moved (the callee frees each), the caller's value when borrowed.
+pub func test_variadic_race_over_mv_spawnable_t = (ref Tester t) {
+	t.expect_error(
+		"import System
+		"
+		"func slow = (int ms, int v, out int) {
+		"	for i of 0..ms {
+		"		if Task.current_cancelled() {
+		"			return -1
+		"		}
+		"		var _ = Task.sleep_ms(1)
+		"	}
+		"	return v
+		"}
+		"
+		"func race<T> = (mv ...Spawnable<T> jobs, out T ! Cancelled) {
+		"	var tasks = List<Task<T>>()
+		"	for ref j of jobs {
+		"		tasks.push(j.start())
+		"	}
+		"	var winner = -1
+		"	while winner < 0 {
+		"		for i of 0..tasks.length {
+		"			ref t = tasks.at(i)
+		"			if winner < 0 && t.is_done() {
+		"				winner = i
+		"			}
+		"		}
+		"		if winner < 0 {
+		"			Task.sleep_ms(1)!
+		"		}
+		"	}
+		"	for i of 0..tasks.length {
+		"		if i != winner {
+		"			ref t = tasks.at(i)
+		"			t.cancel()
+		"			t.wait()
+		"		}
+		"	}
+		"	for i of 0..tasks.length {
+		"		if i == winner {
+		"			ref w = tasks.at(i)
+		"			return w.result()!
+		"		}
+		"	}
+		"	return Cancelled.cancelled
+		"}
+		"
+		"pub func main = () {
+		"	const v = race(Thread(slow(200, 1)), Coroutine(slow(20, 2)), Thread(slow(300, 3))) !! 0
+		"	Console.write(\"\\{v}\")
+		"}",
+		"cannot_infer_type_arguments",
+		47,
+	)
+}
+
+pub func test_borrowed_trait_pack_mutates_the_caller_s_values = (ref Tester t) {
+	t.expect_error(
+		"import System
+		"
+		"trait Counter {
+		"	func bump = (ref self, out int)
+		"}
+		"
+		"struct C1 : Counter {
+		"	var int n
+		"	func bump = (ref self, out int) {
+		"		self.n += 1
+		"		return self.n
+		"	}
+		"}
+		"
+		"struct C2 : Counter {
+		"	var int n
+		"	var int pad
+		"	func bump = (ref self, out int) {
+		"		self.n += 10
+		"		return self.n
+		"	}
+		"}
+		"
+		"func total = (...Counter cs, out int) {
+		"	var n = 0
+		"	for ref c of cs {
+		"		n += c.bump()
+		"	}
+		"	return n
+		"}
+		"
+		"pub func main = () {
+		"	var a = C1(0)
+		"	var b = C2(0, 0)
+		"	const t = total(a, b)
+		"	Console.write(\"\\{t} \\{a.n} \\{b.n}\")
+		"}",
+		"cannot_call_mutating_method",
+		26,
+	)
+}
+
+// The callee owns a moved generic container (`mv List<T>`): C never
+// tore it down (it looked up the template, not the instantiation).
+pub func test_mv_list_t_parameter_is_reclaimed = (ref Tester t) {
+	func run = (mv List<string> xs, out int) {
+		return xs.length
+	}
+
+	func run2 = (mv List<int> xs, out int) {
+		return xs.length
+	}
+
+	func main = () {
+		var xs = List<string>()
+		xs.push("a\{1}")
+		var ys = List<int>()
+		ys.push(1)
+		Console.write("\{run(mv xs)} \{run2(mv ys)}")
+	}
+	main()
+	t.expect_output("1 1")
+}
+
+// `t.result()!` on a method call is a fresh string: the try used to
+// copy it and leak the original.
+pub func test_try_on_a_method_call_s_string_result = (ref Tester tester) {
+	func work = (int v, out string) {
+		return "v\{v}"
+	}
+
+	func get = (out string ! Cancelled) {
+		async {
+			var th = Thread(work(3))
+			var t = th.start()
+			const r = t.result()!
+			return r
+		}
+	}
+
+	func main = () {
+		Console.write(get() !! "")
+	}
+	main()
+	tester.expect_output("v3")
+}
+
+// A value-struct conformer to a `ref Trait` parameter: calls through the
+// parameter mutate the caller's value (it used to segfault).
+pub func test_value_struct_to_a_ref_trait_parameter = (ref Tester t) {
+	trait Maker {
+		func make = (ref self, out int)
+	}
+
+	struct Seven: Maker {
+		var int n
+		func make = (ref self, out int) {
+			self.n += 1
+			return 7 + self.n
+		}
+	}
+
+	func use = (ref Maker m, out int) {
+		return m.make()
+	}
+
+	func fwd = (ref Seven s, out int) {
+		return use(ref s)
+	}
+
+	func main = () {
+		var s = Seven(0)
+		const a = use(ref s)
+		const b = fwd(ref s)
+		Console.write("\{a} \{b} \{s.n}")
+	}
+	main()
+	t.expect_output("8 9 2")
+}
+
+pub func test_detach_on_a_moved_spawnable_parameter = (ref Tester t) {
+	func work = (int v, out int) => v * 2
+
+	func run1 = (mv Coroutine<int> a, out int) {
+		a.detach()
+		return 1
+	}
+
+	func main = () {
+		const v = run1(Coroutine(work(1)))
+		Console.write("ok\{v}")
+	}
+	main()
+	t.expect_output("ok1")
+}
+
+// a generic static on a generic struct, with and without a variadic pack
+pub func test_a_generic_static_on_a_generic_struct_with_and_without_a = (ref Tester t) {
+	pub mv struct Holder<T> {
+		internal var uint64 h = 0
+		internal #init = (self) {
+		}
+		pub func pair<U> = (mv Holder<U> x1, mv Holder<U> x2, out Holder<U>) {
+			var won = Holder<U>()
+			won.h = x1.h + x2.h
+			return won
+		}
+		pub func pick<U> = (mv ...Holder<U> xs, out Holder<U>) {
+			var won = Holder<U>()
+			for ref x of xs {
+				won.h += x.h
+				x.h = 0
+			}
+			return won
+		}
+		pub func #destroy = (self) {
+			Console.write_line("destroy \{self.h}")
+		}
+	}
+
+	func main = () {
+		var a = Holder<int>()
+		a.h = 2
+		var b = Holder<int>()
+		b.h = 5
+		const w = Holder.pick(mv a, mv b)
+		Console.write_line("got \{w.h}")
+		var c = Holder<string>()
+		c.h = 1
+		var d = Holder<string>()
+		d.h = 3
+		const p = Holder.pair(mv c, mv d)
+		Console.write_line("pair \{p.h}")
+	}
+	main()
+	t.expect_output("destroy 0
+		"destroy 0
+		"got 7
+		"destroy 1
+		"destroy 3
+		"pair 4
+		"destroy 7
+		"destroy 4
+	"")
+}
+
+pub func test_variadic_statics_on_a_plain_struct = (ref Tester tester) {
+	pub struct P {
+		pub var a = 0
+		pub var b = 0
+	}
+
+	pub struct Util {
+		pub func sum = (...int xs, out int) {
+			var t = 0
+			for x of xs {
+				t += x
+			}
+			return t
+		}
+		pub func pair = (...int xs, out P) {
+			var p = P()
+			p.a = xs.length
+			for x of xs {
+				p.b += x
+			}
+			return p
+		}
+	}
+
+	func main = () {
+		Console.write_line("\{Util.sum(3, 4, 5)}")
+		const p = Util.pair(1, 2, 3)
+		Console.write_line("\{p.a} \{p.b}")
+	}
+	main()
+	tester.expect_output("12\n3 6\n")
+}
+
+pub func test_a_written_type_argument_is_checked_against_the_arguments = (ref Tester t) {
+	t.expect_error(
+		"func run<T> = (mv Coroutine<T> c, out T ! Cancelled) {
+		"	async {
+		"		var t = c.start()
+		"		return t.result()!
+		"	}
+		"}
+		"
+		"func ident<T> = (T v, out T) => v
+		"
+		"func work = (int v, out int) => v * 2
+		"
+		"pub func main = () {
+		"	const s = run<string>(Coroutine(work(5))) !! \"\"
+		"	const a = ident<int, int>(3)
+		"}",
+		"type_mismatch",
+		13,
+	)
+}

@@ -1,0 +1,163 @@
+import System
+import System::Test
+
+pub func test_a_loop_free_string_ref_int_function_splices_into_its_caller = (ref Tester t) {
+	func bump_space = (string s, ref int pos) {
+		var int i = pos
+		if i < 0 || i >= s.length {
+			return
+		}
+		if s.at(i) == ' ' {
+			pos = i + 1
+		}
+	}
+
+	func main = () {
+		const s = " word"
+		var pos = 0
+		bump_space(s, ref pos)
+		Console.write_line("\{pos}")
+	}
+	main()
+	t.expect_output("1\n")
+}
+
+pub func test_a_one_loop_scan_splices_with_its_params_in_registers = (ref Tester t) {
+	func skip_ws = (string s, ref int pos, int len) {
+		while pos < len {
+			var int i = pos
+			if i < 0 || i >= s.length {
+				return
+			}
+			var int code = s.at(i) as int
+			if code == 32 || code == 9 || code == 10 || code == 13 {
+				pos = i + 1
+			} else {
+				return
+			}
+		}
+	}
+
+	func main = () {
+		const s = "   word"
+		var pos = 0
+		skip_ws(s, ref pos, s.length)
+		Console.write_line("\{pos}")
+	}
+	main()
+	t.expect_output("3\n")
+}
+
+pub func test_a_frame_homed_body_with_two_loops_keeps_the_call = (ref Tester t) {
+	func skip_twice = (string s, ref int pos, int len) {
+		while pos < len {
+			var int i = pos
+			if i < 0 || i >= s.length || s.at(i) != ' ' {
+				break
+			}
+			pos = i + 1
+		}
+		while pos < len {
+			var int i = pos
+			if i < 0 || i >= s.length || s.at(i) != '-' {
+				break
+			}
+			pos = i + 1
+		}
+	}
+
+	func main = () {
+		const s = "  --word"
+		var pos = 0
+		skip_twice(s, ref pos, s.length)
+		Console.write_line("\{pos}")
+	}
+	main()
+	t.expect_output("4\n")
+}
+
+// behavioral: spliced scan loop advances the caller's position (both backends)
+pub func test_behavioral_spliced_scan_loop_advances_the_caller_s_position = (ref Tester tester) {
+	func skip_ws = (string s, ref int pos, int len) {
+		while pos < len {
+			var int i = pos
+			if i < 0 || i >= s.length {
+				return
+			}
+			var int code = s.at(i) as int
+			if code == 32 || code == 9 || code == 10 || code == 13 {
+				pos = i + 1
+			} else {
+				return
+			}
+		}
+	}
+
+	func main = () {
+		const t = " \t x  y"
+		var pos = 0
+		skip_ws(t, ref pos, t.length)
+		var first = pos
+		pos += 1
+		skip_ws(t, ref pos, t.length)
+		Console.write_line("\{first} \{pos}")
+	}
+	main()
+	tester.expect_output("3 6\n")
+}
+
+// a heap string argument is still freed once after the splice (audit)
+pub func test_a_heap_string_argument_is_still_freed_once_after_the_splice = (ref Tester t) {
+	func bump_space = (string s, ref int pos) {
+		var int i = pos
+		if i < 0 || i >= s.length {
+			return
+		}
+		if s.at(i) == ' ' {
+			pos = i + 1
+		}
+	}
+
+	func pad = (int n, out string) {
+		return " \{n}"
+	}
+	func main = () {
+		var pos = 0
+		bump_space(pad(7), ref pos)
+		Console.write_line("\{pos}")
+	}
+	main()
+	t.expect_output("1\n")
+}
+
+// behavioral: spliced bump_space advances the caller's position (both backends)
+pub func test_behavioral_spliced_bump_space_advances_the_caller_s_position = (ref Tester tester) {
+	func bump_space = (string s, ref int pos) {
+		var int i = pos
+		if i < 0 || i >= s.length {
+			return
+		}
+		if s.at(i) == ' ' {
+			pos = i + 1
+		}
+	}
+
+	func main = () {
+		const t = "   x y"
+		var pos = 0
+		bump_space(t, ref pos)
+		bump_space(t, ref pos)
+		var moved = 0
+		var i = 0
+		while i < 3; i += 1 {
+			var before = pos
+			bump_space(t, ref pos)
+			if pos != before {
+				moved += 1
+			}
+		}
+		Console.write_line("\{pos} \{moved}")
+	}
+	main()
+	tester.expect_output("3 1\n")
+}

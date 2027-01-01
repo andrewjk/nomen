@@ -1,0 +1,1371 @@
+import System
+import System::Test
+
+pub func test_view_and_var_view_declarations = (ref Tester t) {
+	t.expect_compiles(
+		"const greeting = \"hello\"
+		"view a = greeting.slice(0, 3)
+		"var view b = greeting.slice(0, 3)
+		"b = greeting.slice(1, 4)",
+	)
+}
+
+pub func test_numbers_strings_chars_bools_null = (ref Tester t) {
+	t.expect_compiles(
+		"const a = 42
+		"const b = 3.14
+		"const c = -5
+		"const s = \"Hello, World!\"
+		"const ch = 'h'
+		"const flag = true
+		"var int? nothing = null",
+	)
+}
+
+pub func test_hex_octal_and_binary_integer_literals = (ref Tester t) {
+	t.expect_compiles(
+		"const int hex = 0xFF
+		"const int oct = 0o377
+		"const int bin = 0b11111111
+		"const int grouped = 0xCAFE_F00D",
+	)
+}
+
+pub func test_integer_literal_bases_inferred_as_int = (ref Tester t) {
+	t.expect_compiles(
+		"const mask = 0xFF00FF00
+		"const perms = 0o755
+		"const flags = 0b101010",
+	)
+}
+
+pub func test_arithmetic_and_comparison = (ref Tester t) {
+	t.expect_compiles(
+		"var x = 5
+		"x = x + 2
+		"x = x - 1
+		"x = x * 3
+		"x = x / 2
+		"x = x % 4
+		"var bool b = x > 0 && x < 10 || x == 5
+		"var int y = (x << 2) & 3 | 1 ^ 0",
+	)
+}
+
+pub func test_bitwise_operators_bind_tighter_than_comparisons = (ref Tester t) {
+	t.expect_compiles(
+		"pub bitset Perms {
+		"	case read
+		"	case write
+		"}
+		"var flags = Perms.read | Perms.write
+		"var bool can_write = flags & Perms.write == Perms.write
+		"var bool all = flags & Perms.read == Perms.read && flags & Perms.write == Perms.write",
+	)
+}
+
+pub func test_add_sub_mul_div_operator_functions = (ref Tester t) {
+	t.expect_compiles(
+		"struct Vec2 {
+		"    var int x
+		"    var int y
+		"    func #op_add = (self, Vec2 other, out Vec2) { return Vec2(self.x + other.x, self.y + other.y) }
+		"    func #op_sub = (self, Vec2 other, out Vec2) { return Vec2(self.x - other.x, self.y - other.y) }
+		"    func #op_mul = (self, Vec2 other, out Vec2) { return Vec2(self.x * other.x, self.y * other.y) }
+		"    func #op_div = (self, Vec2 other: other.x != 0 && other.y != 0, out Vec2) { return Vec2(self.x / other.x, self.y / other.y) }
+		"}
+		"const a = Vec2(4, 6)
+		"const b = Vec2(1, 2)
+		"const sum = a + b
+		"const diff = a - b
+		"const prod = a * b
+		"const quot = a / b",
+	)
+}
+
+pub func test_op_mod_operator_function_on_structs = (ref Tester t) {
+	t.expect_compiles(
+		"struct Vec2 {
+		"    var int x
+		"    var int y
+		"    func #op_mod = (self, Vec2 other: other.x != 0 && other.y != 0, out Vec2) { return Vec2(self.x % other.x, self.y % other.y) }
+		"}
+		"const a = Vec2(4, 6)
+		"const b = Vec2(1, 2)
+		"const rem = a % b",
+	)
+}
+
+pub func test_compound_assignment_routes_to_operator_functions = (ref Tester t) {
+	t.expect_compiles(
+		"struct Vec2 {
+		"    var int x
+		"    var int y
+		"    func #op_mod = (self, Vec2 other: other.x != 0 && other.y != 0, out Vec2) { return Vec2(self.x % other.x, self.y % other.y) }
+		"}
+		"var a = Vec2(4, 6)
+		"var b = Vec2(1, 2)
+		"a %= b",
+	)
+}
+
+pub func test_equality_operator_functions_op_eq_op_ne = (ref Tester t) {
+	t.expect_compiles(
+		"struct Vec2 {
+		"    var int x
+		"    var int y
+		"    func #op_eq = (self, Vec2 other, out bool) { return self.x == other.x && self.y == other.y }
+		"}
+		"const a = Vec2(1, 2)
+		"const b = Vec2(1, 2)
+		"const c = Vec2(3, 4)
+		"const same = a == b
+		"const diff = a != c",
+	)
+}
+
+pub func test_a_struct_without_op_cmp_has_no_ordering = (ref Tester t) {
+	t.expect_error(
+		"import System
+		"
+		"struct Point {
+		"    var int x
+		"}
+		"
+		"const lt = Point(1) < Point(2)",
+		"no_operator_for_type",
+		7,
+	)
+}
+
+pub func test_explicit_casts = (ref Tester t) {
+	t.expect_compiles(
+		"const x = 42
+		"const float f = x as float
+		"const int8 b = x as int8",
+	)
+}
+
+pub func test_concatenation_and_repetition = (ref Tester t) {
+	t.expect_compiles(
+		"const name = \"World\"
+		"const greeting = \"Hello, \" + name
+		"const dashes = \"-\" * 10",
+	)
+}
+
+pub func test_interpolation_in_console_write = (ref Tester t) {
+	const name = "Alice"
+	const age = 30
+	Console.write("Hello, \{name}. You are \{age} years old.")
+	const arr = [1, 2, 3]
+	Console.write("\{arr}")
+	t.expect_output("Hello, Alice. You are 30 years old.123")
+}
+
+pub func test_format_specs_patterns_require_a_number = (ref Tester t) {
+	t.expect_error(
+		"var string s = \"x\"
+		"Console.write(\"\\{s:#,##0}\")",
+		"format_spec_pattern",
+		2,
+	)
+}
+
+pub func test_format_specs_grouping_on_a_string_is_an_error = (ref Tester t) {
+	t.expect_error(
+		"var string s = \"x\"
+		"Console.write(\"\\{s:n}\")",
+		"format_spec_grouping",
+		2,
+	)
+}
+
+pub func test_format_specs_exponential_on_an_integer_is_an_error = (ref Tester t) {
+	t.expect_error(
+		"var n = 5
+		"Console.write(\"\\{n:e}\")",
+		"format_spec_exponential",
+		2,
+	)
+}
+
+pub func test_format_specs_precision_on_a_non_float_is_an_error = (ref Tester t) {
+	t.expect_error(
+		"var n = 5
+		"Console.write(\"\\{n:.2}\")",
+		"format_spec_precision",
+		2,
+	)
+}
+
+pub func test_format_specs_base_on_a_non_integer_is_an_error = (ref Tester t) {
+	t.expect_error(
+		"var string s = \"x\"
+		"Console.write(\"\\{s:x}\")",
+		"format_spec_base",
+		2,
+	)
+}
+
+pub func test_array_and_string_indexing = (ref Tester t) {
+	t.expect_compiles(
+		"const arr = [10, 20, 30]
+		"const first = arr.at(0)
+		"const str = \"hello\"
+		"const second = str.at(1)",
+	)
+}
+
+pub func test_constant_out_of_bounds_is_an_error = (ref Tester t) {
+	t.expect_error(
+		"const arr = [10, 20, 30]
+		"const x = arr.at(5)",
+		"parameter_constraint_not_satisfied",
+		2,
+	)
+}
+
+pub func test_slice_to_string_length_and_at = (ref Tester t) {
+	const str = "hello world"
+	if str.length == 11 {
+		view v = str.slice(0, 5)
+		Console.write(v.to_string())
+		Console.write("\{v.length}")
+		Console.write(v.at(1).to_string())
+	}
+	t.expect_output("hello5e")
+}
+
+pub func test_var_view_is_a_re_pointable_mutable_view = (ref Tester t) {
+	var greeting = "hello world"
+	var view hi = greeting.slice(0, 5)
+	hi = greeting.slice(6, 11)
+	Console.write(hi.to_string())
+	t.expect_output("world")
+}
+
+pub func test_const_view_explicit_type_is_equivalent_to_view_keyword = (ref Tester t) {
+	const str = "hello world"
+	const view string v = str.slice(0, 5)
+	Console.write(v.to_string())
+	t.expect_output("hello")
+}
+
+pub func test_view_keyword_with_an_explicit_element_type_is_a_const_view = (ref Tester t) {
+	var greeting = "hello world"
+	view string hi = greeting.slice(0, 5)
+	Console.write(hi.to_string())
+	t.expect_output("hello")
+}
+
+pub func test_binding_a_view_without_the_view_keyword_is_an_error = (ref Tester t) {
+	t.expect_error(
+		"const str = \"hello world\"
+		"var v = str.slice(0, 5)",
+		"view_binding_needs_view",
+		2,
+	)
+}
+
+pub func test_view_keyword_on_a_non_view_value_is_an_error = (ref Tester t) {
+	t.expect_error(
+		"view v = \"hello\"",
+		"view_binding_requires",
+		1,
+	)
+}
+
+pub func test_user_defined_viewable_container_delegates_slice_to_its_buffer = (ref Tester t) {
+	t.expect_compiles(
+		"import System
+		"
+		"pub mv struct UserList: Viewable {
+		"	var length = 0
+		"	mv Buffer<int> items = Buffer<int>()
+		"	pub func slice = (
+		"		self,
+		"		int start: start >= 0,
+		"		int end: end >= start && end <= self.items.cap,
+		"		out view int,
+		"	) {
+		"		return self.items.slice(start, end)
+		"	}
+		"}",
+	)
+}
+
+pub func test_using_a_view_after_reassigning_its_source_is_an_error = (ref Tester t) {
+	t.expect_error(
+		"var string s = \"hello\"
+		"if s.length == 5 {
+		"	view v = s.slice(0, 3)
+		"	s = \"world\"
+		"	Console.write(\"\\{v.length}\")
+		"}",
+		"borrow_invalidated_mutation",
+		5,
+	)
+}
+
+pub func test_a_view_returned_by_a_call_borrows_from_its_arguments = (ref Tester t) {
+	t.expect_error(
+		"import System
+		"
+		"func same = (view string s, out view string) => s
+		"
+		"pub func main = () {
+		"	var name = \"ada\".copy()
+		"	view v = same(name)
+		"	name = \"grace\".copy()
+		"	Console.write(\"\\{v.length}\")  // Error: v may point into the old name
+		"}",
+		"borrow_invalidated_mutation",
+		9,
+	)
+}
+
+// returning a struct whose view field borrows from this scope is an error
+pub func test_returning_a_struct_whose_view_field_borrows_from_this_scope_is = (ref Tester t) {
+	t.expect_error(
+		"import System
+		"
+		"struct Line {
+		"	var view string text
+		"}
+		"func make_line = (out Line) {
+		"	var doc = \"hi\"
+		"	return Line(doc.slice(0, 2))
+		"}
+		"pub func main = () { Console.write(\"x\") }",
+		"cannot_return_view",
+		8,
+	)
+}
+
+pub func test_a_field_is_read_from_a_value_not_the_type = (ref Tester t) {
+	t.expect_error(
+		"import System
+		"
+		"struct Circle {
+		"    pub const sides = 1
+		"    var float radius
+		"
+		"    pub func pi = (out float) => 3.14159
+		"}
+		"
+		"const pi = Circle.pi()
+		"const sides = Circle.sides",
+		"instance_field_on_type",
+		11,
+	)
+}
+
+pub func test_access_struct_field = (ref Tester t) {
+	t.expect_compiles(
+		"struct Point {
+		"    var int x
+		"    var int y
+		"}
+		"const point = Point(5, 10)
+		"const x = point.x",
+	)
+}
+
+pub func test_instance_and_static_method_calls = (ref Tester t) {
+	t.expect_compiles(
+		"struct Point {
+		"    var int x
+		"    var int y
+		"    func add = (self, Point other, out Point) {
+		"        return Point(self.x + other.x, self.y + other.y)
+		"    }
+		"}
+		"const point = Point(5, 10)
+		"const summed = point.add(Point(1, 2))",
+	)
+}
+
+pub func test_valid_literal_coercion = (ref Tester t) {
+	t.expect_compiles(
+		"const int8 x = 42
+		"const uint8 y = 255",
+	)
+}
+
+pub func test_out_of_range_literal_is_an_error = (ref Tester t) {
+	t.expect_error(
+		"const int8 z = 256",
+		"type_mismatch",
+		1,
+	)
+}
+
+pub func test_non_decimal_literals_coerce_when_in_range = (ref Tester t) {
+	t.expect_compiles(
+		"const uint8 byte = 0xFF",
+	)
+}
+
+pub func test_non_decimal_literal_out_of_range_is_an_error = (ref Tester t) {
+	t.expect_error(
+		"const uint8 overflow = 0x100",
+		"type_mismatch",
+		1,
+	)
+}
+
+pub func test_a_constant_may_reach_into_uint64_s_upper_half = (ref Tester t) {
+	t.expect_compiles(
+		"const uint64 high = (1 << 63) | 1
+		"const uint64 sum = (1 << 63) + (1 << 62)",
+	)
+}
+
+pub func test_a_const_holds_its_value_as_its_own_type = (ref Tester t) {
+	t.expect_error(
+		"const int c = 1 << 63
+		"const uint64 d = c",
+		"type_mismatch",
+		2,
+	)
+}
+
+pub func test_a_constant_that_does_not_fit_is_an_error = (ref Tester t) {
+	t.expect_error(
+		"const uint8 big = 200 + 100",
+		"type_mismatch",
+		1,
+	)
+}
+
+pub func test_a_negative_constant_never_fits_an_unsigned_type = (ref Tester t) {
+	t.expect_error(
+		"const uint64 all = -1",
+		"cannot_cast",
+		1,
+	)
+}
+
+pub func test_same_width_signed_types_coerce_both_ways = (ref Tester t) {
+	t.expect_compiles(
+		"var int64 a = 1
+		"a += 1
+		"const int b = a
+		"const int64 c = b
+		"var uint64 d = 1
+		"d += 1
+		"const uint e = d",
+	)
+}
+
+pub func test_narrowing_is_an_error = (ref Tester t) {
+	t.expect_error(
+		"var a = 1
+		"a += 1
+		"const int32 b = a",
+		"type_mismatch",
+		3,
+	)
+}
+
+// implicit signed-to-unsigned and narrowing unsigned-to-signed are errors
+pub func test_implicit_signed_to_unsigned_and_narrowing_unsigned_to_signed = (ref Tester t) {
+	t.expect_error(
+		"import System
+		"
+		"func add_count = (uint64 total, int count, out uint64) {
+		"    return total + count
+		"}
+		"
+		"func mask = (uint64 bits, int keep, out uint64) {
+		"    return bits & keep
+		"}
+		"
+		"func add_back = (int count, uint64 total, out int) {
+		"    return count + total
+		"}",
+		"type_mismatch",
+		4,
+	)
+}
+
+pub func test_a_signed_value_does_not_convert_to_unsigned_in_a_declaration = (ref Tester t) {
+	t.expect_error(
+		"var count = 3
+		"count += 1
+		"const uint64 total = count",
+		"type_mismatch",
+		3,
+	)
+}
+
+pub func test_trait_implementation_and_polymorphic_assignment = (ref Tester t) {
+	t.expect_compiles(
+		"pub trait Printable {
+		"    func to_string = (self, out string)
+		"}
+		"pub struct Point : Printable {
+		"    pub var int x
+		"    pub var int y
+		"    pub func to_string = (self, out string) {
+		"        return \"Point(\\{self.x}, \\{self.y})\"
+		"    }
+		"}
+		"const Printable p = Point(1, 2)
+		"const s = p.to_string()",
+	)
+}
+
+pub func test_basic_if_else_with_blocks = (ref Tester t) {
+	var x = 1
+	if x > 0 {
+		Console.write("positive")
+	} else {
+		Console.write("zero")
+	}
+	t.expect_output("positive")
+}
+
+pub func test_if_expression_with_else = (ref Tester t) {
+	t.expect_compiles(
+		"var x = 1
+		"const result = if x > 0 -> \"positive\"
+		"               else -> \"zero\"",
+	)
+}
+
+pub func test_else_if_chain_nested_else_blocks = (ref Tester t) {
+	var x = 1
+	if x > 0 {
+		Console.write("positive")
+	} else {
+		if x < 0 {
+			Console.write("negative")
+		} else {
+			Console.write("zero")
+		}
+	}
+	t.expect_output("positive")
+}
+
+pub func test_switch_for_chained_conditions_no_else_if = (ref Tester t) {
+	var x = 1
+	switch {
+		case x > 0 -> Console.write("positive")
+		case x < 0 -> Console.write("negative")
+		case _ -> Console.write("zero")
+	}
+	t.expect_output("positive")
+}
+
+pub func test_if_return_syntax = (ref Tester t) {
+	t.expect_compiles(
+		"var condition = true
+		"const result = if condition -> \"yes\"
+		"               else -> \"no\"",
+	)
+}
+
+pub func test_match_with_else = (ref Tester t) {
+	t.expect_compiles(
+		"var x = 1
+		"const result = match x {
+		"    case 1 -> \"one\"
+		"    case 2 -> \"two\"
+		"	case _ -> \"other\"
+		"}",
+	)
+}
+
+pub func test_match_bool_exhaustive = (ref Tester t) {
+	var flag = true
+	match flag {
+		case true -> Console.write("yes")
+		case false -> Console.write("no")
+	}
+	t.expect_output("yes")
+}
+
+pub func test_match_enum_with_associated_data_qualified_case_name = (ref Tester t) {
+	t.expect_compiles(
+		"import System
+		"
+		"enum Status {
+		"    case ok
+		"    case fail(int code)
+		"}
+		"const result = Status.fail(10)
+		"const message = match result {
+		"    case Status.ok -> \"it's ok\"
+		"    case Status.fail(code) -> \"error \\{code} encountered\"
+		"}",
+	)
+}
+
+pub func test_match_enum_with_associated_data_multiple_cases_with_payloads = (ref Tester t) {
+	t.expect_compiles(
+		"import System
+		"
+		"enum Shape {
+		"    case circle(int radius)
+		"    case rect(int w, int h)
+		"    case empty
+		"}
+		"const shape = Shape.rect(3, 4)
+		"const area = match shape {
+		"    case .circle(r) -> r * r * 3
+		"    case .rect(w, h) -> w * h
+		"    case .empty -> 0
+		"}",
+	)
+}
+
+pub func test_match_enum_with_associated_data_payload_used_in_expression = (ref Tester t) {
+	t.expect_compiles(
+		"import System
+		"
+		"enum Number {
+		"    case int(int value)
+		"    case float(float value)
+		"}
+		"const n = Number.int(42)
+		"const label = match n {
+		"    case .int(v) -> \"int: \\{v}\"
+		"    case .float(v) -> \"float: \\{v}\"
+		"}",
+	)
+}
+
+pub func test_match_enum_with_associated_data_else_branch = (ref Tester t) {
+	t.expect_compiles(
+		"import System
+		"
+		"enum Status {
+		"    case ok
+		"    case fail(int code)
+		"}
+		"const result = Status.fail(10)
+		"const message = match result {
+		"    case .fail(code) -> \"error \\{code}\"
+		"	case _ -> \"unknown\"
+		"}",
+	)
+}
+
+pub func test_match_enum_with_associated_data_string_payload = (ref Tester t) {
+	t.expect_compiles(
+		"import System
+		"
+		"mv enum Event {
+		"    case click(string label)
+		"    case quit
+		"}
+		"const event = Event.click(\"button\")
+		"const label = match event {
+		"    case .click(name) -> name
+		"    case .quit -> \"quit\"
+		"}",
+	)
+}
+
+pub func test_match_enum_with_associated_data_binding_shadowing_outer_var = (ref Tester t) {
+	t.expect_compiles(
+		"import System
+		"
+		"enum Status {
+		"    case ok
+		"    case fail(int code)
+		"}
+		"const code = 99
+		"const result = Status.fail(5)
+		"const message = match result {
+		"    case .fail(code) -> \"inner code is \\{code}\"
+		"    case .ok -> \"ok\"
+		"}",
+	)
+}
+
+pub func test_match_enum_with_associated_data_multiple_payloads_used = (ref Tester t) {
+	t.expect_compiles(
+		"import System
+		"
+		"enum Pair {
+		"    case pair(int a, int b)
+		"}
+		"const p = Pair.pair(1, 2)
+		"const sum = match p {
+		"    case .pair(x, y) -> x + y
+		"}",
+	)
+}
+
+pub func test_match_enum_with_associated_data_nested_in_function = (ref Tester t) {
+	t.expect_compiles(
+		"import System
+		"
+		"enum Status {
+		"    case ok
+		"    case fail(int code)
+		"}
+		"func describe = (Status r, out string) => match r {
+		"    case .ok -> \"ok\"
+		"    case .fail(code) -> \"error \\{code}\"
+		"}",
+	)
+}
+
+pub func test_match_enum_with_associated_data_returned_expression = (ref Tester t) {
+	t.expect_compiles(
+		"import System
+		"
+		"enum Status {
+		"    case ok
+		"    case fail(int code)
+		"}
+		"func code_of = (Status r, out int) {
+		"    return match r {
+		"        case .ok -> 0
+		"        case .fail(code) -> code
+		"    }
+		"}",
+	)
+}
+
+pub func test_match_enum_with_associated_data_tuple_variable_payload = (ref Tester t) {
+	t.expect_error(
+		"import System
+		"
+		"enum Coord {
+		"    case point([int, int] at)
+		"}
+		"const c = Coord.point([1, 2])
+		"const x = match c {
+		"    case .point(p) -> p[0]
+		"}",
+		"bracket_index_needs_at",
+		8,
+	)
+}
+
+pub func test_match_enum_with_associated_data_calling_method_on_payload = (ref Tester t) {
+	t.expect_compiles(
+		"import System
+		"
+		"mv enum Wrapper {
+		"    case text(string s)
+		"}
+		"const w = Wrapper.text(\"hello\")
+		"const len = match w {
+		"    case .text(s) -> s.length
+		"}",
+	)
+}
+
+pub func test_match_enum_with_associated_data_all_cases_covered_no_else = (ref Tester t) {
+	t.expect_compiles(
+		"import System
+		"
+		"enum Option {
+		"    case some(int value)
+		"    case none
+		"}
+		"const o = Option.some(7)
+		"const v = match o {
+		"    case .some(value) -> value
+		"    case .none -> 0
+		"}",
+	)
+}
+
+// match enum with associated data (payload compared in guard-like branch)
+pub func test_match_enum_with_associated_data_payload_compared_in_guard_like = (ref Tester t) {
+	t.expect_compiles(
+		"import System
+		"
+		"enum Number {
+		"    case int(int value)
+		"}
+		"const n = Number.int(5)
+		"const is_big = match n {
+		"    case .int(value) -> value > 100
+		"}",
+	)
+}
+
+pub func test_match_enum_with_associated_data_two_enums_independent = (ref Tester t) {
+	t.expect_compiles(
+		"import System
+		"
+		"enum A {
+		"    case x(int v)
+		"    case y
+		"}
+		"mv enum B {
+		"    case p(string s)
+		"    case q
+		"}
+		"const a = A.x(1)
+		"const b = B.p(\"hi\")
+		"const av = match a {
+		"    case .x(v) -> v
+		"    case .y -> 0
+		"}
+		"const bv = match b {
+		"    case .p(s) -> s.length
+		"    case .q -> 0
+		"}",
+	)
+}
+
+pub func test_match_enum_with_associated_data_payload_passed_to_function = (ref Tester t) {
+	t.expect_compiles(
+		"import System
+		"
+		"enum Status {
+		"    case ok
+		"    case fail(int code)
+		"}
+		"func report = (int c, out string) => \"code is \\{c}\"
+		"const result = Status.fail(3)
+		"const msg = match result {
+		"    case .fail(code) -> report(code)
+		"    case .ok -> \"ok\"
+		"}",
+	)
+}
+
+pub func test_match_enum_with_associated_data_reassigned_enum_value = (ref Tester t) {
+	t.expect_compiles(
+		"enum Status {
+		"    case ok
+		"    case fail(int code)
+		"}
+		"var Status result = Status.ok
+		"result = Status.fail(8)
+		"const message = match result {
+		"    case .ok -> \"ok\"
+		"    case .fail(code) -> \"error \\{code}\"
+		"}",
+	)
+}
+
+pub func test_match_enum_with_associated_data_payload_in_nested_match_branch = (ref Tester t) {
+	t.expect_compiles(
+		"import System
+		"
+		"enum Status {
+		"    case ok
+		"    case fail(int code)
+		"}
+		"const result = Status.fail(2)
+		"const outer = match result {
+		"    case .fail(code) -> match result {
+		"        case .fail(c) -> c
+		"        case .ok -> 0
+		"    }
+		"    case .ok -> 0
+		"}",
+	)
+}
+
+pub func test_exhaustiveness_error_when_associated_data_case_missing = (ref Tester t) {
+	t.expect_error(
+		"import System
+		"
+		"enum Status {
+		"    case ok
+		"    case fail(int code)
+		"}
+		"const result = Status.fail(10)
+		"const message = match result {
+		"    case .ok -> \"ok\"
+		"}",
+		"non_exhaustive_match",
+		8,
+	)
+}
+
+pub func test_error_when_payload_arity_mismatches_enum_case = (ref Tester t) {
+	t.expect_error(
+		"import System
+		"
+		"enum Status {
+		"    case ok
+		"    case fail(int code)
+		"}
+		"const result = Status.fail(10)
+		"const message = match result {
+		"    case .ok -> \"ok\"
+		"    case .fail(a, b) -> \"two\"
+		"}",
+		"case_binding_count",
+		10,
+	)
+}
+
+pub func test_switch_as_expression = (ref Tester t) {
+	t.expect_compiles(
+		"var x = 5
+		"const size = switch {
+		"    case x > 100 -> \"big\"
+		"    case x > 10 -> \"medium\"
+		"	case _ -> \"small\"
+		"}",
+	)
+}
+
+pub func test_basic_while = (ref Tester t) {
+	var x = 0
+	while x < 10 {
+		Console.write("\{x}")
+		x += 1
+	}
+	t.expect_output("0123456789")
+}
+
+pub func test_while_with_update_clause = (ref Tester t) {
+	var x = 0
+	while x < 10; x += 1 {
+		Console.write("\{x}")
+	}
+	t.expect_output("0123456789")
+}
+
+pub func test_for_of_with_update_clause = (ref Tester t) {
+	t.expect_compiles(
+		"const int[] items = [1, 2, 3]
+		"var total = 0
+		"for item of items; total += item {
+		"}",
+	)
+}
+
+pub func test_for_ref_x_of_arr_mutable_element_access = (ref Tester t) {
+	t.expect_compiles(
+		"var int[] nums = [1, 2, 3]
+		"for ref n of nums {
+		"    n = 0
+		"}",
+	)
+}
+
+pub func test_for_ref_on_const_array_is_an_error = (ref Tester t) {
+	t.expect_error(
+		"const int[] nums = [1, 2, 3]
+		"for ref n of nums {
+		"    n = 0
+		"}",
+		"update_const",
+		2,
+	)
+}
+
+pub func test_a_block_local_is_invisible_after_the_block = (ref Tester t) {
+	t.expect_error(
+		"{
+		"    var int temp = 5
+		"}
+		"Console.write(temp)",
+		"unknown_value",
+		4,
+	)
+}
+
+pub func test_return_inside_a_nested_block_returns_from_the_function = (ref Tester t) {
+	func pick = (int k, out int) {
+		{
+			if k == 0 {
+				return 7
+			}
+		}
+		return 9
+	}
+	Console.write("\{pick(0)}\{pick(1)}")
+	t.expect_output("79")
+}
+
+pub func test_return_value = (ref Tester t) {
+	t.expect_compiles(
+		"func get = (out int) {
+		"    return 5
+		"}",
+	)
+}
+
+// standalone `let` in function body is a compile error (not an implicit return)
+pub func test_standalone_let_in_function_body_is_a_compile_error_not_an = (ref Tester t) {
+	t.expect_error(
+		"func build = (int x, out string) {
+		"    let \"value is \\{x}\"
+		"}",
+		"missing_return",
+		1,
+	)
+}
+
+pub func test_one_line_arms_take_block_arms_yield_with_let = (ref Tester t) {
+	t.expect_compiles(
+		"var x = 1
+		"const a = if x > 0 -> \"yes\"
+		"          else -> \"no\"
+		"const b = if x > 0 {
+		"    let \"yes\"
+		"} else {
+		"    let \"no\"
+		"}
+		"const c = match x {
+		"    case 1 -> \"one\"
+		"    case _ -> \"other\"
+		"}",
+	)
+}
+
+pub func test_let_in_a_one_line_branch_names_the_fix = (ref Tester t) {
+	t.expect_error(
+		"var x = 1
+		"const b = if x > 0 let \"yes\"
+		"          else let \"no\"",
+		"expected_token",
+		2,
+	)
+}
+
+pub func test_in_a_block_branch_names_the_let_fix = (ref Tester t) {
+	t.expect_error(
+		"var x = 1
+		"const b = if x > 0 {
+		"    -> \"yes\"
+		"} else {
+		"    -> \"no\"
+		"}",
+		"expected_token",
+		3,
+	)
+}
+
+pub func test_panic_without_parens_is_an_error = (ref Tester t) {
+	t.expect_error(
+		"panic \"something went wrong\"",
+		"expected_token",
+		1,
+	)
+}
+
+pub func test_todo_without_parens_is_an_error = (ref Tester t) {
+	t.expect_error(
+		"todo \"not implemented yet\"",
+		"expected_token",
+		1,
+	)
+}
+
+pub func test_match_switch_if_as_expressions = (ref Tester t) {
+	t.expect_compiles(
+		"var x = 5
+		"const label = match x {
+		"    case 1 -> \"one\"
+		"    case 2 -> \"two\"
+		"	case _ -> \"other\"
+		"}
+		"const size = switch {
+		"    case x > 100 -> \"big\"
+		"    case x > 10 -> \"medium\"
+		"	case _ -> \"small\"
+		"}
+		"const verdict = if x > 0 -> \"yes\"
+		"                else -> \"no\"",
+	)
+}
+
+pub func test_top_level_imports = (ref Tester t) {
+	t.expect_compiles(
+		"import System
+		"
+		"import System
+		"import System::Controls",
+	)
+}
+
+pub func test_module_files_are_invisible_to_imports = (ref Tester t) {
+	t.expect_error(
+		"import System::Controls::Geometry",
+		"variable_already_declared",
+	)
+}
+
+pub func test_unknown_namespace_prefix_is_an_error = (ref Tester t) {
+	t.expect_error(
+		"import System
+		"
+		"const size = Control::Geometry::Size()",
+		"unknown_namespace",
+		3,
+	)
+}
+
+pub func test_a_struct_payload_is_bound_in_place_a_number_is_a_copy = (ref Tester t) {
+	t.expect_compiles(
+		"import System
+		"
+		"mv struct Tab {
+		"    var visits = 0
+		"    mv history = List<string>()
+		"}
+		"mv enum Pane {
+		"    case tab(Tab tab)
+		"    case count(int n)
+		"}
+		"
+		"func main = () {
+		"    var pane = Pane.tab(Tab())
+		"    match pane {
+		"        case .tab(tab) {
+		"            tab.visits += 1
+		"            tab.history.push(\"home\")
+		"        }
+		"        case .count(n) {
+		"            n += 1
+		"        }
+		"    }
+		"}",
+	)
+}
+
+pub func test_a_payload_matched_out_of_an_element_read_is_read_only = (ref Tester t) {
+	t.expect_error(
+		"import System
+		"
+		"mv struct Tab {
+		"    var visits = 0
+		"    mv history = List<string>()
+		"}
+		"mv enum Pane {
+		"    case tab(Tab tab)
+		"    case count(int n)
+		"}
+		"
+		"func main = () {
+		"    var panes = [Pane.tab(Tab()), Pane.count(1)]
+		"    match panes.at(0) {
+		"        case .tab(tab) {
+		"            tab.visits += 1
+		"        }
+		"        case .count(n) {
+		"            n += 1
+		"        }
+		"    }
+		"}",
+		"cannot_mutate_field",
+		16,
+	)
+}
+
+pub func test_a_guarded_arm_does_not_count_toward_exhaustiveness = (ref Tester t) {
+	t.expect_error(
+		"import System
+		"
+		"enum Shape {
+		"    case circle(int radius)
+		"    case rect(int w, int h)
+		"}
+		"
+		"func describe = (Shape s, out string) {
+		"    return match s {
+		"        case .rect(w, h) && w == h -> \"square\"
+		"        case .circle(radius) -> \"circle\"
+		"    }
+		"}",
+		"non_exhaustive_match",
+		9,
+	)
+}
+
+pub func test_alternatives_share_one_arm = (ref Tester t) {
+	t.expect_compiles(
+		"import System
+		"
+		"enum Shape {
+		"    case circle(int radius)
+		"    case rect(int w, int h)
+		"    case dot
+		"}
+		"
+		"func size = (Shape s, out int) {
+		"    return match s {
+		"        case .circle(n), .rect(n, _) -> n
+		"        case .dot -> 0
+		"    }
+		"}
+		"
+		"func small = (int n, out bool) {
+		"    return match n {
+		"        case 1, 2, 3 -> true
+		"        case _ -> false
+		"    }
+		"}",
+	)
+}
+
+pub func test_alternatives_must_bind_the_same_names = (ref Tester t) {
+	t.expect_error(
+		"import System
+		"
+		"enum Shape {
+		"    case circle(int radius)
+		"    case rect(int w, int h)
+		"    case dot
+		"}
+		"
+		"func f = (Shape shape, out int) {
+		"    return match shape {
+		"        case .circle(n), .rect(w, h) -> 1
+		"        case .dot -> 0
+		"    }
+		"}",
+		"or_pattern_bindings_differ",
+		11,
+	)
+}
+
+pub func test_array_destructuring = (ref Tester t) {
+	const int[] arr = [1, 2, 3]
+	var [a, b, c] = arr
+	Console.write("\{a} \{b} \{c}")
+	t.expect_output("1 2 3")
+}
+
+pub func test_array_destructuring_out_of_bounds_is_an_error = (ref Tester t) {
+	t.expect_error(
+		"var [a, b, c] = [1, 2]",
+		"parameter_constraint_not_satisfied",
+		1,
+	)
+}
+
+pub func test_discard_an_array_position_with_underscore = (ref Tester t) {
+	const int[] nums = [1, 2, 3]
+	var [first, _, last] = nums
+	Console.write("\{first} \{last}")
+	t.expect_output("1 3")
+}
+
+pub func test_struct_destructuring_bare_names = (ref Tester t) {
+	struct Point {
+		var int x
+		var int y
+	}
+	func main = () {
+		const p = Point(3, 4)
+		var [x, y] = p
+		Console.write("\{x} \{y}")
+	}
+	main()
+	t.expect_output("3 4")
+}
+
+pub func test_struct_destructuring_rename = (ref Tester t) {
+	struct Point {
+		var int x
+		var int y
+	}
+	func main = () {
+		const p = Point(3, 4)
+		var [x = px, y = py] = p
+		Console.write("\{px} \{py}")
+	}
+	main()
+	t.expect_output("3 4")
+}
+
+pub func test_struct_destructuring_partial = (ref Tester t) {
+	struct Box {
+		var int width
+		var int height
+		var int depth
+	}
+	func main = () {
+		const b = Box(2, 4, 6)
+		var [width = w, depth = d] = b
+		Console.write("\{w} \{d}")
+	}
+	main()
+	t.expect_output("2 6")
+}
+
+pub func test_mv_struct_mv_destructuring = (ref Tester t) {
+	t.expect_compiles(
+		"mv struct Totals {
+		"	var int count
+		"	var int total
+		"}
+		"pub func main = () {
+		"	var c = Totals(5, 50)
+		"	var [count = mv n, total = mv t] = c
+		"	Console.write(\"\\{n} \\{t}\")
+		"}",
+	)
+}
+
+pub func test_tuple_literal_transfers_at_last_use_bindings_own_the_temp = (ref Tester tester) {
+	func make = (out [List<string>, List<int>]) {
+		var t = List<string>()
+		var c = List<int>()
+		return [t, c]
+	}
+	func main = () {
+		var [a, b] = make()
+		Console.write("{a.length} {b.length}")
+	}
+	main()
+	tester.expect_output("{a.length} {b.length}")
+}
+
+pub func test_mv_struct_destructuring_with_rename = (ref Tester t) {
+	mv struct Slot {
+		mv items = List<string>()
+	}
+	func main = () {
+		var s = Slot()
+		var [items = mv mine] = s
+		Console.write(mine.length.to_string())
+	}
+	main()
+	t.expect_output("0")
+}
+
+pub func test_array_mv_destructuring_is_an_error = (ref Tester t) {
+	t.expect_error(
+		"const int[] arr = [1, 2, 3]
+		"var [mv a] = arr",
+		"mv_destructuring_needs_tuple",
+		2,
+	)
+}
+
+pub func test_explicit_mv_destructuring_from_a_named_source = (ref Tester tester) {
+	func make = (out [List<string>, List<int>]) {
+		var t = List<string>()
+		var c = List<int>()
+		return [t, c]
+	}
+	func main = () {
+		var pair = make()
+		var [mv a, mv b] = pair
+		Console.write("done")
+	}
+	main()
+	tester.expect_output("done")
+}
+
+pub func test_tuple_element_read_after_the_literal_is_an_error = (ref Tester t) {
+	t.expect_error(
+		"var t = List<string>()
+		"var c = List<int>()
+		"var pair = [t, c]
+		"t.push(\"more\")
+		"Console.write(c.length.to_string())",
+		"cannot_copy_owning_value",
+		3,
+	)
+}

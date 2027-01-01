@@ -1,0 +1,84 @@
+import System
+import System::Test
+
+pub func test_byte_totals_and_table_rows = (ref Tester t) {
+	func variation = (string s, out int) {
+		var total = 0
+		var i = 1
+		while i < s.length; i += 1 {
+			const d = s.char_code_at(i) - s.char_code_at(i - 1)
+			if d < 0 {
+				total -= d
+			} else {
+				total += d
+			}
+		}
+		return total
+	}
+
+	func mixed = (string s, int start, out int) {
+		var rises = 0
+		var squares = start
+		var fives = 0
+		var i = 0
+		while i < s.length; i += 1 {
+			const x = s.char_code_at(i) - 100
+			squares -= x * x
+			if x > 27 {
+				rises += x
+			}
+			if s.char_code_at(i) == 53 {
+				fives += 1
+			}
+		}
+		return rises * 1000000 + squares * 10 + fives
+	}
+
+	func edit = (string a, string b, out int) {
+		var int[40] row
+		var j = 0
+		while j < row.length; j += 1 {
+			row.set(j, j)
+		}
+		var i = 1
+		while i <= a.length; i += 1 {
+			var diagonal = row.at(0)
+			row.set(0, i)
+			j = 1
+			while j <= b.length; j += 1 {
+				const old = row.at_or_panic(j)
+				var v = diagonal
+				if a.char_code_at_or_panic(i - 1) != b.char_code_at_or_panic(j - 1) {
+					v += 1
+				}
+				if old + 1 < v {
+					v = old + 1
+				}
+				if row.at_or_panic(j - 1) + 1 < v {
+					v = row.at_or_panic(j - 1) + 1
+				}
+				if j >= 0 && j < row.length {
+					row.set(j, v)
+				}
+				diagonal = old
+			}
+		}
+		return row.at_or_panic(b.length)
+	}
+
+	func main = () {
+		const text = "7263 5485é019 zz~!0A 5050aa9 00001 7263548501998877665 abcÿ the end"
+		for n of [0, 1, 2, 15, 16, 17, 18, 32, 33, 34, 50, 66] {
+			const s = text.substring(0, n)
+			Console.write("\{variation(s)}:\{mixed(s, n)} ")
+		}
+		Console.write_line("")
+		Console.write_line("\{edit("kitten", "sitting")} \{edit("", "abc")} \{edit("abc", "")}")
+		Console.write_line("\{edit("saturday morning", "sunday evening")}")
+	}
+	main()
+	t.expect_output("0:0 0:-20240 5:-45230 383:163521272 473:163516442 473:163511612 477:163504862 801:163157334 801:163130304 801:163103274 879:162725436 1397:348306037 
+		"3 3 3
+		"6
+	"")
+}

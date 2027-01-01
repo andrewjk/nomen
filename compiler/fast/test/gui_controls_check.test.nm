@@ -1,0 +1,1310 @@
+import System
+import System::Test
+
+pub func test_alert_conforms_to_the_control_trait_through_a_control_receiver = (ref Tester t) {
+	t.expect_compiles(
+		"import System
+		"import System::Controls
+		"
+		"func framed = (Control c, out string) {
+		"	var BoxConstraints bc = BoxConstraints()
+		"	bc.max_width = 800
+		"	bc.max_height = 600
+		"	var Size s = c.measure(bc)
+		"	return \"\\{s.width}x\\{s.height}\"
+		"}
+		"
+		"pub func main = () {
+		"	var Alert alert = Alert()
+		"	Console.write(framed(alert) + \"\\n\")
+		"}",
+	)
+}
+
+// ColorPicker conforms to the Control trait (measure / intrinsic_size)
+pub func test_colorpicker_conforms_to_the_control_trait_measure_intrinsic_size = (ref Tester t) {
+	t.expect_compiles(
+		"import System
+		"import System::Controls
+		"
+		"func measured = (Control c, out string) {
+		"	var BoxConstraints bc = BoxConstraints()
+		"	bc.max_width = 800
+		"	bc.max_height = 600
+		"	var Size s = c.measure(bc)
+		"	return \"\\{s.width}x\\{s.height}\"
+		"}
+		"
+		"pub func main = () {
+		"	var Window win = Window(\"ColorPicker trait\", 300, 200)
+		"	var ColorPicker well = ColorPicker(win)
+		"	Console.write(measured(well) + \"\\n\")
+		"}",
+	)
+}
+
+// ComboBox conforms to the Control trait (measure / intrinsic_size)
+pub func test_combobox_conforms_to_the_control_trait_measure_intrinsic_size = (ref Tester t) {
+	t.expect_compiles(
+		"import System
+		"import System::Controls
+		"
+		"func measured = (Control c, out string) {
+		"	var BoxConstraints bc = BoxConstraints()
+		"	bc.max_width = 800
+		"	bc.max_height = 600
+		"	var Size s = c.measure(bc)
+		"	return \"\\{s.width}x\\{s.height}\"
+		"}
+		"
+		"pub func main = () {
+		"	var Window win = Window(\"ComboBox trait\", 300, 200)
+		"	var ComboBox combo = ComboBox(win)
+		"	Console.write(measured(combo) + \"\\n\")
+		"}",
+	)
+}
+
+// DatePicker conforms to the Control trait (measure / intrinsic_size)
+pub func test_datepicker_conforms_to_the_control_trait_measure_intrinsic_size = (ref Tester t) {
+	t.expect_compiles(
+		"import System
+		"import System::Controls
+		"
+		"func measured = (Control c, out string) {
+		"	var BoxConstraints bc = BoxConstraints()
+		"	bc.max_width = 800
+		"	bc.max_height = 600
+		"	var Size s = c.measure(bc)
+		"	return \"\\{s.width}x\\{s.height}\"
+		"}
+		"
+		"pub func main = () {
+		"	var Window win = Window(\"DatePicker trait\", 300, 200)
+		"	var DatePicker picker = DatePicker(win)
+		"	Console.write(measured(picker) + \"\\n\")
+		"}",
+	)
+}
+
+// ImageView conforms to the Control trait (measure / intrinsic_size)
+pub func test_imageview_conforms_to_the_control_trait_measure_intrinsic_size = (ref Tester t) {
+	t.expect_compiles(
+		"import System
+		"import System::Controls
+		"
+		"func measured = (Control c, out string) {
+		"	var BoxConstraints bc = BoxConstraints()
+		"	bc.max_width = 800
+		"	bc.max_height = 600
+		"	var Size s = c.measure(bc)
+		"	return \"\\{s.width}x\\{s.height}\"
+		"}
+		"
+		"pub func main = () {
+		"	var Window win = Window(\"ImageView trait\", 300, 300)
+		"	var ImageView pic = ImageView(win)
+		"	Console.write(measured(pic) + \"\\n\")
+		"}",
+	)
+}
+
+// LevelIndicator conforms to the Control trait (measure / intrinsic_size)
+pub func test_levelindicator_conforms_to_the_control_trait_measure_intrinsic = (ref Tester t) {
+	t.expect_compiles(
+		"import System
+		"import System::Controls
+		"
+		"func measured = (Control c, out string) {
+		"	var BoxConstraints bc = BoxConstraints()
+		"	bc.max_width = 800
+		"	bc.max_height = 600
+		"	var Size s = c.measure(bc)
+		"	return \"\\{s.width}x\\{s.height}\"
+		"}
+		"
+		"pub func main = () {
+		"	var Window win = Window(\"LevelIndicator trait\", 300, 200)
+		"	var LevelIndicator stars = LevelIndicator(win)
+		"	Console.write(measured(stars) + \"\\n\")
+		"}",
+	)
+}
+
+// ListView conforms to the Control trait (measure / intrinsic_size)
+pub func test_listview_conforms_to_the_control_trait_measure_intrinsic_size = (ref Tester t) {
+	t.expect_compiles(
+		"import System
+		"import System::Controls
+		"
+		"func measured = (Control c, out string) {
+		"	var BoxConstraints bc = BoxConstraints()
+		"	bc.max_width = 800
+		"	bc.max_height = 600
+		"	var Size s = c.measure(bc)
+		"	return \"\\{s.width}x\\{s.height}\"
+		"}
+		"
+		"pub func main = () {
+		"	var Window win = Window(\"List trait\", 300, 200)
+		"	var ListView list = ListView(win)
+		"	Console.write(measured(list) + \"\\n\")
+		"}",
+	)
+}
+
+pub func test_menu_is_not_a_laid_out_control_measure_reports_0x0 = (ref Tester t) {
+	t.expect_compiles(
+		"import System
+		"import System::Controls
+		"
+		"func measured = (Control c, out string) {
+		"	var BoxConstraints bc = BoxConstraints()
+		"	bc.max_width = 800
+		"	bc.max_height = 600
+		"	var Size s = c.measure(bc)
+		"	return \"\\{s.width}x\\{s.height}\"
+		"}
+		"
+		"pub func main = () {
+		"	var menu = Menu()
+		"	Console.write(measured(menu) + \"\\n\")
+		"}",
+	)
+}
+
+pub func test_valid_registration_produces_no_errors = (ref Tester t) {
+	t.expect_compiles(
+		"import System
+		"import System::Controls
+		"
+		"mv struct ClickApp : App {
+		"	mv Button btn
+		"
+		"	pub func #init = (ref self, Window window) {
+		"		self.btn = Button(window, \"Go\")
+		"	}
+		"
+		"	pub func start = (ref self, ref Window win) {
+		"		self.btn.on_click(func () { })
+		"	}
+		"}
+		"
+		"pub func main = (Init init) {
+		"	var Window win = Window(\"handlers\", 200, 140)
+		"	var ClickApp app = ClickApp(win)
+		"	win.run(mv app)
+		"}",
+	)
+}
+
+pub func test_receiver_must_end_up_in_a_field_of_the_host = (ref Tester t) {
+	t.expect_error(
+		"import System
+		"import System::Controls
+		"
+		"mv struct ClickApp : App {
+		"	mv Button btn
+		"
+		"	pub func #init = (ref self, Window window) {
+		"		self.btn = Button(window, \"Go\")
+		"	}
+		"
+		"	pub func start = (ref self, ref Window win) {
+		"		var Button local = Button(win, \"Local\")
+		"		local.on_click(func () { })
+		"	}
+		"}
+		"
+		"pub func main = (Init init) {
+		"	var Window win = Window(\"handlers\", 200, 140)
+		"	var ClickApp app = ClickApp(win)
+		"	win.run(mv app)
+		"}",
+		"invalid_event_handler",
+		13,
+	)
+}
+
+// a method handler, a null clear, and #init registration on a local
+pub func test_a_method_handler_a_null_clear_and_init_registration_on_a_local = (ref Tester t) {
+	t.expect_compiles(
+		"import System
+		"import System::Controls
+		"
+		"mv struct ClickApp : App {
+		"	mv Button btn
+		"
+		"	pub func #init = (ref self, Window window) {
+		"		var btn = Button(window, \"Go\")
+		"		btn.on_click(self.go)
+		"		self.btn = mv btn
+		"	}
+		"
+		"	func go = (ref self, ref Window win) {
+		"		self.btn.on_click(null)
+		"	}
+		"}
+		"
+		"pub func main = (Init init) {
+		"	var Window win = Window(\"handlers\", 200, 140)
+		"	var ClickApp app = ClickApp(win)
+		"	win.run(mv app)
+		"}",
+	)
+}
+
+pub func test_a_method_handler_must_exist_and_take_ref_self_ref_window_win = (ref Tester t) {
+	t.expect_error(
+		"import System
+		"import System::Controls
+		"
+		"mv struct ClickApp : App {
+		"	mv Button btn
+		"
+		"	pub func #init = (ref self, Window window) {
+		"		self.btn = Button(window, \"Go\")
+		"	}
+		"
+		"	pub func start = (ref self, ref Window win) {
+		"		self.btn.on_click(self.missing)
+		"	}
+		"}
+		"
+		"pub func main = (Init init) {
+		"	var Window win = Window(\"handlers\", 200, 140)
+		"	var ClickApp app = ClickApp(win)
+		"	win.run(mv app)
+		"}",
+		"invalid_event_handler",
+		12,
+	)
+}
+
+// a method handler must exist and take (ref self, ref Window win)
+pub func test_a_method_handler_must_exist_and_take_ref_self_ref_window_win_2 = (ref Tester t) {
+	t.expect_error(
+		"import System
+		"import System::Controls
+		"
+		"mv struct ClickApp : App {
+		"	mv Button btn
+		"
+		"	pub func #init = (ref self, Window window) {
+		"		self.btn = Button(window, \"Go\")
+		"	}
+		"
+		"	pub func start = (ref self, ref Window win) {
+		"		self.btn.on_click(self.btn)
+		"	}
+		"}
+		"
+		"pub func main = (Init init) {
+		"	var Window win = Window(\"handlers\", 200, 140)
+		"	var ClickApp app = ClickApp(win)
+		"	win.run(mv app)
+		"}",
+		"invalid_event_handler",
+		12,
+	)
+}
+
+// a method handler must exist and take (ref self, ref Window win)
+pub func test_a_method_handler_must_exist_and_take_ref_self_ref_window_win_3 = (ref Tester t) {
+	t.expect_compiles(
+		"import System
+		"import System::Controls
+		"
+		"mv struct ClickApp : App {
+		"	mv Button btn
+		"
+		"	pub func #init = (ref self, Window window) {
+		"		self.btn = Button(window, \"Go\")
+		"	}
+		"
+		"	pub func start = (ref self, ref Window win) {
+		"		self.btn.on_click(self.start)
+		"	}
+		"}
+		"
+		"pub func main = (Init init) {
+		"	var Window win = Window(\"handlers\", 200, 140)
+		"	var ClickApp app = ClickApp(win)
+		"	win.run(mv app)
+		"}",
+	)
+}
+
+// a method handler must exist and take (ref self, ref Window win)
+pub func test_a_method_handler_must_exist_and_take_ref_self_ref_window_win_4 = (ref Tester t) {
+	t.expect_error(
+		"import System
+		"import System::Controls
+		"
+		"mv struct ClickApp : App {
+		"	mv Button btn
+		"
+		"	pub func #init = (ref self, Window window) {
+		"		self.btn = Button(window, \"Go\")
+		"	}
+		"
+		"	pub func start = (ref self, ref Window win) {
+		"		self.btn.on_click(5)
+		"	}
+		"}
+		"
+		"pub func main = (Init init) {
+		"	var Window win = Window(\"handlers\", 200, 140)
+		"	var ClickApp app = ClickApp(win)
+		"	win.run(mv app)
+		"}",
+		"invalid_event_handler",
+		12,
+	)
+}
+
+pub func test_handler_closures_take_no_parameters = (ref Tester t) {
+	t.expect_error(
+		"import System
+		"import System::Controls
+		"
+		"mv struct ClickApp : App {
+		"	mv Button btn
+		"
+		"	pub func #init = (ref self, Window window) {
+		"		self.btn = Button(window, \"Go\")
+		"	}
+		"
+		"	pub func start = (ref self, ref Window win) {
+		"		self.btn.on_click(func (int n) { })
+		"	}
+		"}
+		"
+		"pub func main = (Init init) {
+		"	var Window win = Window(\"handlers\", 200, 140)
+		"	var ClickApp app = ClickApp(win)
+		"	win.run(mv app)
+		"}",
+		"invalid_event_handler",
+		12,
+	)
+}
+
+pub func test_no_upvalue_captures_outer_locals_are_rejected = (ref Tester t) {
+	t.expect_error(
+		"import System
+		"import System::Controls
+		"
+		"mv struct ClickApp : App {
+		"	mv Button btn
+		"
+		"	pub func #init = (ref self, Window window) {
+		"		self.btn = Button(window, \"Go\")
+		"	}
+		"
+		"	pub func start = (ref self, ref Window win) {
+		"		var int clicks = 0
+		"		self.btn.on_click(func () {
+		"			clicks = clicks + 1
+		"		})
+		"	}
+		"}
+		"
+		"pub func main = (Init init) {
+		"	var Window win = Window(\"handlers\", 200, 140)
+		"	var ClickApp app = ClickApp(win)
+		"	win.run(mv app)
+		"}",
+		"invalid_event_handler",
+		14,
+	)
+}
+
+pub func test_host_reachability_non_app_hosts_cannot_register = (ref Tester t) {
+	t.expect_error(
+		"import System
+		"import System::Controls
+		"
+		"mv struct NotAnApp {
+		"	mv Button btn
+		"
+		"	pub func #init = (ref self, Window window) {
+		"		self.btn = Button(window, \"Go\")
+		"	}
+		"
+		"	pub func start = (ref self, ref Window win) {
+		"		self.btn.on_click(func () { })
+		"	}
+		"}
+		"
+		"pub func main = (Init init) {
+		"	var Window win = Window(\"handlers\", 200, 140)
+		"	var NotAnApp app = NotAnApp(win)
+		"}",
+		"invalid_event_handler",
+		12,
+	)
+}
+
+// Stage 2 (HANDLERS.md "Handler hosts beyond the root"): a composite the
+// app owns is a handler host in its own right — the dispatch forwards
+// down the static field path, so the registration is accepted.
+pub func test_composite_host_reachable_from_the_app_is_accepted = (ref Tester t) {
+	t.expect_compiles(
+		"import System
+		"import System::Controls
+		"
+		"mv struct MyPager {
+		"	mv Button prev
+		"	mv Button next
+		"	var int page = 0
+		"
+		"	pub func #init = (ref self, Window window) {
+		"		self.prev = Button(window, \"<\")
+		"		self.next = Button(window, \">\")
+		"		self.prev.on_click(func () { self.page = self.page - 1 })
+		"		self.next.on_click(func () { self.page = self.page + 1 })
+		"	}
+		"}
+		"
+		"mv struct PagerApp : App {
+		"	mv MyPager pager
+		"
+		"	pub func #init = (ref self, Window window) {
+		"		self.pager = MyPager(window)
+		"	}
+		"}
+		"
+		"pub func main = (Init init) {
+		"	var Window win = Window(\"my_pager\", 200, 160)
+		"	var PagerApp app = PagerApp(win)
+		"	win.run(mv app)
+		"}",
+	)
+}
+
+// Forwarding is transitive: App -> Middle (no handlers of its own) ->
+// Leaf (registers). Middle synthesizes a pure-forwarding handle_events.
+pub func test_transitive_host_chains_forward_through_intermediate_structs = (ref Tester t) {
+	t.expect_compiles(
+		"import System
+		"import System::Controls
+		"
+		"mv struct Leaf {
+		"	mv Button btn
+		"
+		"	pub func #init = (ref self, Window window) {
+		"		self.btn = Button(window, \"Go\")
+		"		self.btn.on_click(func () { })
+		"	}
+		"}
+		"
+		"mv struct Middle {
+		"	mv Leaf leaf
+		"
+		"	pub func #init = (ref self, Window window) {
+		"		self.leaf = Leaf(window)
+		"	}
+		"}
+		"
+		"mv struct ChainApp : App {
+		"	mv Middle middle
+		"
+		"	pub func #init = (ref self, Window window) {
+		"		self.middle = Middle(window)
+		"	}
+		"}
+		"
+		"pub func main = (Init init) {
+		"	var Window win = Window(\"chain\", 200, 160)
+		"	var ChainApp app = ChainApp(win)
+		"	win.run(mv app)
+		"}",
+	)
+}
+
+// Stage 3 — id up-calls: a composite declares the event API (a method
+// taking the dispatch id), and the app-side registration hoists the
+// handler onto the app, synthesizes `run_handler`, and rewrites the site
+// to the enrollment call.
+pub func test_composite_event_registration_enrolls_an_up_call_handler = (ref Tester t) {
+	t.expect_compiles(
+		"import System
+		"import System::Controls
+		"
+		"mv struct MyPager {
+		"	mv Button next
+		"	var int page = 0
+		"	var int page_change_id = -1
+		"	var bool page_change_pending = false
+		"
+		"	pub func #init = (ref self, Window window) {
+		"		self.next = Button(window, \">\")
+		"	}
+		"
+		"	pub func on_page_change = (ref self, int id) {
+		"		self.page_change_id = id
+		"	}
+		"
+		"	pub func tick = (ref self, ref App owner, ref Window win) {
+		"		if self.page_change_pending && self.page_change_id >= 0 {
+		"			owner.run_handler(self.page_change_id, ref win)
+		"		}
+		"		self.page_change_pending = false
+		"	}
+		"}
+		"
+		"mv struct PagerApp : App {
+		"	mv MyPager pager
+		"
+		"	pub func #init = (ref self, Window window) {
+		"		self.pager = MyPager(window)
+		"	}
+		"
+		"	pub func start = (ref self, ref Window win) {
+		"		self.pager.on_page_change(func () { })
+		"	}
+		"
+		"	// No manual tick: the desugar appends the per-frame owner forward
+		"	// (`pager.tick`) to the app's synthesized dispatch pump at finalize.
+		"	pub func frame = (ref self, ref Window win, FrameEvents ev) {
+		"	}
+		"}
+		"
+		"pub func main = (Init init) {
+		"	var Window win = Window(\"pager\", 200, 160)
+		"	var PagerApp app = PagerApp(win)
+		"	win.run(mv app)
+		"}",
+	)
+}
+
+// composite event without a declared API is a plain missing function
+// Without the composite's declared event API, the name resolves
+// ordinarily — the family is reserved on controls, not on composites.
+pub func test_composite_event_without_a_declared_api_is_a_plain_missing = (ref Tester t) {
+	t.expect_error(
+		"import System
+		"import System::Controls
+		"
+		"mv struct MyBox {
+		"	mv Button btn
+		"
+		"	pub func #init = (ref self, Window window) {
+		"		self.btn = Button(window, \"Go\")
+		"	}
+		"}
+		"
+		"mv struct BoxApp : App {
+		"	mv MyBox box
+		"
+		"	pub func #init = (ref self, Window window) {
+		"		self.box = MyBox(window)
+		"	}
+		"
+		"	pub func start = (ref self, ref Window win) {
+		"		self.box.on_frobnicate(func () { })
+		"	}
+		"}
+		"
+		"pub func main = (Init init) {
+		"	var Window win = Window(\"box\", 200, 160)
+		"	var BoxApp app = BoxApp(win)
+		"	win.run(mv app)
+		"}",
+		"invalid_event_handler",
+		20,
+	)
+}
+
+// The up-call dispatches through the APP's run_handler — a composite
+// cannot register an event handler on another composite.
+pub func test_composite_events_register_from_the_app_only = (ref Tester t) {
+	t.expect_error(
+		"import System
+		"import System::Controls
+		"
+		"mv struct Leaf {
+		"	mv Button btn
+		"
+		"	pub func #init = (ref self, Window window) {
+		"		self.btn = Button(window, \"Go\")
+		"	}
+		"
+		"	pub func on_page_change = (ref self, int id) {
+		"	}
+		"}
+		"
+		"mv struct Wrapper {
+		"	mv Leaf leaf
+		"	var int seen = 0
+		"
+		"	pub func #init = (ref self, Window window) {
+		"		self.leaf = Leaf(window)
+		"	}
+		"
+		"	pub func arm = (ref self, ref Window win) {
+		"		self.leaf.on_page_change(func () { })
+		"	}
+		"}
+		"
+		"mv struct ChainApp : App {
+		"	mv Wrapper wrapper
+		"
+		"	pub func #init = (ref self, Window window) {
+		"		self.wrapper = Wrapper(window)
+		"	}
+		"}
+		"
+		"pub func main = (Init init) {
+		"	var Window win = Window(\"chain\", 200, 160)
+		"	var ChainApp app = ChainApp(win)
+		"	win.run(mv app)
+		"}",
+		"invalid_event_handler",
+		24,
+	)
+}
+
+// run_handler is the desugar's synthesized dispatch — a user declaration
+// collides with it on an enrolling app.
+pub func test_run_handler_is_reserved_on_apps_with_up_call_handlers = (ref Tester t) {
+	t.expect_error(
+		"import System
+		"import System::Controls
+		"
+		"mv struct MyPager {
+		"	mv Button next
+		"
+		"	pub func #init = (ref self, Window window) {
+		"		self.next = Button(window, \">\")
+		"	}
+		"
+		"	pub func on_page_change = (ref self, int id) {
+		"	}
+		"}
+		"
+		"mv struct PagerApp : App {
+		"	mv MyPager pager
+		"
+		"	pub func #init = (ref self, Window window) {
+		"		self.pager = MyPager(window)
+		"	}
+		"
+		"	pub func run_handler = (ref self, int id, ref Window win) {
+		"	}
+		"
+		"	pub func start = (ref self, ref Window win) {
+		"		self.pager.on_page_change(func () { })
+		"	}
+		"}
+		"
+		"pub func main = (Init init) {
+		"	var Window win = Window(\"pager\", 200, 160)
+		"	var PagerApp app = PagerApp(win)
+		"	win.run(mv app)
+		"}",
+		"invalid_event_handler",
+		26,
+	)
+}
+
+pub func test_unsupported_events_name_the_control_s_missing_drain = (ref Tester t) {
+	t.expect_error(
+		"import System
+		"import System::Controls
+		"
+		"mv struct ClickApp : App {
+		"	mv Button btn
+		"
+		"	pub func #init = (ref self, Window window) {
+		"		self.btn = Button(window, \"Go\")
+		"	}
+		"
+		"	pub func start = (ref self, ref Window win) {
+		"		self.btn.on_hover(func () { })
+		"	}
+		"}
+		"
+		"pub func main = (Init init) {
+		"	var Window win = Window(\"handlers\", 200, 140)
+		"	var ClickApp app = ClickApp(win)
+		"	win.run(mv app)
+		"}",
+		"invalid_event_handler",
+		12,
+	)
+}
+
+pub func test_handle_events_is_reserved_on_handler_hosts = (ref Tester t) {
+	t.expect_error(
+		"import System
+		"import System::Controls
+		"
+		"mv struct ClickApp : App {
+		"	mv Button btn
+		"
+		"	pub func #init = (ref self, Window window) {
+		"		self.btn = Button(window, \"Go\")
+		"	}
+		"
+		"	pub func handle_events = (ref self, ref Window win) {
+		"	}
+		"
+		"	pub func start = (ref self, ref Window win) {
+		"		self.btn.on_click(func () { })
+		"	}
+		"}
+		"
+		"pub func main = (Init init) {
+		"	var Window win = Window(\"handlers\", 200, 140)
+		"	var ClickApp app = ClickApp(win)
+		"	win.run(mv app)
+		"}",
+		"invalid_event_handler",
+		15,
+	)
+}
+
+pub func test_non_control_receivers_resolve_ordinarily_function_not_found = (ref Tester t) {
+	t.expect_error(
+		"import System
+		"
+		"mv struct Plain {
+		"	var int n = 0
+		"
+		"	pub func start = (ref self) {
+		"		self.n.on_click(func () { })
+		"	}
+		"}",
+		"function_not_found",
+		7,
+	)
+}
+
+// Control-conforming composite with a declared API routes composite
+// Event routing precedence (docs/HANDLERS.md): a DECLARED event API wins
+// over the builtin table — even on a Control-conforming composite, and
+// even for the name on_click. A voice-only (non-GUI) widget declares its
+// own events the same way; nothing in the desugar is click-specific.
+pub func test_control_conforming_composite_with_a_declared_api_routes = (ref Tester t) {
+	t.expect_compiles(
+		"import System
+		"import System::Controls
+		"
+		"mv struct MyPager : Control {
+		"	mv Button prev
+		"	mv Button next
+		"	var int page = 0
+		"	var int page_change_id = -1
+		"	var bool page_change_pending = false
+		"
+		"	pub func #init = (ref self, Window window) {
+		"		self.prev = Button(window, \"<\")
+		"		self.next = Button(window, \">\")
+		"	}
+		"
+		"	pub func measure = (self, BoxConstraints constraints, out Size) {
+		"		var s = Size()
+		"		s.width = 120
+		"		s.height = 24
+		"		return s
+		"	}
+		"
+		"	pub func set_frame = (ref self, int x, int y, int width, int height) {
+		"	}
+		"
+		"	pub func intrinsic_size = (self, out Size) {
+		"		var s = Size()
+		"		s.width = 120
+		"		s.height = 24
+		"		return s
+		"	}
+		"
+		"	pub func on_page_change = (ref self, int id) {
+		"		self.page_change_id = id
+		"	}
+		"
+		"	pub func tick = (ref self, ref App owner, ref Window win) {
+		"		if self.page_change_pending && self.page_change_id >= 0 {
+		"			owner.run_handler(self.page_change_id, ref win)
+		"		}
+		"		self.page_change_pending = false
+		"	}
+		"}
+		"
+		"mv struct PagerApp : App {
+		"	mv MyPager pager
+		"
+		"	pub func #init = (ref self, Window window) {
+		"		self.pager = MyPager(window)
+		"	}
+		"
+		"	pub func start = (ref self, ref Window win) {
+		"		self.pager.on_page_change(func () { })
+		"	}
+		"}
+		"
+		"pub func main = (Init init) {
+		"	var Window win = Window(\"pager\", 200, 160)
+		"	var PagerApp app = PagerApp(win)
+		"	win.run(mv app)
+		"}",
+	)
+}
+
+// on_click itself is composite-eligible: a widget that declares
+// `on_click(id)` owns its own click source (e.g. a custom-drawn or
+// voice-activated control) and the desugar routes through enrollment —
+// the builtin table is only the Control-receiver default.
+pub func test_declared_on_click_api_on_a_custom_widget_routes_composite = (ref Tester t) {
+	t.expect_compiles(
+		"import System
+		"import System::Controls
+		"
+		"mv struct VoiceButton {
+		"	var int press_id = -1
+		"	var bool press_pending = false
+		"
+		"	pub func on_click = (ref self, int id) {
+		"		self.press_id = id
+		"	}
+		"
+		"	pub func tick = (ref self, ref App owner, ref Window win) {
+		"		if self.press_pending && self.press_id >= 0 {
+		"			owner.run_handler(self.press_id, ref win)
+		"		}
+		"		self.press_pending = false
+		"	}
+		"
+		"	pub func heard = (ref self) {
+		"		self.press_pending = true
+		"	}
+		"}
+		"
+		"mv struct VoiceApp : App {
+		"	mv VoiceButton mic
+		"	mv Text status
+		"	mv Container grid
+		"	var int heard = 0
+		"	var int frames = 0
+		"
+		"	pub func #init = (ref self, Window window) {
+		"		self.mic = VoiceButton()
+		"		self.status = Text(window)
+		"		var Container grid = VStack(8)
+		"		grid.add(self.status.handle, 0, 24, 1)
+		"		self.grid = mv grid
+		"	}
+		"
+		"	pub func start = (ref self, ref Window win) {
+		"		win.set_content(ref self.grid)
+		"		self.mic.on_click(func () { self.heard = self.heard + 1 })
+		"	}
+		"
+		"	pub func frame = (ref self, ref Window win, FrameEvents ev) {
+		"		self.frames = self.frames + 1
+		"		if self.frames == 2 {
+		"			self.mic.heard()
+		"		}
+		"		if self.frames == 3 {
+		"			Console.write_line(self.heard.to_string())
+		"			win.quit()
+		"		}
+		"	}
+		"}
+		"
+		"pub func main = (Init init) {
+		"	var Window win = Window(\"voice\", 200, 160)
+		"	var VoiceApp app = VoiceApp(win)
+		"	win.run(mv app)
+		"}",
+	)
+}
+
+// OutlineView conforms to the Control trait (measure / intrinsic_size)
+pub func test_outlineview_conforms_to_the_control_trait_measure_intrinsic_size = (ref Tester t) {
+	t.expect_compiles(
+		"import System
+		"import System::Controls
+		"
+		"func measured = (Control c, out string) {
+		"	var BoxConstraints bc = BoxConstraints()
+		"	bc.max_width = 800
+		"	bc.max_height = 600
+		"	var Size s = c.measure(bc)
+		"	return \"\\{s.width}x\\{s.height}\"
+		"}
+		"
+		"pub func main = () {
+		"	var Window win = Window(\"OutlineView trait\", 300, 200)
+		"	var OutlineView outline = OutlineView(win)
+		"	Console.write(measured(outline) + \"\\n\")
+		"}",
+	)
+}
+
+// Popover conforms to the Control trait (through a Control receiver)
+pub func test_popover_conforms_to_the_control_trait_through_a_control_receiver = (ref Tester t) {
+	t.expect_compiles(
+		"import System
+		"import System::Controls
+		"
+		"func framed = (Control c, out string) {
+		"	var BoxConstraints bc = BoxConstraints()
+		"	bc.max_width = 800
+		"	bc.max_height = 600
+		"	var Size s = c.measure(bc)
+		"	return \"\\{s.width}x\\{s.height}\"
+		"}
+		"
+		"pub func main = () {
+		"	var Window win = Window(\"Popover trait\", 300, 300)
+		"	var Popover pop = Popover(win)
+		"	Console.write(framed(pop) + \"\\n\")
+		"}",
+	)
+}
+
+// Progress conforms to the Control trait (measure / intrinsic_size)
+pub func test_progress_conforms_to_the_control_trait_measure_intrinsic_size = (ref Tester t) {
+	t.expect_compiles(
+		"import System
+		"import System::Controls
+		"
+		"func measured = (Control c, out string) {
+		"	var BoxConstraints bc = BoxConstraints()
+		"	bc.max_width = 800
+		"	bc.max_height = 600
+		"	var Size s = c.measure(bc)
+		"	return \"\\{s.width}x\\{s.height}\"
+		"}
+		"
+		"pub func main = () {
+		"	var Window win = Window(\"Progress trait\", 300, 200)
+		"	var Progress bar = Progress(win)
+		"	Console.write(measured(bar) + \"\\n\")
+		"}",
+	)
+}
+
+pub func test_radio_conforms_to_the_control_trait_measure_intrinsic_size = (ref Tester t) {
+	t.expect_compiles(
+		"import System
+		"import System::Controls
+		"
+		"func measured = (Control c, out string) {
+		"	var BoxConstraints bc = BoxConstraints()
+		"	bc.max_width = 800
+		"	bc.max_height = 600
+		"	var Size s = c.measure(bc)
+		"	return \"\\{s.width}x\\{s.height}\"
+		"}
+		"
+		"pub func main = () {
+		"	var Window win = Window(\"Radio trait\", 300, 200)
+		"	var Radio r = Radio(win, \"One\")
+		"	Console.write(measured(r) + \"\\n\")
+		"}",
+	)
+}
+
+// SearchField conforms to the Control trait (measure / intrinsic_size)
+pub func test_searchfield_conforms_to_the_control_trait_measure_intrinsic_size = (ref Tester t) {
+	t.expect_compiles(
+		"import System
+		"import System::Controls
+		"
+		"func measured = (Control c, out string) {
+		"	var BoxConstraints bc = BoxConstraints()
+		"	bc.max_width = 800
+		"	bc.max_height = 600
+		"	var Size s = c.measure(bc)
+		"	return \"\\{s.width}x\\{s.height}\"
+		"}
+		"
+		"pub func main = () {
+		"	var Window win = Window(\"SearchField trait\", 300, 200)
+		"	var SearchField search = SearchField(win)
+		"	Console.write(measured(search) + \"\\n\")
+		"}",
+	)
+}
+
+// SecureField conforms to the Control trait (measure / intrinsic_size)
+pub func test_securefield_conforms_to_the_control_trait_measure_intrinsic_size = (ref Tester t) {
+	t.expect_compiles(
+		"import System
+		"import System::Controls
+		"
+		"func measured = (Control c, out string) {
+		"	var BoxConstraints bc = BoxConstraints()
+		"	bc.max_width = 800
+		"	bc.max_height = 600
+		"	var Size s = c.measure(bc)
+		"	return \"\\{s.width}x\\{s.height}\"
+		"}
+		"
+		"pub func main = () {
+		"	var Window win = Window(\"SecureField trait\", 300, 200)
+		"	var SecureField pw = SecureField(win)
+		"	Console.write(measured(pw) + \"\\n\")
+		"}",
+	)
+}
+
+// Segmented conforms to the Control trait (measure / intrinsic_size)
+pub func test_segmented_conforms_to_the_control_trait_measure_intrinsic_size = (ref Tester t) {
+	t.expect_compiles(
+		"import System
+		"import System::Controls
+		"
+		"func measured = (Control c, out string) {
+		"	var BoxConstraints bc = BoxConstraints()
+		"	bc.max_width = 800
+		"	bc.max_height = 600
+		"	var Size s = c.measure(bc)
+		"	return \"\\{s.width}x\\{s.height}\"
+		"}
+		"
+		"pub func main = () {
+		"	var Window win = Window(\"Segmented trait\", 300, 200)
+		"	var Segmented seg = Segmented(win, 2)
+		"	Console.write(measured(seg) + \"\\n\")
+		"}",
+	)
+}
+
+pub func test_select_conforms_to_the_control_trait_measure_intrinsic_size = (ref Tester t) {
+	t.expect_compiles(
+		"import System
+		"import System::Controls
+		"
+		"func measured = (Control c, out string) {
+		"	var BoxConstraints bc = BoxConstraints()
+		"	bc.max_width = 800
+		"	bc.max_height = 600
+		"	var Size s = c.measure(bc)
+		"	return \"\\{s.width}x\\{s.height}\"
+		"}
+		"
+		"pub func main = () {
+		"	var Window win = Window(\"Select trait\", 300, 200)
+		"	var Select pick = Select(win)
+		"	Console.write(measured(pick) + \"\\n\")
+		"}",
+	)
+}
+
+pub func test_separator_groupbox_conform_to_the_control_trait = (ref Tester t) {
+	t.expect_compiles(
+		"import System
+		"import System::Controls
+		"
+		"func measured = (Control c, out string) {
+		"	var BoxConstraints bc = BoxConstraints()
+		"	bc.max_width = 800
+		"	bc.max_height = 600
+		"	var Size s = c.measure(bc)
+		"	return \"\\{s.width}x\\{s.height}\"
+		"}
+		"
+		"pub func main = () {
+		"	var Window win = Window(\"Box trait\", 300, 200)
+		"	var Separator line = Separator(win)
+		"	var GroupBox box = GroupBox(win, \"X\")
+		"	Console.write(measured(line) + \" \" + measured(box) + \"\\n\")
+		"}",
+	)
+}
+
+pub func test_sheet_conforms_to_the_control_trait_through_a_control_receiver = (ref Tester t) {
+	t.expect_compiles(
+		"import System
+		"import System::Controls
+		"
+		"func framed = (Control c, out string) {
+		"	var BoxConstraints bc = BoxConstraints()
+		"	bc.max_width = 800
+		"	bc.max_height = 600
+		"	var Size s = c.measure(bc)
+		"	return \"\\{s.width}x\\{s.height}\"
+		"}
+		"
+		"pub func main = () {
+		"	var Window win = Window(\"Sheet trait\", 300, 300)
+		"	var Sheet sheet = Sheet(win, 260, 140)
+		"	Console.write(framed(sheet) + \"\\n\")
+		"}",
+	)
+}
+
+pub func test_slider_conforms_to_the_control_trait_measure_intrinsic_size = (ref Tester t) {
+	t.expect_compiles(
+		"import System
+		"import System::Controls
+		"
+		"func measured = (Control c, out string) {
+		"	var BoxConstraints bc = BoxConstraints()
+		"	bc.max_width = 800
+		"	bc.max_height = 600
+		"	var Size s = c.measure(bc)
+		"	return \"\\{s.width}x\\{s.height}\"
+		"}
+		"
+		"pub func main = () {
+		"	var Window win = Window(\"Slider trait\", 300, 200)
+		"	var Slider sl = Slider(win, 0.0, 10.0)
+		"	Console.write(measured(sl) + \"\\n\")
+		"}",
+	)
+}
+
+pub func test_spinner_conforms_to_the_control_trait_measure_intrinsic_size = (ref Tester t) {
+	t.expect_compiles(
+		"import System
+		"import System::Controls
+		"
+		"func measured = (Control c, out string) {
+		"	var BoxConstraints bc = BoxConstraints()
+		"	bc.max_width = 800
+		"	bc.max_height = 600
+		"	var Size s = c.measure(bc)
+		"	return \"\\{s.width}x\\{s.height}\"
+		"}
+		"
+		"pub func main = () {
+		"	var Window win = Window(\"Spinner trait\", 300, 200)
+		"	var Spinner spin = Spinner(win)
+		"	Console.write(measured(spin) + \"\\n\")
+		"}",
+	)
+}
+
+pub func test_stepper_conforms_to_the_control_trait_measure_intrinsic_size = (ref Tester t) {
+	t.expect_compiles(
+		"import System
+		"import System::Controls
+		"
+		"func measured = (Control c, out string) {
+		"	var BoxConstraints bc = BoxConstraints()
+		"	bc.max_width = 800
+		"	bc.max_height = 600
+		"	var Size s = c.measure(bc)
+		"	return \"\\{s.width}x\\{s.height}\"
+		"}
+		"
+		"pub func main = () {
+		"	var Window win = Window(\"Stepper trait\", 300, 200)
+		"	var Stepper step = Stepper(win)
+		"	Console.write(measured(step) + \"\\n\")
+		"}",
+	)
+}
+
+pub func test_switch_conforms_to_the_control_trait_measure_intrinsic_size = (ref Tester t) {
+	t.expect_compiles(
+		"import System
+		"import System::Controls
+		"
+		"func measured = (Control c, out string) {
+		"	var BoxConstraints bc = BoxConstraints()
+		"	bc.max_width = 800
+		"	bc.max_height = 600
+		"	var Size s = c.measure(bc)
+		"	return \"\\{s.width}x\\{s.height}\"
+		"}
+		"
+		"pub func main = () {
+		"	var Window win = Window(\"Switch trait\", 300, 200)
+		"	var Switch sw = Switch(win)
+		"	Console.write(measured(sw) + \"\\n\")
+		"}",
+	)
+}
+
+pub func test_table_conforms_to_the_control_trait_measure_intrinsic_size = (ref Tester t) {
+	t.expect_compiles(
+		"import System
+		"import System::Controls
+		"
+		"func measured = (Control c, out string) {
+		"	var BoxConstraints bc = BoxConstraints()
+		"	bc.max_width = 800
+		"	bc.max_height = 600
+		"	var Size s = c.measure(bc)
+		"	return \"\\{s.width}x\\{s.height}\"
+		"}
+		"
+		"pub func main = () {
+		"	var Window win = Window(\"Table trait\", 300, 200)
+		"	var Table table = Table(win, 4)
+		"	Console.write(measured(table) + \"\\n\")
+		"}",
+	)
+}
+
+pub func test_tabs_conforms_to_the_control_trait_measure_intrinsic_size = (ref Tester t) {
+	t.expect_compiles(
+		"import System
+		"import System::Controls
+		"
+		"func measured = (Control c, out string) {
+		"	var BoxConstraints bc = BoxConstraints()
+		"	bc.max_width = 800
+		"	bc.max_height = 600
+		"	var Size s = c.measure(bc)
+		"	return \"\\{s.width}x\\{s.height}\"
+		"}
+		"
+		"pub func main = () {
+		"	var Window win = Window(\"Tabs trait\", 300, 200)
+		"	var Tabs tabs = Tabs(win, 3)
+		"	Console.write(measured(tabs) + \"\\n\")
+		"}",
+	)
+}
+
+// TextView conforms to the Control trait (measure / intrinsic_size)
+pub func test_textview_conforms_to_the_control_trait_measure_intrinsic_size = (ref Tester t) {
+	t.expect_compiles(
+		"import System
+		"import System::Controls
+		"
+		"func measured = (Control c, out string) {
+		"	var BoxConstraints bc = BoxConstraints()
+		"	bc.max_width = 800
+		"	bc.max_height = 600
+		"	var Size s = c.measure(bc)
+		"	return \"\\{s.width}x\\{s.height}\"
+		"}
+		"
+		"pub func main = () {
+		"	var Window win = Window(\"TextView trait\", 300, 300)
+		"	var TextView notes = TextView(win)
+		"	Console.write(measured(notes) + \"\\n\")
+		"}",
+	)
+}
+
+pub func test_toggle_conforms_to_the_control_trait_measure_intrinsic_size = (ref Tester t) {
+	t.expect_compiles(
+		"import System
+		"import System::Controls
+		"
+		"
+		"func measured = (Control c, out string) {
+		"	var BoxConstraints bc = BoxConstraints()
+		"	bc.max_width = 800
+		"	bc.max_height = 600
+		"	var Size s = c.measure(bc)
+		"	return \"\\{s.width}x\\{s.height}\"
+		"}
+		"
+		"pub func main = () {
+		"	var Window win = Window(\"Toggle trait\", 300, 200)
+		"	var Toggle t = Toggle(win, \"Italic\")
+		"	Console.write(measured(t) + \"\\n\")
+		"}",
+	)
+}

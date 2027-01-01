@@ -1,0 +1,165 @@
+import System
+import System::Test
+
+pub func test_add_single_element_and_read_back = (ref Tester t) {
+	var list = LinkedList<int>()
+	list.add(42)
+	if list.count > 0 {
+		var int v = list.first()
+		Console.write("\{v}")
+	}
+	t.expect_output("42")
+}
+
+pub func test_add_multiple_elements_preserves_order = (ref Tester t) {
+	var list = LinkedList<int>()
+	list.add(10)
+	list.add(20)
+	list.add(30)
+	for i of 0 .. list.count {
+		var int v = list.at(i)
+		if i > 0 {
+			Console.write(" ")
+		}
+		Console.write("\{v}")
+	}
+	t.expect_output("10 20 30")
+}
+
+pub func test_length_tracks_additions = (ref Tester t) {
+	var list = LinkedList<int>()
+	var int l0 = list.length()
+	list.add(1)
+	var int l1 = list.length()
+	list.add(2)
+	list.add(3)
+	var int l3 = list.length()
+	Console.write("\{l0} \{l1} \{l3}")
+	t.expect_output("0 1 3")
+}
+
+pub func test_empty_list_length_is_zero = (ref Tester t) {
+	var list = LinkedList<int>()
+	Console.write("\{list.length()}")
+	t.expect_output("0")
+}
+
+pub func test_add_negative_values = (ref Tester t) {
+	var list = LinkedList<int>()
+	list.add(-1)
+	list.add(-100)
+	list.add(0)
+	for i of 0 .. list.count {
+		var int v = list.at(i)
+		if i > 0 {
+			Console.write(" ")
+		}
+		Console.write("\{v}")
+	}
+	t.expect_output("-1 -100 0")
+}
+
+pub func test_set_next_and_traverse_linked_list = (ref Tester t) {
+	var list = LinkedList<int>()
+	var int a = list.count
+	list.add(10)
+	var int b = list.count
+	list.add(20)
+	var int c = list.count
+	list.add(30)
+	list.set_next(a, b)
+	list.set_next(b, c)
+	var sum = 0
+	var int cur = list.head
+	while cur >= 0 && cur < list.count {
+		sum = sum + list.at(cur)
+		cur = list.next_at(cur)
+	}
+	Console.write("\{sum}")
+	t.expect_output("60")
+}
+
+pub func test_next_of_last_element_is_1 = (ref Tester t) {
+	var list = LinkedList<int>()
+	list.add(1)
+	list.add(2)
+	var int n = list.next_at(1)
+	Console.write("\{n}")
+	t.expect_output("-1")
+}
+
+pub func test_head_is_0_after_first_add = (ref Tester t) {
+	var list = LinkedList<int>()
+	list.add(99)
+	Console.write("\{list.head}")
+	t.expect_output("0")
+}
+
+pub func test_head_is_1_on_empty_list = (ref Tester t) {
+	var list = LinkedList<int>()
+	Console.write("\{list.head}")
+	t.expect_output("-1")
+}
+
+pub func test_partial_traversal_with_gaps = (ref Tester t) {
+	var list = LinkedList<int>()
+	var int a = list.count
+	list.add(1)
+	var int b = list.count
+	list.add(2)
+	var int c = list.count
+	list.add(3)
+	list.set_next(a, c)
+	var sum = 0
+	var int cur = a
+	while cur >= 0 && cur < list.count {
+		sum = sum + list.at(cur)
+		cur = list.next_at(cur)
+	}
+	Console.write("\{sum}")
+	t.expect_output("4")
+}
+
+pub func test_count_before_add_gives_correct_index = (ref Tester t) {
+	var list = LinkedList<int>()
+	var int idx0 = list.count
+	list.add(100)
+	var int idx1 = list.count
+	list.add(200)
+	for i of 0 .. list.count {
+		var int v = list.at(i)
+		if i > 0 {
+			Console.write(" ")
+		}
+		Console.write("\{v}")
+	}
+	t.expect_output("100 200")
+}
+
+pub func test_store_and_retrieve_multi_word_struct_elements = (ref Tester t) {
+	struct Point {
+		var int x
+		var int y
+	}
+
+	var list = LinkedList<Point>()
+	list.add(Point(1, 2))
+	list.add(Point(3, 4))
+	list.add(Point(5, 6))
+	for i of 0 .. list.count {
+		var Point p = list.at(i)
+		if i > 0 {
+			Console.write(" ")
+		}
+		Console.write("\{p.x},\{p.y}")
+	}
+	t.expect_output("1,2 3,4 5,6")
+}
+
+pub func test_linking_to_a_node_that_does_not_exist_panics = (ref Tester t) {
+	t.expect_panic("index out of range")
+	t.expect_output("")
+	var list = LinkedList<int>()
+	list.add(7)
+	list.set_next(0, 1)
+}

@@ -1,0 +1,33 @@
+import System
+import System::IO
+import System::Test
+
+func show = (Result<bool, FileError> r, out string) {
+	return match r {
+		case .ok(v) -> "\{v}"
+		case .fail(e) -> if e == .not_found -> "not found" else -> "other"
+	}
+}
+
+func program = () {
+	const path = "/tmp/nomen_lock_\{Process.id()}"
+	var _ = File.write_all(path, "x")
+	Console.write_line("\{show(File.set_mode(path, 0o600))} \{show(File.set_mode("/tmp/nomen/gone", 0o600))}")
+	const ls = Process.shell("ls -l \{path}") !! ProcessOutput()
+	Console.write_line(ls.stdout.substring(0, 10))
+	var a = FileLock()
+	var b = FileLock()
+	Console.write_line("\{show(a.try_take(path))} \{show(b.try_take(path))} \{a.is_held()} \{b.is_held()}")
+	a.release()
+	Console.write_line("\{show(b.try_take(path))} \{show(a.try_take("/tmp/nomen/gone"))} \{show(a.try_take("/tmp"))}")
+	var _ = File.delete(path)
+}
+
+pub func test_filelock_holds_a_path_once_and_file_set_mode_changes_its_mode = (ref Tester t) {
+	t.expect_output("true not found
+		"-rw-------
+		"true false true false
+		"true not found true
+	"")
+program()
+}

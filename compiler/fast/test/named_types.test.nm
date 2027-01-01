@@ -1,0 +1,2368 @@
+import System
+import System::Test
+
+pub func test_a_parameter = (ref Tester t) {
+	t.expect_compiles(
+		"import System
+		"
+		"type Month = uint8: self >= 1 && self <= 12
+		"func need = (Month m) {
+		"}
+		"func f = (Month m) {
+		"	need(m)
+		"}
+		"
+		"pub func main = () {
+		"}",
+	)
+}
+
+pub func test_a_variable = (ref Tester t) {
+	t.expect_compiles(
+		"import System
+		"
+		"type Month = uint8: self >= 1 && self <= 12
+		"func need = (Month m) {
+		"}
+		"func f = () {
+		"	var Month m = 3
+		"	need(m)
+		"	m = 12
+		"	need(m)
+		"}
+		"
+		"pub func main = () {
+		"}",
+	)
+}
+
+pub func test_a_variable_a_loop_writes = (ref Tester t) {
+	t.expect_compiles(
+		"import System
+		"
+		"type Month = uint8: self >= 1 && self <= 12
+		"func need = (Month m) {
+		"}
+		"func f = (int n) {
+		"	var Month m = 1
+		"	var i = 0
+		"	while i < n {
+		"		if m < 12 {
+		"			m += 1
+		"		} else {
+		"			m = 1
+		"		}
+		"		need(m)
+		"		i += 1
+		"	}
+		"}
+		"
+		"pub func main = () {
+		"}",
+	)
+}
+
+pub func test_a_field = (ref Tester t) {
+	t.expect_compiles(
+		"import System
+		"
+		"type Month = uint8: self >= 1 && self <= 12
+		"func need = (Month m) {
+		"}
+		"struct P {
+		"	var Month m
+		"}
+		"func f = (P p) {
+		"	need(p.m)
+		"}
+		"
+		"pub func main = () {
+		"}",
+	)
+}
+
+pub func test_a_result = (ref Tester t) {
+	t.expect_compiles(
+		"import System
+		"
+		"type Month = uint8: self >= 1 && self <= 12
+		"func need = (Month m) {
+		"}
+		"func g = (out Month) {
+		"	return 3
+		"}
+		"func f = () {
+		"	need(g())
+		"}
+		"
+		"pub func main = () {
+		"}",
+	)
+}
+
+pub func test_a_global = (ref Tester t) {
+	t.expect_compiles(
+		"import System
+		"
+		"type Month = uint8: self >= 1 && self <= 12
+		"func need = (Month m) {
+		"}
+		"var Month now = 4
+		"func f = () {
+		"	need(now)
+		"}
+		"
+		"pub func main = () {
+		"}",
+	)
+}
+
+pub func test_a_nullable_once_it_is_known_not_to_be_null = (ref Tester t) {
+	t.expect_compiles(
+		"import System
+		"
+		"type Month = uint8: self >= 1 && self <= 12
+		"func need = (Month m) {
+		"}
+		"struct P {
+		"	var Month? m = null
+		"}
+		"func f = (Month? m, P p) {
+		"	if m != null {
+		"		need(m)
+		"	}
+		"	const k = p.m
+		"	if k != null {
+		"		need(k)
+		"	}
+		"	need(m ?? 1)
+		"}
+		"
+		"pub func main = () {
+		"}",
+	)
+}
+
+pub func test_the_value_of_a_result_that_may_be_an_error = (ref Tester t) {
+	t.expect_compiles(
+		"import System
+		"
+		"type Month = uint8: self >= 1 && self <= 12
+		"func need = (Month m) {
+		"}
+		"error Bad {
+		"	case low
+		"}
+		"func find = (int n, out Month ! Bad) {
+		"	if n >= 1 && n <= 12 {
+		"		return n as uint8
+		"	}
+		"	return .low
+		"}
+		"func f = (int n, out int ! Bad) {
+		"	need(find(n)!)
+		"	need(find(n) !! 5)
+		"	const k = find(n) !! return 3
+		"	need(k)
+		"	return 1
+		"}
+		"
+		"pub func main = () {
+		"}",
+	)
+}
+
+pub func test_a_ref_parameter_before_and_after_the_call = (ref Tester t) {
+	t.expect_compiles(
+		"import System
+		"
+		"type Month = uint8: self >= 1 && self <= 12
+		"func need = (Month m) {
+		"}
+		"func next = (ref Month m) {
+		"	need(m)
+		"	m = if m < 12 -> m + 1 else -> 1
+		"}
+		"func f = () {
+		"	var Month m = 1
+		"	next(ref m)
+		"	need(m)
+		"}
+		"
+		"pub func main = () {
+		"}",
+	)
+}
+
+pub func test_checked_with_a_guard = (ref Tester t) {
+	t.expect_compiles(
+		"import System
+		"
+		"type Month = uint8: self >= 1 && self <= 12
+		"func need = (Month m) {
+		"}
+		"func f = (uint8 n) {
+		"	if n >= 1 && n < 13 {
+		"		need(n)
+		"	}
+		"}
+		"
+		"pub func main = () {
+		"}",
+	)
+}
+
+pub func test_as_an_index = (ref Tester t) {
+	t.expect_compiles(
+		"import System
+		"
+		"type Month = uint8: self >= 1 && self <= 12
+		"func days = (Month m, out int) {
+		"	const all = [31, 28, 31, 30, 31, 30, 31, 31, 30, 31, 30, 31]
+		"	return all.at(m - 1)
+		"}
+		"
+		"pub func main = () {
+		"}",
+	)
+}
+
+pub func test_cast_to_a_wider_type = (ref Tester t) {
+	t.expect_compiles(
+		"import System
+		"
+		"type Month = uint8: self >= 1 && self <= 12
+		"func f = (Month m, int[] xs: xs.length > 12, out int) {
+		"	return xs.at(m as int)
+		"}
+		"
+		"pub func main = () {
+		"}",
+	)
+}
+
+pub func test_as_a_divisor = (ref Tester t) {
+	t.expect_compiles(
+		"import System
+		"
+		"type Month = uint8: self >= 1 && self <= 12
+		"func f = (Month m, uint8 n, out uint8) {
+		"	return n / m
+		"}
+		"
+		"pub func main = () {
+		"}",
+	)
+}
+
+pub func test_passed_as_its_base_type = (ref Tester t) {
+	t.expect_compiles(
+		"import System
+		"
+		"type Month = uint8: self >= 1 && self <= 12
+		"func g = (uint8 n) {
+		"}
+		"func f = (Month m) {
+		"	g(m)
+		"}
+		"
+		"pub func main = () {
+		"}",
+	)
+}
+
+pub func test_with_more_added = (ref Tester t) {
+	t.expect_compiles(
+		"import System
+		"
+		"type Month = uint8: self >= 1 && self <= 12
+		"func need = (Month m) {
+		"}
+		"func late = (Month m: m > 6) {
+		"	need(m)
+		"}
+		"func f = (Month m) {
+		"	if m > 6 {
+		"		late(m)
+		"	}
+		"}
+		"
+		"pub func main = () {
+		"}",
+	)
+}
+
+pub func test_of_a_type_made_from_another = (ref Tester t) {
+	t.expect_compiles(
+		"import System
+		"
+		"type Month = uint8: self >= 1 && self <= 12
+		"func need = (Month m) {
+		"}
+		"type Late = Month: self > 6
+		"func f = (Late m) {
+		"	need(m)
+		"}
+		"
+		"pub func main = () {
+		"}",
+	)
+}
+
+pub func test_in_a_method_added_to_a_library_type = (ref Tester t) {
+	t.expect_compiles(
+		"import System
+		"
+		"type Month = uint8: self >= 1 && self <= 12
+		"func need = (Month m) {
+		"}
+		"extend struct List<T> {
+		"	func pick = (self, Month m, out Month) {
+		"		need(m)
+		"		return m
+		"	}
+		"}
+		"func f = (List<int> xs) {
+		"	need(xs.pick(3))
+		"}
+		"
+		"pub func main = () {
+		"}",
+	)
+}
+
+pub func test_of_a_string = (ref Tester t) {
+	t.expect_compiles(
+		"import System
+		"
+		"type Month = uint8: self >= 1 && self <= 12
+		"type Name = string: self.length > 0
+		"func first = (Name s, out char) {
+		"	return s.at(0)
+		"}
+		"func f = (string s) {
+		"	first(\"x\")
+		"	first(Name.check(s) ?? \"none\")
+		"}
+		"
+		"pub func main = () {
+		"}",
+	)
+}
+
+pub func test_of_a_float = (ref Tester t) {
+	t.expect_compiles(
+		"import System
+		"
+		"type Month = uint8: self >= 1 && self <= 12
+		"type Share = float: self >= 0.0 && self <= 1.0
+		"func use = (Share s) {
+		"}
+		"func f = (float x, Share s) {
+		"	use(0.5)
+		"	use(s)
+		"	use(Share.check(x) ?? 1.0)
+		"	if x > 0.25 && x < 0.75 {
+		"		use(x)
+		"	}
+		"}
+		"
+		"pub func main = () {
+		"}",
+	)
+}
+
+pub func test_type_is_still_a_name = (ref Tester t) {
+	t.expect_compiles(
+		"import System
+		"
+		"type Month = uint8: self >= 1 && self <= 12
+		"func f = (out int) {
+		"	var type = 5
+		"	type = 6
+		"	return type
+		"}
+		"
+		"pub func main = () {
+		"}",
+	)
+}
+
+pub func test_a_local_or_a_type_parameter_may_have_its_name = (ref Tester t) {
+	t.expect_compiles(
+		"import System
+		"
+		"type Month = uint8: self >= 1 && self <= 12
+		"func f = (out int) {
+		"	const Month = 5
+		"	return Month
+		"}
+		"func id = (type Month, mv Month x, out Month) {
+		"	return x
+		"}
+		"
+		"pub func main = () {
+		"}",
+	)
+}
+
+pub func test_an_argument = (ref Tester t) {
+	t.expect_error(
+		"import System
+		"
+		"type Month = uint8: self >= 1 && self <= 12
+		"func need = (Month m) {
+		"}
+		"func f = (uint8 n) {
+		"	need(n)
+		"}
+		"
+		"pub func main = () {
+		"}",
+		"parameter_constraint_not_verified",
+		7,
+	)
+}
+
+pub func test_a_literal_out_of_range = (ref Tester t) {
+	t.expect_error(
+		"import System
+		"
+		"type Month = uint8: self >= 1 && self <= 12
+		"func need = (Month m) {
+		"}
+		"func f = () {
+		"	need(13)
+		"}
+		"
+		"pub func main = () {
+		"}",
+		"parameter_constraint_not_satisfied",
+		7,
+	)
+}
+
+pub func test_a_method_added_to_a_library_type = (ref Tester t) {
+	t.expect_error(
+		"import System
+		"
+		"type Month = uint8: self >= 1 && self <= 12
+		"extend struct List<T> {
+		"	func pick = (self, Month m) {
+		"	}
+		"}
+		"func f = (List<int> xs, uint8 n) {
+		"	xs.pick(n)
+		"}
+		"
+		"pub func main = () {
+		"}",
+		"parameter_constraint_not_verified",
+		9,
+	)
+}
+
+pub func test_arithmetic_on_one = (ref Tester t) {
+	t.expect_error(
+		"import System
+		"
+		"type Month = uint8: self >= 1 && self <= 12
+		"func need = (Month m) {
+		"}
+		"func f = (Month m) {
+		"	need(m + 1)
+		"}
+		"
+		"pub func main = () {
+		"}",
+		"parameter_constraint_not_verified",
+		7,
+	)
+}
+
+pub func test_a_sum_that_wraps = (ref Tester t) {
+	t.expect_error(
+		"import System
+		"
+		"type Month = uint8: self >= 1 && self <= 12
+		"func need = (Month m) {
+		"}
+		"func f = (uint8 n) {
+		"	if n > 250 {
+		"		need(n + 6)
+		"	}
+		"}
+		"
+		"pub func main = () {
+		"}",
+		"parameter_constraint_not_verified",
+		8,
+	)
+}
+
+pub func test_a_narrowing_cast = (ref Tester t) {
+	t.expect_error(
+		"import System
+		"
+		"type Month = uint8: self >= 1 && self <= 12
+		"func need = (Month m) {
+		"}
+		"func f = (int n) {
+		"	if n > 0 {
+		"		need(n as uint8)
+		"	}
+		"}
+		"
+		"pub func main = () {
+		"}",
+		"parameter_constraint_not_verified",
+		8,
+	)
+}
+
+pub func test_a_float_cast = (ref Tester t) {
+	t.expect_error(
+		"import System
+		"
+		"type Month = uint8: self >= 1 && self <= 12
+		"func need = (Month m) {
+		"}
+		"func f = (float x) {
+		"	if x > 0.0 && x < 12.0 {
+		"		need(x as uint8)
+		"	}
+		"}
+		"
+		"pub func main = () {
+		"}",
+		"parameter_constraint_not_verified",
+		8,
+	)
+}
+
+pub func test_a_check_with_a_bad_fallback = (ref Tester t) {
+	t.expect_error(
+		"import System
+		"
+		"type Month = uint8: self >= 1 && self <= 12
+		"func need = (Month m) {
+		"}
+		"func f = (int n) {
+		"	need(Month.check(n) ?? 0)
+		"}
+		"
+		"pub func main = () {
+		"}",
+		"parameter_constraint_not_verified",
+		7,
+	)
+}
+
+// a variable
+pub func test_a_variable_2 = (ref Tester t) {
+	t.expect_error(
+		"import System
+		"
+		"type Month = uint8: self >= 1 && self <= 12
+		"func f = (uint8 n) {
+		"	var Month m = n
+		"}
+		"
+		"pub func main = () {
+		"}",
+		"constraint_not_verified",
+		5,
+	)
+}
+
+pub func test_an_assignment = (ref Tester t) {
+	t.expect_error(
+		"import System
+		"
+		"type Month = uint8: self >= 1 && self <= 12
+		"func f = (uint8 n) {
+		"	var Month m = 1
+		"	m = n
+		"}
+		"
+		"pub func main = () {
+		"}",
+		"constraint_not_verified",
+		6,
+	)
+}
+
+pub func test_an_update = (ref Tester t) {
+	t.expect_error(
+		"import System
+		"
+		"type Month = uint8: self >= 1 && self <= 12
+		"func f = () {
+		"	var Month m = 12
+		"	m += 1
+		"}
+		"
+		"pub func main = () {
+		"}",
+		"constraint_not_satisfied",
+		6,
+	)
+}
+
+// a result
+pub func test_a_result_2 = (ref Tester t) {
+	t.expect_error(
+		"import System
+		"
+		"type Month = uint8: self >= 1 && self <= 12
+		"func f = (uint8 n, out Month) {
+		"	return n
+		"}
+		"
+		"pub func main = () {
+		"}",
+		"return_constraint_not_verified",
+		5,
+	)
+}
+
+pub func test_a_field_s_first_value = (ref Tester t) {
+	t.expect_error(
+		"import System
+		"
+		"type Month = uint8: self >= 1 && self <= 12
+		"struct P {
+		"	var Month m
+		"}
+		"func f = (uint8 n, out P) {
+		"	return P(n)
+		"}
+		"
+		"pub func main = () {
+		"}",
+		"constraint_not_verified",
+		8,
+	)
+}
+
+pub func test_a_field_write = (ref Tester t) {
+	t.expect_error(
+		"import System
+		"
+		"type Month = uint8: self >= 1 && self <= 12
+		"struct P {
+		"	var Month m
+		"}
+		"func f = (ref P p, uint8 n) {
+		"	p.m = n
+		"}
+		"
+		"pub func main = () {
+		"}",
+		"constraint_not_verified",
+		8,
+	)
+}
+
+pub func test_a_field_s_default = (ref Tester t) {
+	t.expect_error(
+		"import System
+		"
+		"type Month = uint8: self >= 1 && self <= 12
+		"struct P {
+		"	var Month m = 0
+		"}
+		"
+		"pub func main = () {
+		"}",
+		"constraint_not_satisfied",
+		5,
+	)
+}
+
+pub func test_a_field_init_forgets = (ref Tester t) {
+	t.expect_error(
+		"import System
+		"
+		"type Month = uint8: self >= 1 && self <= 12
+		"struct P {
+		"	var Month m
+		"	#init = (ref self) {
+		"	}
+		"}
+		"
+		"pub func main = () {
+		"}",
+		"field_not_assigned",
+		6,
+	)
+}
+
+pub func test_a_ref_to_its_base_type = (ref Tester t) {
+	t.expect_error(
+		"import System
+		"
+		"type Month = uint8: self >= 1 && self <= 12
+		"func bad = (ref uint8 n) {
+		"	n = 40
+		"}
+		"func f = () {
+		"	var Month m = 1
+		"	bad(ref m)
+		"}
+		"
+		"pub func main = () {
+		"}",
+		"constraint_not_verified",
+		9,
+	)
+}
+
+pub func test_a_ref_to_a_field = (ref Tester t) {
+	t.expect_error(
+		"import System
+		"
+		"type Month = uint8: self >= 1 && self <= 12
+		"func bad = (ref uint8 n) {
+		"	n = 40
+		"}
+		"struct P {
+		"	var Month m
+		"}
+		"func f = (ref P p) {
+		"	bad(ref p.m)
+		"}
+		"
+		"pub func main = () {
+		"}",
+		"constraint_not_verified",
+		11,
+	)
+}
+
+pub func test_an_element_s_field = (ref Tester t) {
+	t.expect_error(
+		"import System
+		"
+		"type Month = uint8: self >= 1 && self <= 12
+		"struct P {
+		"	var Month m
+		"}
+		"func f = (uint8 n) {
+		"	var ps = List<P>()
+		"	ps.push(P(3))
+		"	for ref p of ps {
+		"		p.m = n
+		"	}
+		"}
+		"
+		"pub func main = () {
+		"}",
+		"constraint_not_verified",
+		11,
+	)
+}
+
+pub func test_a_captured_variable = (ref Tester t) {
+	t.expect_error(
+		"import System
+		"
+		"type Month = uint8: self >= 1 && self <= 12
+		"func each = (func (uint8) g) {
+		"	g(99)
+		"}
+		"func f = () {
+		"	var Month m = 3
+		"	each(func (uint8 n) { m = n })
+		"}
+		"
+		"pub func main = () {
+		"}",
+		"constraint_not_verified",
+		9,
+	)
+}
+
+pub func test_a_default_argument_that_is_used = (ref Tester t) {
+	t.expect_error(
+		"import System
+		"
+		"type Month = uint8: self >= 1 && self <= 12
+		"func g = (Month m = 13) {
+		"}
+		"func f = () {
+		"	g()
+		"}
+		"
+		"pub func main = () {
+		"}",
+		"parameter_constraint_not_satisfied",
+		4,
+	)
+}
+
+pub func test_a_generic_s_zero_value = (ref Tester t) {
+	t.expect_error(
+		"import System
+		"
+		"type Month = uint8: self >= 1 && self <= 12
+		"struct P {
+		"	var Month m
+		"}
+		"func zero = (type T, out T) {
+		"	return T()
+		"}
+		"func f = () {
+		"	const p = zero(P)
+		"}
+		"
+		"pub func main = () {
+		"}",
+		"constraint_not_satisfied",
+		8,
+	)
+}
+
+pub func test_a_reflected_write = (ref Tester t) {
+	t.expect_error(
+		"import System
+		"
+		"type Month = uint8: self >= 1 && self <= 12
+		"struct P {
+		"	var Month m
+		"}
+		"func zero = (type T, ref T x) {
+		"	#for field of META.info(T).fields {
+		"		field.set(x, 0)
+		"	}
+		"}
+		"func f = () {
+		"	var p = P(3)
+		"	zero(P, ref p)
+		"}
+		"
+		"pub func main = () {
+		"}",
+		"constraint_not_satisfied",
+		9,
+	)
+}
+
+pub func test_a_function_that_would_lose_it = (ref Tester t) {
+	t.expect_error(
+		"import System
+		"
+		"type Month = uint8: self >= 1 && self <= 12
+		"func need = (Month m) {
+		"}
+		"func f = () {
+		"	const g = need
+		"}
+		"
+		"pub func main = () {
+		"}",
+		"constraint_lost_in_conversion",
+		7,
+	)
+}
+
+pub func test_a_conformer_with_a_looser_result = (ref Tester t) {
+	t.expect_error(
+		"import System
+		"
+		"type Month = uint8: self >= 1 && self <= 12
+		"trait T {
+		"	func a = (self, out Month)
+		"}
+		"struct S: T {
+		"	func a = (self, out uint8) {
+		"		return 40
+		"	}
+		"}
+		"
+		"pub func main = () {
+		"}",
+		"trait_return_constraint",
+		8,
+	)
+}
+
+pub func test_a_trait_s_field_its_conformer_doesn_t_constrain = (ref Tester t) {
+	t.expect_error(
+		"import System
+		"
+		"type Month = uint8: self >= 1 && self <= 12
+		"func need = (Month m) {
+		"}
+		"trait T {
+		"	var Month m
+		"}
+		"struct S: T {
+		"	var uint8 m
+		"}
+		"func f = (T t) {
+		"	need(t.m)
+		"}
+		"
+		"pub func main = () {
+		"}",
+		"trait_field_constraint",
+		9,
+	)
+}
+
+pub func test_a_global_that_code_sets_read_before_that_code_runs = (ref Tester t) {
+	t.expect_error(
+		"import System
+		"
+		"type Month = uint8: self >= 1 && self <= 12
+		"func need = (Month m) {
+		"}
+		"var first = early()
+		"var Month now = one()
+		"func one = (out Month) {
+		"	return 1
+		"}
+		"func early = (out int) {
+		"	need(now)
+		"	return 1
+		"}
+		"
+		"pub func main = () {
+		"}",
+		"global_used_before_set",
+		6,
+	)
+}
+
+pub func test_a_fixed_array_starts_at_zero = (ref Tester t) {
+	t.expect_error(
+		"import System
+		"
+		"type Month = uint8: self >= 1 && self <= 12
+		"struct P {
+		"	var int m: m >= 1
+		"	var int k: k >= 1
+		"}
+		"func f = () {
+		"	var P[3] ps
+		"}
+		"
+		"pub func main = () {
+		"}",
+		"constraint_not_satisfied",
+		9,
+	)
+}
+
+// a fixed array starts at zero
+pub func test_a_fixed_array_starts_at_zero_2 = (ref Tester t) {
+	t.expect_error(
+		"import System
+		"
+		"type Month = uint8: self >= 1 && self <= 12
+		"struct P {
+		"	var int m: m >= 1
+		"	var int k: k >= 1
+		"}
+		"struct Q {
+		"	var P p
+		"}
+		"func f = () {
+		"	var Q[3] qs
+		"}
+		"
+		"pub func main = () {
+		"}",
+		"constraint_not_satisfied",
+		12,
+	)
+}
+
+pub func test_zero_may_be_a_value_it_can_have = (ref Tester t) {
+	t.expect_compiles(
+		"import System
+		"
+		"type Month = uint8: self >= 1 && self <= 12
+		"struct Z {
+		"	var int m: m >= 0
+		"}
+		"func f = () {
+		"	var Z[3] zs
+		"}
+		"
+		"pub func main = () {
+		"}",
+	)
+}
+
+pub func test_a_struct_set_one_field_at_a_time = (ref Tester t) {
+	t.expect_error(
+		"import System
+		"
+		"type Month = uint8: self >= 1 && self <= 12
+		"struct P {
+		"	var int m: m >= 1
+		"	var int k: k >= 1
+		"}
+		"func f = () {
+		"	var P p
+		"	p.m = 4
+		"}
+		"
+		"pub func main = () {
+		"}",
+		"variable_not_initialized",
+		10,
+	)
+}
+
+pub func test_a_missing_key_gives_a_zeroed_struct = (ref Tester t) {
+	t.expect_compiles(
+		"import System
+		"
+		"type Month = uint8: self >= 1 && self <= 12
+		"struct P {
+		"	var int m: m >= 1
+		"	var int k: k >= 1
+		"}
+		"func f = (Map<string, P> ps) {
+		"	const p = ps.get_or(\"a\", P(1, 1))
+		"}
+		"
+		"pub func main = () {
+		"}",
+	)
+}
+
+pub func test_an_if_that_may_not_return = (ref Tester t) {
+	t.expect_error(
+		"import System
+		"
+		"type Month = uint8: self >= 1 && self <= 12
+		"func f = (int n, out Month) {
+		"	if n > 0 {
+		"		return 3
+		"	}
+		"}
+		"
+		"pub func main = () {
+		"}",
+		"missing_return",
+		4,
+	)
+}
+
+pub func test_a_switch_that_may_not_return = (ref Tester t) {
+	t.expect_error(
+		"import System
+		"
+		"type Month = uint8: self >= 1 && self <= 12
+		"func f = (int n, out Month) {
+		"	switch {
+		"		case n > 1 {
+		"			return 3
+		"		}
+		"	}
+		"}
+		"
+		"pub func main = () {
+		"}",
+		"missing_return",
+		4,
+	)
+}
+
+pub func test_a_match_on_ranges_that_may_not_return = (ref Tester t) {
+	t.expect_error(
+		"import System
+		"
+		"type Month = uint8: self >= 1 && self <= 12
+		"func f = (int n, out Month) {
+		"	match n {
+		"		case 1..=2 {
+		"			return 3
+		"		}
+		"	}
+		"}
+		"
+		"pub func main = () {
+		"}",
+		"non_exhaustive_match",
+		5,
+	)
+}
+
+pub func test_a_loop_that_may_not_return = (ref Tester t) {
+	t.expect_error(
+		"import System
+		"
+		"type Month = uint8: self >= 1 && self <= 12
+		"func f = (int n, out Month) {
+		"	while n > 3 {
+		"		return 3
+		"	}
+		"}
+		"
+		"pub func main = () {
+		"}",
+		"missing_return",
+		4,
+	)
+}
+
+pub func test_a_loop_with_a_way_out_that_may_not_return = (ref Tester t) {
+	t.expect_error(
+		"import System
+		"
+		"type Month = uint8: self >= 1 && self <= 12
+		"func f = (int n, out Month) {
+		"	while true {
+		"		if n > 3 {
+		"			break
+		"		}
+		"	}
+		"	if n > 9 {
+		"		return 3
+		"	}
+		"}
+		"
+		"pub func main = () {
+		"}",
+		"missing_return",
+		4,
+	)
+}
+
+pub func test_both_sides_of_an_if_returns = (ref Tester t) {
+	t.expect_compiles(
+		"import System
+		"
+		"type Month = uint8: self >= 1 && self <= 12
+		"func f = (int n, out Month) {
+		"	if n > 0 {
+		"		return 3
+		"	} else {
+		"		return 4
+		"	}
+		"}
+		"
+		"pub func main = () {
+		"}",
+	)
+}
+
+pub func test_an_endless_loop_returns = (ref Tester t) {
+	t.expect_compiles(
+		"import System
+		"
+		"type Month = uint8: self >= 1 && self <= 12
+		"func f = (int n, out Month) {
+		"	while true {
+		"		if n > 3 {
+		"			return 3
+		"		}
+		"	}
+		"}
+		"
+		"pub func main = () {
+		"}",
+	)
+}
+
+pub func test_a_panic_returns = (ref Tester t) {
+	t.expect_compiles(
+		"import System
+		"
+		"type Month = uint8: self >= 1 && self <= 12
+		"func f = (int n, out Month) {
+		"	if n > 0 {
+		"		return 3
+		"	}
+		"	panic(\"no\")
+		"}
+		"
+		"pub func main = () {
+		"}",
+	)
+}
+
+pub func test_a_list_s_is_known_to_be_in_range = (ref Tester t) {
+	t.expect_compiles(
+		"import System
+		"
+		"type Month = uint8: self >= 1 && self <= 12
+		"func need = (Month m) {
+		"}
+		"func f = (List<Month> ms) {
+		"	need(ms.at_or_panic(0))
+		"	for m of ms {
+		"	need(m)
+		"	}
+		"}
+		"
+		"pub func main = () {
+		"}",
+	)
+}
+
+pub func test_an_array_s_is_known_to_be_in_range = (ref Tester t) {
+	t.expect_compiles(
+		"import System
+		"
+		"type Month = uint8: self >= 1 && self <= 12
+		"func need = (Month m) {
+		"}
+		"func f = (Month[] ms: ms.length > 0) {
+		"	need(ms.at(0))
+		"	for m of ms {
+		"	need(m)
+		"	}
+		"}
+		"
+		"pub func main = () {
+		"}",
+	)
+}
+
+pub func test_a_nested_array_s_is_known_to_be_in_range = (ref Tester t) {
+	t.expect_compiles(
+		"import System
+		"
+		"type Month = uint8: self >= 1 && self <= 12
+		"func need = (Month m) {
+		"}
+		"func f = (Array<Array<Month>> ms) {
+		"	for r of ms {
+		"	for m of r {
+		"	need(m)
+		"	}
+		"	}
+		"}
+		"
+		"pub func main = () {
+		"}",
+	)
+}
+
+pub func test_a_tuple_s_is_known_to_be_in_range = (ref Tester t) {
+	t.expect_compiles(
+		"import System
+		"
+		"type Month = uint8: self >= 1 && self <= 12
+		"func need = (Month m) {
+		"}
+		"func f = ([Month, int] t) {
+		"	need(t._0)
+		"	const [m, n] = t
+		"	need(m)
+		"}
+		"
+		"pub func main = () {
+		"}",
+	)
+}
+
+pub func test_a_map_s_is_known_to_be_in_range = (ref Tester t) {
+	t.expect_compiles(
+		"import System
+		"
+		"type Month = uint8: self >= 1 && self <= 12
+		"func need = (Month m) {
+		"}
+		"func f = (Map<Month, Month> ms) {
+		"	for [k, v] of ms {
+		"	need(k)
+		"	need(v)
+		"	}
+		"}
+		"
+		"pub func main = () {
+		"}",
+	)
+}
+
+pub func test_an_enum_s_is_known_to_be_in_range = (ref Tester t) {
+	t.expect_compiles(
+		"import System
+		"
+		"type Month = uint8: self >= 1 && self <= 12
+		"func need = (Month m) {
+		"}
+		"enum E {
+		"	case on(Month m)
+		"	case off
+		"}
+		"func f = (E e) {
+		"	match e {
+		"	case .on(m) {
+		"	need(m)
+		"	}
+		"	case .off {
+		"	}
+		"	}
+		"}
+		"
+		"pub func main = () {
+		"}",
+	)
+}
+
+pub func test_a_nullable_one_is_known_to_be_in_range = (ref Tester t) {
+	t.expect_compiles(
+		"import System
+		"
+		"type Month = uint8: self >= 1 && self <= 12
+		"func need = (Month m) {
+		"}
+		"func f = (List<Month?> ms) {
+		"	const m = ms.at_or_panic(0)
+		"	if m != null {
+		"	need(m)
+		"	}
+		"}
+		"
+		"pub func main = () {
+		"}",
+	)
+}
+
+pub func test_a_channel_s_is_known_to_be_in_range = (ref Tester t) {
+	t.expect_compiles(
+		"import System
+		"
+		"type Month = uint8: self >= 1 && self <= 12
+		"func need = (Month m) {
+		"}
+		"func f = (ref Channel<Month> c) {
+		"	need(c.receive() !! 2)
+		"}
+		"
+		"pub func main = () {
+		"}",
+	)
+}
+
+pub func test_one_of_a_generic_struct_s_is_known_to_be_in_range = (ref Tester t) {
+	t.expect_compiles(
+		"import System
+		"
+		"type Month = uint8: self >= 1 && self <= 12
+		"func need = (Month m) {
+		"}
+		"struct Pair<A, B> {
+		"	var A a
+		"	var B b
+		"}
+		"func f = (Pair<Month, int> p) {
+		"	need(p.a)
+		"}
+		"
+		"pub func main = () {
+		"}",
+	)
+}
+
+pub func test_a_copy_s_is_known_to_be_in_range = (ref Tester t) {
+	t.expect_compiles(
+		"import System
+		"
+		"type Month = uint8: self >= 1 && self <= 12
+		"func need = (Month m) {
+		"}
+		"func f = (List<Month> ms) {
+		"	const c = ms.copy()
+		"	need(c.at_or_panic(0))
+		"}
+		"
+		"pub func main = () {
+		"}",
+	)
+}
+
+pub func test_an_index = (ref Tester t) {
+	t.expect_compiles(
+		"import System
+		"
+		"type Month = uint8: self >= 1 && self <= 12
+		"type Ix = int: self >= 0 && self < 4
+		"type Name = string: self.length > 0
+		"func f = (List<Ix> is, int[4] xs, List<Name> names) {
+		"	for i of is {
+		"		const x = xs.at(i)
+		"	}
+		"	for n of names {
+		"		const c = n.at(0)
+		"	}
+		"	const n = names.at_or_panic(0)
+		"	const c = n.at(0)
+		"}
+		"
+		"pub func main = () {
+		"}",
+	)
+}
+
+pub func test_pushed_has_to_be_proved = (ref Tester t) {
+	t.expect_error(
+		"import System
+		"
+		"type Month = uint8: self >= 1 && self <= 12
+		"func f = (ref List<Month> ms, uint8 k) {
+		"	ms.push(k)
+		"}
+		"
+		"pub func main = () {
+		"}",
+		"parameter_constraint_not_verified",
+		5,
+	)
+}
+
+pub func test_pushed_a_literal_has_to_be_proved = (ref Tester t) {
+	t.expect_error(
+		"import System
+		"
+		"type Month = uint8: self >= 1 && self <= 12
+		"func f = (ref List<Month> ms) {
+		"	ms.push(13)
+		"}
+		"
+		"pub func main = () {
+		"}",
+		"parameter_constraint_not_satisfied",
+		5,
+	)
+}
+
+pub func test_pushed_on_a_copy_has_to_be_proved = (ref Tester t) {
+	t.expect_error(
+		"import System
+		"
+		"type Month = uint8: self >= 1 && self <= 12
+		"func f = (List<Month> ms) {
+		"	var c = ms.copy()
+		"	c.push(0)
+		"}
+		"
+		"pub func main = () {
+		"}",
+		"parameter_constraint_not_satisfied",
+		6,
+	)
+}
+
+pub func test_set_in_an_array_has_to_be_proved = (ref Tester t) {
+	t.expect_error(
+		"import System
+		"
+		"type Month = uint8: self >= 1 && self <= 12
+		"func f = (ref Month[] ms: ms.length > 0, uint8 k) {
+		"	ms.set(0, k)
+		"}
+		"
+		"pub func main = () {
+		"}",
+		"parameter_constraint_not_verified",
+		5,
+	)
+}
+
+pub func test_in_an_array_literal_has_to_be_proved = (ref Tester t) {
+	t.expect_error(
+		"import System
+		"
+		"type Month = uint8: self >= 1 && self <= 12
+		"func f = () {
+		"	const Month[] ms = [1, 0]
+		"}
+		"
+		"pub func main = () {
+		"}",
+		"constraint_not_satisfied",
+		5,
+	)
+}
+
+pub func test_in_a_nested_literal_has_to_be_proved = (ref Tester t) {
+	t.expect_error(
+		"import System
+		"
+		"type Month = uint8: self >= 1 && self <= 12
+		"func f = () {
+		"	const Array<Array<Month>> ms = [[1], [0]]
+		"}
+		"
+		"pub func main = () {
+		"}",
+		"constraint_not_satisfied",
+		5,
+	)
+}
+
+pub func test_in_a_filled_array_has_to_be_proved = (ref Tester t) {
+	t.expect_error(
+		"import System
+		"
+		"type Month = uint8: self >= 1 && self <= 12
+		"func f = (uint8 k) {
+		"	const ms = Array<Month>.with(k, 3)
+		"}
+		"
+		"pub func main = () {
+		"}",
+		"parameter_constraint_not_verified",
+		5,
+	)
+}
+
+pub func test_in_a_tuple_has_to_be_proved = (ref Tester t) {
+	t.expect_error(
+		"import System
+		"
+		"type Month = uint8: self >= 1 && self <= 12
+		"func f = (uint8 k, out [Month, int]) {
+		"	return [k, 2]
+		"}
+		"
+		"pub func main = () {
+		"}",
+		"constraint_not_verified",
+		5,
+	)
+}
+
+pub func test_in_a_payload_has_to_be_proved = (ref Tester t) {
+	t.expect_error(
+		"import System
+		"
+		"type Month = uint8: self >= 1 && self <= 12
+		"enum E {
+		"	case on(Month m)
+		"	case off
+		"}
+		"func f = (uint8 k) {
+		"	const e = E.on(k)
+		"}
+		"
+		"pub func main = () {
+		"}",
+		"constraint_not_verified",
+		9,
+	)
+}
+
+pub func test_in_an_option_has_to_be_proved = (ref Tester t) {
+	t.expect_error(
+		"import System
+		"
+		"type Month = uint8: self >= 1 && self <= 12
+		"func f = (uint8 k, out Option<Month>) {
+		"	return .some(k)
+		"}
+		"
+		"pub func main = () {
+		"}",
+		"constraint_not_verified",
+		5,
+	)
+}
+
+pub func test_a_map_s_value_has_to_be_proved = (ref Tester t) {
+	t.expect_error(
+		"import System
+		"
+		"type Month = uint8: self >= 1 && self <= 12
+		"func f = (ref Map<string, Month> ms, uint8 k) {
+		"	ms.set(\"a\", k)
+		"}
+		"
+		"pub func main = () {
+		"}",
+		"parameter_constraint_not_verified",
+		5,
+	)
+}
+
+pub func test_a_map_s_key_has_to_be_proved = (ref Tester t) {
+	t.expect_error(
+		"import System
+		"
+		"type Month = uint8: self >= 1 && self <= 12
+		"func f = (ref Map<Month, int> ms, uint8 k) {
+		"	ms.set(k, 1)
+		"}
+		"
+		"pub func main = () {
+		"}",
+		"parameter_constraint_not_verified",
+		5,
+	)
+}
+
+pub func test_a_fallback_has_to_be_proved = (ref Tester t) {
+	t.expect_error(
+		"import System
+		"
+		"type Month = uint8: self >= 1 && self <= 12
+		"func f = (List<Month> ms, uint8 k) {
+		"	const m = ms.at_or(0, k)
+		"}
+		"
+		"pub func main = () {
+		"}",
+		"parameter_constraint_not_verified",
+		5,
+	)
+}
+
+pub func test_a_nullable_one_has_to_be_proved = (ref Tester t) {
+	t.expect_error(
+		"import System
+		"
+		"type Month = uint8: self >= 1 && self <= 12
+		"func f = (ref List<Month?> ms, uint8 k) {
+		"	ms.push(k)
+		"}
+		"
+		"pub func main = () {
+		"}",
+		"parameter_constraint_not_verified",
+		5,
+	)
+}
+
+pub func test_sent_has_to_be_proved = (ref Tester t) {
+	t.expect_error(
+		"import System
+		"
+		"type Month = uint8: self >= 1 && self <= 12
+		"func f = (ref Channel<Month> c, uint8 k) {
+		"	c.send(k)
+		"}
+		"
+		"pub func main = () {
+		"}",
+		"parameter_constraint_not_verified",
+		5,
+	)
+}
+
+pub func test_a_generic_struct_s_field_has_to_be_proved = (ref Tester t) {
+	t.expect_error(
+		"import System
+		"
+		"type Month = uint8: self >= 1 && self <= 12
+		"struct Pair<A, B> {
+		"	var A a
+		"	var B b
+		"}
+		"func f = (ref Pair<Month, int> p, uint8 k) {
+		"	p.a = k
+		"}
+		"
+		"pub func main = () {
+		"}",
+		"constraint_not_verified",
+		9,
+	)
+}
+
+pub func test_what_a_lambda_returns_has_to_be_proved = (ref Tester t) {
+	t.expect_error(
+		"import System
+		"
+		"type Month = uint8: self >= 1 && self <= 12
+		"func apply<T> = (T x, func (T a, out T) g, out T) {
+		"	return g(x)
+		"}
+		"func f = (Month m) {
+		"	const r = apply<Month>(m, (a) => 0)
+		"}
+		"
+		"pub func main = () {
+		"}",
+		"constraint_not_satisfied",
+		8,
+	)
+}
+
+pub func test_made_by_a_generic_body_has_to_be_proved = (ref Tester t) {
+	t.expect_error(
+		"import System
+		"
+		"type Month = uint8: self >= 1 && self <= 12
+		"func make<T> = (out T) {
+		"	return T()
+		"}
+		"func f = () {
+		"	const m = make<Month>()
+		"}
+		"
+		"pub func main = () {
+		"}",
+		"return_constraint_not_satisfied",
+		5,
+	)
+}
+
+pub func test_written_through_ref_has_to_be_proved = (ref Tester t) {
+	t.expect_error(
+		"import System
+		"
+		"type Month = uint8: self >= 1 && self <= 12
+		"func z = (ref uint8 q) {
+		"	q = 0
+		"}
+		"func f = (ref Month[] ms: ms.length > 0) {
+		"	z(ref ms.at(0))
+		"}
+		"
+		"pub func main = () {
+		"}",
+		"named_type_changed_in_place",
+		8,
+	)
+}
+
+pub func test_a_fixed_array_nobody_filled_has_to_be_proved = (ref Tester t) {
+	t.expect_error(
+		"import System
+		"
+		"type Month = uint8: self >= 1 && self <= 12
+		"func f = () {
+		"	var Month[3] ms
+		"}
+		"
+		"pub func main = () {
+		"}",
+		"constraint_not_satisfied",
+		5,
+	)
+}
+
+pub func test_a_list_of_the_base_type_isn_t_the_same_type = (ref Tester t) {
+	t.expect_error(
+		"import System
+		"
+		"type Month = uint8: self >= 1 && self <= 12
+		"type Hour = uint8: self <= 23
+		"func y = (List<Month> m) {
+		"}
+		"func z = (List<uint8> b) {
+		"}
+		"func f = (List<uint8> b) {
+		"	y(b)
+		"}
+		"
+		"pub func main = () {
+		"}",
+		"type_mismatch",
+		10,
+	)
+}
+
+pub func test_one_passed_as_the_base_type_isn_t_the_same_type = (ref Tester t) {
+	t.expect_error(
+		"import System
+		"
+		"type Month = uint8: self >= 1 && self <= 12
+		"type Hour = uint8: self <= 23
+		"func y = (List<Month> m) {
+		"}
+		"func z = (List<uint8> b) {
+		"}
+		"func f = (List<Month> m) {
+		"	z(m)
+		"}
+		"
+		"pub func main = () {
+		"}",
+		"type_mismatch",
+		10,
+	)
+}
+
+pub func test_a_copy_of_one_isn_t_the_same_type = (ref Tester t) {
+	t.expect_error(
+		"import System
+		"
+		"type Month = uint8: self >= 1 && self <= 12
+		"type Hour = uint8: self <= 23
+		"func y = (List<Month> m) {
+		"}
+		"func z = (List<uint8> b) {
+		"}
+		"func f = (List<Month> m) {
+		"	z(m.copy())
+		"}
+		"
+		"pub func main = () {
+		"}",
+		"type_mismatch",
+		10,
+	)
+}
+
+pub func test_a_list_of_another_named_type_isn_t_the_same_type = (ref Tester t) {
+	t.expect_error(
+		"import System
+		"
+		"type Month = uint8: self >= 1 && self <= 12
+		"type Hour = uint8: self <= 23
+		"func y = (List<Month> m) {
+		"}
+		"func z = (List<uint8> b) {
+		"}
+		"func f = (List<Hour> h) {
+		"	y(h)
+		"}
+		"
+		"pub func main = () {
+		"}",
+		"type_mismatch",
+		10,
+	)
+}
+
+pub func test_can_t_be_borrowed_to_write_to_a_list = (ref Tester t) {
+	t.expect_error(
+		"import System
+		"
+		"type Month = uint8: self >= 1 && self <= 12
+		"func f = (ref List<Month> ms) {
+		"	for ref m of ms {
+		"	m = 0
+		"	}
+		"}
+		"
+		"pub func main = () {
+		"}",
+		"ref_iteration_not_supported_over",
+		5,
+	)
+}
+
+pub func test_can_t_be_borrowed_to_write_to_a_list_s_element = (ref Tester t) {
+	t.expect_error(
+		"import System
+		"
+		"type Month = uint8: self >= 1 && self <= 12
+		"func f = (ref List<Month> ms: ms.length > 0) {
+		"	ref m = ms.at(0)
+		"	m = 0
+		"}
+		"
+		"pub func main = () {
+		"}",
+		"named_type_changed_in_place",
+		5,
+	)
+}
+
+pub func test_can_t_be_borrowed_to_write_to_an_array = (ref Tester t) {
+	t.expect_error(
+		"import System
+		"
+		"type Month = uint8: self >= 1 && self <= 12
+		"func f = () {
+		"	var Month[2] ms = [1, 2]
+		"	for ref m of ms {
+		"	m = 0
+		"	}
+		"}
+		"
+		"pub func main = () {
+		"}",
+		"ref_iteration_not_supported_over",
+		6,
+	)
+}
+
+pub func test_a_cast_can_t_make_a_list_month = (ref Tester t) {
+	t.expect_error(
+		"import System
+		"
+		"type Month = uint8: self >= 1 && self <= 12
+		"func f = (List<uint8> b) {
+		"	const c = b as List<Month>
+		"}
+		"
+		"pub func main = () {
+		"}",
+		"type_mismatch",
+		5,
+	)
+}
+
+pub func test_a_cast_can_t_make_a_list_int = (ref Tester t) {
+	t.expect_error(
+		"import System
+		"
+		"type Month = uint8: self >= 1 && self <= 12
+		"func f = (List<uint8> b) {
+		"	const c = b as List<int>
+		"}
+		"
+		"pub func main = () {
+		"}",
+		"type_mismatch",
+		5,
+	)
+}
+
+pub func test_a_cast_can_t_make_a_list_uint8 = (ref Tester t) {
+	t.expect_error(
+		"import System
+		"
+		"type Month = uint8: self >= 1 && self <= 12
+		"func f = (List<uint8> b) {
+		"	const c = b as List<uint8?>
+		"}
+		"
+		"pub func main = () {
+		"}",
+		"type_mismatch",
+		5,
+	)
+}
+
+pub func test_a_variadic_parameter = (ref Tester t) {
+	t.expect_error(
+		"import System
+		"
+		"type Month = uint8: self >= 1 && self <= 12
+		"func f = (...Month ms) {
+		"}
+		"
+		"pub func main = () {
+		"}",
+		"named_type_not_allowed_here",
+		4,
+	)
+}
+
+pub func test_a_function_type = (ref Tester t) {
+	t.expect_error(
+		"import System
+		"
+		"type Month = uint8: self >= 1 && self <= 12
+		"func f = (func (Month) g) {
+		"}
+		"
+		"pub func main = () {
+		"}",
+		"named_type_not_allowed_here",
+		4,
+	)
+}
+
+pub func test_a_cast = (ref Tester t) {
+	t.expect_error(
+		"import System
+		"
+		"type Month = uint8: self >= 1 && self <= 12
+		"func f = (uint8 n) {
+		"	const m = n as Month
+		"}
+		"
+		"pub func main = () {
+		"}",
+		"named_type_not_allowed_here",
+		5,
+	)
+}
+
+pub func test_a_constructor = (ref Tester t) {
+	t.expect_error(
+		"import System
+		"
+		"type Month = uint8: self >= 1 && self <= 12
+		"func f = () {
+		"	const m = Month(5)
+		"}
+		"
+		"pub func main = () {
+		"}",
+		"named_type_not_allowed_here",
+		5,
+	)
+}
+
+pub func test_another_method = (ref Tester t) {
+	t.expect_error(
+		"import System
+		"
+		"type Month = uint8: self >= 1 && self <= 12
+		"func f = () {
+		"	const m = Month.parse(5)
+		"}
+		"
+		"pub func main = () {
+		"}",
+		"named_type_not_allowed_here",
+		5,
+	)
+}
+
+pub func test_a_type_argument = (ref Tester t) {
+	t.expect_error(
+		"import System
+		"
+		"type Month = uint8: self >= 1 && self <= 12
+		"func z = (type T, out T) {
+		"	return T()
+		"}
+		"func f = () {
+		"	const m = z(Month)
+		"}
+		"
+		"pub func main = () {
+		"}",
+		"return_constraint_not_satisfied",
+		5,
+	)
+}
+
+pub func test_no_constraint = (ref Tester t) {
+	t.expect_error(
+		"import System
+		"
+		"type Month = uint8: self >= 1 && self <= 12
+		"type A = uint8
+		"
+		"pub func main = () {
+		"}",
+		"named_type_needs_constraint",
+		4,
+	)
+}
+
+pub func test_a_base_that_isn_t_a_number_or_string = (ref Tester t) {
+	t.expect_error(
+		"import System
+		"
+		"type Month = uint8: self >= 1 && self <= 12
+		"type A = bool: self == true
+		"
+		"pub func main = () {
+		"}",
+		"named_type_base",
+		4,
+	)
+}
+
+pub func test_itself_as_its_base = (ref Tester t) {
+	t.expect_error(
+		"import System
+		"
+		"type Month = uint8: self >= 1 && self <= 12
+		"type A = A: self > 1
+		"
+		"pub func main = () {
+		"}",
+		"named_type_base",
+		4,
+	)
+}
+
+pub func test_a_cycle = (ref Tester t) {
+	t.expect_error(
+		"import System
+		"
+		"type Month = uint8: self >= 1 && self <= 12
+		"type A = B: self > 1
+		"type B = A: self > 1
+		"
+		"pub func main = () {
+		"}",
+		"named_type_base",
+		4,
+	)
+}
+
+pub func test_no_value_it_could_have = (ref Tester t) {
+	t.expect_error(
+		"import System
+		"
+		"type Month = uint8: self >= 1 && self <= 12
+		"type A = uint8: self > 255
+		"
+		"pub func main = () {
+		"}",
+		"named_type_has_no_values",
+		4,
+	)
+}
+
+// `||`
+pub func test_named_types_115 = (ref Tester t) {
+	t.expect_error(
+		"import System
+		"
+		"type Month = uint8: self >= 1 && self <= 12
+		"type A = int: self > 5 || self < 3
+		"
+		"pub func main = () {
+		"}",
+		"named_type_constraint",
+		4,
+	)
+}
+
+// a variable
+pub func test_a_variable_3 = (ref Tester t) {
+	t.expect_error(
+		"import System
+		"
+		"type Month = uint8: self >= 1 && self <= 12
+		"type A = int: self > n
+		"
+		"pub func main = () {
+		"}",
+		"unknown_value",
+		4,
+	)
+}
+
+pub func test_a_name_twice = (ref Tester t) {
+	t.expect_error(
+		"import System
+		"
+		"type Month = uint8: self >= 1 && self <= 12
+		"type A = int: self > 1
+		"type A = int: self > 2
+		"
+		"pub func main = () {
+		"}",
+		"named_type_already_declared",
+		5,
+	)
+}
+
+pub func test_a_struct_s_name = (ref Tester t) {
+	t.expect_error(
+		"import System
+		"
+		"type Month = uint8: self >= 1 && self <= 12
+		"struct A {
+		"	var int x
+		"}
+		"type A = int: self > 1
+		"
+		"pub func main = () {
+		"}",
+		"named_type_already_declared",
+		7,
+	)
+}
+
+pub func test_inside_a_function = (ref Tester t) {
+	t.expect_error(
+		"import System
+		"
+		"type Month = uint8: self >= 1 && self <= 12
+		"func f = () {
+		"	type A = int: self > 1
+		"}
+		"
+		"pub func main = () {
+		"}",
+		"cannot_appear_here",
+		5,
+	)
+}
+
+pub func test_one_declared_wrongly_used_as_a_parameter_is_reported_once = (ref Tester t) {
+	t.expect_error(
+		"import System
+		"
+		"type Month = uint8: self >= 1 && self <= 12
+		"type Bad = int: self > 3 && self < 3
+		"func f = (Bad b) {
+		"}
+		"
+		"pub func main = () {
+		"}",
+		"named_type_has_no_values",
+		4,
+	)
+}
+
+pub func test_one_declared_wrongly_used_as_a_result_is_reported_once = (ref Tester t) {
+	t.expect_error(
+		"import System
+		"
+		"type Month = uint8: self >= 1 && self <= 12
+		"type Bad = int: self > 3 && self < 3
+		"func f = (out Bad) {
+		"	return 1
+		"}
+		"
+		"pub func main = () {
+		"}",
+		"named_type_has_no_values",
+		4,
+	)
+}
+
+pub func test_one_declared_wrongly_used_as_a_field_is_reported_once = (ref Tester t) {
+	t.expect_error(
+		"import System
+		"
+		"type Month = uint8: self >= 1 && self <= 12
+		"type Bad = int: self > 3 && self < 3
+		"struct S {
+		"	var Bad b
+		"}
+		"
+		"pub func main = () {
+		"}",
+		"named_type_has_no_values",
+		4,
+	)
+}
+
+pub func test_one_declared_wrongly_used_as_a_variable_is_reported_once = (ref Tester t) {
+	t.expect_error(
+		"import System
+		"
+		"type Month = uint8: self >= 1 && self <= 12
+		"type Bad = int: self > 3 && self < 3
+		"func f = () {
+		"	const Bad b = 1
+		"}
+		"
+		"pub func main = () {
+		"}",
+		"named_type_has_no_values",
+		4,
+	)
+}
+
+pub func test_a_constant_may_be_a_limit = (ref Tester t) {
+	t.expect_compiles(
+		"import System
+		"
+		"type Month = uint8: self >= 1 && self <= 12
+		"const TOP = 10
+		"type A = int: self >= -5 && self < TOP * 2
+		"
+		"pub func main = () {
+		"}",
+	)
+}
+
+pub func test_needs_no_case = (ref Tester t) {
+	t.expect_compiles(
+		"import System
+		"
+		"type Month = uint8: self >= 1 && self <= 12
+		"type Q = int: self >= 1 && self <= 3
+		"func f = (Q q, out int) {
+		"	match q {
+		"		case 1 {
+		"			return 1
+		"		}
+		"		case 2 {
+		"			return 1
+		"		}
+		"		case 3 {
+		"			return 1
+		"		}
+		"	}
+		"}
+		"
+		"pub func main = () {
+		"}",
+	)
+}
+
+// needs no `case _`
+pub func test_needs_no_case_2 = (ref Tester t) {
+	t.expect_compiles(
+		"import System
+		"
+		"type Month = uint8: self >= 1 && self <= 12
+		"type Q = int: self >= 1 && self <= 3
+		"func f = (Q q, out int) {
+		"	match q {
+		"		case 3 {
+		"			return 1
+		"		}
+		"		case 1, 2 {
+		"			return 1
+		"		}
+		"	}
+		"}
+		"
+		"pub func main = () {
+		"}",
+	)
+}
+
+// needs no `case _`
+pub func test_needs_no_case_3 = (ref Tester t) {
+	t.expect_compiles(
+		"import System
+		"
+		"type Month = uint8: self >= 1 && self <= 12
+		"type Q = int: self >= 1 && self <= 3
+		"func f = (Q q, out int) {
+		"	match q {
+		"		case 1..3 {
+		"			return 1
+		"		}
+		"		case 3 {
+		"			return 1
+		"		}
+		"	}
+		"}
+		"
+		"pub func main = () {
+		"}",
+	)
+}
+
+pub func test_one_missing = (ref Tester t) {
+	t.expect_error(
+		"import System
+		"
+		"type Month = uint8: self >= 1 && self <= 12
+		"type Q = int: self >= 1 && self <= 3
+		"func f = (Q q, out int) {
+		"	match q {
+		"		case 1 {
+		"			return 1
+		"		}
+		"		case 3 {
+		"			return 1
+		"		}
+		"	}
+		"}
+		"
+		"pub func main = () {
+		"}",
+		"non_exhaustive_match",
+		6,
+	)
+}
+
+pub func test_one_behind_a_guard = (ref Tester t) {
+	t.expect_error(
+		"import System
+		"
+		"type Month = uint8: self >= 1 && self <= 12
+		"type Q = int: self >= 1 && self <= 3
+		"func f = (Q q, int k, out int) => match q {
+		"	case 1 -> 1
+		"	case 2 && k > 5 -> 2
+		"	case 3 -> 3
+		"}
+		"
+		"pub func main = () {
+		"}",
+		"non_exhaustive_match",
+		5,
+	)
+}

@@ -1,0 +1,14 @@
+import System
+import System::Test
+
+pub func test_time_sleep_ms_advances_the_clock = (ref Tester t) {
+	t.expect_output("slept")
+	const uint64 before = Time.now_ms()
+	Time.sleep_ms(60)
+	const uint64 after = Time.now_ms()
+	if after > before {
+		Console.write("slept")
+	} else {
+		Console.write("nosleep")
+	}
+}

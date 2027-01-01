@@ -1,0 +1,114 @@
+import System
+import System::Test
+
+pub func test_op_cmp_orders_structs_on_every_backend = (ref Tester t) {
+	struct Version {
+		var int major
+		var int minor
+
+		func #op_cmp = (self, Version other, out int) {
+			if self.major != other.major {
+				return self.major - other.major
+			}
+			return self.minor - other.minor
+		}
+	}
+
+	const a = Version(1, 2)
+	const b = Version(1, 10)
+	const c = Version(2, 0)
+	Console.write_line("\{a < b} \{a <= b} \{a > b} \{a >= b}")
+	Console.write_line("\{c > b} \{a < a} \{a <= a} \{b >= c}")
+
+	const list = [c, a, b]
+	var best = c
+	for v of list {
+		if v < best {
+			best = v
+		}
+	}
+	Console.write_line("\{best.major}.\{best.minor}")
+	t.expect_output("true true false false\ntrue false true false\n1.2\n")
+}
+
+// Native only: the JS backend nests a program's structs inside main, so a
+// generic specialization can't reach their methods (FOLLOWUP.md).
+pub func test_a_generic_function_orders_through_op_cmp = (ref Tester t) {
+	struct Version {
+		var int major
+		var int minor
+
+		func #op_cmp = (self, Version other, out int) {
+			if self.major != other.major {
+				return self.major - other.major
+			}
+			return self.minor - other.minor
+		}
+	}
+
+	func larger<T> = (T a, T b, out T) {
+		if a > b {
+			return a
+		}
+		return b
+	}
+
+	const top = larger(Version(1, 2), Version(2, 0))
+	Console.write_line("\{top.major}.\{top.minor}")
+	const n = larger(3, 9)
+	Console.write_line("\{n}")
+	t.expect_output("2.0\n9\n")
+}
+
+pub func test_op_cmp_must_return_int = (ref Tester t) {
+	t.expect_error(
+		"import System
+		"
+		"struct Flag {
+		"    var bool on
+		"
+		"    func #op_cmp = (self, Flag other, out bool) {
+		"        return self.on
+		"    }
+		"}
+		"
+		"const lt = Flag(true) < Flag(false)",
+		"op_cmp_return_int",
+		11,
+	)
+}
+
+// Native only — the JS mono can't reach main-local methods (FOLLOWUP.md).
+pub func test_a_mono_body_orders_a_struct_t_through_op_cmp = (ref Tester t) {
+	struct Version {
+		var int major
+		var int minor
+
+		func #op_cmp = (self, Version other, out int) {
+			if self.major != other.major {
+				return self.major - other.major
+			}
+			return self.minor - other.minor
+		}
+	}
+
+	struct Pair<T> {
+		var T first
+		var T second
+
+		pub func larger = (self, out T) {
+			if self.first > self.second {
+				return self.first
+			}
+			return self.second
+		}
+	}
+
+	const vs = Pair<Version>(Version(1, 9), Version(2, 0))
+	const top = vs.larger()
+	Console.write_line("\{top.major}.\{top.minor}")
+	const ns = Pair<int>(7, 3)
+	const n = ns.larger()
+	Console.write_line("\{n}")
+	t.expect_output("2.0\n7\n")
+}

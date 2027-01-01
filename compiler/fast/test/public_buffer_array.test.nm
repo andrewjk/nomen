@@ -1,0 +1,254 @@
+import System
+import System::Test
+
+pub func test_public_buffer_load_set_use_the_typed_inline_accessors_on_aarch64 = (ref Tester t) {
+	t.expect_compiles(
+		"import System
+		"
+		"func sum = (Buffer<float> buf, int n, out float) {
+		"	var total = 0.0
+		"	if n <= buf.cap {
+		"		var i = 0
+		"		while i < n; i += 1 {
+		"			total += buf.load(i)
+		"		}
+		"	}
+		"	return total
+		"}
+		"
+		"func fill = (ref Buffer<uint32> buf, int n) {
+		"	if n <= buf.cap {
+		"		var i = 0
+		"		while i < n; i += 1 {
+		"			buf.set(i, i as uint32)
+		"		}
+		"	}
+		"}
+		"
+		"pub func main = () {}",
+	)
+}
+
+pub func test_a_float_array_element_loads_straight_into_a_d_register = (ref Tester t) {
+	t.expect_compiles(
+		"import System
+		"
+		"func dot = (Array<float> a, Array<float> b, out float) {
+		"	var total = 0.0
+		"	var i = 0
+		"	while i < a.length && i < b.length; i += 1 {
+		"		total += a.at(i) * b.at(i)
+		"	}
+		"	return total
+		"}
+		"
+		"pub func main = () {}",
+	)
+}
+
+pub func test_float_compound_assignments_with_and_stay_in_registers = (ref Tester t) {
+	t.expect_compiles(
+		"import System
+		"
+		"func scale = (Array<float> a, float k, int n, out float) {
+		"	var acc = 1.0
+		"	var i = 0
+		"	while i < n && i < a.length; i += 1 {
+		"		acc *= a.at(i)
+		"		acc -= a.at(i) * k
+		"		acc += acc * 0.5
+		"	}
+		"	return acc
+		"}
+		"
+		"pub func main = () {}",
+	)
+}
+
+pub func test_a_loop_pins_a_heap_array_s_data_pointer_and_length = (ref Tester t) {
+	t.expect_compiles(
+		"import System
+		"
+		"func sieve = (int n, out int) {
+		"	if n < 2 {
+		"		return 0
+		"	}
+		"	var flags = Array.with(0 as uint8, n)
+		"	var count = 0
+		"	var i = 2
+		"	while i < n; i += 1 {
+		"		if i < flags.length && flags.at(i) == 0 {
+		"			count += 1
+		"			var j = i * 2
+		"			while j < n; j += i {
+		"				if j >= 0 && j < flags.length {
+		"					flags.set(j, 1)
+		"				}
+		"			}
+		"		}
+		"	}
+		"	return count
+		"}
+		"
+		"pub func main = () {}",
+	)
+}
+
+pub func test_buffer_load_set_on_scalar_elements_and_through_a_ref_buffer = (ref Tester t) {
+	struct Point {
+		var float x
+		var float y
+	}
+
+	func fill = (ref Buffer<int> buf, int base) {
+		var i = 0
+		while i < buf.cap; i += 1 {
+			buf.set(i, base + i)
+		}
+	}
+
+	func main = () {
+		var f = Buffer<float>()
+		f.alloc(4)
+		var i = 0
+		while i < 4; i += 1 {
+			f.set(i, i as float * 1.5)
+		}
+		var total = 0.0
+		i = 0
+		while i < 4; i += 1 {
+			total += f.load(i) * 2.0
+		}
+		Console.write_line("float \{total}")
+
+		var n = Buffer<int>()
+		n.alloc(3)
+		fill(ref n, -1)
+		n.set(2, n.load(2) * 50)
+		Console.write_line("int \{n.load(0)} \{n.load(1)} \{n.load(2)}")
+
+		var b = Buffer<uint8>()
+		b.alloc(3)
+		b.set(0, 250)
+		b.set(1, 5)
+		b.set(2, b.load(0) + b.load(1))
+		Console.write_line("uint8 \{b.load(2)}")
+
+		var w = Buffer<uint32>()
+		w.alloc(2)
+		w.set(0, 4000000000)
+		w.set(1, w.load(0) / 2)
+		Console.write_line("uint32 \{w.load(0)} \{w.load(1)}")
+
+		var p = Buffer<Point>()
+		p.alloc(1)
+		p.set(0, Point(1.5, 2.5))
+		Console.write_line("struct \{p.load(0).x + p.load(0).y}")
+	}
+	main()
+	t.expect_output("float 18.0
+		"int -1 0 50
+		"uint8 255
+		"uint32 4000000000 2000000000
+		"struct 4.0
+	"")
+}
+
+pub func test_array_at_set_on_float_int_and_uint8_elements = (ref Tester t) {
+	func guard = (Array<int> arr, int i, out int) {
+		if i >= 0 && i < arr.length {
+			return arr.at(i)
+		}
+		return -1
+	}
+
+	func main = () {
+		var f = Array.with(0.0, 4)
+		var i = 0
+		while i < 4; i += 1 {
+			f.set(i, i as float + 0.25)
+		}
+		var total = 0.0
+		i = 0
+		while i < f.length; i += 1 {
+			total += f.at(i) * f.at(i)
+		}
+		Console.write_line("float \{total}")
+
+		var n = Array.with(3, 3)
+		n.set(1, -4)
+		Console.write_line("int \{guard(n, 1)} \{guard(n, -1)} \{guard(n, 3)}")
+
+		var b = Array.with(0 as uint8, 5)
+		b.set(4, 200)
+		b.set(0, b.at(4) + 50)
+		Console.write_line("uint8 \{b.at(0)} \{b.at(4)}")
+	}
+	main()
+	t.expect_output("float 17.25\nint -4 -1 -1\nuint8 250 200\n")
+}
+
+pub func test_array_pins_follow_a_reassigned_array_and_ref_array_params = (ref Tester t) {
+	func scale = (ref Array<float> xs, float k) {
+		var i = 0
+		while i < xs.length; i += 1 {
+			xs.set(i, xs.at(i) * k)
+		}
+	}
+
+	func total = (Array<int> xs, out int) {
+		var sum = 0
+		var i = 0
+		while i < xs.length; i += 1 {
+			sum += xs.at(i)
+		}
+		return sum
+	}
+
+	func main = () {
+		var xs = Array.with(1.5, 4)
+		scale(ref xs, 2.0)
+		Console.write_line("scaled \{xs.at(0)} \{xs.length}")
+
+		// The loop replaces the array it reads: every pass must see the new
+		// one, with its own length.
+		var ns = Array.with(1, 1)
+		var seen = 0
+		var round = 0
+		while round < 4; round += 1 {
+			seen += total(ns)
+			var k = 0
+			while k < ns.length; k += 1 {
+				seen += ns.at(k)
+			}
+			ns = Array.with(round + 2, round + 2)
+		}
+		Console.write_line("seen \{seen} \{ns.length}")
+	}
+	main()
+	t.expect_output("scaled 3.0 4\nseen 60 5\n")
+}
+
+pub func test_spawning_a_function_that_takes_an_array_float = (ref Tester t) {
+	func band = (Array<float> values, int start, int count, out float) {
+		var total = 0.0
+		var i = 0
+		while i < values.length; i += 1 {
+			if i >= start && i < start + count {
+				total += values.at(i)
+			}
+		}
+		return total
+	}
+
+	func main = () {
+		const values = Array.with(1.5, 8)
+		async {
+			var a = Thread(band(values, 0, 4)).start()
+			var b = Thread(band(values, 4, 4)).start()
+			Console.write_line("bands \{(a.result() !! 0.0) + (b.result() !! 0.0)}")
+		}
+	}
+	main()
+	t.expect_output("bands 12.0\n")
+}

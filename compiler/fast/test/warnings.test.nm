@@ -1,0 +1,639 @@
+import System
+import System::Test
+
+pub func test_unused_value_warns = (ref Tester t) {
+	t.expect_error(
+		"import System
+		"func main = () {
+		"	var x = 5
+		"	Console.write(\"hi\")
+		"}
+		"main()",
+		"expected_declaration",
+		6,
+	)
+}
+
+pub func test_used_value_does_not_warn = (ref Tester t) {
+	t.expect_error(
+		"import System
+		"func main = () {
+		"	var x = 5
+		"	Console.write(\"\\{x}\")
+		"}
+		"main()",
+		"expected_declaration",
+		6,
+	)
+}
+
+pub func test_unused_parameter_warns = (ref Tester t) {
+	t.expect_warning(
+		"func greet = (int n) {
+		"	Console.write(\"hi\")
+		"}
+		"greet(1)",
+		"parameter_never_used",
+		1,
+	)
+}
+
+pub func test_used_parameter_does_not_warn = (ref Tester t) {
+	t.expect_no_warnings(
+		"func add = (int a, int b, out int) {
+		"	return a + b
+		"}
+		"Console.write(\"\\{add(1, 2)}\")",
+	)
+}
+
+pub func test_underscore_prefixed_names_are_not_warned = (ref Tester t) {
+	t.expect_no_warnings(
+		"func f = (int _unused) {
+		"	Console.write(\"hi\")
+		"}
+		"f(1)",
+	)
+}
+
+pub func test_main_s_entry_point_params_are_not_flagged = (ref Tester t) {
+	func main = () {
+		Console.write("hi")
+	}
+	main()
+	t.expect_output("hi")
+}
+
+pub func test_unused_private_function_warns = (ref Tester t) {
+	t.expect_error(
+		"import System
+		"func helper = () {
+		"	Console.write(\"hi\")
+		"}
+		"func main = () {
+		"	Console.write(\"main\")
+		"}
+		"main()",
+		"expected_declaration",
+		8,
+	)
+}
+
+pub func test_a_called_function_does_not_warn = (ref Tester t) {
+	t.expect_error(
+		"import System
+		"func helper = () {
+		"	Console.write(\"hi\")
+		"}
+		"func main = () {
+		"	helper()
+		"}
+		"main()",
+		"expected_declaration",
+		8,
+	)
+}
+
+pub func test_pub_functions_are_not_flagged_when_unused_public_api = (ref Tester t) {
+	t.expect_error(
+		"import System
+		"pub func helper = () {
+		"	Console.write(\"hi\")
+		"}
+		"func main = () {
+		"	Console.write(\"main\")
+		"}
+		"main()",
+		"expected_declaration",
+		8,
+	)
+}
+
+pub func test_unused_private_method_on_a_non_trait_struct_warns = (ref Tester t) {
+	t.expect_warning(
+		"import System
+		"struct Counter {
+		"	var int count = 0
+		"	internal func unused = () {
+		"		Console.write(\"nope\")
+		"	}
+		"}
+		"var Counter c = Counter()",
+		"type_annotation_redundant",
+		3,
+	)
+}
+
+pub func test_parameter_read_in_a_switch_case_condition_does_not_warn = (ref Tester t) {
+	t.expect_no_warnings(
+		"func pick = (bool a, out string) =>
+		"	switch {
+		"		case a -> \"yes\"
+		"		case _ -> \"no\"
+		"	}
+		"Console.write(\"\\{pick(true)}\")",
+	)
+}
+
+pub func test_parameter_read_in_a_switch_case_body_does_not_warn = (ref Tester t) {
+	t.expect_no_warnings(
+		"func pick = (bool a, bool b, out string) {
+		"	switch {
+		"		case b {
+		"			return \"b\"
+		"		}
+		"		case _ {
+		"			return \"\\{a}\"
+		"		}
+		"	}
+		"}
+		"Console.write(\"\\{pick(true, false)}\")",
+	)
+}
+
+pub func test_function_called_inside_a_switch_case_body_does_not_warn = (ref Tester t) {
+	t.expect_error(
+		"import System
+		"func helper = () {
+		"	Console.write(\"hi\")
+		"}
+		"func main = () {
+		"	switch {
+		"		case true {
+		"			helper()
+		"		}
+		"	}
+		"}
+		"main()",
+		"expected_declaration",
+		12,
+	)
+}
+
+pub func test_function_called_inside_a_match_case_body_does_not_warn = (ref Tester t) {
+	t.expect_error(
+		"import System
+		"func helper = () {
+		"	Console.write(\"hi\")
+		"}
+		"func main = () {
+		"	const x = 1
+		"	match x {
+		"		case 1 {
+		"			helper()
+		"		}
+		"	}
+		"}
+		"main()",
+		"expected_declaration",
+		13,
+	)
+}
+
+pub func test_a_ref_element_borrow_does_not_suggest_const = (ref Tester t) {
+	t.expect_error(
+		"import System
+		"mv struct S {
+		"	mv Map<string, int> m
+		"}
+		"func main = () {
+		"	var l = List<S>()
+		"	l.push(S(Map<string, int>()))
+		"	ref r = l.at(0)
+		"	Console.write(\"\\{r.m.length}\")
+		"}
+		"main()",
+		"expected_declaration",
+		11,
+	)
+}
+
+pub func test_var_that_is_reassigned_does_not_warn = (ref Tester t) {
+	t.expect_error(
+		"import System
+		"func main = () {
+		"	var x = 5
+		"	x = 10
+		"	Console.write(\"\\{x}\")
+		"}
+		"main()",
+		"expected_declaration",
+		7,
+	)
+}
+
+pub func test_var_mutated_via_compound_assignment_does_not_warn = (ref Tester t) {
+	t.expect_error(
+		"import System
+		"func main = () {
+		"	var x = 5
+		"	x += 1
+		"	Console.write(\"\\{x}\")
+		"}
+		"main()",
+		"expected_declaration",
+		7,
+	)
+}
+
+pub func test_const_does_not_warn_about_being_unchanged = (ref Tester t) {
+	t.expect_error(
+		"import System
+		"func main = () {
+		"	const x = 5
+		"	Console.write(\"\\{x}\")
+		"}
+		"main()",
+		"expected_declaration",
+		6,
+	)
+}
+
+pub func test_a_for_ref_iterable_is_not_recommended_const = (ref Tester t) {
+	t.expect_error(
+		"import System
+		"func main = () {
+		"	var points = [1, 2, 3]
+		"	for ref p of points {
+		"		Console.write(\"\\{p}\")
+		"	}
+		"}
+		"main()",
+		"expected_declaration",
+		8,
+	)
+}
+
+// mutation through a 'ref' alias is not recommended const on the source
+pub func test_mutation_through_a_ref_alias_is_not_recommended_const_on_the = (ref Tester t) {
+	t.expect_error(
+		"import System
+		"mv struct Counter {
+		"	var int count
+		"	pub func #init = (ref self, int start) {
+		"		self.count = start
+		"	}
+		"}
+		"func main = () {
+		"	var p = Box<Counter>(Counter(1))
+		"	ref q = p
+		"	q.count = 5
+		"	Console.write(\"\\{p.count}\")
+		"}
+		"main()",
+		"expected_declaration",
+		14,
+	)
+}
+
+// a mutating call through a 'ref' alias is not recommended const on the source
+pub func test_a_mutating_call_through_a_ref_alias_is_not_recommended_const_on = (ref Tester t) {
+	t.expect_error(
+		"import System
+		"mv struct Counter {
+		"	var int count = 0
+		"	pub func bump = (ref self) {
+		"		self.count = self.count + 1
+		"	}
+		"}
+		"func main = () {
+		"	var p = Box<Counter>(Counter(1))
+		"	ref q = p
+		"	q.bump()
+		"	Console.write(\"\\{p.count}\")
+		"}
+		"main()",
+		"expected_declaration",
+		14,
+	)
+}
+
+pub func test_a_mutating_call_through_a_field_is_not_recommended_const = (ref Tester t) {
+	t.expect_error(
+		"import System
+		"mv struct S {
+		"	mv Map<string, int> m
+		"}
+		"mv struct W {
+		"	mv S s
+		"}
+		"func main = () {
+		"	var q = S(mv Map<string, int>())
+		"	q.m.set(\"b\", 2)
+		"	var w = W(S(mv Map<string, int>()))
+		"	w.s.m.set(\"c\", 3)
+		"	var u = S(mv Map<string, int>())
+		"	Console.write(\"\\{q.m.length} \\{w.s.m.length} \\{u.m.length}\")
+		"}
+		"main()",
+		"expected_declaration",
+		16,
+	)
+}
+
+pub func test_a_called_func_typed_local_counts_as_used = (ref Tester t) {
+	t.expect_error(
+		"import System
+		"func main = () {
+		"	var func (out int) f = () => 42
+		"	Console.write(\"\\{f()}\")
+		"}
+		"main()",
+		"expected_declaration",
+		6,
+	)
+}
+
+pub func test_a_type_parameter_constructed_as_t_counts_as_used = (ref Tester t) {
+	t.expect_error(
+		"import System
+		"mv struct Widget {
+		"	var int v
+		"	pub func #init = (ref self, int start) {
+		"		self.v = start
+		"	}
+		"}
+		"func spawn = (type T, int v, out T) {
+		"	var w = T(v)
+		"	return w
+		"}
+		"func main = () {
+		"	var w = spawn(Widget, 3)
+		"	Console.write(\"\\{w.v}\")
+		"}
+		"main()",
+		"expected_declaration",
+		16,
+	)
+}
+
+// var on an owning field in a bare struct is ONE error naming both edits
+pub func test_var_on_an_owning_field_in_a_bare_struct_is_one_error_naming = (ref Tester t) {
+	t.expect_error(
+		"import System
+		"
+		"mv struct Items {
+		"	mv values = List<int>()
+		"}
+		"
+		"mv struct Pair {
+		"	mv a = \"x\"
+		"}
+		"
+		"struct Holder {
+		"	pub var items = List<int>()
+		"}",
+		"copyable_owns_memory",
+		11,
+	)
+}
+
+pub func test_mv_on_an_owning_field_is_the_spelling_no_warning_no_error = (ref Tester t) {
+	t.expect_no_warnings(
+		"import System
+		"
+		"mv struct Items {
+		"	mv values = List<int>()
+		"}
+		"
+		"mv struct Pair {
+		"	mv a = \"x\"
+		"}
+		"
+		"mv struct Holder {
+		"	pub mv items = List<int>()
+		"}",
+	)
+}
+
+// the mv spelling on a value-struct field does not warn (the old redundancy lint is gone)
+pub func test_the_mv_spelling_on_a_value_struct_field_does_not_warn_the_old = (ref Tester t) {
+	t.expect_warning(
+		"import System
+		"
+		"mv struct Node {
+		"	var int value
+		"}
+		"
+		"mv struct Holder {
+		"	mv Node node = Node(1)
+		"}",
+		"type_annotation_redundant",
+		8,
+	)
+}
+
+pub func test_mv_on_a_plain_non_mv_value_struct_field_errors = (ref Tester t) {
+	t.expect_error(
+		"import System
+		"
+		"mv struct Items {
+		"	mv values = List<int>()
+		"}
+		"
+		"mv struct Pair {
+		"	mv a = \"x\"
+		"}
+		"
+		"struct Plain {
+		"	var int n = 0
+		"}
+		"struct Holder {
+		"	mv Plain plain = Plain()
+		"}",
+		"mv_not_allowed_for_type",
+		15,
+	)
+}
+
+pub func test_annotated_constructor_initializer_warns = (ref Tester t) {
+	t.expect_error(
+		"import System
+		"struct Point {
+		"	var int x
+		"	var int y
+		"}
+		"func main = () {
+		"	const Point p = Point(2, 3)
+		"	Console.write(\"\\{p.x + p.y}\")
+		"}
+		"main()",
+		"expected_declaration",
+		10,
+	)
+}
+
+pub func test_annotated_literal_initializer_warns = (ref Tester t) {
+	t.expect_error(
+		"import System
+		"func main = () {
+		"	var int n = 5
+		"	var string s = \"hi\"
+		"	Console.write(\"\\{n}\\{s}\")
+		"}
+		"main()",
+		"expected_declaration",
+		7,
+	)
+}
+
+pub func test_annotated_negative_literal_warns_and_format_drops_it = (ref Tester t) {
+	t.expect_error(
+		"import System
+		"func main = () {
+		"	var int n = -1
+		"	n += 2
+		"	Console.write(\"\\{n}\")
+		"}
+		"main()",
+		"expected_declaration",
+		7,
+	)
+}
+
+pub func test_implicit_initializers_do_not_warn = (ref Tester t) {
+	t.expect_error(
+		"import System
+		"struct Point {
+		"	var int x
+		"	var int y
+		"}
+		"func main = () {
+		"	const p = Point(2, 3)
+		"	var n = 5
+		"	Console.write(\"\\{p.x + n}\")
+		"}
+		"main()",
+		"expected_declaration",
+		11,
+	)
+}
+
+pub func test_a_literal_that_infers_a_different_type_does_not_warn = (ref Tester t) {
+	t.expect_error(
+		"import System
+		"func main = () {
+		"	var int16 small = 300
+		"	var float f = 5
+		"	Console.write(\"\\{small}\\{f}\")
+		"}
+		"main()",
+		"expected_declaration",
+		7,
+	)
+}
+
+pub func test_a_nullable_annotation_is_not_redundant = (ref Tester t) {
+	t.expect_error(
+		"import System
+		"func main = () {
+		"	var int? x = null
+		"	Console.write(\"\\{x == null}\")
+		"}
+		"main()",
+		"expected_declaration",
+		6,
+	)
+}
+
+pub func test_a_field_with_an_initializer_warns = (ref Tester t) {
+	t.expect_error(
+		"import System
+		"struct Counter {
+		"	var int count = 0
+		"}
+		"func main = () {
+		"	Console.write(\"\\{Counter().count}\")
+		"}
+		"main()",
+		"expected_declaration",
+		8,
+	)
+}
+
+pub func test_a_fully_written_generic_constructor_annotation_warns = (ref Tester t) {
+	t.expect_error(
+		"import System
+		"struct Box2<T> {
+		"	var T value
+		"}
+		"func main = () {
+		"	var Box2<int> b = Box2<int>(1)
+		"	Console.write(\"\\{b.value}\")
+		"}
+		"main()",
+		"expected_declaration",
+		9,
+	)
+}
+
+pub func test_a_generic_annotation_the_call_relies_on_does_not_warn = (ref Tester t) {
+	t.expect_error(
+		"import System
+		"struct Box2<T> {
+		"	var T value
+		"}
+		"func main = () {
+		"	var Box2<int> b = Box2(1)
+		"	Console.write(\"\\{b.value}\")
+		"}
+		"main()",
+		"expected_declaration",
+		9,
+	)
+}
+
+pub func test_an_enum_shorthand_initializer_does_not_warn = (ref Tester t) {
+	t.expect_error(
+		"import System
+		"enum Direction {
+		"	.east
+		"	.west
+		"}
+		"func main = () {
+		"	var Direction d = .east
+		"	Console.write(\"\\{d == .east}\")
+		"}
+		"main()",
+		"expected_type_member",
+		3,
+	)
+}
+
+pub func test_an_array_literal_initializer_does_not_warn = (ref Tester t) {
+	t.expect_error(
+		"import System
+		"func main = () {
+		"	var int[] nums = [1, 2, 3]
+		"	Console.write(\"\\{nums.length}\")
+		"}
+		"main()",
+		"expected_declaration",
+		6,
+	)
+}
+
+pub func test_a_constrained_declaration_does_not_warn = (ref Tester t) {
+	t.expect_error(
+		"import System
+		"func main = () {
+		"	var int x: x > 0 = 5
+		"	Console.write(\"\\{x}\")
+		"}
+		"main()",
+		"expected_declaration",
+		6,
+	)
+}
+
+pub func test_system_library_internals_do_not_warn = (ref Tester t) {
+	t.expect_error(
+		"import System
+		"func main = () {
+		"	Console.write(\"\\{Regex.count(\"\\\\d\", \"a1b2\")}\")
+		"}
+		"main()",
+		"expected_declaration",
+		5,
+	)
+}

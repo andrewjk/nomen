@@ -1,0 +1,1244 @@
+import System
+import System::Test
+
+pub func test_array_methods_on_an_inline_array_field = (ref Tester t) {
+	struct Holder {
+		var int[3] xs
+	}
+
+	struct Outer {
+		var Holder inner
+	}
+
+	func main = () {
+		var h = Holder([1, 2, 3])
+		var int[3] b = h.xs.copy()
+		b.set(0, 9)
+		Console.write_line("\{h.xs.at(0)} \{b.at(0)} \{b.at(2)} \{b.length}")
+		Console.write_line("\{h.xs.first()} \{h.xs.at_end()} \{h.xs.at_or(5, 7)} \{h.xs.at_or(1, 7)}")
+		view v = h.xs.slice(1, 3)
+		Console.write_line("\{v.length} \{v.at(0)}")
+	}
+	main()
+	t.expect_output("1 9 3 3\n1 3 7 2\n2 2\n")
+}
+
+pub func test_array_operators_on_an_inline_array_field = (ref Tester t) {
+	struct Holder {
+		var int[3] xs
+	}
+
+	struct Outer {
+		var Holder inner
+	}
+
+	func main = () {
+		var o = Outer(Holder([1, 2, 3]))
+		var a = [4, 5]
+		const c = o.inner.xs + a
+		const d = a + o.inner.xs
+		const e = o.inner.xs * 2
+		Console.write_line("\{c.length} \{d.length} \{e.length}")
+		const f = o.inner.xs.copy()
+		Console.write_line("\{f.length}")
+	}
+	main()
+	t.expect_output("5 5 6\n3\n")
+}
+
+pub func test_binding_a_long_inline_array_field_copies_it = (ref Tester t) {
+	struct Grid {
+		var int[100] cells
+	}
+
+	func main = () {
+		var g = Grid(Array.with(0, 100))
+		var c = g.cells
+		c.set(99, 5)
+		Console.write_line("\{g.cells.at(99)} \{c.at(99)} \{c.length}")
+	}
+	main()
+	t.expect_output("0 5 100\n")
+}
+
+// Six producer stores through the stamped path, then one borrowed
+// local through the ordinary deep-copy path.
+pub func test_a_producer_call_constructs_straight_into_the_array_slot = (ref Tester t) {
+	func make = (int i, out string) {
+		return "m\{i}"
+	}
+	var arr = Array.with("seed", 6)
+	var i = 0
+	while i < arr.length; i += 1 {
+		arr.set(i, make(i))
+	}
+	var j = 0
+	while j < arr.length; j += 1 {
+		Console.write(arr.at(j))
+		Console.write(" ")
+	}
+	Console.write("\n")
+	// Non-stamped control: a borrowed local keeps the ordinary set path.
+	var taken = "taken"
+	arr.set(2, taken)
+	Console.write("\{arr.at(2)} \{arr.length}\n")
+	t.expect_output("m0 m1 m2 m3 m4 m5 \ntaken 6\n")
+}
+
+// the aarch64 set splice computes the slot inline and calls the producer
+pub func test_the_aarch64_set_splice_computes_the_slot_inline_and_calls_the = (ref Tester t) {
+	func make = (int i, out string) {
+		return "m\{i}"
+	}
+	var arr = Array.with("seed", 6)
+	var i = 0
+	while i < arr.length; i += 1 {
+		arr.set(i, make(i))
+	}
+	var j = 0
+	while j < arr.length; j += 1 {
+		Console.write(arr.at(j))
+		Console.write(" ")
+	}
+	Console.write("\n")
+	// Non-stamped control: a borrowed local keeps the ordinary set path.
+	var taken = "taken"
+	arr.set(2, taken)
+	Console.write("\{arr.at(2)} \{arr.length}\n")
+	t.expect_output("m0 m1 m2 m3 m4 m5 \ntaken 6\n")
+}
+
+pub func test_consistent_lengths_across_call_sites_still_check_clean = (ref Tester t) {
+	func sum_lengths = (string[] items, out int) {
+		var total = 0
+		var i = 0
+		while i < items.length; i += 1 {
+			total += items.at_or_panic(i).length
+		}
+		return total
+	}
+
+	var string[2] items = ["abc", "de"]
+	Console.write("a=\{sum_lengths(items)}\n")
+	Console.write("b=\{sum_lengths(["zz", "yy"])}\n")
+	t.expect_output("a=5\nb=4\n")
+}
+
+// `Array.with(call(), n)` with no declared type infers its element from the
+// call's result type. The argument isn't checked yet at that point, so the
+// call used to bind to whichever `Array_*` mono was listed first (here
+// `Array_int`, from the earlier `Array.with(0, 3)`) and failed to link.
+pub func test_array_with_infers_its_element_from_a_call_argument = (ref Tester t) {
+	const xs = Array.with(0, 3)
+	const a = 42
+	const f = Array.with(a.to_string(), 2)
+	Console.write_line("\{xs.length} \{f.at_or(1, "none")} \{f.length}")
+	t.expect_output("3 42 2\n")
+}
+
+// A range with runtime bounds used as an array value (`return lo .. hi`,
+// `const b = lo .. 8`, a call argument) used to fail on aarch64 with
+// "asm: unparseable instruction — /* dynamic range */" (and built `{lo..hi}`
+// on C). The checker now builds it with `System::range_array`.
+pub func test_arrays_built_from_runtime_bound_ranges = (ref Tester t) {
+	func span = (int lo, int hi, out Array<int>) {
+		return lo .. hi
+	}
+
+	func sum = (Array<int> xs, out int) {
+		var total = 0
+		for v of xs {
+			total += v
+		}
+		return total
+	}
+
+	func main = () {
+		const a = span(2, 6)
+		var total = 0
+		for v of a {
+			total += v
+		}
+		const n = a.length
+		var lo = 1
+		lo += n
+		const b = lo .. 8
+		Console.write_line("\{a.length} \{a.at_or(0, -1)} \{total} \{b.length} \{b.at_or(0, -1)}")
+		var c = n .. lo + 3
+		if c.length > 0 {
+			c.set(0, 9)
+		}
+		const empty = span(6, 2)
+		Console.write_line("\{sum(lo .. 8)} \{c.at_or(0, -1)} \{c.length} \{empty.length}")
+	}
+	main()
+	t.expect_output("4 2 14 3 5\n18 9 4 0\n")
+}
+
+// An array built from a range (`var a = 0 .. 3`) on every backend. On JS it
+// used to lower to `__skip("expression range")`, so any read threw; on
+// aarch64 a `var` range sat in read-only data, so a write crashed.
+pub func test_arrays_built_from_ranges = (ref Tester t) {
+	const a = 2 .. 5
+	var total = 0
+	for v of a {
+		total += v
+	}
+	var b = 0 .. 4
+	b.set(3, 9)
+	Console.write_line("\{a.length} \{a.at(0)} \{total} \{b.at(3)} \{b.at_or(2, 0)}")
+	t.expect_output("3 2 9 9 2\n")
+}
+
+pub func test_float_array_literal_var = (ref Tester t) {
+	var a = [1.5, 2.5]
+	a.set(0, 9.5)
+	Console.write("\{a.at(0)} \{a.at(1)}")
+	Console.write_line("")
+	t.expect_output("9.5 2.5\n")
+}
+
+pub func test_float_array_literal_const = (ref Tester t) {
+	const a = [1.5, 2.5]
+	Console.write("\{a.at(0)} \{a.at(1)}")
+	Console.write_line("")
+	t.expect_output("1.5 2.5\n")
+}
+
+pub func test_float_array_literal_float32 = (ref Tester t) {
+	var float32[2] a = [1.5, 2.5]
+	Console.write("\{a.at(1)}")
+	Console.write_line("")
+	t.expect_output("2.5\n")
+}
+
+pub func test_float_array_literal_mixed = (ref Tester t) {
+	const x = 0.25
+	var a = [x, 2.5, -1.0]
+	Console.write("\{a.at(0)} \{a.at(2)}")
+	Console.write_line("")
+	t.expect_output("0.25 -1.0\n")
+}
+
+pub func test_float_array_literal_for = (ref Tester t) {
+	var s = 0.0
+	for v of [1.5, 2.5] {
+		s += v
+	}
+	var n = 0
+	for v of [1, 2, 3] {
+		n += v
+	}
+	Console.write("\{s} \{n}")
+	Console.write_line("")
+	t.expect_output("4.0 6\n")
+}
+
+pub func test_float_array_literal_arg = (ref Tester t) {
+	func sum = (float[] xs, out float) {
+		var s = 0.0
+		for v of xs {
+			s += v
+		}
+		return s
+	}
+
+	func main = () {
+		Console.write("\{sum([1.5, 2.5])}")
+		Console.write_line("")
+	}
+	main()
+	t.expect_output("4.0\n")
+}
+
+pub func test_float_array_literal_interp = (ref Tester t) {
+	Console.write("\{1.5} \{2} \{2.5} \{-3}")
+	Console.write_line("")
+	t.expect_output("1.5 2 2.5 -3\n")
+}
+
+pub func test_local_const_array_t_literals_that_are_only_read_are_static = (ref Tester tester) {
+	func total = (Array<int> xs, out int) {
+		var s = 0
+		for v of xs {
+			s += v
+		}
+		return s
+	}
+
+	func keep = (mv Array<int> xs, out int) {
+		return xs.length
+	}
+
+	func reads = (int i, out string) {
+		const Array<int> t = [5, 6, 7]
+		const Array<int> u = [1, 2]
+		var s = 0
+		for v of t {
+			s += v
+		}
+		const joined = t + u
+		var Array<int>? none = null
+		const pick = none ?? t
+		const n = s + t.at_or(
+			i,
+			0,
+		) + total(t) + t.length + joined.length + pick.length + t.copy().length
+		const Array<bool> b = [true, false, true]
+		const Array<char> c = ['a', 'b']
+		const Array<uint8> d = [1, 255]
+		const Array<int32> e = [-3, 0x10]
+		return "\{n} \{b.at_or(1, true)} \{c.at_or(1, 'z')} \{d.at_or(1, 0)} \{e.at_or(0, 0)} \{e.at_or(1, 0)}"
+	}
+
+	func escapes = (out Array<int>) {
+		const Array<int> ret = [8, 9]
+		return ret
+	}
+
+	func moves = (out int) {
+		const Array<int> gone = [1, 2, 3]
+		return keep(mv gone)
+	}
+
+	func main = () {
+		Console.write_line(reads(1))
+		Console.write_line(reads(2))
+		Console.write_line("\{escapes().length} \{moves()}")
+	}
+	main()
+	tester.expect_output("56 false b 255 -3 16\n57 false b 255 -3 16\n2 3\n")
+}
+
+// Each inline expansion lays the literal out again: its labels must
+// differ (aarch64 failed to assemble: "symbol already defined").
+pub func test_static_literals_in_methods_inlined_at_several_calls = (ref Tester t) {
+	struct Keys {
+		var base = 10
+
+		pub func code = (self, int n, out int) {
+			const Array<int> codes = [15, 17, 18, 19]
+			return self.base + codes.at_or(n, 0)
+		}
+
+		pub func other = (self, int n, out int) {
+			const Array<int> codes = [1, 2]
+			return codes.at_or(n, 9)
+		}
+	}
+
+	func main = () {
+		const k = Keys()
+		Console.write_line("\{k.code(1)} \{k.code(9)} \{k.other(0)} \{k.other(5)}")
+	}
+	main()
+	t.expect_output("27 10 1 9\n")
+}
+
+// A local `const Array<int> t = [...]` of primitives (or strings) is stack
+// storage like `const t = [...]`, not a heap allocation per call; it still
+// copies where it escapes (a return, an `mv` argument).
+pub func test_local_const_array_t_literals_of_primitives = (ref Tester t) {
+	func make = (out Array<int>) {
+		const Array<int> xs = [3, 1, 4]
+		return xs
+	}
+
+	func total = (Array<int> xs, out int) {
+		var s = 0
+		for v of xs {
+			s += v
+		}
+		return s
+	}
+
+	func uses = (out int) {
+		const Array<int> table = [5, 6, 7]
+		return total(table) + table.length
+	}
+
+	func main = () {
+		Console.write_line("\{total(make())} \{uses()} \{names()}")
+	}
+
+	func names = (out int) {
+		const Array<string> ws = ["ab", "cde"]
+		var n = 0
+		for w of ws {
+			n += w.length
+		}
+		return n
+	}
+	main()
+	t.expect_output("8 21 5\n")
+}
+
+// A raw `T[]` parameter takes its compile-time length from its callers. A
+// function nobody calls has none, and its `for v of xs` loop used to crash
+// the C build (it read the missing length).
+pub func test_an_uncalled_function_can_loop_over_a_raw_array_param = (ref Tester t) {
+	func sum = (int[] xs, out int) {
+		var s = 0
+		for v of xs {
+			s += v
+		}
+		return s
+	}
+
+	func total = (float[] xs, out float) {
+		var s = 0.0
+		for v of xs {
+			s += v
+		}
+		return s
+	}
+
+	func main = () {
+		Console.write_line("ok")
+	}
+	main()
+	t.expect_output("ok\n")
+}
+
+pub func test_literal_and_array_with_defaults_seed_the_inline_storage = (ref Tester t) {
+	mv struct Acc {
+		var int[4] lit = [1, 2, 3, 4]
+		var int[3] filled = Array.with(7, 3)
+		var tag = 5
+
+		func bump = (ref self { lit }) {
+			for i of 0 .. 4 {
+				self.lit.set(i, self.lit.at(i) + 10)
+			}
+		}
+
+		func sum = (self, out int) {
+			var total = self.tag
+			for i of 0 .. self.lit.length {
+				total += self.lit.at(i)
+			}
+			for i of 0 .. 3 {
+				total += self.filled.at(i)
+			}
+			return total
+		}
+	}
+
+	func main = () {
+		var a = Acc()
+		Console.write_line("\{a.sum()}")
+		a.bump()
+		Console.write_line("\{a.sum()}")
+	}
+	main()
+	t.expect_output("36\n76\n")
+}
+
+pub func test_defaults_are_seeded_before_a_custom_init_runs = (ref Tester tester) {
+	mv struct Hasher {
+		var int[8] h = Array.with(0, 8)
+		var int[2] pair = [3, 4]
+
+		pub func #init = (ref self { h }) {
+			for i of 0 .. 8 {
+				self.h.set(i, i * i)
+			}
+		}
+
+		func total = (self, out int) {
+			var t = 0
+			for i of 0 .. 8 {
+				t += self.h.at(i)
+			}
+			return t + self.pair.at(0) * self.pair.at(1)
+		}
+	}
+
+	func main = () {
+		const h = Hasher()
+		Console.write_line("\{h.total()}")
+	}
+	main()
+	tester.expect_output("152\n")
+}
+
+pub func test_string_elements_seed_from_a_literal = (ref Tester t) {
+	mv struct Names {
+		var string[2] names = ["ada", "grace"]
+
+		func joined = (self, mv out string) {
+			return self.names.at(0) + "+" + self.names.at(1)
+		}
+	}
+
+	func main = () {
+		const n = Names()
+		Console.write_line(n.joined())
+	}
+	main()
+	t.expect_output("ada+grace\n")
+}
+
+pub func test_set_at_and_at_or_through_the_field = (ref Tester tester) {
+	mv struct Blocks {
+		var Array<int> block = Array.with(0, 4)
+
+		func fill = (ref self { block }) {
+			for i of 0 .. 4 {
+				if i < self.block.length {
+					self.block.set(i, i * 3)
+				}
+			}
+		}
+
+		func total = (self, out int) {
+			var t = 0
+			for i of 0 .. 6 {
+				t += self.block.at_or(i, 100)
+			}
+			return t
+		}
+	}
+
+	func main = () {
+		var b = Blocks()
+		Console.write_line("\{b.total()}")
+		b.fill()
+		Console.write_line("\{b.total()}")
+	}
+	main()
+	tester.expect_output("200\n218\n")
+}
+
+pub func test_string_elements_are_set_read_and_freed = (ref Tester t) {
+	mv struct Names {
+		var Array<string> items = Array.with("x", 2)
+
+		func set_first = (ref self { items }, string v) {
+			if self.items.length > 0 {
+				self.items.set(0, v)
+			}
+		}
+	}
+
+	func main = () {
+		var n = Names()
+		n.set_first("hello")
+		Console.write_line(n.items.at_or(0, "?") + n.items.at_or(1, "?"))
+	}
+	main()
+	t.expect_output("hellox\n")
+}
+
+pub func test_construction_takes_a_fresh_or_moved_buffer = (ref Tester tester) {
+	mv struct Holder {
+		var Array<int> xs
+	}
+
+	func total = (Holder h, out int) {
+		var t = 0
+		for i of 0 .. h.xs.length {
+			t += h.xs.at_or(i, 0)
+		}
+		return t
+	}
+
+	func main = () {
+		const a = Holder(Array.with(2, 5))
+		Console.write_line("\{total(a)}")
+		const Array<int> src = Array.with(3, 2)
+		const b = Holder(mv src)
+		Console.write_line("\{total(b)}")
+	}
+	main()
+	tester.expect_output("10\n6\n")
+}
+
+pub func test_reassignment_frees_the_displaced_buffer = (ref Tester t) {
+	mv struct Holder {
+		var Array<string> names = Array.with("a", 1)
+		var Array<int> nums
+
+		pub func #init = (ref self { nums, names }) {
+			self.nums = Array.with(5, 2)
+			self.names = Array.with("b", 3)
+		}
+
+		func grow = (ref self { nums }) {
+			self.nums = Array.with(3, 4)
+		}
+	}
+
+	func main = () {
+		var h = Holder()
+		Console.write_line("\{h.names.length} \{h.nums.length}")
+		h.grow()
+		Console.write_line("\{h.nums.length} \{h.nums.at_or(0, 0)}")
+		const Array<int> more = Array.with(7, 1)
+		h.nums = mv more
+		h.names = Array.with("c", 2)
+		Console.write_line("\{h.nums.length} \{h.nums.at_or(0, 0)} \{h.names.at_or(1, "?")}")
+	}
+	main()
+	t.expect_output("3 2\n4 3\n1 7 c\n")
+}
+
+pub func test_a_plain_struct_cannot_hold_one = (ref Tester t) {
+	t.expect_error(
+		"import System
+		"
+		"struct Plain {
+		"	var Array<int> xs
+		"}",
+		"copyable_owns_memory",
+		3,
+	)
+}
+
+pub func test_storing_a_variable_or_field_read_would_share_its_buffer = (ref Tester t) {
+	t.expect_error(
+		"import System
+		"
+		"mv struct Holder {
+		"	var Array<int> xs = Array.with(1, 2)
+		"}
+		"
+		"pub func main = () {
+		"	var h = Holder()
+		"	var g = Holder()
+		"	const Array<int> a = Array.with(3, 3)
+		"	h.xs = a
+		"	g.xs = h.xs
+		"	Console.write_line(\"\\{h.xs.length} \\{g.xs.length} \\{a.length}\")
+		"}",
+		"cannot_copy_owning_value",
+		11,
+	)
+}
+
+pub func test_constructing_from_a_variable_would_share_its_buffer = (ref Tester t) {
+	t.expect_error(
+		"import System
+		"
+		"mv struct Holder {
+		"	var Array<int> xs
+		"}
+		"
+		"pub func main = () {
+		"	const Array<int> a = Array.with(3, 3)
+		"	const h = Holder(a)
+		"	Console.write_line(\"\\{h.xs.length} \\{a.length}\")
+		"}",
+		"cannot_copy_owning_value",
+		9,
+	)
+}
+
+pub func test_a_mv_array_t_parameter_is_owned_by_the_callee = (ref Tester t) {
+	mv struct Leaf {
+		var int v
+		mv string s
+	}
+
+	mv struct Holder {
+		var Array<string> items
+
+		func take = (ref self, mv Array<string> other) {
+			self.items = mv other
+		}
+
+		func maybe = (ref self, bool b, mv Array<string> other) {
+			if b {
+				self.items = mv other
+			}
+		}
+
+		func fwd = (ref self, mv Array<string> other) {
+			self.take(mv other)
+		}
+	}
+
+	func eat = (mv Array<string> other) {
+		Console.write("\{other.length} ")
+	}
+
+	func eat_ints = (mv Array<int> xs) {
+		Console.write("\{xs.length} ")
+	}
+
+	func eat_leaves = (mv Array<Leaf> ls) {
+		Console.write("\{ls.length} ")
+	}
+
+	func pass = (mv Array<int> xs, out Array<int>) {
+		return xs
+	}
+
+	func run = () {
+		var h = Holder(Array.with("x", 1))
+		const a = Array.with("a" + "b", 4)
+		h.take(mv a)
+		Console.write("\{h.items.length} ")
+		const b = Array.with("c" + "d", 2)
+		h.maybe(false, mv b)
+		const c = Array.with("e" + "f", 3)
+		h.maybe(true, mv c)
+		Console.write("\{h.items.length} ")
+		const d = Array.with("g" + "h", 5)
+		h.fwd(mv d)
+		Console.write("\{h.items.length} ")
+		eat(Array.with("i" + "j", 2))
+		const e = Array.with(1, 6)
+		eat_ints(mv e)
+		const f = Array.with(Leaf(1, "k" + "l"), 2)
+		eat_leaves(mv f)
+		const g = pass(Array.with(2, 7))
+		Console.write("\{g.length} ")
+	}
+
+	func main = () {
+		run()
+		Console.write_line("")
+	}
+	main()
+	t.expect_output("4 3 5 2 6 2 7 \n")
+}
+
+pub func test_a_borrowed_array_t_parameter_cannot_be_moved = (ref Tester t) {
+	t.expect_error(
+		"import System
+		"
+		"mv struct Names {
+		"	var Array<string> items = Array.with(\"x\", 2)
+		"
+		"	func swap_in = (ref self { items }, Array<string> other) {
+		"		self.items = mv other
+		"	}
+		"
+		"	func keep = (ref self, Array<string> other) {
+		"		const x = mv other
+		"		Console.write(\"\\{x.length}\")
+		"	}
+		"
+		"	func pass_on = (ref self { items }, Array<string> other) {
+		"		self.take(mv other)
+		"	}
+		"
+		"	func take = (ref self { items }, mv Array<string> other) {
+		"		self.items = mv other
+		"	}
+		"}",
+		"borrowed_parameter_transfer",
+		7,
+	)
+}
+
+pub func test_are_constructed_iterated_and_reassigned = (ref Tester tester) {
+	struct Leaf {
+		var int v
+	}
+
+	mv struct Node {
+		var int v
+		var Array<Leaf> kids
+
+		func total = (self, out int) {
+			var t = self.v
+			for k of self.kids {
+				t += k.v
+			}
+			return t
+		}
+	}
+
+	func main = () {
+		var n = Node(1, Array<Leaf>())
+		n.kids = Array.with(Leaf(2), 2)
+		if n.kids.length > 1 {
+			n.kids.set(1, Leaf(5))
+		}
+		Console.write_line("\{n.kids.length} \{n.total()}")
+	}
+	main()
+	tester.expect_output("2 8\n")
+}
+
+pub func test_an_array_self_field_builds_a_tree = (ref Tester tester) {
+	mv struct Node: Copyable {
+		var int v
+		var Array<Node> kids
+
+		func total = (self, out int) {
+			var t = self.v
+			for k of self.kids {
+				t += k.total()
+			}
+			return t
+		}
+
+		func copy = (self, out Node) {
+			return Node(self.v, self.kids.copy())
+		}
+	}
+
+	func main = () {
+		var n = Node(1, Array<Node>())
+		n.kids = Array.with(Node(2, Array.with(Node(3, Array<Node>()), 2)), 2)
+		Console.write_line("\{n.kids.length} \{n.total()}")
+	}
+	main()
+	tester.expect_output("2 17\n")
+}
+
+pub func test_every_slot_gets_its_own_copy = (ref Tester tester) {
+	mv struct Leaf {
+		var int v
+		mv string s
+	}
+
+	func total = (Array<Leaf> kids, out int) {
+		var t = 0
+		for k of kids {
+			t += k.v + k.s.length
+		}
+		return t
+	}
+
+	func main = () {
+		const kids = Array.with(Leaf(2, "ab"), 3)
+		Console.write_line("\{kids.length} \{total(kids)}")
+	}
+	main()
+	tester.expect_output("3 12\n")
+}
+
+pub func test_an_element_with_no_copy_is_rejected = (ref Tester t) {
+	t.expect_error(
+		"import System
+		"
+		"mv struct Node {
+		"	var int v
+		"	var Array<Node> kids
+		"}
+		"
+		"pub func main = () {
+		"	const kids = Array.with(Node(2, Array<Node>()), 2)
+		"	Console.write_line(\"\\{kids.length}\")
+		"}",
+		"copy_shares_elements",
+		9,
+	)
+}
+
+pub func test_a_move_on_one_branch_still_frees_the_array_on_the_other = (ref Tester t) {
+	mv struct Holder {
+		var Array<int> xs
+	}
+
+	func big = (int x, out bool) {
+		return x > 2
+	}
+
+	func run = (int n) {
+		const a = Array.with(1, 3)
+		if big(n) {
+			const h = Holder(mv a)
+			Console.write_line("held \{h.xs.length}")
+		}
+		Console.write_line("done")
+	}
+
+	func main = () {
+		run(1)
+		run(5)
+	}
+	main()
+	t.expect_output("done\nheld 3\ndone\n")
+}
+
+pub func test_set_on_owning_elements_frees_the_old_slot_and_copies_the_value = (ref Tester tester) {
+	mv struct Node: Copyable {
+		var int v
+		var Array<int> xs
+
+		func copy = (self, out Node) {
+			return Node(self.v, self.xs.copy())
+		}
+	}
+
+	mv struct Leaf {
+		var int v
+		mv string s
+	}
+
+	mv struct Tree {
+		var Array<Node> kids
+		var Array<Leaf> leaves
+	}
+
+	func main = () {
+		var t = Tree(Array.with(Node(2, Array.with(0, 2)), 2), Array.with(Leaf(1, "a"), 2))
+		if t.kids.length > 1 {
+			t.kids.set(1, Node(5, Array.with(0, 3)))
+		}
+		if t.leaves.length > 1 {
+			t.leaves.set(1, Leaf(4, "x" + "yz"))
+		}
+		var kids = Array.with(Node(2, Array.with(0, 2)), 2)
+		const n = Node(5, Array.with(0, 3))
+		if kids.length > 1 {
+			kids.set(1, n)
+			kids.set(0, n.copy())
+		}
+		var ls = Array.with(Leaf(1, "a"), 2)
+		const l = Leaf(4, "x" + "yz")
+		if ls.length > 1 {
+			ls.set(1, l)
+		}
+		var total = 0
+		for k of t.kids {
+			total += k.xs.length
+		}
+		for x of t.leaves {
+			total += x.s.length
+		}
+		for k of kids {
+			total += k.xs.length
+		}
+		for x of ls {
+			total += x.s.length
+		}
+		Console.write_line("\{t.kids.length} \{t.leaves.length} \{total} \{n.xs.length}")
+	}
+	main()
+	tester.expect_output("2 2 19 3\n")
+}
+
+pub func test_bare_literals = (ref Tester t) {
+	mv struct Bag {
+		var string[] items = ["a", "b"]
+
+	}
+
+	func main = () {
+		const b = Bag()
+		Console.write_line("\{b.items.length} " + b.items.at_or(1, "-"))
+	}
+	main()
+	t.expect_output("2 b\n")
+}
+
+pub func test_bare_copies = (ref Tester t) {
+	mv struct Bag {
+		var string[] items = ["a".copy(), "b".copy()]
+
+	}
+
+	func main = () {
+		const b = Bag()
+		Console.write_line("\{b.items.length} " + b.items.at_or(1, "-"))
+	}
+	main()
+	t.expect_output("2 b\n")
+}
+
+pub func test_mixed_literal_and_copy = (ref Tester t) {
+	mv struct Bag {
+		var string[] items = ["a", "b".copy()]
+
+	}
+
+	func main = () {
+		const b = Bag()
+		Console.write_line("\{b.items.length} " + b.items.at_or(1, "-"))
+	}
+	main()
+	t.expect_output("2 b\n")
+}
+
+pub func test_array_string = (ref Tester t) {
+	mv struct Bag {
+		var Array<string> items = ["a", "b"]
+
+	}
+
+	func main = () {
+		const b = Bag()
+		Console.write_line("\{b.items.length} " + b.items.at_or(1, "-"))
+	}
+	main()
+	t.expect_output("2 b\n")
+}
+
+pub func test_ints = (ref Tester t) {
+	mv struct Bag {
+		var int[] items = [4, 5, 6]
+
+	}
+
+	func main = () {
+		const b = Bag()
+		Console.write_line("\{b.items.length} \{b.items.at_or(2, 0)}")
+	}
+	main()
+	t.expect_output("3 6\n")
+}
+
+pub func test_copied_out = (ref Tester t) {
+	mv struct Bag {
+		var string[] items = ["a", "b"]
+
+	}
+
+	func main = () {
+		const b = Bag()
+		const xs = b.items.copy()
+		Console.write_line("\{xs.length} " + xs.at_or(0, "-"))
+	}
+	main()
+	t.expect_output("2 a\n")
+}
+
+pub func test_reassigned_to_another_length = (ref Tester t) {
+	mv struct Bag {
+		var string[] items = ["a", "b".copy()]
+
+	}
+
+	func main = () {
+		var b = Bag()
+		b.items = ["x".copy(), "y".copy(), "z".copy()]
+		Console.write_line("\{b.items.length} " + b.items.at_or(2, "-"))
+	}
+	main()
+	t.expect_output("3 z\n")
+}
+
+pub func test_returned_by_a_method = (ref Tester t) {
+	mv struct Bag {
+		var string[] items = ["a", "b"]
+
+		func items_copy = (self, out string[]) {
+			return self.items.copy()
+		}
+	}
+
+	func main = () {
+		const b = Bag()
+		const xs = b.items_copy()
+		Console.write_line("\{xs.length}")
+	}
+	main()
+	t.expect_output("2\n")
+}
+
+pub func test_a_plain_struct_can_t_hold_one = (ref Tester t) {
+	t.expect_error(
+		"import System
+		"
+		"struct Bag {
+		"	var string[] items = [\"a\", \"b\"]
+		"}",
+		"copyable_owns_memory",
+		3,
+	)
+}
+
+pub func test_literals = (ref Tester t) {
+	struct Maker {
+		var seed = 0
+
+		func fresh = (self, out string[]) {
+			return ["x", "y"]
+		}
+	}
+
+	func main = () {
+		const m = Maker()
+		const xs = m.fresh()
+		Console.write_line("\{xs.length} " + xs.at_or(1, "-"))
+	}
+	main()
+	t.expect_output("2 y\n")
+}
+
+pub func test_copies = (ref Tester t) {
+	struct Maker {
+		var seed = 0
+
+		func fresh = (self, out string[]) {
+			return ["x".copy(), "y".copy()]
+		}
+	}
+
+	func main = () {
+		const m = Maker()
+		const xs = m.fresh()
+		Console.write_line("\{xs.length} " + xs.at_or(1, "-"))
+	}
+	main()
+	t.expect_output("2 y\n")
+}
+
+// A row from a call (`.copy()`) stores both halves: aarch64 kept
+// only the pointer, and the length was whatever the frame held.
+pub func test_rows_from_calls_keep_their_lengths = (ref Tester t) {
+	struct Maker {
+		var seed = 0
+
+		func fresh = (self, out string[]) {
+			return ["abc".copy(), "de".copy(), "f".copy()]
+		}
+	}
+
+	func main = () {
+		const m = Maker()
+		const xs = m.fresh()
+		Console.write_line("\{xs.at_or(0, "").length} \{xs.at_or(1, "").length} \{xs.at_or(2, "").length}")
+	}
+	main()
+	t.expect_output("3 2 1\n")
+}
+
+pub func test_array_with_copies_a_non_empty_string_seed_into_every_slot = (ref Tester t) {
+	func run = () {
+		var Array<string> a = Array.with("abc", 4)
+		a.set(1, "x")
+		for s of a {
+			Console.write("[\{s}]")
+		}
+	}
+
+	func main = () {
+		run()
+		Console.write_line("")
+	}
+	main()
+	t.expect_output("[abc][x][abc][abc]\n")
+}
+
+pub func test_array_with_over_an_empty_seed_then_set_and_read = (ref Tester t) {
+	func run = () {
+		var Array<string> a = Array.with("", 5)
+		a.set(2, "mid")
+		a.set(4, "")
+		var total = 0
+		for s of a {
+			Console.write("[\{s}]")
+			total += s.length
+		}
+		Console.write(" \{total}")
+	}
+
+	func main = () {
+		run()
+		Console.write_line("")
+	}
+	main()
+	t.expect_output("[][][mid][][] 3\n")
+}
+
+pub func test_array_with_infers_string_from_a_concatenated_seed = (ref Tester t) {
+	func run = () {
+		const tail = "c"
+		var a = Array.with("ab" + tail, 2)
+		var b = Array.with(("x" + "y") + "z", 3)
+		var e = Array.with("" + "", 2)
+		for s of a {
+			Console.write("[\{s}]")
+		}
+		for s of b {
+			Console.write("[\{s}]")
+		}
+		var bytes = 0
+		for s of e {
+			bytes += s.length
+		}
+		Console.write(" \{e.length}:\{bytes}")
+	}
+
+	func main = () {
+		run()
+		Console.write_line("")
+	}
+	main()
+	t.expect_output("[abc][abc][xyz][xyz][xyz] 2:0\n")
+}
+
+// A string array moved out (`mv a` zeroes the local) skips its scope-exit
+// slot walk: the aarch64 walk read slots through the NULL base and crashed.
+pub func test_a_moved_array_with_string_array_is_not_freed_at_scope_exit = (ref Tester t) {
+	mv struct Holder {
+		var Array<string> items
+
+		func take = (ref self, mv Array<string> other) {
+			self.items = mv other
+		}
+	}
+
+	func run = () {
+		var h = Holder(Array.with("x", 1))
+		const a = Array.with("ab", 4)
+		h.take(mv a)
+		Console.write("\{h.items.length}")
+	}
+
+	func main = () {
+		run()
+		Console.write_line("")
+	}
+	main()
+	t.expect_output("4\n")
+}
+
+pub func test_array_with_infers_from_arithmetic_and_coalescing_seeds = (ref Tester t) {
+	func run = () {
+		const n = 20
+		const f = 1.25
+		const int? maybe = null
+		var a = Array.with(n * 2 + 2, 2)
+		var b = Array.with((f + 0.25) * 2.0, 2)
+		var c = Array.with(maybe ?? 7, 3)
+		var total = 0
+		for x of a {
+			total += x
+		}
+		for x of c {
+			total += x
+		}
+		Console.write("\{total} \{b.length}")
+		for x of b {
+			Console.write(" \{x}")
+		}
+	}
+
+	func main = () {
+		run()
+		Console.write_line("")
+	}
+	main()
+	t.expect_output("105 2 3.0 3.0\n")
+}
+
+pub func test_an_array_and_a_list_of_one_name_in_sibling_scopes = (ref Tester t) {
+	const n = 3
+	for i of 0..1 {
+		var a = Array.with(0.5, n)
+		Console.write("\{a.length} ")
+	}
+	for i of 0..1 {
+		var a = List<float>()
+		a.push(1.5)
+		Console.write("\{a.length} ")
+	}
+	{
+		var a = List<int>()
+		a.push(1)
+		Console.write("\{a.length} ")
+	}
+	{
+		var a = Array.with(0, n)
+		Console.write("\{a.length} ")
+	}
+	t.expect_output("3 1 1 3 ")
+}

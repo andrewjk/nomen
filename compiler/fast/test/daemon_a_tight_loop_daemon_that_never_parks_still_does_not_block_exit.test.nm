@@ -1,0 +1,29 @@
+import System
+import System::Test
+
+func spinner = (Channel<uint64> ch) {
+	ch.send(1)
+	var uint64 spins = 0
+	while true {
+		spins += 1
+	}
+}
+
+var sink = Channel<uint64>()         // app-lifetime: the daemon shares it
+
+func program = () {
+	Thread(spinner(sink)).detach()
+	var uint64 v = sink.receive() !! 0
+	if v == 1 {
+		Console.write_line("spinner up")
+	}
+}
+
+// The shape that used to hang unconditionally: a never-ending pool
+// task kept its worker inside the task body, so the atexit
+// pthread_join never returned. A detached daemon is not a worker and
+// is not joined — exit kills it mid-spin.
+pub func test_a_tight_loop_daemon_that_never_parks_still_does_not_block_exit = (ref Tester t) {
+	t.expect_output("spinner up\n")
+	program()
+}

@@ -1,0 +1,33 @@
+import System
+import System::Test
+
+error SaveError {
+	case full
+}
+
+func save = (int n, out ! SaveError) {
+	if n == 0 {
+		return .full
+	}
+}
+
+func calc = (int n, out int ! SaveError) {
+	if n == 0 {
+		return .full
+	}
+	return n
+}
+
+func program = () {
+	async {
+		var t = Thread(save(0)).start()
+		t.wait()
+		Console.write_line("waited")
+	}
+}
+
+pub func test_a_failed_task_whose_error_is_never_read_aborts = (ref Tester tester) {
+	tester.expect_exit(134)
+	tester.expect_output("waited\n")
+	program()
+}

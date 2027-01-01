@@ -1,0 +1,190 @@
+import System
+import System::Test
+
+pub func test_scalars_declared_after_a_large_array_keep_small_frame_offsets = (ref Tester t) {
+	// A big table declared first: the scalars after it still get small offsets.
+	func sieve = (int n, out int) {
+		if n < 2 || n > 5000 {
+			return -1
+		}
+		var bool[5000] composite
+		var count = 0
+		for i of 2..n {
+			if !composite.at_or(i, true) {
+				count += 1
+				var j = i * i
+				while j < n {
+					if j >= 0 && j < 5000 {
+						composite.set(j, true)
+					}
+					j += i
+				}
+			}
+		}
+		return count
+	}
+
+	// The array lives in a nested block; sub-word and string scalars follow it.
+	func mixed = (int32 seed, out string) {
+		var total = 0
+		if seed > 0 {
+			var int32[1000] buf
+			for i of 0..1000 {
+				buf.set(i, (i as int32) * seed)
+			}
+			var int16 small = 3
+			var flag = false
+			for i of 0..1000 {
+				total += buf.at(i) as int
+				if buf.at(i) % 7 == 0 {
+					flag = !flag
+				}
+			}
+			var label = "even"
+			if flag {
+				label = "odd"
+			}
+			small += 4
+			return "\{total} \{small} \{label}"
+		}
+		return "none"
+	}
+
+	// Two large blocks: the second bumps after the first, the scalars stay low.
+	func two = (int n, out int) {
+		var int[400] a
+		var int[400] b
+		var sum = 0
+		for i of 0..400 {
+			a.set(i, i)
+			b.set(i, 400 - i)
+		}
+		for i of 0..400 {
+			sum += a.at(i) * b.at(i) + n
+		}
+		return sum
+	}
+
+	// The loops benchmark's kernel: loop counters and argument temps in frame slots.
+	func kernel = (int32 u, int r, out int32) {
+		if u == 0 || r < 0 || r >= 3000 {
+			return -1
+		}
+		var int32[3000] a
+		for i of 0..3000 {
+			for j of 0..40 {
+				a.set(i, a.at(i) + (j as int32) % u)
+			}
+			a.set(i, a.at(i) + r as int32)
+		}
+		return a.at(r)
+	}
+
+	var int[600] grid
+	var acc = 0
+	for i of 0..600 {
+		grid.set(i, i * 2)
+	}
+	var int32 k = 5
+	var b = true
+	for i of 0..600 {
+		acc += grid.at(i) % (k as int)
+		b = !b
+	}
+	Console.write_line("\{sieve(100)} \{sieve(5000)} \{sieve(1)} \{mixed(3)} \{mixed(0)} \{two(1)} \{kernel(7, 11)} \{kernel(0, 1)} \{acc} \{b}")
+	t.expect_output("25 669 -1 1498500 7 odd none 10667000 126 -1 1200 true\n")
+}
+
+pub func test_programs_with_large_arrays_run_the_same_on_both_backends = (ref Tester t) {
+	// A big table declared first: the scalars after it still get small offsets.
+	func sieve = (int n, out int) {
+		if n < 2 || n > 5000 {
+			return -1
+		}
+		var bool[5000] composite
+		var count = 0
+		for i of 2..n {
+			if !composite.at_or(i, true) {
+				count += 1
+				var j = i * i
+				while j < n {
+					if j >= 0 && j < 5000 {
+						composite.set(j, true)
+					}
+					j += i
+				}
+			}
+		}
+		return count
+	}
+
+	// The array lives in a nested block; sub-word and string scalars follow it.
+	func mixed = (int32 seed, out string) {
+		var total = 0
+		if seed > 0 {
+			var int32[1000] buf
+			for i of 0..1000 {
+				buf.set(i, (i as int32) * seed)
+			}
+			var int16 small = 3
+			var flag = false
+			for i of 0..1000 {
+				total += buf.at(i) as int
+				if buf.at(i) % 7 == 0 {
+					flag = !flag
+				}
+			}
+			var label = "even"
+			if flag {
+				label = "odd"
+			}
+			small += 4
+			return "\{total} \{small} \{label}"
+		}
+		return "none"
+	}
+
+	// Two large blocks: the second bumps after the first, the scalars stay low.
+	func two = (int n, out int) {
+		var int[400] a
+		var int[400] b
+		var sum = 0
+		for i of 0..400 {
+			a.set(i, i)
+			b.set(i, 400 - i)
+		}
+		for i of 0..400 {
+			sum += a.at(i) * b.at(i) + n
+		}
+		return sum
+	}
+
+	// The loops benchmark's kernel: loop counters and argument temps in frame slots.
+	func kernel = (int32 u, int r, out int32) {
+		if u == 0 || r < 0 || r >= 3000 {
+			return -1
+		}
+		var int32[3000] a
+		for i of 0..3000 {
+			for j of 0..40 {
+				a.set(i, a.at(i) + (j as int32) % u)
+			}
+			a.set(i, a.at(i) + r as int32)
+		}
+		return a.at(r)
+	}
+
+	var int[600] grid
+	var acc = 0
+	for i of 0..600 {
+		grid.set(i, i * 2)
+	}
+	var int32 k = 5
+	var b = true
+	for i of 0..600 {
+		acc += grid.at(i) % (k as int)
+		b = !b
+	}
+	Console.write_line("\{sieve(100)} \{sieve(5000)} \{sieve(1)} \{mixed(3)} \{mixed(0)} \{two(1)} \{kernel(7, 11)} \{kernel(0, 1)} \{acc} \{b}")
+	t.expect_output("25 669 -1 1498500 7 odd none 10667000 126 -1 1200 true\n")
+}

@@ -1,0 +1,73 @@
+import System
+import System::Test
+
+trait Shown {
+	func shown = (self, out string)
+	func twice = (self, out string) {
+		return "\{self.shown()}\{self.shown()}"
+	}
+}
+
+extend struct List<T> : Shown {
+	func shown = (self, out string) {
+		return "list of \{self.length}"
+	}
+}
+
+extend struct Map<TK, TV> : Shown {
+	func shown = (self, out string) {
+		return "map of \{self.length}"
+	}
+}
+
+extend struct StringBuilder: Shown {
+	func shown = (self, out string) {
+		return "builder"
+	}
+}
+
+struct Own: Shown {
+	var int n
+
+	func shown = (self, out string) {
+		return "own \{self.n}"
+	}
+}
+
+func show = (Shown s) {
+	Console.write_line(s.shown())
+	Console.write_line(s.twice())
+}
+
+func program = () {
+	var xs = List<int>()
+	xs.push(4)
+	show(xs)
+	Console.write_line(xs.twice())
+	const ys = xs.copy()
+	show(ys)
+	const words = "a b c".split(" ").to_list()
+	show(words)
+	const m = Map<string, int>()
+	show(m)
+	show(StringBuilder())
+	show(Own(3))
+}
+
+pub func test_a_library_type_through_a_trait_an_extend_gives_it = (ref Tester t) {
+	t.expect_output("list of 1
+		"list of 1list of 1
+		"list of 1list of 1
+		"list of 1
+		"list of 1list of 1
+		"list of 3
+		"list of 3list of 3
+		"map of 0
+		"map of 0map of 0
+		"builder
+		"builderbuilder
+		"own 3
+		"own 3own 3
+	"")
+program()
+}

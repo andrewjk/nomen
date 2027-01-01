@@ -1,0 +1,305 @@
+import System
+import System::Test
+
+pub func test_two_displaced_stores_the_first_list_is_reclaimed_audit_clean = (ref Tester t) {
+	mv struct Item {
+		mv string name
+	}
+
+	mv struct Box {
+		mv List<Item> items
+	}
+
+	var box = Box(List<Item>())
+	var l1 = List<Item>()
+	var i1 = Item("a")
+	l1.push(mv i1)
+	box.items = mv l1
+	var l2 = List<Item>()
+	var i2 = Item("b")
+	l2.push(mv i2)
+	box.items = mv l2
+	Console.write("len=\{box.items.length} name=\{box.items.at_or_panic(0).name}\n")
+	t.expect_output("len=1 name=b\n")
+}
+
+pub func test_a_plain_list_item_scope_exit_stays_balanced = (ref Tester t) {
+	mv struct Item {
+		mv string name
+	}
+
+	var l = List<Item>()
+	var i1 = Item("a")
+	l.push(mv i1)
+	var i2 = Item("b")
+	l.push(mv i2)
+	Console.write("len=\{l.length} a=\{l.at_or_panic(0).name} b=\{l.at_or_panic(1).name}\n")
+	t.expect_output("len=2 a=a b=b\n")
+}
+
+pub func test_the_binding_aliases_the_field_and_the_field_stays_valid = (ref Tester t) {
+	mv struct Attr {
+		mv value = ""
+	}
+
+	mv struct Box {
+		mv List<Attr> items
+	}
+
+	var box = Box(List<Attr>())
+	var a = Attr()
+	a.value = "hello"
+	box.items.push(mv a)
+	var attr = box.items.at_or_panic(0)
+	var copy = attr.value.copy()
+	Console.write("copy=\{copy}\n")
+	Console.write("field=\{box.items.at_or_panic(0).value}\n")
+	var box2 = box.items.at_or_panic(0)
+	Console.write("still=\{box2.value}\n")
+	t.expect_output("copy=hello\nfield=hello\nstill=hello\n")
+}
+
+// `h.r = src.copy()` — a value-struct FIELD store whose RHS is a method
+// call (a real deep copy, not a transfer) used to fall through to the
+// plain struct copy: the displaced field value's heap fields leaked at
+// the store (1 allocation per store, both backends). The fresh-call
+// classification now covers normalized method calls (the synthesized
+// copy), and the copy is materialized before the displaced reclaim so a
+// self-aliasing receiver (`h.r = h.r.copy()`) reads live state.
+// (0+1+2+3) + 4*2 = 14, name = r3
+pub func test_a_loop_of_kept_copy_stores_stays_audit_clean = (ref Tester t) {
+	mv struct Rec {
+		mv name = ""
+		var n = 0
+	}
+
+	mv struct Holder {
+		mv r = Rec()
+		var tag = 0
+	}
+
+	func main = () {
+		var h = Holder()
+		var acc = 0
+		var i = 0
+		while i < 4 {
+			var src = Rec()
+			src.name = "r\{i}"
+			src.n = i
+			h.r = src.copy()
+			acc = acc + h.r.n + h.r.name.length
+			i += 1
+		}
+		Console.write("\{acc}\{h.r.name}")
+	}
+	main()
+	t.expect_output("14r3")
+}
+
+pub func test_a_self_aliasing_kept_copy_store_reads_the_pre_store_field = (ref Tester t) {
+	mv struct Rec {
+		mv name = ""
+		var n = 0
+	}
+
+	mv struct Holder {
+		mv r = Rec()
+		var tag = 0
+	}
+
+	func main = () {
+		var h = Holder()
+		h.r.name = "hello"
+		h.r.n = 3
+		h.r = h.r.copy()
+		Console.write("\{h.r.name} \{h.r.n}")
+	}
+	main()
+	t.expect_output("hello 3")
+}
+
+// call result reassigned in an if body frees the displaced value (both backends, audit on)
+pub func test_call_result_reassigned_in_an_if_body_frees_the_displaced_value = (ref Tester t) {
+	var s = "seed"
+	var n = 3
+	if n > 0 {
+		s = s.copy()
+	}
+	Console.write_line(s)
+	t.expect_output("seed\n")
+}
+
+// call result reassigned in a while body frees the displaced value (both backends, audit on)
+pub func test_call_result_reassigned_in_a_while_body_frees_the_displaced = (ref Tester t) {
+	var s = "seed"
+	var i = 0
+	while i < 3; i += 1 {
+		s = s.copy()
+		Console.write(i.to_string())
+	}
+	Console.write_line("")
+	t.expect_output("012\n")
+}
+
+// pad + literal + group chain (three sibling ifs) frees the displaced value (both backends, audit on)
+pub func test_pad_literal_group_chain_three_sibling_ifs_frees_the_displaced = (ref Tester t) {
+	var s = "1234567"
+	var pad_slots = 9
+	var has_comma = true
+	var slots_after_comma = 3
+	if s.length < pad_slots {
+		var pad_sb = StringBuilder()
+		var int pad_count = pad_slots - s.length
+		var p = 0
+		while p < pad_count; p += 1 {
+			pad_sb.append_char('0')
+		}
+		pad_sb.append(s)
+		s = pad_sb.to_string()
+	}
+	if s == "0" && pad_slots == 0 {
+		s = ""
+	}
+	if has_comma && slots_after_comma > 0 && s.length > slots_after_comma {
+		var group_sb = StringBuilder()
+		var int total = s.length
+		var k = 0
+		while k < total; k += 1 {
+			group_sb.append_char(s.at(k))
+			var int remaining = total - k - 1
+			if remaining > 0 && remaining % slots_after_comma == 0 {
+				group_sb.append_char(',')
+			}
+		}
+		s = group_sb.to_string()
+	}
+	Console.write_line(s)
+	t.expect_output("001,234,567\n")
+}
+
+// reassignment nested in if-inside-while frees the displaced value (both backends, audit on)
+pub func test_reassignment_nested_in_if_inside_while_frees_the_displaced = (ref Tester t) {
+	var s = "seed"
+	var i = 0
+	while i < 2; i += 1 {
+		if i > 0 {
+			s = s.copy()
+		}
+		Console.write(i.to_string())
+	}
+	Console.write_line("")
+	t.expect_output("01\n")
+}
+
+// reassignment nested in while-inside-if frees the displaced value (both backends, audit on)
+pub func test_reassignment_nested_in_while_inside_if_frees_the_displaced = (ref Tester t) {
+	var s = "seed"
+	var n = 1
+	if n > 0 {
+		var i = 0
+		while i < 2; i += 1 {
+			s = s.copy()
+			i += 1
+		}
+	}
+	Console.write_line(s)
+	t.expect_output("seed\n")
+}
+
+// two sibling ifs reassigning from call results frees the displaced value (both backends, audit on)
+pub func test_two_sibling_ifs_reassigning_from_call_results_frees_the = (ref Tester t) {
+	t.expect_error(
+		"var string s = \"seed\"
+		"var int n = 2
+		"if n == 1 {
+		"	var a = StringBuilder()
+		"	a.append_char('x')
+		"	s = a.to_string()
+		"}
+		"if n == 2 {
+		"	var b = StringBuilder()
+		"	b.append_string(\"yy\")
+		"	s = b.to_string()
+		"}
+		"Console.write_line(s)",
+		"cannot_access_function",
+		10,
+	)
+}
+
+// literal and view-materialization reassignments frees the displaced value (both backends, audit on)
+pub func test_literal_and_view_materialization_reassignments_frees_the = (ref Tester t) {
+	var string s = StringBuilder().to_string()
+	s = "literal"
+	Console.write_line(s)
+	var v = "viewable"
+	s = v.slice(0, 4).to_string()
+	Console.write_line(s)
+	t.expect_output("literal\nview\n")
+}
+
+// call result into an internal string param (inline, not hoisted) frees the displaced value (both backends, audit on)
+pub func test_call_result_into_an_internal_string_param_inline_not_hoisted = (ref Tester t) {
+	t.expect_error(
+		"var sb = StringBuilder()
+		"sb.append_string(Format.pad(\"x\", 3))
+		"Console.write_line(sb.to_string())",
+		"cannot_access_function",
+		2,
+	)
+}
+
+// same-named string locals across struct methods stay isolated frees the displaced value (both backends, audit on)
+pub func test_same_named_string_locals_across_struct_methods_stay_isolated = (ref Tester t) {
+	struct Owner {
+		pub func show = (self) {
+			const digits = "0123456789"
+			Console.write_line(digits)
+		}
+		pub func take = (self, string seed) {
+			var string digits = Format.pad(seed, 6)
+			var string rendered = digits.copy()
+			Console.write_line(rendered)
+		}
+	}
+
+	var o = Owner()
+	o.show()
+	o.take("ab")
+	t.expect_output("0123456789\n    ab\n")
+}
+
+pub func test_literal_reassignment_into_a_taken_branch_keeps_auto_free_valid = (ref Tester t) {
+	var s = "1234567"
+	var pad_slots = 9
+	var has_comma = true
+	var slots_after_comma = 3
+	if s.length < pad_slots {
+		var pad_sb = StringBuilder()
+		var int pad_count = pad_slots - s.length
+		var p = 0
+		while p < pad_count; p += 1 {
+			pad_sb.append_char('0')
+		}
+		pad_sb.append(s)
+		s = pad_sb.to_string()
+	}
+	if s == "0" && pad_slots == 0 {
+		s = ""
+	}
+	if has_comma && slots_after_comma > 0 && s.length > slots_after_comma {
+		var group_sb = StringBuilder()
+		var int total = s.length
+		var k = 0
+		while k < total; k += 1 {
+			group_sb.append_char(s.at(k))
+			var int remaining = total - k - 1
+			if remaining > 0 && remaining % slots_after_comma == 0 {
+				group_sb.append_char(',')
+			}
+		}
+		s = group_sb.to_string()
+	}
+	Console.write_line(s)
+	t.expect_output("001,234,567\n")
+}

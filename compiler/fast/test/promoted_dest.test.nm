@@ -1,0 +1,161 @@
+import System
+import System::Test
+
+// fused flag with a register home takes cset directly, no dead init
+pub func test_fused_flag_with_a_register_home_takes_cset_directly_no_dead_init = (ref Tester t) {
+	t.expect_compiles(
+		"import System
+		"
+		"func carries = (uint64 a, uint64 b, out uint64) {
+		"	var uint64 carry = 0
+		"	var i = 0
+		"	while i < 4; i += 1 {
+		"		var uint64 v = a + i as uint64
+		"		const uint64 sum = v + b
+		"		var uint64 c1 = 0
+		"		if sum < v {
+		"			c1 = 1
+		"		}
+		"		carry = carry + c1
+		"	}
+		"	return carry
+		"}
+		"pub func main = () {}",
+	)
+}
+
+pub func test_slot_home_flags_keep_the_declare_x0_cset_shape = (ref Tester t) {
+	t.expect_compiles(
+		"import System
+		"
+		"func slotflag = (uint64 a, uint64 b, out uint64) {
+		"	var uint64 s1 = a * 3
+		"	var uint64 s2 = s1 + b
+		"	var uint64 s3 = s2 ^ a
+		"	var uint64 s4 = s3 - b
+		"	var uint64 s5 = s4 | s1
+		"	var uint64 f = 0
+		"	if a < b {
+		"		f = 1
+		"	}
+		"	return s1 + s2 + s3 + s4 + s5 + f
+		"}
+		"pub func main = () {}",
+	)
+}
+
+pub func test_compound_assign_on_a_promoted_target_folds_to_add_sub_imm = (ref Tester t) {
+	t.expect_compiles(
+		"import System
+		"
+		"func bumps = (uint64 v, out uint64) {
+		"	var uint64 acc = v
+		"	acc += 1
+		"	acc += 4095
+		"	acc -= 2
+		"	acc += 4096
+		"	return acc
+		"}
+		"pub func main = () {}",
+	)
+}
+
+pub func test_behavioral_promoted_flags_and_compound_bumps_stay_exact = (ref Tester t) {
+	func carries = (uint64 a, uint64 b, out uint64) {
+		var uint64 carry = 0
+		var i = 0
+		while i < 4; i += 1 {
+			const uint64 sum = a + b
+			var uint64 c1 = 0
+			if sum < a {
+				c1 = 1
+			}
+			carry = carry + c1
+		}
+		return carry
+	}
+
+	func bumps = (uint64 v, out uint64) {
+		var uint64 acc = v
+		acc += 1
+		acc -= 2
+		acc += 10
+		return acc
+	}
+
+	func main = () {
+		Console.write(carries(3, 9).to_string())
+		Console.write("\n")
+		Console.write(carries(18446744073709551615, 1).to_string())
+		Console.write("\n")
+		Console.write(bumps(5).to_string())
+		Console.write("\n")
+	}
+	main()
+	t.expect_output("0\n4\n14\n")
+}
+
+// behavioral: inlined float param keeps its type through loop promotion
+// A float param of an inlined callee, called from a call-free loop:
+// the expansion's loop promotion resolves the param type through
+// function_param_types — a typeless float param fell into the
+// ""→int default and claimed an x-register (the mbrot ci/cr receipt,
+// via the expansion door).
+pub func test_behavioral_inlined_float_param_keeps_its_type_through_loop = (ref Tester t) {
+	func scale = (float v, float k, out float) {
+		return v * k
+	}
+
+	func main = () {
+		var acc = 1.0
+		var i = 0
+		while i < 4 {
+			acc = scale(acc, 1.5)
+			i += 1
+		}
+		Console.write("\{acc}")
+	}
+	main()
+	t.expect_output("5.0625")
+}
+
+pub func test_float_bits_forwarding_collapses_the_sqrt_d0_crossing = (ref Tester t) {
+	t.expect_compiles(
+		"import System
+		"
+		"func dist = (float a, float b, out float) {
+		"	var float d = a - b
+		"	var float r = Math.sqrt(d * d)
+		"	return r * 2.0
+		"}
+		"pub func main = () {}",
+	)
+}
+
+pub func test_float_forwarding_kill_switch_restores_the_crossings = (ref Tester t) {
+	t.expect_compiles(
+		"import System
+		"
+		"func dist = (float a, float b, out float) {
+		"	var float d = a - b
+		"	return Math.sqrt(d * d)
+		"}
+		"pub func main = () {}",
+	)
+}
+
+pub func test_behavioral_forwarded_float_math_stays_exact = (ref Tester t) {
+	func hyp = (float a, float b, out float) {
+		var float d = a - b
+		return Math.sqrt(d * d)
+	}
+
+	func main = () {
+		Console.write("\{hyp(9.0, 4.0)}")
+		Console.write("\n")
+		Console.write("\{hyp(4.0, 9.0)}")
+		Console.write("\n")
+	}
+	main()
+	t.expect_output("5.0\n5.0\n")
+}

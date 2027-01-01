@@ -1,0 +1,25 @@
+import System
+import System::Test
+
+func depth = (int n, out int) {
+	if n == 0 {
+		return 0
+	}
+	const below = depth(n - 1)
+	return below + 1
+}
+
+func program = () {
+	const set = Coroutine.set_stack_size(32768)
+	async {
+		var t = Coroutine(depth(200000)).start()
+		Console.write_line("set \{set}, depth \{t.result() !! 0}")
+	}
+	Console.write_line("later \{Coroutine.set_stack_size(64)}, bad \{Coroutine.set_stack_size(0)}")
+}
+
+// set_stack_size raises the size, and is refused once a coroutine ran
+pub func test_set_stack_size_raises_the_size_and_is_refused_once_a_coroutine = (ref Tester tester) {
+	tester.expect_output("set 1, depth 200000\nlater 0, bad 0\n")
+	program()
+}

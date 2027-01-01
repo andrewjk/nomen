@@ -1,0 +1,1074 @@
+import System
+import System::Test
+
+pub func test_binary_search_over_lo_hi = (ref Tester t) {
+	t.expect_compiles(
+		"import System
+		"
+		"
+		"func find = (List<int> xs, int v, out int) {
+		"	var lo = 0
+		"	var hi = xs.length
+		"	while lo < hi {
+		"		const mid = lo + (hi - lo) / 2
+		"		if xs.at(mid) < v { lo = mid + 1 } else { hi = mid }
+		"	}
+		"	return lo
+		"}
+		"
+		"pub func main = () {
+		"}",
+	)
+}
+
+// binary search over [lo, hi]
+pub func test_binary_search_over_lo_hi_2 = (ref Tester t) {
+	t.expect_compiles(
+		"import System
+		"
+		"
+		"func find = (List<int> xs, int v, out int) {
+		"	var lo = 0
+		"	var hi = xs.length - 1
+		"	while lo <= hi {
+		"		const mid = lo + (hi - lo) / 2
+		"		if xs.at(mid) < v { lo = mid + 1 } else { hi = mid - 1 }
+		"	}
+		"	return lo
+		"}
+		"
+		"pub func main = () {
+		"}",
+	)
+}
+
+pub func test_two_ends = (ref Tester t) {
+	t.expect_compiles(
+		"import System
+		"
+		"
+		"func find = (List<int> xs, int v, out int) {
+		"	var lo = 0
+		"	var hi = xs.length - 1
+		"	while lo < hi {
+		"		if xs.at(lo) == xs.at(hi) { return lo }
+		"		lo += 1
+		"		hi -= 1
+		"	}
+		"	return lo
+		"}
+		"
+		"pub func main = () {
+		"}",
+	)
+}
+
+pub func test_counting_down = (ref Tester t) {
+	t.expect_compiles(
+		"import System
+		"
+		"func sum = (int[] xs, out int) {
+		"	var total = 0
+		"	var n = xs.length
+		"	while n > 0 {
+		"		total += xs.at(n - 1)
+		"		n -= 1
+		"	}
+		"	return total
+		"}
+		"
+		"pub func main = () {
+		"}",
+	)
+}
+
+pub func test_counting_down_in_the_update = (ref Tester t) {
+	t.expect_compiles(
+		"import System
+		"
+		"func sum = (int[] xs, out int) {
+		"	var total = 0
+		"	var i = xs.length - 1
+		"	while i >= 0; i -= 1 {
+		"		total += xs.at(i)
+		"	}
+		"	return total
+		"}
+		"
+		"pub func main = () {
+		"}",
+	)
+}
+
+pub func test_a_grid = (ref Tester t) {
+	t.expect_compiles(
+		"import System
+		"
+		"
+		"func cell = (int[] px, int w, int h, int x, int y, out int) {
+		"	if w <= 10000 && h <= 10000 && x >= 0 && x < w && y >= 0 && y < h && px.length == w * h { return px.at(y * w + x) }
+		"	return -1
+		"}
+		"
+		"pub func main = () {
+		"}",
+	)
+}
+
+pub func test_a_grid_with_room_to_spare = (ref Tester t) {
+	t.expect_compiles(
+		"import System
+		"
+		"
+		"func cell = (int[] px, int w, int h, int x, int y, out int) {
+		"	if w <= 10000 && h <= 10000 && x >= 0 && x < w && y >= 0 && y < h && w * h <= px.length { return px.at(y * w + x) }
+		"	return -1
+		"}
+		"
+		"pub func main = () {
+		"}",
+	)
+}
+
+pub func test_a_grid_the_other_way_round = (ref Tester t) {
+	t.expect_compiles(
+		"import System
+		"
+		"
+		"func cell = (int[] px, int w, int h, int x, int y, out int) {
+		"	if w <= 10000 && h <= 10000 && x >= 0 && x < w && y >= 0 && y < h && px.length == w * h { return px.at(x + w * y) }
+		"	return -1
+		"}
+		"
+		"pub func main = () {
+		"}",
+	)
+}
+
+pub func test_a_grid_by_columns = (ref Tester t) {
+	t.expect_compiles(
+		"import System
+		"
+		"
+		"func cell = (int[] px, int w, int h, int x, int y, out int) {
+		"	if w <= 10000 && h <= 10000 && x >= 0 && x < w && y >= 0 && y < h && px.length == w * h { return px.at(x * h + y) }
+		"	return -1
+		"}
+		"
+		"pub func main = () {
+		"}",
+	)
+}
+
+pub func test_a_grid_of_int32 = (ref Tester t) {
+	t.expect_compiles(
+		"import System
+		"
+		"
+		"func cell = (int[] px, int32 w, int32 h, int32 x, int32 y, out int) {
+		"	if w <= 10000 && h <= 10000 && x >= 0 && x < w && y >= 0 && y < h && px.length == w * h { return px.at(y * w + x) }
+		"	return -1
+		"}
+		"
+		"pub func main = () {
+		"}",
+	)
+}
+
+pub func test_a_grid_of_a_fixed_width = (ref Tester t) {
+	t.expect_compiles(
+		"import System
+		"
+		"
+		"func cell = (int[] px, int w, int h, int x, int y, out int) {
+		"	if x >= 0 && x < 40 && y >= 0 && y < 20 && px.length >= 800 { return px.at(y * 40 + x) }
+		"	return -1
+		"}
+		"
+		"pub func main = () {
+		"}",
+	)
+}
+
+pub func test_a_grid_whose_size_has_a_name = (ref Tester t) {
+	t.expect_compiles(
+		"import System
+		"
+		"func cell = (int[] px, int w, int h, int x, int y, out int) {
+		"	if w < 0 || h < 0 || w > 10000 || h > 10000 { return -1 }
+		"	const size = w * h
+		"	if px.length < size { return -1 }
+		"	if x < 0 || x >= w || y < 0 || y >= h { return -1 }
+		"	return px.at(y * w + x)
+		"}
+		"
+		"pub func main = () {
+		"}",
+	)
+}
+
+pub func test_a_grid_in_loops = (ref Tester t) {
+	t.expect_compiles(
+		"import System
+		"
+		"func total = (int[] px, int w, int h, out int) {
+		"	if w < 0 || h < 0 || w > 10000 || h > 10000 || px.length != w * h { return -1 }
+		"	var t = 0
+		"	for y of 0 .. h {
+		"		for x of 0 .. w { t += px.at(y * w + x) }
+		"	}
+		"	return t
+		"}
+		"
+		"pub func main = () {
+		"}",
+	)
+}
+
+pub func test_an_index_that_wraps_around = (ref Tester t) {
+	t.expect_compiles(
+		"import System
+		"
+		"func spin = (List<int> xs, int k, out int) {
+		"	var a = 0
+		"	var total = 0
+		"	if xs.length > 0 {
+		"		for i of 0..9 {
+		"			total += xs.at(a)
+		"			a = (a + 1) % xs.length
+		"		}
+		"	}
+		"	return total
+		"}
+		"
+		"pub func main = () {
+		"}",
+	)
+}
+
+pub func test_a_counter_used_after_its_loop = (ref Tester t) {
+	t.expect_compiles(
+		"import System
+		"
+		"func scan = (string s, out int) {
+		"	var j = 0
+		"	while j < s.length && s.at(j) != ' ' {
+		"		j += 1
+		"	}
+		"	view word = s.slice(0, j)
+		"	return word.length
+		"}
+		"
+		"pub func main = () {
+		"}",
+	)
+}
+
+pub func test_a_counter_used_after_a_loop_with_a_break = (ref Tester t) {
+	t.expect_compiles(
+		"import System
+		"
+		"func scan = (List<int> xs, out int) {
+		"	var j = 0
+		"	while j < xs.length {
+		"		if xs.at(j) == 0 { break }
+		"		j += 1
+		"	}
+		"	if j > 0 { return xs.at(j - 1) }
+		"	return 0
+		"}
+		"
+		"pub func main = () {
+		"}",
+	)
+}
+
+pub func test_the_start_of_a_row_outside_the_loop_over_it = (ref Tester t) {
+	t.expect_compiles(
+		"import System
+		"
+		"func row = (int[] px, int w, int h, out int) {
+		"	var total = 0
+		"	if w > 0 && h > 0 && w <= 10000 && h <= 10000 && w * h <= px.length {
+		"		for y of 0..h {
+		"			const start = y * w
+		"			for x of 0..w {
+		"				total += px.at(start + x)
+		"			}
+		"		}
+		"	}
+		"	return total
+		"}
+		"
+		"pub func main = () {
+		"}",
+	)
+}
+
+pub func test_a_search_that_may_look_at_xs_length = (ref Tester t) {
+	t.expect_error(
+		"import System
+		"
+		"
+		"func find = (List<int> xs, int v, out int) {
+		"	var lo = 0
+		"	var hi = xs.length
+		"	while lo <= hi {
+		"		const mid = lo + (hi - lo) / 2
+		"		if xs.at(mid) < v { lo = mid + 1 } else { hi = mid - 1 }
+		"	}
+		"	return lo
+		"}
+		"
+		"pub func main = () {
+		"}",
+		"parameter_constraint_not_verified",
+		9,
+	)
+}
+
+pub func test_a_search_that_starts_below_zero = (ref Tester t) {
+	t.expect_error(
+		"import System
+		"
+		"
+		"func find = (List<int> xs, int v, out int) {
+		"	var lo = -1
+		"	var hi = xs.length
+		"	while lo < hi {
+		"		const mid = lo + (hi - lo) / 2
+		"		if xs.at(mid) < v { lo = mid + 1 } else { hi = mid }
+		"	}
+		"	return lo
+		"}
+		"
+		"pub func main = () {
+		"}",
+		"parameter_constraint_not_verified",
+		9,
+	)
+}
+
+pub func test_a_search_whose_hi_moves_up = (ref Tester t) {
+	t.expect_error(
+		"import System
+		"
+		"
+		"func find = (List<int> xs, int v, out int) {
+		"	var lo = 0
+		"	var hi = xs.length
+		"	while lo < hi {
+		"		const mid = lo + (hi - lo) / 2
+		"		if xs.at(mid) < v { hi = mid + 2 } else { hi = mid }
+		"	}
+		"	return lo
+		"}
+		"
+		"pub func main = () {
+		"}",
+		"parameter_constraint_not_verified",
+		9,
+	)
+}
+
+pub func test_counting_down_past_the_start = (ref Tester t) {
+	t.expect_error(
+		"import System
+		"
+		"func sum = (int[] xs, out int) {
+		"	var total = 0
+		"	var n = xs.length
+		"	while n >= 0 {
+		"		total += xs.at(n - 1)
+		"		n -= 1
+		"	}
+		"	return total
+		"}
+		"
+		"pub func main = () {
+		"}",
+		"parameter_constraint_not_verified",
+		7,
+	)
+}
+
+pub func test_counting_down_a_list_that_shrinks = (ref Tester t) {
+	t.expect_error(
+		"import System
+		"
+		"func sum = (ref List<int> xs, out int) {
+		"	var total = 0
+		"	var n = xs.length
+		"	while n > 0 {
+		"		total += xs.at(n - 1)
+		"		xs.clear()
+		"		n -= 1
+		"	}
+		"	return total
+		"}
+		"
+		"pub func main = () {
+		"}",
+		"parameter_constraint_not_verified",
+		7,
+	)
+}
+
+pub func test_a_grid_whose_size_may_wrap = (ref Tester t) {
+	t.expect_error(
+		"import System
+		"
+		"
+		"func cell = (int[] px, int w, int h, int x, int y, out int) {
+		"	if x >= 0 && x < w && y >= 0 && y < h && px.length == w * h { return px.at(y * w + x) }
+		"	return -1
+		"}
+		"
+		"pub func main = () {
+		"}",
+		"parameter_constraint_not_verified",
+		5,
+	)
+}
+
+pub func test_a_grid_of_int32_whose_size_may_wrap = (ref Tester t) {
+	t.expect_error(
+		"import System
+		"
+		"
+		"func cell = (int[] px, int32 w, int32 h, int32 x, int32 y, out int) {
+		"	if w <= 100000 && h <= 100000 && x >= 0 && x < w && y >= 0 && y < h && px.length == w * h { return px.at(y * w + x) }
+		"	return -1
+		"}
+		"
+		"pub func main = () {
+		"}",
+		"parameter_constraint_not_verified",
+		5,
+	)
+}
+
+pub func test_a_grid_without_x_0 = (ref Tester t) {
+	t.expect_error(
+		"import System
+		"
+		"
+		"func cell = (int[] px, int w, int h, int x, int y, out int) {
+		"	if w <= 10000 && h <= 10000 && x < w && y >= 0 && y < h && px.length == w * h { return px.at(y * w + x) }
+		"	return -1
+		"}
+		"
+		"pub func main = () {
+		"}",
+		"parameter_constraint_not_verified",
+		5,
+	)
+}
+
+pub func test_a_grid_with_y_h = (ref Tester t) {
+	t.expect_error(
+		"import System
+		"
+		"
+		"func cell = (int[] px, int w, int h, int x, int y, out int) {
+		"	if w <= 10000 && h <= 10000 && x >= 0 && x < w && y >= 0 && y <= h && px.length == w * h { return px.at(y * w + x) }
+		"	return -1
+		"}
+		"
+		"pub func main = () {
+		"}",
+		"parameter_constraint_not_verified",
+		5,
+	)
+}
+
+pub func test_a_grid_with_x_w = (ref Tester t) {
+	t.expect_error(
+		"import System
+		"
+		"
+		"func cell = (int[] px, int w, int h, int x, int y, out int) {
+		"	if w <= 10000 && h <= 10000 && x >= 0 && x <= w && y >= 0 && y < h && px.length == w * h { return px.at(y * w + x) }
+		"	return -1
+		"}
+		"
+		"pub func main = () {
+		"}",
+		"parameter_constraint_not_verified",
+		5,
+	)
+}
+
+pub func test_a_grid_indexed_by_the_wrong_side = (ref Tester t) {
+	t.expect_error(
+		"import System
+		"
+		"
+		"func cell = (int[] px, int w, int h, int x, int y, out int) {
+		"	if w <= 10000 && h <= 10000 && x >= 0 && x < w && y >= 0 && y < h && px.length == w * h { return px.at(y * h + x) }
+		"	return -1
+		"}
+		"
+		"pub func main = () {
+		"}",
+		"parameter_constraint_not_verified",
+		5,
+	)
+}
+
+pub func test_a_grid_whose_width_changed = (ref Tester t) {
+	t.expect_error(
+		"import System
+		"
+		"func cell = (int[] px, int width, int h, int x, int y, out int) {
+		"	var w = width
+		"	if w <= 10000 && h <= 10000 && x >= 0 && x < w && y >= 0 && y < h && px.length == w * h {
+		"		w += 1
+		"		return px.at(y * w + x)
+		"	}
+		"	return -1
+		"}
+		"
+		"pub func main = () {
+		"}",
+		"parameter_constraint_not_verified",
+		7,
+	)
+}
+
+pub func test_wrapping_round_an_empty_list = (ref Tester t) {
+	t.expect_error(
+		"import System
+		"
+		"func spin = (List<int> xs, int k, out int) {
+		"	var a = 0
+		"	var total = 0
+		"	if xs.length > 0 {
+		"		for i of 0..9 {
+		"			total += xs.at(a)
+		"			a = (a + 1) % 7
+		"		}
+		"	}
+		"	return total
+		"}
+		"
+		"pub func main = () {
+		"}",
+		"parameter_constraint_not_verified",
+		8,
+	)
+}
+
+pub func test_wrapping_an_index_that_starts_anywhere = (ref Tester t) {
+	t.expect_error(
+		"import System
+		"
+		"func spin = (List<int> xs, int k, out int) {
+		"	var a = k
+		"	var total = 0
+		"	if xs.length > 0 {
+		"		for i of 0..9 {
+		"			total += xs.at(a)
+		"			a = (a + 1) % xs.length
+		"		}
+		"	}
+		"	return total
+		"}
+		"
+		"pub func main = () {
+		"}",
+		"parameter_constraint_not_verified",
+		8,
+	)
+}
+
+pub func test_wrapping_backwards = (ref Tester t) {
+	t.expect_error(
+		"import System
+		"
+		"func spin = (List<int> xs, int k, out int) {
+		"	var a = 0
+		"	var total = 0
+		"	if xs.length > 0 {
+		"		for i of 0..9 {
+		"			total += xs.at(a)
+		"			a = (a - 1) % xs.length
+		"		}
+		"	}
+		"	return total
+		"}
+		"
+		"pub func main = () {
+		"}",
+		"parameter_constraint_not_verified",
+		8,
+	)
+}
+
+pub func test_wrapping_but_set_to_something_else_as_well = (ref Tester t) {
+	t.expect_error(
+		"import System
+		"
+		"func spin = (List<int> xs, int k, out int) {
+		"	var a = 0
+		"	var total = 0
+		"	if xs.length > 0 {
+		"		for i of 0..9 {
+		"			total += xs.at(a)
+		"			a = (a + 1) % xs.length
+		"			if total > 5 { a = k }
+		"		}
+		"	}
+		"	return total
+		"}
+		"
+		"pub func main = () {
+		"}",
+		"parameter_constraint_not_verified",
+		8,
+	)
+}
+
+pub func test_a_counter_that_steps_by_two_after_its_loop = (ref Tester t) {
+	t.expect_error(
+		"import System
+		"
+		"func scan = (List<int> xs, out int) {
+		"	var j = 0
+		"	while j < xs.length {
+		"		j += 2
+		"	}
+		"	if j > 0 { return xs.at(j - 1) }
+		"	return 0
+		"}
+		"
+		"pub func main = () {
+		"}",
+		"parameter_constraint_not_verified",
+		8,
+	)
+}
+
+pub func test_a_counter_that_steps_twice_after_its_loop = (ref Tester t) {
+	t.expect_error(
+		"import System
+		"
+		"func scan = (List<int> xs, out int) {
+		"	var j = 0
+		"	while j < xs.length {
+		"		j += 1
+		"		if xs.length > 3 { j += 1 }
+		"	}
+		"	if j > 0 { return xs.at(j - 1) }
+		"	return 0
+		"}
+		"
+		"pub func main = () {
+		"}",
+		"parameter_constraint_not_verified",
+		9,
+	)
+}
+
+pub func test_a_counter_after_its_loop_once_the_list_has_shrunk = (ref Tester t) {
+	t.expect_error(
+		"import System
+		"
+		"func scan = (ref List<int> xs, out int) {
+		"	var j = 0
+		"	while j < xs.length {
+		"		j += 1
+		"		const _gone = xs.remove_at_or_panic(0)
+		"	}
+		"	if j > 0 { return xs.at(j - 1) }
+		"	return 0
+		"}
+		"
+		"pub func main = () {
+		"}",
+		"parameter_constraint_not_verified",
+		9,
+	)
+}
+
+pub func test_a_counter_after_its_loop_at_the_end_itself = (ref Tester t) {
+	t.expect_error(
+		"import System
+		"
+		"func scan = (List<int> xs, out int) {
+		"	var j = 0
+		"	while j < xs.length {
+		"		j += 1
+		"	}
+		"	return xs.at(j)
+		"}
+		"
+		"pub func main = () {
+		"}",
+		"parameter_constraint_not_satisfied",
+		8,
+	)
+}
+
+pub func test_one_row_too_many = (ref Tester t) {
+	t.expect_error(
+		"import System
+		"
+		"func row = (int[] px, int w, int h, out int) {
+		"	var total = 0
+		"	if w > 0 && h > 0 && w <= 10000 && h <= 10000 && w * h <= px.length {
+		"		for y of 0..(h + 1) {
+		"			const start = y * w
+		"			for x of 0..w {
+		"				total += px.at(start + x)
+		"			}
+		"		}
+		"	}
+		"	return total
+		"}
+		"
+		"pub func main = () {
+		"}",
+		"parameter_constraint_not_verified",
+		9,
+	)
+}
+
+pub func test_a_midpoint_is_only_below_hi_if_hi_lo_fits = (ref Tester t) {
+	t.expect_compiles(
+		"import System
+		"
+		"func mid = (int lo, int hi: lo >= 0 && lo < hi, out int: out < hi) {
+		"	return lo + (hi - lo) / 2
+		"}
+		"
+		"pub func main = () {
+		"}",
+	)
+}
+
+// a midpoint is only below hi if hi - lo fits
+pub func test_a_midpoint_is_only_below_hi_if_hi_lo_fits_2 = (ref Tester t) {
+	t.expect_error(
+		"import System
+		"
+		"func mid = (int lo, int hi: lo < hi, out int: out < hi) {
+		"	return lo + (hi - lo) / 2
+		"}
+		"
+		"pub func main = () {
+		"}",
+		"return_constraint_not_verified",
+		4,
+	)
+}
+
+// a struct's own length field, method or copy isn't an index until it is above zero
+pub func test_a_struct_s_own_length_field_method_or_copy_isn_t_an_index_until = (ref Tester t) {
+	t.expect_error(
+		"import System
+		"
+		"struct Ruler {
+		"	var int length
+		"	func count = (self, out int) => self.length
+		"	func own = (self, int[] px, out int) {
+		"		if self.length < px.length { return px.at(self.length) }
+		"		return 0
+		"	}
+		"}
+		"func f = (Ruler r, int[] px, out int) {
+		"
+		"	if r.length < px.length { return px.at(r.length) }
+		"	return 0
+		"}
+		"
+		"pub func main = () {
+		"}",
+		"parameter_constraint_not_verified",
+		7,
+	)
+}
+
+// a struct's own length field, method or copy isn't an index until it is above zero
+pub func test_a_struct_s_own_length_field_method_or_copy_isn_t_an_index_until_2 = (ref Tester t) {
+	t.expect_compiles(
+		"import System
+		"
+		"struct Ruler {
+		"	var int length
+		"	func count = (self, out int) => self.length
+		"	func own = (self, int[] px, out int) {
+		"		if self.length >= 0 && self.length < px.length { return px.at(self.length) }
+		"		return 0
+		"	}
+		"}
+		"func f = (Ruler r, int[] px, out int) {
+		"
+		"	if r.length >= 0 && r.length < px.length { return px.at(r.length) }
+		"	return 0
+		"}
+		"
+		"pub func main = () {
+		"}",
+	)
+}
+
+// a struct's own length field, method or copy isn't an index until it is above zero
+pub func test_a_struct_s_own_length_field_method_or_copy_isn_t_an_index_until_3 = (ref Tester t) {
+	t.expect_error(
+		"import System
+		"
+		"struct Ruler {
+		"	var int length
+		"	func count = (self, out int) => self.length
+		"	func own = (self, int[] px, out int) {
+		"		if self.length < px.length { return px.at(self.length) }
+		"		return 0
+		"	}
+		"}
+		"func f = (Ruler r, int[] px, out int) {
+		"	const n = r.length
+		"	if n < px.length { return px.at(n) }
+		"	return 0
+		"}
+		"
+		"pub func main = () {
+		"}",
+		"parameter_constraint_not_verified",
+		7,
+	)
+}
+
+// a struct's own length field, method or copy isn't an index until it is above zero
+pub func test_a_struct_s_own_length_field_method_or_copy_isn_t_an_index_until_4 = (ref Tester t) {
+	t.expect_compiles(
+		"import System
+		"
+		"struct Ruler {
+		"	var int length
+		"	func count = (self, out int) => self.length
+		"	func own = (self, int[] px, out int) {
+		"		if self.length >= 0 && self.length < px.length { return px.at(self.length) }
+		"		return 0
+		"	}
+		"}
+		"func f = (Ruler r, int[] px, out int) {
+		"	const n = r.length
+		"	if n >= 0 && n < px.length { return px.at(n) }
+		"	return 0
+		"}
+		"
+		"pub func main = () {
+		"}",
+	)
+}
+
+// a struct's own length field, method or copy isn't an index until it is above zero
+pub func test_a_struct_s_own_length_field_method_or_copy_isn_t_an_index_until_5 = (ref Tester t) {
+	t.expect_error(
+		"import System
+		"
+		"struct Ruler {
+		"	var int length
+		"	func count = (self, out int) => self.length
+		"	func own = (self, int[] px, out int) {
+		"		if self.length < px.length { return px.at(self.length) }
+		"		return 0
+		"	}
+		"}
+		"func f = (Ruler r, int[] px, out int) {
+		"	const n = r.count()
+		"	if n < px.length { return px.at(n) }
+		"	return 0
+		"}
+		"
+		"pub func main = () {
+		"}",
+		"parameter_constraint_not_verified",
+		7,
+	)
+}
+
+// a struct's own length field, method or copy isn't an index until it is above zero
+pub func test_a_struct_s_own_length_field_method_or_copy_isn_t_an_index_until_6 = (ref Tester t) {
+	t.expect_compiles(
+		"import System
+		"
+		"struct Ruler {
+		"	var int length
+		"	func count = (self, out int) => self.length
+		"	func own = (self, int[] px, out int) {
+		"		if self.length >= 0 && self.length < px.length { return px.at(self.length) }
+		"		return 0
+		"	}
+		"}
+		"func f = (Ruler r, int[] px, out int) {
+		"	const n = r.count()
+		"	if n >= 0 && n < px.length { return px.at(n) }
+		"	return 0
+		"}
+		"
+		"pub func main = () {
+		"}",
+	)
+}
+
+pub func test_a_struct_s_own_length_field_may_be_negative = (ref Tester t) {
+	t.expect_error(
+		"import System
+		"
+		"struct Ruler {
+		"	var int length
+		"	var int count
+		"}
+		"func f = (Ruler r, int[] px, int x, out int) {
+		"	if x > r.length && x < px.length { return px.at(x) }
+		"	return 0
+		"}
+		"
+		"pub func main = () {
+		"}",
+		"parameter_constraint_not_verified",
+		8,
+	)
+}
+
+// a struct's own length field may be negative
+pub func test_a_struct_s_own_length_field_may_be_negative_2 = (ref Tester t) {
+	t.expect_error(
+		"import System
+		"
+		"struct Ruler {
+		"	var int length
+		"	var int count
+		"}
+		"func f = (Ruler r, int[] px, int x, out int) {
+		"	if x > r.count && x < px.length { return px.at(x) }
+		"	return 0
+		"}
+		"
+		"pub func main = () {
+		"}",
+		"parameter_constraint_not_verified",
+		8,
+	)
+}
+
+// a struct's own length field may be negative
+pub func test_a_struct_s_own_length_field_may_be_negative_3 = (ref Tester t) {
+	t.expect_compiles(
+		"import System
+		"
+		"struct Ruler {
+		"	var int length
+		"	var int count
+		"}
+		"func f = (Ruler r, int[] px, int x, out int) {
+		"	if r.length >= 0 && x > r.length && x < px.length { return px.at(x) }
+		"	return 0
+		"}
+		"
+		"pub func main = () {
+		"}",
+	)
+}
+
+// a struct's own length field may be negative
+pub func test_a_struct_s_own_length_field_may_be_negative_4 = (ref Tester t) {
+	t.expect_compiles(
+		"import System
+		"
+		"struct Ruler {
+		"	var int length
+		"	var int count
+		"}
+		"func f = (List<int> r, int[] px, int x, out int) {
+		"	if x > r.length && x < px.length { return px.at(x) }
+		"	return 0
+		"}
+		"
+		"pub func main = () {
+		"}",
+	)
+}
+
+// a struct's own length field may be negative
+pub func test_a_struct_s_own_length_field_may_be_negative_5 = (ref Tester t) {
+	t.expect_compiles(
+		"import System
+		"
+		"struct Ruler {
+		"	var int length
+		"	var int count
+		"}
+		"func f = (string r, int[] px, int x, out int) {
+		"	if x > r.length && x < px.length { return px.at(x) }
+		"	return 0
+		"}
+		"
+		"pub func main = () {
+		"}",
+	)
+}
+
+pub func test_searches_countdowns_and_grids_read_the_right_elements = (ref Tester t) {
+	func lower_bound = (List<int> xs, int v, out int) {
+		var lo = 0
+		var hi = xs.length
+		while lo < hi {
+			const mid = lo + (hi - lo) / 2
+			if xs.at(mid) < v { lo = mid + 1 } else { hi = mid }
+		}
+		return lo
+	}
+
+	func sum_down = (int[] xs, out int) {
+		var total = 0
+		var n = xs.length
+		while n > 0 {
+			total = total * 10 + xs.at(n - 1)
+			n -= 1
+		}
+		return total
+	}
+
+	func spin = (int[] xs, int times, out int) {
+		var a = 0
+		var total = 0
+		if xs.length > 0 {
+			for i of 0..times {
+				total = total * 10 + xs.at(a)
+				a = (a + 1) % xs.length
+			}
+		}
+		return total
+	}
+
+	func first_word = (string s, out int) {
+		var j = 0
+		while j < s.length && s.at(j) != ' ' {
+			j += 1
+		}
+		view word = s.slice(0, j)
+		return word.length
+	}
+
+	func cell = (int[] px, int w, int h, int x, int y, out int) {
+		if w <= 10000 && h <= 10000 && x >= 0 && x < w && y >= 0 && y < h && px.length == w * h { return px.at(y * w + x) }
+		return -1
+	}
+
+	func main = () {
+		const xs = [1, 3, 5, 7]
+		var list = List<int>()
+		list.push(2)
+		list.push(4)
+		list.push(6)
+		Console.write_line("\{lower_bound(list, 1)} \{lower_bound(list, 5)} \{lower_bound(list, 9)}")
+		Console.write_line("\{sum_down(xs)} \{spin(xs, 6)}")
+		Console.write_line("\{first_word("two words")} \{first_word("one")} \{first_word("")}")
+		Console.write_line("\{cell(xs, 2, 2, 1, 0)} \{cell(xs, 2, 2, 0, 1)} \{cell(xs, 2, 2, 2, 1)}")
+	}
+	main()
+	t.expect_output("0 2 3\n7531 135713\n3 3 0\n3 5 -1\n")
+}

@@ -1,0 +1,349 @@
+import System
+import System::Test
+
+pub func test_declare_tuple_and_access_fields = (ref Tester t) {
+	var [int, string] things = [42, "answer"]
+	Console.write("\{things._0} \{things._1}")
+	t.expect_output("42 answer")
+}
+
+pub func test_infer_tuple_type_from_heterogeneous_value = (ref Tester t) {
+	var things = [1, "first"]
+	Console.write("\{things._0} \{things._1}")
+	t.expect_output("1 first")
+}
+
+pub func test_tuple_with_three_different_types = (ref Tester t) {
+	var triple = [42, "hello", true]
+	Console.write("\{triple._0} \{triple._1} \{triple._2}")
+	t.expect_output("42 hello true")
+}
+
+pub func test_tuple_returned_from_function = (ref Tester t) {
+	func make_pair = (int a, int b, out [int, int]) {
+		return [a, b]
+	}
+	const p = make_pair(10, 20)
+	Console.write("\{p._0} \{p._1}")
+	t.expect_output("10 20")
+}
+
+pub func test_tuple_reassignment = (ref Tester t) {
+	var [int, string] things = [1, "old"]
+	things = [2, "new"]
+	Console.write("\{things._0} \{things._1}")
+	t.expect_output("2 new")
+}
+
+// The trailing pair._1 proves the SOURCE tuple survives the concat —
+// the result's string field is a copy, not an alias (the audit run
+// would flag a double free otherwise).
+pub func test_tuple_concatenation_with = (ref Tester t) {
+	var pair = [1, "a"]
+	var quad = pair + [2, true]
+	Console.write("\{quad._0} \{quad._1} \{quad._2} \{quad._3} \{pair._1}")
+	t.expect_output("1 a 2 true a")
+}
+
+pub func test_tuple_concatenation_chained = (ref Tester tester) {
+	var t = [1, "a"] + [2, "b"] + [3, "c"]
+	Console.write("\{t._0} \{t._2} \{t._4}")
+	tester.expect_output("1 2 3")
+}
+
+// aarch64 regression: a literal-returning callee used to hand the
+// tuple ctor a rodata pointer that the field teardown freed.
+pub func test_call_result_string_elements_own_heap_storage = (ref Tester tester) {
+	func make_str = (out string) {
+		return "zz"
+	}
+	var t = [1, make_str()]
+	Console.write("\{t._0} \{t._1}")
+	tester.expect_output("1 zz")
+}
+
+pub func test_call_result_string_elements_in_several_positions = (ref Tester t) {
+	func make_str = (out string) {
+		return "zz"
+	}
+	var a = [make_str(), 1]
+	var b = [1, make_str(), true]
+	Console.write("\{a._0} \{a._1} \{b._0} \{b._1} \{b._2}")
+	t.expect_output("zz 1 1 zz true")
+}
+
+pub func test_tuple_concatenation_under_tuple_annotation = (ref Tester tester) {
+	var [int, string, int] t = [1, "a"] + [2]
+	Console.write("\{t._0} \{t._1} \{t._2}")
+	tester.expect_output("1 a 2")
+}
+
+pub func test_destructure_tuple_from_function_call = (ref Tester t) {
+	func get_person = (int id, out [string, int]) {
+		return ["Andrew", id + 100]
+	}
+	var [name, id] = get_person(12)
+	Console.write("\{name} \{id}")
+	t.expect_output("Andrew 112")
+}
+
+pub func test_destructure_three_element_tuple = (ref Tester t) {
+	func get_record = (int id, out [int, string, bool]) {
+		return [id, "rec", true]
+	}
+	var [num, label, active] = get_record(7)
+	Console.write("\{num} \{label} \{active}")
+	t.expect_output("7 rec true")
+}
+
+pub func test_destructure_tuple_literal_directly = (ref Tester t) {
+	var [a, b] = [11, "hello"]
+	Console.write("\{a} \{b}")
+	t.expect_output("11 hello")
+}
+
+pub func test_discard_tuple_element_with_underscore = (ref Tester t) {
+	var [a, _, c] = [10, "mid", true]
+	Console.write("\{a} \{c}")
+	t.expect_output("10 true")
+}
+
+// Each element shape owns differently: a fresh call result and a
+// concatenation are owned by the binding, a literal stays static, a
+// moved local transfers, and a borrowed call result stays a view.
+pub func test_destructure_tuple_literal_string_element_shapes = (ref Tester t) {
+	func make_str = (out string) {
+		return "z" + "z"
+	}
+	func borrow = (string s, out string) {
+		return s
+	}
+	var [a, b] = [1, make_str()]
+	var [c, d] = [2, "lit"]
+	var s = make_str()
+	var [e, f] = [3, mv s]
+	var keep = make_str()
+	var [g, h] = [4, borrow(keep)]
+	var [i, j] = [5, "x" + make_str()]
+	Console.write("\{a} \{b} \{c} \{d} \{e} \{f} \{g} \{h} \{keep} \{i} \{j}")
+	t.expect_output("1 zz 2 lit 3 zz 4 zz zz 5 xzz")
+}
+
+pub func test_variadic_tuple_parameter_sum = (ref Tester t) {
+	func sum_pairs = (...[int, int] pairs, out int) {
+		var total = 0
+		var i = 0
+		while i < pairs.length {
+			total = total + pairs.at(i)._0 + pairs.at(i)._1
+			i = i + 1
+		}
+		return total
+	}
+	const result = sum_pairs([1, 2], [3, 4])
+	Console.write("\{result}")
+	t.expect_output("10")
+}
+
+pub func test_variadic_tuple_with_mixed_types = (ref Tester t) {
+	func first_parts = (...[string, int] pairs, out string) {
+		var result = ">"
+		var i = 0
+		while i < pairs.length {
+			result = result + pairs.at(i)._0
+			i = i + 1
+		}
+		return result
+	}
+	const out_str = first_parts(["count", 1], ["sum", 2])
+	Console.write("\{out_str}")
+	t.expect_output(">countsum")
+}
+
+pub func test_variadic_tuple_with_zero_args = (ref Tester t) {
+	func count_pairs = (...[int, int] pairs, out int) {
+		return pairs.length
+	}
+	const n = count_pairs()
+	Console.write("\{n}")
+	t.expect_output("0")
+}
+
+pub func test_variadic_tuple_mixed_with_fixed_param = (ref Tester t) {
+	func sum_with_base = (int base, ...[int, int] pairs, out int) {
+		var total = base
+		var i = 0
+		while i < pairs.length {
+			total = total + pairs.at(i)._0 + pairs.at(i)._1
+			i = i + 1
+		}
+		return total
+	}
+	const result = sum_with_base(100, [1, 2], [3, 4])
+	Console.write("\{result}")
+	t.expect_output("110")
+}
+
+pub func test_nested_tuple_access = (ref Tester t) {
+	func swap = ([int, int] pair, out [int, int]) {
+		return [pair._1, pair._0]
+	}
+	const p = swap ([1, 2])
+	Console.write("\{p._0} \{p._1}")
+	t.expect_output("2 1")
+}
+
+pub func test_tuple_as_struct_field = (ref Tester t) {
+	struct Container {
+		mv [int, string] payload
+	}
+	const c = Container([99, "bottles"])
+	Console.write("\{c.payload._0} \{c.payload._1}")
+	t.expect_output("99 bottles")
+}
+
+pub func test_nested_tuple_in_var_declaration = (ref Tester t) {
+	var [[int, string], bool] x = [[1, "a"], true]
+	Console.write("\{x._0._0} \{x._0._1} \{x._1}")
+	t.expect_output("1 a true")
+}
+
+pub func test_nested_tuple_as_struct_field = (ref Tester t) {
+	mv struct Container {
+		mv [[int, string], bool] payload
+	}
+	const c = Container([[99, "bottles"], true])
+	Console.write("\{c.payload._0._0} \{c.payload._0._1} \{c.payload._1}")
+	t.expect_output("99 bottles true")
+}
+
+pub func test_triple_nested_tuple = (ref Tester t) {
+	var [[[int, string], bool], float] deep = [[[1, "a"], true], 3.14]
+	Console.write("\{deep._0._0._0} \{deep._0._0._1} \{deep._0._1} \{deep._1}")
+	t.expect_output("1 a true 3.14")
+}
+
+pub func test_nested_tuple_as_function_return_type = (ref Tester t) {
+	func make_nested = (out [[int, string], bool]) {
+		return [[42, "nested"], false]
+	}
+	const r = make_nested()
+	Console.write("\{r._0._0} \{r._0._1} \{r._1}")
+	t.expect_output("42 nested false")
+}
+
+pub func test_nested_tuple_two_step_access = (ref Tester t) {
+	var [[int, string], bool] x = [[1, "a"], true]
+	// B1 cutover: the inner tuple is mv (string element) — the field read
+	// transfers with a revalidating swap replacement.
+	var inner = mv x._0 swap [0, ""]
+	Console.write("\{inner._0} \{inner._1} \{x._1}")
+	t.expect_output("1 a true")
+}
+
+pub func test_anon_struct_inside_tuple = (ref Tester tester) {
+	var t = [[name = "x", n = 1], true]
+	Console.write("\{t._0.name} \{t._0.n} \{t._1}")
+	tester.expect_output("x 1 true")
+}
+
+// No `mv` written anywhere: the return literal's elements are at
+// their last use, so the literal TRANSFERS them (the check's
+// literal-element last-use stamp + tuple-element ownership rule) —
+// and the destructuring bindings off the returned temp own their
+// lists (the temp dies after the bindings). Runs under audit on
+// both backends: any double-free or leak of the transferred buffers
+// fails the test.
+pub func test_tuple_literal_transfers_ownership_by_last_use_inference = (ref Tester tester) {
+	func make = (out [List<string>, List<int>]) {
+		var t = List<string>()
+		t.push("hello")
+		var c = List<int>()
+		c.push(7)
+		return [t, c]
+	}
+
+	func main = () {
+		var [a, b] = make()
+		Console.write_line("\{a.length} \{a.at_or_panic(0)} \{b.at_or_panic(0)}")
+	}
+	main()
+	tester.expect_output("1 hello 7\n")
+}
+
+// A NAMED source keeps the explicit form: plain bindings would be
+// views into a live local (dangling), so `mv` transfers.
+pub func test_explicit_mv_destructuring_from_a_named_source = (ref Tester tester) {
+	func main = () {
+		var t = List<string>()
+		t.push("hello")
+		var c = List<int>()
+		c.push(7)
+		var pair = [mv t, mv c]
+		var [mv a, mv b] = pair
+		Console.write_line("\{a.length} \{a.at_or_panic(0)} \{b.at_or_panic(0)}")
+	}
+	main()
+	tester.expect_output("1 hello 7\n")
+}
+
+// The moved element transfers (t is at its last use — nothing reads it
+// after the literal); the scalar element stays a plain copy. The
+// source `t` must not be read after the transfer — and it is not.
+pub func test_partial_mv_destructuring_keeps_the_source_usable = (ref Tester tester) {
+	func main = () {
+		var t = List<string>()
+		t.push("hello")
+		var [mv a, n] = [mv t, 42]
+		Console.write_line("\{a.at_or_panic(0)} \{n}")
+	}
+	main()
+	tester.expect_output("hello 42\n")
+}
+
+pub func test_returns_int_int_from_a_arch_raw_block_on_both_backends = (ref Tester t) {
+	t.expect_error(
+		"import System
+		"
+		"func dims = (int a, int b, out [int, int]) {
+		"	#if META.platform == \"macos\" {
+		"		#raw(\"c\") {
+		"			struct _Tuple_int_int r;
+		"			r._0 = a * 2;
+		"			r._1 = b * 3;
+		"			return r;
+		"		}
+		"	}
+		"}
+		"
+		"pub func main = () {
+		"	var [w, h] = dims(4, 5)
+		"	Console.write(\"\\{w} \\{h}\")
+		"}",
+		"raw_reserved",
+		5,
+	)
+}
+
+pub func test_tuple_result_is_destructured_and_each_field_used = (ref Tester t) {
+	t.expect_error(
+		"import System
+		"
+		"func dims = (int a, out [int, int]) {
+		"	#if META.platform == \"macos\" {
+		"		#raw(\"c\") {
+		"			struct _Tuple_int_int r;
+		"			r._0 = a + 1;
+		"			r._1 = a + 2;
+		"			return r;
+		"		}
+		"	}
+		"}
+		"
+		"pub func main = () {
+		"	var [w, h] = dims(10)
+		"	Console.write(\"\\{w} \\{h}\")
+		"}",
+		"raw_reserved",
+		5,
+	)
+}

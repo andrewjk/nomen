@@ -1,0 +1,1570 @@
+import System
+import System::Test
+
+pub func test_view_string_and_view_array_string = (ref Tester tester) {
+	func count = (view string[] words, out int) {
+		var t = 0
+		for w of words {
+			t = t + w.length
+		}
+		return t + words.length
+	}
+	func first = (view Array<string> words, out string) {
+		var r = ""
+		for w of words {
+			r = w.copy()
+		}
+		return r
+	}
+	func main = () {
+		const words = ["a", "bb", "ccc"]
+		var heap = Array<string>("x" + "yz", "w")
+		Console.write_line("\{count(words.slice(0, 2))} \{first(words.slice(1, 3))} \{count(heap.slice(0, 2))}")
+	}
+	main()
+	tester.expect_output("5 ccc 6\n")
+}
+
+pub func test_a_view_of_chars_is_not_a_view_string = (ref Tester t) {
+	t.expect_error(
+		"func f = (view string[] v, out int) {
+		"	return v.length
+		"}
+		"const s = \"abc\"
+		"const n = f(s.slice(0, 2))",
+		"type_mismatch",
+		5,
+	)
+}
+
+pub func test_a_string_is_not_a_view_string = (ref Tester t) {
+	t.expect_error(
+		"func f = (view string[] v, out int) {
+		"	return v.length
+		"}
+		"const n = f(\"abc\")",
+		"type_mismatch",
+		4,
+	)
+}
+
+pub func test_a_view_has_no_fixed_length = (ref Tester t) {
+	t.expect_error(
+		"func f = (view string[3] v, out int) {
+		"	return v.length
+		"}",
+		"view_fixed_or_nullable",
+		1,
+	)
+}
+
+pub func test_view_int_is_view_int_and_view_int_views_rows = (ref Tester tester) {
+	func g = (view int[] v, out int) {
+		var t = 0
+		for x of v {
+			t = t + x
+		}
+		return t
+	}
+	func h = (view int v, out int) {
+		return g(v)
+	}
+	func k = (view int[][] rows, out int) {
+		var t = 0
+		for r of rows {
+			t = t + r.length
+		}
+		return t
+	}
+	func main = () {
+		const ints = [1, 2, 3]
+		const grid = [[1, 2], [3], [4, 5, 6]]
+		Console.write_line("\{g(ints.slice(0, 2))} \{h(ints.slice(1, 3))} \{k(grid.slice(0, 2))}")
+	}
+	main()
+	tester.expect_output("3 5 3\n")
+}
+
+pub func test_constructor_stores_a_borrowed_slice = (ref Tester t) {
+	struct Line {
+		var view string text
+		var start = 0
+	}
+
+	var doc = "hello world"
+	if doc.length == 11 {
+		var line = Line(doc.slice(0, 5))
+		Console.write("\{line.text.length}")
+		Console.write(line.text.to_string())
+		Console.write(line.text.at(1).to_string())
+	}
+	t.expect_output("5helloe")
+}
+
+pub func test_defaulted_view_field_empty_literal = (ref Tester t) {
+	struct Span {
+		var view string text = ""
+		var start = 0
+		var len = 0
+	}
+	var doc = "hello"
+	if doc.length == 5 {
+		var s = Span()
+		s.text = doc.slice(1, 4)
+		Console.write(s.text.to_string())
+	}
+	t.expect_output("ell")
+}
+
+pub func test_field_reassignment_re_points_the_borrow = (ref Tester t) {
+	struct Line {
+		var view string text
+		var start = 0
+	}
+
+	var doc = "hello world"
+	if doc.length == 11 {
+		var line = Line(doc.slice(0, 5))
+		line.text = doc.slice(6, 11)
+		Console.write(line.text.to_string())
+		Console.write("\{line.text.length}")
+	}
+	t.expect_output("world5")
+}
+
+pub func test_length_on_a_view_field = (ref Tester t) {
+	struct Line {
+		var view string text
+		var start = 0
+	}
+
+	var doc = "abcdef"
+	if doc.length == 6 {
+		var line = Line(doc.slice(2, 6))
+		Console.write("\{line.text.length}")
+	}
+	t.expect_output("4")
+}
+
+pub func test_struct_copy_copies_the_borrow = (ref Tester t) {
+	struct Line {
+		var view string text
+		var start = 0
+	}
+
+	var doc = "hello"
+	if doc.length == 5 {
+		var a = Line(doc.slice(1, 4))
+		var Line b = a
+		b.text = a.text
+		Console.write(b.text.to_string())
+		Console.write("\{b.start}")
+	}
+	t.expect_output("ell0")
+}
+
+pub func test_view_field_alongside_an_owned_string_field = (ref Tester t) {
+	mv struct Mixed {
+		var view string borrowed
+		mv string owned
+	}
+	var doc = "source"
+	if doc.length == 6 {
+		var m = Mixed(doc.slice(0, 3), doc.to_string())
+		Console.write(m.borrowed.to_string())
+		Console.write(m.owned.to_string())
+	}
+	t.expect_output("sousource")
+}
+
+pub func test_method_returning_a_self_rooted_view_field = (ref Tester tester) {
+	struct Token {
+		var view string src
+
+		pub func head = (self, out view string) {
+			return self.src
+		}
+	}
+	var doc = "xyz"
+	if doc.length == 3 {
+		var t = Token(doc.slice(1, 3))
+		Console.write(t.src.to_string())
+		Console.write(t.head().to_string())
+	}
+	tester.expect_output("yzyz")
+}
+
+pub func test_view_int_field_over_an_int_array = (ref Tester t) {
+	struct Window {
+		var view int values
+	}
+	var int[] nums = [10, 20, 30, 40]
+	if nums.length == 4 {
+		var w = Window(nums.slice(1, 3))
+		Console.write("\{w.values.length}")
+		Console.write("\{w.values.at(0)}")
+	}
+	t.expect_output("220")
+}
+
+pub func test_declaring_the_todo_s_line_struct_is_accepted = (ref Tester t) {
+	pub struct Line {
+		var view string text = ""
+		var start = 0
+		var len = 0
+	}
+	func main = () { Console.write("x") }
+	main()
+	t.expect_output("x")
+}
+
+pub func test_returning_a_struct_whose_view_field_borrows_a_local_is_rejected = (ref Tester t) {
+	t.expect_error(
+		"import System
+		"struct Line {
+		"	var view string text
+		"}
+		"func make_line = (out Line) {
+		"	var string doc = \"hello\"
+		"	return Line(doc.slice(0, 2))
+		"}
+		"pub func main = () { Console.write(\"x\") }",
+		"cannot_return_view",
+		7,
+	)
+}
+
+pub func test_returning_a_pre_built_struct_with_a_local_borrow_is_rejected = (ref Tester t) {
+	t.expect_error(
+		"import System
+		"struct Line {
+		"	var view string text
+		"}
+		"func make_line = (out Line) {
+		"	var string doc = \"hello\"
+		"	var Line l = Line(doc.slice(0, 2))
+		"	return l
+		"}
+		"pub func main = () { Console.write(\"x\") }",
+		"cannot_return_view",
+		8,
+	)
+}
+
+pub func test_reading_a_view_field_after_reassigning_its_source_is_rejected = (ref Tester t) {
+	t.expect_error(
+		"import System
+		"struct L2 {
+		"	var view string text
+		"}
+		"pub func main = (int n) {
+		"	var string doc = \"hello\"
+		"	var L2 l = L2(doc.slice(0, 2))
+		"	if n > 0 {
+		"		doc = \"other\"
+		"		Console.write(l.text.to_string())
+		"	}
+		"	Console.write(\"x\")
+		"}",
+		"main_parameters",
+		5,
+	)
+}
+
+pub func test_re_pointing_the_field_after_source_mutation_is_accepted = (ref Tester t) {
+	t.expect_error(
+		"import System
+		"struct L2 {
+		"	var view string text
+		"}
+		"pub func main = (int n) {
+		"	var string doc = \"hello\"
+		"	var L2 l = L2(doc.slice(0, 2))
+		"	if n > 0 {
+		"		doc = \"other\"
+		"		l.text = doc.slice(0, 3)
+		"		Console.write(l.text.to_string())
+		"	}
+		"	Console.write(\"x\")
+		"}",
+		"main_parameters",
+		5,
+	)
+}
+
+// a sibling field sourced from another variable survives a mutation
+pub func test_a_sibling_field_sourced_from_another_variable_survives_a = (ref Tester t) {
+	t.expect_error(
+		"import System
+		"struct Pair {
+		"	var view string first
+		"	var view string second
+		"}
+		"pub func main = (int n) {
+		"	var string a = \"aaaa\"
+		"	var string b = \"bbbb\"
+		"	var Pair p = Pair(a.slice(0, 2), b.slice(0, 2))
+		"	if n > 0 {
+		"		a = \"XXXX\"
+		"		Console.write(p.second.to_string())
+		"	}
+		"	Console.write(\"x\")
+		"}",
+		"main_parameters",
+		6,
+	)
+}
+
+pub func test_the_mutated_source_s_own_field_is_still_rejected = (ref Tester t) {
+	t.expect_error(
+		"import System
+		"struct Pair {
+		"	var view string first
+		"	var view string second
+		"}
+		"pub func main = (int n) {
+		"	var string a = \"aaaa\"
+		"	var string b = \"bbbb\"
+		"	var Pair p = Pair(a.slice(0, 2), b.slice(0, 2))
+		"	if n > 0 {
+		"		a = \"XXXX\"
+		"		Console.write(p.first.to_string())
+		"	}
+		"	Console.write(\"x\")
+		"}",
+		"main_parameters",
+		6,
+	)
+}
+
+pub func test_re_pointing_one_field_does_not_revive_a_sibling_s_staleness = (ref Tester t) {
+	t.expect_error(
+		"import System
+		"struct Pair {
+		"	var view string first
+		"	var view string second
+		"}
+		"pub func main = (int n) {
+		"	var string a = \"aaaa\"
+		"	var string b = \"bbbb\"
+		"	var Pair p = Pair(a.slice(0, 2), b.slice(0, 2))
+		"	if n > 0 {
+		"		a = \"XXXX\"
+		"		p.second = b.slice(0, 1)
+		"		Console.write(p.first.to_string())
+		"	}
+		"	Console.write(\"x\")
+		"}",
+		"main_parameters",
+		6,
+	)
+}
+
+pub func test_a_copy_carries_the_per_field_sources_and_the_staleness = (ref Tester t) {
+	t.expect_error(
+		"import System
+		"struct Pair {
+		"	var view string first
+		"	var view string second
+		"}
+		"pub func main = (int n) {
+		"	var string a = \"aaaa\"
+		"	var string b = \"bbbb\"
+		"	var Pair p = Pair(a.slice(0, 2), b.slice(0, 2))
+		"	if n > 0 {
+		"		a = \"XXXX\"
+		"		var Pair q = p
+		"		Console.write(q.second.to_string())
+		"	}
+		"	Console.write(\"x\")
+		"}",
+		"main_parameters",
+		6,
+	)
+}
+
+// a copy carries the per-field sources and the staleness
+pub func test_a_copy_carries_the_per_field_sources_and_the_staleness_2 = (ref Tester t) {
+	t.expect_error(
+		"import System
+		"struct Pair {
+		"	var view string first
+		"	var view string second
+		"}
+		"pub func main = (int n) {
+		"	var string a = \"aaaa\"
+		"	var string b = \"bbbb\"
+		"	var Pair p = Pair(a.slice(0, 2), b.slice(0, 2))
+		"	if n > 0 {
+		"		a = \"XXXX\"
+		"		var Pair q = p
+		"		Console.write(q.first.to_string())
+		"	}
+		"	Console.write(\"x\")
+		"}",
+		"main_parameters",
+		6,
+	)
+}
+
+pub func test_rebuilding_the_value_clears_the_fields_staleness = (ref Tester t) {
+	t.expect_error(
+		"import System
+		"struct Pair {
+		"	var view string first
+		"	var view string second
+		"}
+		"pub func main = (int n) {
+		"	var string a = \"aaaa\"
+		"	var string b = \"bbbb\"
+		"	var Pair p = Pair(a.slice(0, 2), b.slice(0, 2))
+		"	if n > 0 {
+		"		a = \"XXXX\"
+		"		p = Pair(a.slice(0, 1), b.slice(0, 2))
+		"		Console.write(p.first.to_string())
+		"	}
+		"	Console.write(\"x\")
+		"}",
+		"main_parameters",
+		6,
+	)
+}
+
+pub func test_a_struct_stored_in_a_field_keeps_its_own_fields_sources = (ref Tester t) {
+	t.expect_error(
+		"import System
+		"struct Inner {
+		"	var view string text
+		"}
+		"struct Outer {
+		"	var view string first
+		"	var Inner inner
+		"}
+		"pub func main = (int n) {
+		"	var string a = \"aaaa\"
+		"	var string doc = \"dddd\"
+		"	var Inner inner = Inner(doc.slice(0, 2))
+		"	var Outer o = Outer(a.slice(0, 2), Inner(\"\"))
+		"	if n > 0 {
+		"		o.inner = inner
+		"		doc = \"XXXX\"
+		"		Console.write(o.inner.text.to_string())
+		"	}
+		"	Console.write(\"x\")
+		"}",
+		"main_parameters",
+		9,
+	)
+}
+
+// a struct stored in a field keeps its own fields' sources
+pub func test_a_struct_stored_in_a_field_keeps_its_own_fields_sources_2 = (ref Tester t) {
+	t.expect_error(
+		"import System
+		"struct Inner {
+		"	var view string text
+		"}
+		"struct Outer {
+		"	var view string first
+		"	var Inner inner
+		"}
+		"pub func main = (int n) {
+		"	var string a = \"aaaa\"
+		"	var string doc = \"dddd\"
+		"	var Inner inner = Inner(doc.slice(0, 2))
+		"	var Outer o = Outer(a.slice(0, 2), Inner(\"\"))
+		"	if n > 0 {
+		"		o.inner = inner
+		"		doc = \"XXXX\"
+		"		Console.write(o.first.to_string())
+		"	}
+		"	Console.write(\"x\")
+		"}",
+		"main_parameters",
+		9,
+	)
+}
+
+pub func test_escaping_a_view_carrying_struct_to_an_outer_scope_is_rejected = (ref Tester t) {
+	t.expect_error(
+		"import System
+		"struct L2 {
+		"	var view string text
+		"}
+		"pub func main = (int n) {
+		"	var L2 outer
+		"	var string doc = \"hello\"
+		"	if n > 0 {
+		"		outer = L2(doc.slice(0, 2))
+		"	}
+		"	Console.write(outer.text.to_string())
+		"}",
+		"main_parameters",
+		5,
+	)
+}
+
+// passing a view-carrying struct to a function that reads it is accepted
+pub func test_passing_a_view_carrying_struct_to_a_function_that_reads_it_is = (ref Tester t) {
+	struct Line {
+		var view string text
+	}
+	func render = (Line l) {
+		Console.write(l.text.to_string())
+	}
+	func main = () {
+		var doc = "hello"
+		var l = Line(doc.slice(0, 2))
+		render(l)
+	}
+	main()
+	t.expect_output("he")
+}
+
+pub func test_ref_fields_are_still_rejected = (ref Tester t) {
+	t.expect_error(
+		"import System
+		"struct R {
+		"	var ref string t
+		"}
+		"pub func main = () { Console.write(\"x\") }",
+		"ref_field",
+		3,
+	)
+}
+
+// a `view T name` member (the declaration keyword spelling) is accepted
+pub func test_a_view_t_name_member_the_declaration_keyword_spelling_is = (ref Tester tester) {
+	struct Slice {
+		view string text
+		pub func #init = (ref self, view string t) {
+			self.text = t
+		}
+	}
+	func main = () {
+		var s = Slice("abc")
+		Console.write(s.text.to_string())
+	}
+	main()
+	tester.expect_output("abc")
+}
+
+pub func test_a_view_member_still_keeps_the_wildcard_receiver_no_derived = (ref Tester t) {
+	struct Cursor {
+		view string text
+		var pos = 0
+		pub func rebind = (ref self) {
+			self.text = "other"
+		}
+		pub func advance = (ref self) {
+			self.pos = self.pos + 1
+		}
+	}
+	func main = () {
+		var c = Cursor("abc")
+		Console.write("\{c.pos}")
+	}
+	main()
+	t.expect_output("0")
+}
+
+pub func test_named_view_returned_as_owned_alongside_a_literal_branch = (ref Tester t) {
+	func extract = (
+		string text,
+		int start: start >= 0 && start <= text.length,
+		int end: end >= start && end <= text.length,
+		out string
+	) {
+		if end == start {
+			return ""
+		}
+		const view string v = text.slice(start, end)
+		return v.to_string()
+	}
+
+	func main = () {
+		var text = "alpha bravo charlie delta"
+		const string a = extract(text, 0, 5)
+		const string empty = extract(text, 3, 3)
+		const string b = extract(text, 6, 11)
+		Console.write("[\{a}][\{empty}][\{b}]")
+	}
+	main()
+	t.expect_output("[alpha][][bravo]")
+}
+
+pub func test_inline_slice_to_string_chain_in_a_loop = (ref Tester t) {
+	var text = "alpha bravo charlie delta"
+	var n = 0
+	while n < 4 {
+		if n == 0 {
+			var string part = text.slice(0, 5).to_string()
+			Console.write("[\{part}]")
+		}
+		if n == 1 {
+			var string part = text.slice(6, 11).to_string()
+			Console.write("[\{part}]")
+		}
+		if n == 2 {
+			var string part = text.slice(12, 19).to_string()
+			Console.write("[\{part}]")
+		}
+		if n == 3 {
+			var string part = text.slice(20, 25).to_string()
+			Console.write("[\{part}]")
+		}
+		n = n + 1
+	}
+	t.expect_output("[alpha][bravo][charlie][delta]")
+}
+
+pub func test_at_on_an_inline_slice = (ref Tester t) {
+	var text = "alpha"
+	var char c = text.slice(1, 4).at(0)
+	Console.write(c.to_string())
+	t.expect_output("l")
+}
+
+pub func test_materialized_slices_as_concat_operands = (ref Tester t) {
+	var text = "alpha bravo"
+	var string joined = text.slice(0, 5).to_string() + "-" + text.slice(6, 11).to_string()
+	Console.write("\{joined}")
+	t.expect_output("alpha-bravo")
+}
+
+pub func test_view_param_materialized_and_returned = (ref Tester t) {
+	func materialize = (view string v, out string) {
+		return v.to_string()
+	}
+
+	func main = () {
+		var text = "charlie"
+		const string s = materialize(text.slice(0, 7))
+		Console.write("[\{s}]")
+	}
+	main()
+	t.expect_output("[charlie]")
+}
+
+pub func test_a_view_variable_starts_as_a_literal = (ref Tester t) {
+	const s = "abc".copy()
+	var view string last = ""
+	var view string fixed = "lit"
+	if s.length >= 2 {
+		last = s.slice(0, 2)
+	}
+	Console.write("\{last.to_string()} \{fixed.length}")
+	t.expect_output("ab 3")
+}
+
+pub func test_owned_string_arg_gets_strlen_wrapped_into_the_pair = (ref Tester t) {
+	func view_len = (view string text, out int) {
+		return text.length
+	}
+
+	func main = () {
+		const a = "one\ntwo\n"
+		Console.write("len \{view_len(a)}")
+	}
+	main()
+	t.expect_output("len 8")
+}
+
+pub func test_slice_result_arg_passes_through_as_a_pair = (ref Tester t) {
+	func view_len = (view string text, out int) {
+		return text.length
+	}
+
+	func main = () {
+		const a = "one\ntwo\n"
+		if a.length == 8 {
+			Console.write("len \{view_len(a.slice(0, 3))}")
+		}
+	}
+	main()
+	t.expect_output("len 3")
+}
+
+// view param from a class-field read in a loop (aarch64 SIGSEGV regression)
+pub func test_view_param_from_a_class_field_read_in_a_loop_aarch64_sigsegv = (ref Tester t) {
+	func hash_it = (view string text, out int) {
+		var h = 5
+		var i = 0
+		while i < text.length {
+			h = h * 31 + (text.at(i) as int)
+			i += 1
+		}
+		return h
+	}
+
+	pub mv struct Item {
+		mv text = ""
+	}
+
+	func main = () {
+		var xs = List<Item>()
+		var i0 = Item()
+		i0.text = "one"
+		xs.push(mv i0)
+		var total = 0
+		var i = 0
+		while i < xs.length {
+			total += hash_it(xs.at(i).text)
+			i += 1
+		}
+		Console.write("h \{hash_it("one")} \{total}")
+	}
+	main()
+	t.expect_output("h 259137 259137")
+}
+
+pub func test_view_param_forwarding_to_another_view_param = (ref Tester t) {
+	func inner = (view string text, out int) {
+		return text.length
+	}
+
+	func outer = (view string text, out int) {
+		return inner(text) + 100
+	}
+
+	func main = () {
+		const a = "hello"
+		Console.write("r \{outer(a)}")
+	}
+	main()
+	t.expect_output("r 105")
+}
+
+pub func test_view_args_shift_later_args_register_slots = (ref Tester t) {
+	func pick = (int a, view string text, int b, out int) {
+		return a * 1000 + text.length * 10 + b
+	}
+
+	func main = () {
+		const s = "abcd"
+		Console.write("p \{pick(7, s, 9)}")
+	}
+	main()
+	t.expect_output("p 7049")
+}
+
+pub func test_view_pair_at_the_register_arg_boundary_8_slots = (ref Tester tester) {
+	func far = (int a, int b, int c, int d, int e, int f, view string t, int g, out int) {
+		return a + b + c + d + e + f + t.length + g
+	}
+
+	func main = () {
+		const s = "abcd"
+		Console.write("far \{far(1, 2, 3, 4, 5, 6, s, 7)}")
+	}
+	main()
+	tester.expect_output("far 32")
+}
+
+pub func test_view_pair_fully_past_the_register_args_overflow_area = (ref Tester tester) {
+	func far = (int a, int b, int c, int d, int e, int f, int g, view string t, int h, out int) {
+		return a + b + c + d + e + f + g + t.length + h
+	}
+
+	func main = () {
+		const s = "abcd"
+		Console.write("far \{far(1, 2, 3, 4, 5, 6, 7, s, 8)}")
+	}
+	main()
+	tester.expect_output("far 40")
+}
+
+pub func test_on_two_view_params_compares_len_bytes = (ref Tester t) {
+	func same = (view string x, view string y, out bool) {
+		return x == y
+	}
+
+	func main = () {
+		const a = "one\ntwo\nthree"
+		if a.length == 13 {
+			if same(a.slice(0, 3), a.slice(0, 3)) {
+				Console.write("eq")
+			}
+			if same(a.slice(0, 3), a.slice(4, 7)) {
+				Console.write("BAD")
+			} else {
+				Console.write("ne")
+			}
+		}
+	}
+	main()
+	t.expect_output("eqne")
+}
+
+pub func test_view_vs_literal_comparison_is_bounded_no_nul_reliance = (ref Tester t) {
+	func main = () {
+		const a = "oneXXtwo"
+		if a.length == 8 {
+			const view string v = a.slice(0, 3)
+			if v == "one" {
+				Console.write("hit")
+			}
+			if v == "oneX" {
+				Console.write("BAD")
+			}
+		}
+	}
+	main()
+	t.expect_output("hit")
+}
+
+pub func test_view_string_return_of_an_owned_string_expr_strlen_wrap = (ref Tester t) {
+	pub mv struct Item {
+		mv text = ""
+	}
+
+	func text_at = (List<Item> xs, int i, out view string) {
+		if i >= 0 && i < xs.length {
+			return xs.at(i).text
+		}
+		return ""
+	}
+
+	func main = () {
+		var xs = List<Item>()
+		var i0 = Item()
+		i0.text = "hello"
+		xs.push(mv i0)
+		if xs.length == 1 {
+			Console.write("r \{text_at(xs, 0)}")
+		}
+	}
+	main()
+	t.expect_output("r hello")
+}
+
+pub func test_view_return_consumed_by_a_view_local = (ref Tester t) {
+	pub mv struct Item {
+		mv text = "hello world"
+	}
+
+	func text_at = (List<Item> xs, int i, out view string) {
+		if i >= 0 && i < xs.length {
+			return xs.at(i).text
+		}
+		return ""
+	}
+
+	func main = () {
+		var xs = List<Item>()
+		var i0 = Item()
+		xs.push(mv i0)
+		const view string v = text_at(xs, 0)
+		Console.write("l\{v.length} \{v.to_string()}")
+	}
+	main()
+	t.expect_output("l11 hello world")
+}
+
+// materializing a view into an owned string copies exactly len bytes
+pub func test_materializing_a_view_into_an_owned_string_copies_exactly_len = (ref Tester t) {
+	func main = () {
+		const a = "one\ntwo\nthree\nfour\n"
+		if a.length == 19 {
+			const view string v = a.slice(4, 7)
+			const string s = v
+			Console.write("owned \{s} len \{s.length}")
+		}
+	}
+	main()
+	t.expect_output("owned two len 3")
+}
+
+pub func test_interpolating_a_view_materializes_a_bounded_copy = (ref Tester t) {
+	func main = () {
+		const a = "oneXXtwoXXthree"
+		if a.length == 15 {
+			const view string v = a.slice(0, 3)
+			Console.write("[\{v}]")
+		}
+	}
+	main()
+	t.expect_output("[one]")
+}
+
+pub func test_method_with_a_view_param = (ref Tester t) {
+	pub mv struct Scanner {
+		var seed = 0
+
+		pub func fold = (self, view string text, out int) {
+			var h = self.seed
+			var i = 0
+			while i < text.length {
+				h = h * 31 + (text.at(i) as int)
+				i += 1
+			}
+			return h
+		}
+	}
+
+	func main = () {
+		const s = Scanner()
+		const a = "abc"
+		Console.write("m \{s.fold(a)}")
+	}
+	main()
+	t.expect_output("m 96354")
+}
+
+pub func test_owned_view_param_calls_typecheck = (ref Tester t) {
+	func take = (view string text, out int) {
+		return text.length
+	}
+
+	func main = () {
+		const a = "hello"
+		Console.write("\{take(a)}")
+	}
+	main()
+	t.expect_output("5")
+}
+
+pub func test_iterates_the_view_s_elements = (ref Tester tester) {
+	mv struct Rec {
+		mv string name
+	}
+	func total = (view int v, out int) {
+		var n = 0
+		for x of v {
+			n = n + x
+		}
+		return n
+	}
+	func main = () {
+		const g = [1, 2, 3, 4]
+		view v = g.slice(1, 3)
+		var n = 0
+		for x of v {
+			n = n + x
+		}
+		for x of g.slice(2, 4) {
+			n = n + x
+		}
+		for x of g.slice(0, 0) {
+			n = n + 100
+		}
+		const w = ["a", "b", "c"]
+		const r = [Rec("x"), Rec("y")]
+		view vr = r.slice(0, 2)
+		var o = ""
+		for s of w.slice(1, 3) {
+			o = o + s
+		}
+		for q of vr {
+			o = o + q.name
+		}
+		const t = "hello"
+		view h = t.slice(1, 4)
+		for c of h {
+			o = o + "\{c}"
+		}
+		const nested = [[1, 2], [3], [4, 5, 6]]
+		var m = 0
+		for row of nested.slice(1, 3) {
+			m = m + row.length
+			for x of row {
+				m = m + x
+			}
+		}
+		Console.write_line("\{n} \{total(g.slice(1, 4))} " + o + " \{m}")
+	}
+	main()
+	tester.expect_output("12 9 bcxyell 22\n")
+}
+
+pub func test_a_string_array_s_view_holds_strings = (ref Tester t) {
+	const w = ["ab", "cd", "ef"]
+	view vw = w.slice(1, 3)
+	Console.write_line(vw.at(1) + "\{vw.length}")
+	t.expect_output("ef2\n")
+}
+
+pub func test_ref_iteration_over_a_view_is_rejected = (ref Tester t) {
+	t.expect_error(
+		"const g = [1, 2, 3]
+		"view v = g.slice(0, 2)
+		"for ref x of v {
+		"}",
+		"ref_iteration_not_supported_view",
+		3,
+	)
+}
+
+// A `view string` stored into an owned `string` slot materializes a
+// length-bounded owned copy (value semantics) — never an alias of the
+// source buffer, on either backend. Covers bare-variable, call-result,
+// declaration, and `mv` return shapes; assertions use length-aware `==`
+// (Console.write is NUL-terminated and would over-read a mid-buffer view).
+pub func test_view_to_owned_transfers_materialize = (ref Tester t) {
+	t.expect_error(
+		"pub func moveme = (out string) {
+		"	var string h = \"ab\" + \"cd\"
+		"	if h.length >= 1 {
+		"		view v = h.slice(0, 1)
+		"		return mv v
+		"	}
+		"	return \"\"
+		"}
+		"
+		"var string doc = \"hello world\"
+		"view v = doc.slice(0, 5)
+		"var string s = \"........\"
+		"s = v
+		"if s == \"hello\" {
+		"	Console.write(\"A\")
+		"} else {
+		"	Console.write(\"a\")
+		"}
+		"if s.length == 5 {
+		"	Console.write(\"B\")
+		"} else {
+		"	Console.write(\"b\")
+		"}
+		"var string t = v
+		"if t == \"hello\" {
+		"	Console.write(\"C\")
+		"} else {
+		"	Console.write(\"c\")
+		"}
+		"var string u = \"........\"
+		"u = doc.slice(6, 11)
+		"if u == \"world\" {
+		"	Console.write(\"D\")
+		"} else {
+		"	Console.write(\"d\")
+		"}
+		"if moveme() == \"a\" {
+		"	Console.write(\"E\")
+		"} else {
+		"	Console.write(\"e\")
+		"}
+		"var string w = \"........\"
+		"w = mv v
+		"if w == \"hello\" {
+		"	Console.write(\"F\")
+		"} else {
+		"	Console.write(\"f\")
+		"}",
+		"cannot_pass_view",
+		5,
+	)
+}
+
+// A plain call with `view` parameters whose declared result is an owned
+// `string` does not propagate the arguments' borrows: the result owns its
+// storage (a `to_string` materialization), so returning it is sound.
+pub func test_owned_result_of_view_param_call_is_not_tainted = (ref Tester t) {
+	pub func snip = (view string text, int start, int end, out string) {
+		if start < 0 || start > text.length || end < start || end > text.length {
+			return ""
+		}
+		const string r = text.slice(start, end).to_string()
+		return r
+	}
+	pub func wrap = (string text, int start, int end, out string) {
+		return snip(text, start, end)
+	}
+
+	var doc = "hello world"
+	Console.write(wrap(doc, 0, 5))
+	t.expect_output("hello")
+}
+
+pub func test_struct_result_with_view_fields_is_still_tainted = (ref Tester t) {
+	t.expect_error(
+		"import System
+		"pub struct VLine {
+		"	var view string text
+		"}
+		"pub func make = (string doc, out VLine) {
+		"	view v = doc.slice(0, 1)
+		"	return VLine(v)
+		"}
+		"pub func main = (Init init) {
+		"	Console.write(\"ok\")
+		"}",
+		"parameter_constraint_not_verified",
+		6,
+	)
+}
+
+pub func test_char_code_at_or_through_a_view_param = (ref Tester t) {
+	func first_or_neg1 = (view string text, out int) {
+		return text.char_code_at_or(0, -1)
+	}
+
+	func main = () {
+		const a = "hello"
+		Console.write("\{first_or_neg1(a)} \{first_or_neg1(a.slice(1, 3))}")
+	}
+	main()
+	t.expect_output("104 101")
+}
+
+pub func test_query_methods_through_a_view_local = (ref Tester t) {
+	func main = () {
+		const a = "hello world"
+		const view string v = a.slice(6, 11)
+		var bool c = v.contains("wor")
+		var int i = v.index_of("r")
+		var bool s = v.starts_with("wor")
+		var bool e = v.ends_with("rld")
+		Console.write("\{c} \{i} \{s} \{e}")
+	}
+	main()
+	t.expect_output("true 2 true true")
+}
+
+pub func test_transforming_methods_through_a_view_receiver = (ref Tester t) {
+	func main = () {
+		const a = "  MiXeD  "
+		const view string v = a.slice(0, a.length)
+		Console.write("[" + v.trim() + "] [" + v.to_lowercase() + "] [" + v.to_uppercase() + "]")
+	}
+	main()
+	t.expect_output("[MiXeD] [  mixed  ] [  MIXED  ]")
+}
+
+pub func test_pushing_a_view_carrying_struct_into_a_list_is_rejected = (ref Tester t) {
+	t.expect_error(
+		"import System
+		"
+		"pub struct VLine {
+		"	var view string text
+		"	var start = 0
+		"}
+		"
+		"pub mv struct Doc {
+		"	mv text = \"\"
+		"	pub func lines = (ref self, out List<VLine>) {
+		"		var List<VLine> result = List<VLine>()
+		"		view txt = self.text.slice(0, self.text.length)
+		"		if txt.length >= 2 {
+		"			view first = txt.slice(0, 2)
+		"			var l = VLine(first)
+		"			l.start = 0
+		"			result.push(mv l)
+		"		}
+		"		return result
+		"	}
+		"}
+		"
+		"var d = Doc()",
+		"borrow_invalidated_mutation",
+		19,
+	)
+}
+
+// The sanctioned zero-copy record pattern: store (start, length) integers
+// over a long-lived buffer and re-slice on use. Under the boundary rules the
+// records provably cannot outlive the source, so this needs no runtime
+// identity check — the scope is the guarantee.
+pub func test_many_records_over_one_buffer_via_start_length_pairs = (ref Tester t) {
+	pub struct Span {
+		var int start
+		var int length
+	}
+
+	pub mv struct Doc {
+		mv text = ""
+		pub func words = (ref self, out List<Span>) {
+			var result = List<Span>()
+			var i = 0
+			var start = -1
+			while i < self.text.length; i += 1 {
+				switch {
+					case self.text.at(i) == ' ' {
+						if start >= 0 {
+							result.push(Span(start, i - start))
+							start = -1
+						}
+					}
+					case start < 0 {
+						start = i
+					}
+				}
+			}
+			if start >= 0 {
+				result.push(Span(start, self.text.length - start))
+			}
+			return result
+		}
+		pub func slice_of = (ref self, Span s, out view string) {
+			var int start = s.start
+			var int end = s.start + s.length
+			if start >= 0 && start <= self.text.length && end >= start && end <= self.text.length {
+				return self.text.slice(start, end)
+			}
+			panic("span out of range")
+		}
+	}
+
+	var d = Doc()
+	d.text = "aa bb cc"
+	const spans = d.words()
+	Console.write("\{spans.length} ")
+	var i = 0
+	while i < spans.length {
+		Console.write(d.slice_of(spans.at(i)).to_string())
+		i += 1
+	}
+	t.expect_output("3 aabbcc")
+}
+
+// A guarded slice straight off a `self` field — no length local: bounds
+// must propagate through the `self.` field path.
+pub func test_guarded_slice_of_self_field_verifies = (ref Tester t) {
+	pub mv struct Doc {
+		mv text = ""
+		pub func first_two = (ref self, out string) {
+			if self.text.length >= 2 {
+				view first = self.text.slice(0, 2)
+				return first.to_string()
+			}
+			return ""
+		}
+	}
+
+	var d = Doc()
+	d.text = "hi\n"
+	Console.write(d.first_two())
+	t.expect_output("hi")
+}
+
+pub func test_slices_of_value_and_mv_structs = (ref Tester tester) {
+	struct P {
+		var int n
+	}
+	mv struct Holder {
+		mv string s
+	}
+	func total = (view P ps, out int) {
+		var t = 0
+		for p of ps {
+			t = t + p.n
+		}
+		return t + ps.length
+	}
+	func first = (view Holder hs, out int) {
+		return hs.length
+	}
+	func main = () {
+		const arr = [P(1), P(2), P(3)]
+		const hs = [Holder("a" + "1"), Holder("b" + "2")]
+		Console.write_line("\{total(arr.slice(0, 2))} \{first(hs.slice(1, 2))}")
+	}
+	main()
+	tester.expect_output("5 1\n")
+}
+
+pub func test_a_view_is_not_a_single_struct = (ref Tester t) {
+	t.expect_error(
+		"struct P {
+		"	var int n
+		"}
+		"func get = (view P ps, out int) {
+		"	return ps.n
+		"}
+		"const p = P(1)
+		"const t = get(p)",
+		"type_mismatch",
+		8,
+	)
+}
+
+pub func test_a_view_of_string_elements_is_not_a_view_string = (ref Tester t) {
+	t.expect_error(
+		"func f = (view string v, out int) {
+		"	return v.length
+		"}
+		"const words = [\"a\", \"bb\", \"ccc\"]
+		"const n = f(words.slice(0, 2))",
+		"type_mismatch",
+		5,
+	)
+}
+
+pub func test_slice_length = (ref Tester t) {
+	var s = "hello world"
+	var view string v = s.slice(0, 5)
+	Console.write("\{v.length}")
+	t.expect_output("5")
+}
+
+pub func test_slice_to_string_materializes_an_owned_copy = (ref Tester t) {
+	var s = "hello world"
+	if s.length == 11 {
+		var view string v = s.slice(6, 11)
+		Console.write(v.to_string())
+	}
+	t.expect_output("world")
+}
+
+pub func test_slice_at_reads_a_char = (ref Tester t) {
+	var s = "hello"
+	if s.length == 5 {
+		var view string v = s.slice(0, 5)
+		Console.write(v.at(1).to_string())
+	}
+	t.expect_output("e")
+}
+
+pub func test_slice_length_typecheck = (ref Tester t) {
+	var s = "hello"
+	if s.length == 5 {
+		var view string v = s.slice(0, 3)
+		Console.write("\{v.length}")
+	}
+	t.expect_output("3")
+}
+
+pub func test_escaping_a_view_to_an_outer_scope_is_rejected = (ref Tester t) {
+	t.expect_error(
+		"import System
+		"pub func main = (int n) {
+		"	var view string outer
+		"	var string s = \"hello\"
+		"	if n > 0 {
+		"		outer = s.slice(0, 3)
+		"	}
+		"	Console.write(\"\\{outer.length}\")
+		"}",
+		"main_parameters",
+		2,
+	)
+}
+
+pub func test_using_a_view_after_reassigning_its_source_is_rejected = (ref Tester t) {
+	t.expect_error(
+		"var string s = \"hello\"
+		"if s.length == 5 {
+		"	var view string v = s.slice(0, 3)
+		"	s = \"world\"
+		"	Console.write(\"\\{v.length}\")
+		"}",
+		"borrow_invalidated_mutation",
+		5,
+	)
+}
+
+pub func test_var_string_length_tracks_literal_reassignment = (ref Tester t) {
+	var s = "hello"
+	s = "hi"
+	var view string v = s.slice(0, 2)
+	Console.write("\{v.length}")
+	t.expect_output("2")
+}
+
+// var string length rejects slice beyond new length after reassignment
+pub func test_var_string_length_rejects_slice_beyond_new_length_after = (ref Tester t) {
+	t.expect_error(
+		"var string s = \"hello\"
+		"s = \"hi\"
+		"var view string v = s.slice(0, 5)
+		"Console.write(\"\\{v.length}\")",
+		"parameter_constraint_not_satisfied",
+		3,
+	)
+}
+
+pub func test_var_string_length_is_unknown_after_compound_assignment = (ref Tester t) {
+	t.expect_error(
+		"import System
+		"pub func main = (string y) {
+		"	var string s = \"hello\"
+		"	s += y
+		"	var view string v = s.slice(0, 2)
+		"	Console.write(\"\\{v.length}\")
+		"}",
+		"main_parameters",
+		2,
+	)
+}
+
+pub func test_int_array_slice_length_at = (ref Tester t) {
+	var int[] arr = [10, 20, 30, 40, 50]
+	var view int v = arr.slice(1, 4)
+	Console.write("\{v.length}")
+	Console.write("\{v.at(0)}")
+	Console.write("\{v.at(2)}")
+	t.expect_output("32040")
+}
+
+pub func test_char_array_slice = (ref Tester t) {
+	var char[] arr = ['a', 'b', 'c', 'd']
+	var view char v = arr.slice(0, 3)
+	Console.write(v.at(0).to_string())
+	Console.write(v.at(2).to_string())
+	t.expect_output("ac")
+}
+
+pub func test_list_slice_delegates_to_items_slice = (ref Tester t) {
+	var nums = List<int>()
+	nums.push(1)
+	nums.push(2)
+	nums.push(3)
+	nums.push(4)
+	var view int v = nums.slice(1, 3)
+	Console.write("\{v.length}")
+	Console.write("\{v.at(0)}")
+	Console.write("\{v.at(1)}")
+	t.expect_output("223")
+}
+
+pub func test_user_container_slice_via_buffer_delegation = (ref Tester t) {
+	t.expect_error(
+		"// A user-defined container owns a Buffer and delegates slice to it in
+		"// pure Nomen (no #arch). Its slice returns a view over its elements,
+		"// fully borrow-checked. (alloc_int records cap so the literal-index
+		"// stores verify; push/grow flow-bounds are a separate concern.)
+		"pub mv struct Store: Viewable {
+		"	mv Buffer<int> items = Buffer<int>()
+		"	pub func fill = (ref self) {
+		"		self.items.alloc_int(4)
+		"		self.items.store_int(0, 5)
+		"		self.items.store_int(1, 6)
+		"		self.items.store_int(2, 7)
+		"		self.items.store_int(3, 8)
+		"	}
+		"	pub func slice = (self, int start: start >= 0, int end: end >= start && end <= self.items.cap, out view int) {
+		"		return self.items.slice(start, end)
+		"	}
+		"}
+		"var Store p = Store()
+		"p.fill()
+		"if 3 <= p.items.cap {
+		"	var view int v = p.slice(1, 3)
+		"	Console.write(\"\\{v.length}\")
+		"	Console.write(\"\\{v.at(0)}\")
+		"	Console.write(\"\\{v.at(1)}\")
+		"}",
+		"parameter_constraint_not_verified",
+		23,
+	)
+}
+
+pub func test_int_array_slice_length_at_typecheck = (ref Tester t) {
+	func main = () {
+		var int[] arr = [1, 2, 3]
+		var view int v = arr.slice(0, 2)
+		Console.write("\{v.length}")
+		Console.write("\{v.at(0)}")
+	}
+	main()
+	t.expect_output("21")
+}
+
+pub func test_using_an_array_view_after_reassigning_its_source_is_rejected = (ref Tester t) {
+	t.expect_error(
+		"import System
+		"pub func main = () {
+		"	var int[] arr = [1, 2, 3]
+		"	if arr.length == 3 {
+		"		var view int v = arr.slice(0, 2)
+		"		arr = [9, 9, 9]
+		"		Console.write(\"\\{v.length}\")
+		"	}
+		"}",
+		"borrow_invalidated_mutation",
+		7,
+	)
+}
+
+pub func test_named_view_local_is_rejected = (ref Tester t) {
+	t.expect_error(
+		"func use_owned = (string s, out string) {
+		"	return s
+		"}
+		"func test = () {
+		"	var string text = \"alpha bravo\"
+		"	const view string v = text.slice(0, 5)
+		"	Console.write_line(use_owned(v))
+		"}
+		"test()",
+		"cannot_pass_view",
+		7,
+	)
+}
+
+pub func test_inline_slice_expression_is_rejected = (ref Tester t) {
+	t.expect_error(
+		"func use_owned = (string s, out string) {
+		"	return s
+		"}
+		"func test = () {
+		"	var string text = \"alpha bravo\"
+		"	Console.write_line(use_owned(text.slice(0, 5)))
+		"}
+		"test()",
+		"cannot_pass_view",
+		6,
+	)
+}
+
+pub func test_method_parameter_is_rejected = (ref Tester t) {
+	t.expect_error(
+		"mv struct Echo {
+		"	func echo = (self, string s, out string) {
+		"		return s
+		"	}
+		"}
+		"func test = () {
+		"	var string text = \"alpha bravo\"
+		"	const view string v = text.slice(0, 5)
+		"	const e = Echo()
+		"	Console.write_line(e.echo(v))
+		"}
+		"test()",
+		"cannot_pass_view",
+		10,
+	)
+}
+
+pub func test_constructor_field_argument_is_rejected = (ref Tester t) {
+	t.expect_error(
+		"mv struct Holder {
+		"	mv string text
+		"}
+		"func test = () {
+		"	var string text = \"alpha bravo\"
+		"	const view string v = text.slice(0, 5)
+		"	const h = Holder(v)
+		"	Console.write_line(h.text)
+		"}
+		"test()",
+		"cannot_pass_view",
+		7,
+	)
+}
+
+pub func test_materialized_view_runs_on_both_backends = (ref Tester t) {
+	func use_owned = (string s, out string) {
+		return s
+	}
+	func test = () {
+		var text = "alpha bravo"
+		const view string v = text.slice(0, 5)
+		Console.write_line(use_owned(v.to_string()))
+		Console.write_line(use_owned(text.slice(6, 11).to_string()))
+	}
+	test()
+	t.expect_output("alpha\nbravo\n")
+}
+
+pub func test_owned_string_view_string_parameter_stays_the_implicit_borrow = (ref Tester t) {
+	func show_view = (view string v, out string) {
+		return v.to_string()
+	}
+	func test = () {
+		var text = "alpha bravo"
+		Console.write_line(show_view(text))
+		Console.write_line(show_view(text.slice(6, 11)))
+	}
+	test()
+	t.expect_output("alpha bravo\nbravo\n")
+}

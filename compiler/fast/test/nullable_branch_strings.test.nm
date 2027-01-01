@@ -1,0 +1,439 @@
+import System
+import System::Test
+
+pub func test_a_null_arm_coalesced_to_a_literal = (ref Tester t) {
+	func word = (int n, out string) {
+		return "w" + n.to_string()
+	}
+	func size = (string s, out int) {
+		return s.length
+	}
+	func opts = (int n, out string?) {
+		if n > 1 {
+			return null
+		}
+		return word(n)
+	}
+	func pickn = (int n, out string?) {
+		return if n == 1 -> opts(1) else -> null
+	}
+	func pickm = (int n, out string?) {
+		return match n {
+			case 1 -> opts(1)
+			case 2 -> "lit"
+			case _ -> null
+		}
+	}
+	mv struct Hs {
+		pub mv string? s = null
+	}
+	func main = () {
+		const c = size("ab") == 2
+		const a = (if c -> opts(1) else -> null) ?? "none"
+		Console.write("\{a}\n")
+	}
+	main()
+	t.expect_output("w1\n")
+}
+
+pub func test_two_nullable_arms_coalesced_to_a_call = (ref Tester t) {
+	func word = (int n, out string) {
+		return "w" + n.to_string()
+	}
+	func size = (string s, out int) {
+		return s.length
+	}
+	func opts = (int n, out string?) {
+		if n > 1 {
+			return null
+		}
+		return word(n)
+	}
+	func pickn = (int n, out string?) {
+		return if n == 1 -> opts(1) else -> null
+	}
+	func pickm = (int n, out string?) {
+		return match n {
+			case 1 -> opts(1)
+			case 2 -> "lit"
+			case _ -> null
+		}
+	}
+	mv struct Hs {
+		pub mv string? s = null
+	}
+	func main = () {
+		const c = size("ab") == 2
+		const b = (if !c -> opts(1) else -> opts(2)) ?? word(9)
+		Console.write("\{b}\n")
+	}
+	main()
+	t.expect_output("w9\n")
+}
+
+pub func test_nullable_arms_in_expressions = (ref Tester t) {
+	func word = (int n, out string) {
+		return "w" + n.to_string()
+	}
+	func size = (string s, out int) {
+		return s.length
+	}
+	func opts = (int n, out string?) {
+		if n > 1 {
+			return null
+		}
+		return word(n)
+	}
+	func pickn = (int n, out string?) {
+		return if n == 1 -> opts(1) else -> null
+	}
+	func pickm = (int n, out string?) {
+		return match n {
+			case 1 -> opts(1)
+			case 2 -> "lit"
+			case _ -> null
+		}
+	}
+	mv struct Hs {
+		pub mv string? s = null
+	}
+	func main = () {
+		const c = size("ab") == 2
+		const a = (if !c -> opts(1) else -> null) ?? word(3)
+		const b = (if c -> opts(1) else -> opts(2))
+		const d = "<" + ((if c -> opts(1) else -> null) ?? "z") + ">"
+		Console.write("\{a} \{b ?? "-"} \{d}\n")
+	}
+	main()
+	t.expect_output("w3 w1 <w1>\n")
+}
+
+pub func test_a_nullable_arm_local_and_reassignment = (ref Tester tester) {
+	func word = (int n, out string) {
+		return "w" + n.to_string()
+	}
+	func size = (string s, out int) {
+		return s.length
+	}
+	func opts = (int n, out string?) {
+		if n > 1 {
+			return null
+		}
+		return word(n)
+	}
+	func pickn = (int n, out string?) {
+		return if n == 1 -> opts(1) else -> null
+	}
+	func pickm = (int n, out string?) {
+		return match n {
+			case 1 -> opts(1)
+			case 2 -> "lit"
+			case _ -> null
+		}
+	}
+	mv struct Hs {
+		pub mv string? s = null
+	}
+	func main = () {
+		const c = size("ab") == 2
+		const s = if c -> opts(1) else -> null
+		var string? t = null
+		t = (if !c -> opts(1) else -> opts(1))
+		Console.write("\{s ?? "-"} \{t ?? "-"}\n")
+	}
+	main()
+	tester.expect_output("w1 w1\n")
+}
+
+pub func test_a_local_from_a_call_arm_and_a_null_arm = (ref Tester t) {
+	func word = (int n, out string) {
+		return "w" + n.to_string()
+	}
+	func size = (string s, out int) {
+		return s.length
+	}
+	func opts = (int n, out string?) {
+		if n > 1 {
+			return null
+		}
+		return word(n)
+	}
+	func pickn = (int n, out string?) {
+		return if n == 1 -> opts(1) else -> null
+	}
+	func pickm = (int n, out string?) {
+		return match n {
+			case 1 -> opts(1)
+			case 2 -> "lit"
+			case _ -> null
+		}
+	}
+	mv struct Hs {
+		pub mv string? s = null
+	}
+	func main = () {
+		const c = size("ab") == 2
+		const s = if c -> opts(1) else -> null
+		Console.write("\{s ?? "-"}\n")
+	}
+	main()
+	t.expect_output("w1\n")
+}
+
+pub func test_a_grouped_branch_assigned = (ref Tester tester) {
+	func word = (int n, out string) {
+		return "w" + n.to_string()
+	}
+	func size = (string s, out int) {
+		return s.length
+	}
+	func opts = (int n, out string?) {
+		if n > 1 {
+			return null
+		}
+		return word(n)
+	}
+	func pickn = (int n, out string?) {
+		return if n == 1 -> opts(1) else -> null
+	}
+	func pickm = (int n, out string?) {
+		return match n {
+			case 1 -> opts(1)
+			case 2 -> "lit"
+			case _ -> null
+		}
+	}
+	mv struct Hs {
+		pub mv string? s = null
+	}
+	func main = () {
+		const c = size("ab") == 2
+		var string? t = null
+		t = (if !c -> opts(1) else -> opts(1))
+		Console.write("\{t ?? "-"}\n")
+	}
+	main()
+	tester.expect_output("w1\n")
+}
+
+pub func test_a_branch_assigned = (ref Tester tester) {
+	func word = (int n, out string) {
+		return "w" + n.to_string()
+	}
+	func size = (string s, out int) {
+		return s.length
+	}
+	func opts = (int n, out string?) {
+		if n > 1 {
+			return null
+		}
+		return word(n)
+	}
+	func pickn = (int n, out string?) {
+		return if n == 1 -> opts(1) else -> null
+	}
+	func pickm = (int n, out string?) {
+		return match n {
+			case 1 -> opts(1)
+			case 2 -> "lit"
+			case _ -> null
+		}
+	}
+	mv struct Hs {
+		pub mv string? s = null
+	}
+	func main = () {
+		const c = size("ab") == 2
+		var string? t = null
+		t = if !c -> opts(1) else -> opts(1)
+		Console.write("\{t ?? "-"}\n")
+	}
+	main()
+	tester.expect_output("w1\n")
+}
+
+pub func test_a_string_join_beside_a_nullable_one = (ref Tester t) {
+	func word = (int n, out string) {
+		return "w" + n.to_string()
+	}
+	func size = (string s, out int) {
+		return s.length
+	}
+	func opts = (int n, out string?) {
+		if n > 1 {
+			return null
+		}
+		return word(n)
+	}
+	func pickn = (int n, out string?) {
+		return if n == 1 -> opts(1) else -> null
+	}
+	func pickm = (int n, out string?) {
+		return match n {
+			case 1 -> opts(1)
+			case 2 -> "lit"
+			case _ -> null
+		}
+	}
+	mv struct Hs {
+		pub mv string? s = null
+	}
+	func main = () {
+		const c = size("ab") == 2
+		const s = if c -> word(1) else -> word(2)
+		const string? u = (if c -> opts(2) else -> "lit")
+		Console.write("\{s} \{u ?? "-"}\n")
+	}
+	main()
+	t.expect_output("w1 -\n")
+}
+
+pub func test_returned_nullable_branches = (ref Tester t) {
+	func word = (int n, out string) {
+		return "w" + n.to_string()
+	}
+	func size = (string s, out int) {
+		return s.length
+	}
+	func opts = (int n, out string?) {
+		if n > 1 {
+			return null
+		}
+		return word(n)
+	}
+	func pickn = (int n, out string?) {
+		return if n == 1 -> opts(1) else -> null
+	}
+	func pickm = (int n, out string?) {
+		return match n {
+			case 1 -> opts(1)
+			case 2 -> "lit"
+			case _ -> null
+		}
+	}
+	mv struct Hs {
+		pub mv string? s = null
+	}
+	func main = () {
+		const c = size("ab") == 2
+		Console.write("\{pickn(1) ?? "-"} \{pickn(2) ?? "-"} \{pickm(1) ?? "-"} \{pickm(2) ?? "-"} \{pickm(3) ?? "-"}\n")
+	}
+	main()
+	t.expect_output("w1 - w1 lit -\n")
+}
+
+pub func test_a_nullable_field_assigned_a_branch = (ref Tester t) {
+	func word = (int n, out string) {
+		return "w" + n.to_string()
+	}
+	func size = (string s, out int) {
+		return s.length
+	}
+	func opts = (int n, out string?) {
+		if n > 1 {
+			return null
+		}
+		return word(n)
+	}
+	func pickn = (int n, out string?) {
+		return if n == 1 -> opts(1) else -> null
+	}
+	func pickm = (int n, out string?) {
+		return match n {
+			case 1 -> opts(1)
+			case 2 -> "lit"
+			case _ -> null
+		}
+	}
+	mv struct Hs {
+		pub mv string? s = null
+	}
+	func main = () {
+		const c = size("ab") == 2
+		var h = Hs()
+		h.s = if c -> opts(1) else -> null
+		h.s = if !c -> opts(1) else -> opts(2)
+		h.s = if c -> opts(1) else -> null
+		Console.write("\{h.s ?? "-"}\n")
+	}
+	main()
+	t.expect_output("w1\n")
+}
+
+pub func test_nullable_reassignments_in_a_loop = (ref Tester tester) {
+	func word = (int n, out string) {
+		return "w" + n.to_string()
+	}
+	func size = (string s, out int) {
+		return s.length
+	}
+	func opts = (int n, out string?) {
+		if n > 1 {
+			return null
+		}
+		return word(n)
+	}
+	func pickn = (int n, out string?) {
+		return if n == 1 -> opts(1) else -> null
+	}
+	func pickm = (int n, out string?) {
+		return match n {
+			case 1 -> opts(1)
+			case 2 -> "lit"
+			case _ -> null
+		}
+	}
+	mv struct Hs {
+		pub mv string? s = null
+	}
+	func main = () {
+		const c = size("ab") == 2
+		var string? t = opts(1)
+		for i of 0..3 {
+			t = if i == 1 -> null else -> opts(1)
+			t = match i {
+				case 0 -> opts(2)
+				case _ -> opts(1)
+			}
+		}
+		Console.write("\{t ?? "-"}\n")
+	}
+	main()
+	tester.expect_output("w1\n")
+}
+
+pub func test_a_null_first_arm = (ref Tester tester) {
+	func word = (int n, out string) {
+		return "w" + n.to_string()
+	}
+	func size = (string s, out int) {
+		return s.length
+	}
+	func opts = (int n, out string?) {
+		if n > 1 {
+			return null
+		}
+		return word(n)
+	}
+	func pickn = (int n, out string?) {
+		return if n == 1 -> opts(1) else -> null
+	}
+	func pickm = (int n, out string?) {
+		return match n {
+			case 1 -> opts(1)
+			case 2 -> "lit"
+			case _ -> null
+		}
+	}
+	mv struct Hs {
+		pub mv string? s = null
+	}
+	func main = () {
+		const c = size("ab") == 2
+		var t = if c -> opts(1) else -> null
+		t = (if c -> null else -> opts(1))
+		Console.write("\{t ?? "-"}\n")
+	}
+	main()
+	tester.expect_output("-\n")
+}

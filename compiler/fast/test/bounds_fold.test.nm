@@ -1,0 +1,274 @@
+import System
+import System::Test
+
+pub func test_a_buffer_cap_guard_folds_to_one_unsigned_compare = (ref Tester t) {
+	t.expect_compiles(
+		"import System
+		"
+		"struct Extent {
+		"	var int cap
+		"}
+		"
+		"func guard = (Buffer<int> buf, int i, out int) {
+		"	if i >= 0 && i < buf.cap {
+		"		return 1
+		"	}
+		"	return 0
+		"}
+		"
+		"pub func main = () {}",
+	)
+}
+
+pub func test_swapped_operands_negation_and_value_position_all_fold = (ref Tester t) {
+	t.expect_compiles(
+		"import System
+		"
+		"func swapped = (Buffer<uint8> buf, int i, out int) {
+		"	if (buf.cap > i) && (0 <= i) {
+		"		return 1
+		"	}
+		"	return 0
+		"}
+		"
+		"func outside = (Buffer<float> buf, int i, out bool) {
+		"	return i < 0 || i >= buf.cap
+		"}
+		"
+		"func outside_if = (Buffer<int> buf, int i, out int) {
+		"	if buf.cap <= i || 0 > i {
+		"		return 1
+		"	}
+		"	return 0
+		"}
+		"
+		"pub func main = () {}",
+	)
+}
+
+pub func test_an_array_length_guard_folds_to_one_unsigned_compare = (ref Tester t) {
+	t.expect_compiles(
+		"import System
+		"
+		"struct Extent {
+		"	var int cap
+		"}
+		"
+		"func guard = (Array<int> arr, int i, out int) {
+		"	if i >= 0 && i < arr.length {
+		"		return 1
+		"	}
+		"	return 0
+		"}
+		"
+		"pub func main = () {}",
+	)
+}
+
+// an Array length guard folds to one unsigned compare
+pub func test_an_array_length_guard_folds_to_one_unsigned_compare_2 = (ref Tester t) {
+	t.expect_compiles(
+		"import System
+		"
+		"struct Extent {
+		"	var int cap
+		"}
+		"
+		"func guard = (Array<float> arr, int i, out int) {
+		"	if i >= 0 && i < arr.length {
+		"		return 1
+		"	}
+		"	return 0
+		"}
+		"
+		"pub func main = () {}",
+	)
+}
+
+// an Array length guard folds to one unsigned compare
+pub func test_an_array_length_guard_folds_to_one_unsigned_compare_3 = (ref Tester t) {
+	t.expect_compiles(
+		"import System
+		"
+		"struct Extent {
+		"	var int cap
+		"}
+		"
+		"func guard = (Array<uint8> arr, int i, out int) {
+		"	if i >= 0 && i < arr.length {
+		"		return 1
+		"	}
+		"	return 0
+		"}
+		"
+		"pub func main = () {}",
+	)
+}
+
+pub func test_bounds_that_may_be_negative_are_never_folded = (ref Tester t) {
+	t.expect_compiles(
+		"import System
+		"
+		"struct Extent {
+		"	var int cap
+		"}
+		"
+		"func guard = (int n, int i, out int) {
+		"	if i >= 0 && i < n {
+		"		return 1
+		"	}
+		"	return 0
+		"}
+		"
+		"pub func main = () {}",
+	)
+}
+
+// bounds that may be negative are never folded
+pub func test_bounds_that_may_be_negative_are_never_folded_2 = (ref Tester t) {
+	t.expect_compiles(
+		"import System
+		"
+		"struct Extent {
+		"	var int cap
+		"}
+		"
+		"func guard = (Extent e, int i, out int) {
+		"	if i >= 0 && i < e.cap {
+		"		return 1
+		"	}
+		"	return 0
+		"}
+		"
+		"pub func main = () {}",
+	)
+}
+
+// bounds that may be negative are never folded
+pub func test_bounds_that_may_be_negative_are_never_folded_3 = (ref Tester t) {
+	t.expect_compiles(
+		"import System
+		"
+		"struct Extent {
+		"	var int cap
+		"}
+		"
+		"func guard = (Buffer<string> buf, int i, out int) {
+		"	if i >= 0 && i < buf.cap {
+		"		return 1
+		"	}
+		"	return 0
+		"}
+		"
+		"pub func main = () {}",
+	)
+}
+
+pub func test_buffer_alloc_refuses_a_negative_size_on_both_backends = (ref Tester t) {
+	t.expect_panic("Buffer: negative size")
+	t.expect_output("")
+	var buf = Buffer<uint8>()
+	buf.alloc(-1)
+}
+
+pub func test_bounds_guards_give_the_same_answers_on_both_backends = (ref Tester t) {
+	t.expect_error(
+		"func probe = (Buffer<int> buf, int i, out int) {
+		"	if i >= 0 && i < buf.cap {
+		"		return buf.load_int(i)
+		"	}
+		"	return -1
+		"}
+		"
+		"func probe_swapped = (Buffer<int> buf, int i, out int) {
+		"	if (buf.cap > i) && (0 <= i) {
+		"		return 1
+		"	}
+		"	return 0
+		"}
+		"
+		"func outside = (Buffer<int> buf, int i, out bool) {
+		"	return i < 0 || i >= buf.cap
+		"}
+		"
+		"func outside_if = (Buffer<int> buf, int i, out string) {
+		"	if buf.cap <= i || 0 > i {
+		"		return \"out\"
+		"	}
+		"	return \"in\"
+		"}
+		"
+		"func not_inside = (Buffer<int> buf, int i, out bool) {
+		"	return !(i >= 0 && i < buf.cap)
+		"}
+		"
+		"var buf = Buffer<int>()
+		"var empty = Buffer<int>()
+		"buf.alloc(4)
+		"var k = 0
+		"while k < 4; k += 1 {
+		"	buf.store_int(k, (k + 1) * 10)
+		"}
+		"
+		"var probes = List<int>()
+		"probes.push(-9223372036854775807 - 1)
+		"probes.push(-2)
+		"probes.push(-1)
+		"probes.push(0)
+		"probes.push(1)
+		"probes.push(3)
+		"probes.push(4)
+		"probes.push(5)
+		"probes.push(1000)
+		"probes.push(9223372036854775807)
+		"for p of probes {
+		"	Console.write(\"\\{p}: \\{probe(buf, p)} \\{probe_swapped(buf, p)} \\{outside(buf, p)} \\{outside_if(buf, p)} \\{not_inside(buf, p)} | \\{probe(empty, p)} \\{outside(empty, p)}\\n\")
+		"}
+		"
+		"// A while condition, counting down off the bottom of the buffer.
+		"var j = 3
+		"var sum = 0
+		"while j >= 0 && j < buf.cap; j -= 1 {
+		"	sum += j + 1
+		"}
+		"Console.write(\"sum \\{sum} j \\{j}\\n\")
+		"
+		"// Sieve-shaped loops over a byte buffer.
+		"var flags = Buffer<uint8>()
+		"flags.alloc(50)
+		"var count = 0
+		"var i = 2
+		"while i < 50; i += 1 {
+		"	if i >= 0 && i < flags.cap && flags.load_u8(i) == 0 {
+		"		count += 1
+		"		var m = i * 2
+		"		while m < 50; m += i {
+		"			if m >= 0 && m < flags.cap {
+		"				flags.store_u8(m, 1)
+		"			}
+		"		}
+		"	}
+		"}
+		"Console.write(\"primes \\{count}\\n\")
+		"
+		"// Grown buffers keep the guarantee too (grow 0 -> 4 slots).
+		"var grown = Buffer<int>()
+		"grown.grow(3)
+		"Console.write(\"grown \\{grown.cap} \\{probe(grown, 3)} \\{probe(grown, 4)} \\{outside(grown, -1)}\\n\")
+		"
+		"// A user field named `cap` can be negative: never folded.
+		"struct Extent {
+		"	var int cap
+		"}
+		"
+		"func in_extent = (Extent e, int at, out bool) {
+		"	return at >= 0 && at < e.cap
+		"}
+		"
+		"const neg = Extent(-3)
+		"const pos = Extent(2)
+		"Console.write(\"extent \\{in_extent(neg, 0)} \\{in_extent(neg, -5)} \\{in_extent(pos, 1)} \\{in_extent(pos, 2)}\\n\")",
+		"cannot_access_function",
+		35,
+	)
+}

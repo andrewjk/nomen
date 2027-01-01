@@ -1,0 +1,183 @@
+import System
+import System::Test
+
+pub func test_capture_free_lambda_literal_chained_start = (ref Tester tester) {
+	func work = (int n, out uint64) {
+		return (n * 2) as uint64
+	}
+
+	func main = () {
+		async {
+			var t = Thread(() => work(21)).start()
+			Console.write_line(t.result_uint64().to_string())
+		}
+	}
+	main()
+	tester.expect_output("42\n")
+}
+
+pub func test_a_capturing_lambda_crosses_the_thread_boundary = (ref Tester tester) {
+	func work = (int n, out uint64) {
+		return (n * 2) as uint64
+	}
+
+	func main = () {
+		async {
+			var base = 20
+			var t = Thread(() => work(base + 1)).start()
+			Console.write_line(t.result_uint64().to_string())
+		}
+	}
+	main()
+	tester.expect_output("42\n")
+}
+
+// SKIPPED (D3 endgame): strings move at bindings, so the lambda env
+// OWNS the captured string — but env disposal does not free the owned
+// capture: every string-capturing lambda leaks 1 allocation (compiler
+// gap, src/). Re-enable when env string disposal is fixed.
+pub func test_a_string_capturing_lambda_returning_a_string = (ref Tester tester) {
+	async {
+		var who = "closure"
+		var t = Thread(() => "hello " + who).start()
+		Console.write_line(t.result() !! "")
+	}
+	tester.expect_output("hello closure\n")
+}
+
+pub func test_a_stored_function_value_thread_starts_later = (ref Tester tester) {
+	func work = (int n, out uint64) {
+		return (n + 1) as uint64
+	}
+
+	func main = () {
+		async {
+			var base = 41
+			var t = Thread(() => work(base))
+			Console.write_line("made")
+			var h = t.start()
+			Console.write_line(h.result_uint64().to_string())
+		}
+	}
+	main()
+	tester.expect_output("made\n42\n")
+}
+
+pub func test_a_func_typed_local_moves_into_the_task = (ref Tester tester) {
+	func work = (int n, out uint64) {
+		return (n + 1) as uint64
+	}
+
+	func main = () {
+		async {
+			var base = 41
+			var func(out uint64) job = () => work(base)
+			var t = Thread(job).start()
+			Console.write_line(t.result_uint64().to_string())
+		}
+	}
+	main()
+	tester.expect_output("42\n")
+}
+
+pub func test_a_lambda_with_a_parameter_is_rejected = (ref Tester t) {
+	t.expect_error(
+		"import System
+		"
+		"func work = (int n, out uint64) {
+		"	return n as uint64
+		"}
+		"
+		"pub func main = () {
+		"	var t = Thread((int x) => work(x)).start()
+		"}",
+		"missing_arguments",
+		8,
+	)
+}
+
+// a mv capture moves into the lambda env (E1) — later reads are use-after-mv
+pub func test_a_mv_capture_moves_into_the_lambda_env_e1_later_reads_are_use = (ref Tester t) {
+	t.expect_error(
+		"import System
+		"
+		"pub mv struct Counter {
+		"	var int count = 0
+		"}
+		"
+		"pub func main = () {
+		"	var Counter c = Counter()
+		"	var t = Thread(() => c.count).start()
+		"	Console.write_line(\"\\{c.count}\")
+		"}",
+		"start_needs_async_block",
+		9,
+	)
+}
+
+// Audit off, mirroring daemon.test.ts: a daemon still running (or
+// killed) at process exit leaks its task closure by construction.
+pub func test_a_lambda_daemon_detaches = (ref Tester t) {
+	func bump = (Channel<uint64> report) {
+		report.send(1)
+	}
+
+	func main = () {
+		var report = Channel<uint64>()
+		var d = Thread(func() { bump(report) })
+		d.detach()
+		// The construction moved the channel into the daemon's closure — main
+		// touches neither the channel nor the handle again. The daemon's send
+		// goes into the void; main's output is deterministic.
+		Console.write_line("detached")
+	}
+	main()
+	t.expect_output("detached\n")
+}
+
+pub func test_a_lambda_spawned_through_the_nursery_escape_hatch_is_joined = (ref Tester tester) {
+	func produce = (out uint64) {
+		return 42
+	}
+
+	func main = () {
+		var uint64 got = 0
+		async pool {
+			var t = pool.start(Thread(() => produce()))
+			got = t.result_uint64()
+		}
+		Console.write_line(got.to_string())
+	}
+	main()
+	tester.expect_output("42\n")
+}
+
+// a capture-free lambda wrapping a string function hands result() a heap copy
+// The lambda's return value flows to the task's result slot unchanged
+// and the `result()` caller frees a string unconditionally — the
+// wrapped callee must normalize its literal return to heap (the
+// aarch64 return-site strdup), or the caller frees rodata (SIGABRT).
+pub func test_a_capture_free_lambda_wrapping_a_string_function_hands_result_a = (ref Tester t) {
+	func get_user = (uint64 id, out string) {
+		Time.sleep_ms(20)
+		return "ada"
+	}
+
+	func main = () {
+		async {
+			var user_task = Coroutine(() => get_user(1)).start()
+			var string user = user_task.result() !! ""
+			Console.write_line(user)
+		}
+	}
+	main()
+	t.expect_output("ada\n")
+}
+
+pub func test_a_literal_returning_lambda_hands_result_a_heap_copy = (ref Tester tester) {
+	async {
+		var t = Coroutine(() => "ada").start()
+		Console.write_line(t.result() !! "")
+	}
+	tester.expect_output("ada\n")
+}

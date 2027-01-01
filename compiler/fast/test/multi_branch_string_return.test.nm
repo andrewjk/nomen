@@ -1,0 +1,59 @@
+import System
+import System::Test
+
+pub func test_literal_and_interpolation_branches = (ref Tester t) {
+	func describe = (int n, out string) {
+		if n == 0 {
+			return "zero"
+		}
+		return "non-zero value is \{n}"
+	}
+
+	func test = () {
+		Console.write_line(describe(0))
+		Console.write_line(describe(42))
+	}
+	test()
+	t.expect_output("zero\nnon-zero value is 42\n")
+}
+
+pub func test_nullable_struct_param_string_return_with_field_access = (ref Tester t) {
+	struct Span {
+		var int start
+		var int len
+	}
+
+	func describe = (Span? s, out string) {
+		if s == null {
+			return "none"
+		}
+		return "span at \{s.start} length \{s.len}"
+	}
+
+	func test = () {
+		Console.write_line(describe(null))
+		Console.write_line(describe(Span(5, 3)))
+	}
+	test()
+	t.expect_output("none\nspan at 5 length 3\n")
+}
+
+pub func test_multiple_literal_branches_and_one_heap_branch = (ref Tester t) {
+	func classify = (int code, out string) {
+		if code == 1 {
+			return "one"
+		}
+		if code == 2 {
+			return "two"
+		}
+		return "code is \{code}"
+	}
+
+	func test = () {
+		Console.write_line(classify(1))
+		Console.write_line(classify(2))
+		Console.write_line(classify(99))
+	}
+	test()
+	t.expect_output("one\ntwo\ncode is 99\n")
+}

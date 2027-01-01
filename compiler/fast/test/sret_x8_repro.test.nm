@@ -1,0 +1,115 @@
+import System
+import System::Test
+
+pub func test_inline_struct_returning_method_calls_struct_returning_function = (ref Tester t) {
+	struct Big {
+		var int a
+		var int b
+		var int c
+	}
+	func make_big = (int n, out Big) {
+		return Big(n, n + 1, n + 2)
+	}
+	struct Factory {
+		var base = 0
+		inline func build = (self, out Big) {
+			var Big tmp = make_big(self.base)
+			return tmp
+		}
+	}
+	var f = Factory()
+	f.base = 10
+	var Big r = f.build()
+	Console.write("\{r.a} \{r.b} \{r.c}")
+	t.expect_output("10 11 12")
+}
+
+// standalone struct-returning method calls struct-returning function
+pub func test_standalone_struct_returning_method_calls_struct_returning = (ref Tester t) {
+	struct Big {
+		var int a
+		var int b
+		var int c
+	}
+	func make_big = (int n, out Big) {
+		return Big(n, n + 1, n + 2)
+	}
+	struct Factory {
+		var base = 0
+		pub func build = (self, out Big) {
+			var Big tmp = make_big(self.base)
+			return tmp
+		}
+	}
+	var f = Factory()
+	f.base = 10
+	var Big r = f.build()
+	Console.write("\{r.a} \{r.b} \{r.c}")
+	t.expect_output("10 11 12")
+}
+
+pub func test_inline_method_returns_constructor_after_struct_returning_call = (ref Tester t) {
+	struct Big {
+		var int a
+		var int b
+		var int c
+	}
+	func make_big = (int n, out Big) {
+		return Big(n, n + 1, n + 2)
+	}
+	struct Factory {
+		var base = 0
+		inline func build = (self, out Big) {
+			var Big tmp = make_big(self.base)
+			return Big(tmp.a + 1, tmp.b + 1, tmp.c + 1)
+		}
+	}
+	var f = Factory()
+	f.base = 20
+	var Big r = f.build()
+	Console.write("\{r.a} \{r.b} \{r.c}")
+	t.expect_output("21 22 23")
+}
+
+pub func test_struct_returning_function_calls_struct_returning_function = (ref Tester t) {
+	struct Big {
+		var int a
+		var int b
+		var int c
+	}
+	func make_big = (int n, out Big) {
+		return Big(n, n + 1, n + 2)
+	}
+	func wrap_big = (int n, out Big) {
+		var Big tmp = make_big(n)
+		return Big(tmp.a * 2, tmp.b * 2, tmp.c * 2)
+	}
+	var Big r = wrap_big(5)
+	Console.write("\{r.a} \{r.b} \{r.c}")
+	t.expect_output("10 12 14")
+}
+
+pub func test_struct_return_after_libc_call_that_clobbers_x8 = (ref Tester t) {
+	struct Big {
+		var int a
+		var int b
+		var int c
+	}
+	func make_big = (int n, out Big) {
+		Console.write("making ")
+		return Big(n, n + 1, n + 2)
+	}
+	struct Factory {
+		var base = 0
+		pub func build = (self, out Big) {
+			var Big tmp = make_big(self.base)
+			Console.write("built ")
+			return Big(tmp.a + 1, tmp.b + 1, tmp.c + 1)
+		}
+	}
+	var f = Factory()
+	f.base = 30
+	var Big r = f.build()
+	Console.write("\{r.a} \{r.b} \{r.c}")
+	t.expect_output("making built 31 32 33")
+}

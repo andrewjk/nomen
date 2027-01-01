@@ -1,0 +1,86 @@
+import System
+import System::Test
+
+pub func test_both_backends_give_the_same_bodies = (ref Tester t) {
+	func main = () {
+		var float[3] x = [0.0, 1.5, -2.0]
+		var float[3] y = [0.5, -1.0, 3.0]
+		var float[3] vx = [0.0, 0.25, 0.0]
+		var float[3] vy = [0.125, 0.0, -0.25]
+		var float[3] mass = [4.0, 1.0, 2.0]
+		var round = 0
+		while round < 2; round += 1 {
+			var last = 0.0
+			var step = 0
+			while step < 50; step += 1 {
+				var i = 0
+				while i < 3; i += 1 {
+					var j = i + 1
+					while j < 3; j += 1 {
+						const dx = x.at(i) - x.at(j)
+						const dy = y.at(i) - y.at(j)
+						const dsq = dx * dx + dy * dy
+						const mag = 0.01 / (dsq * Math.sqrt(dsq) + 0.5)
+						vx.set(i, vx.at(i) - dx * mass.at(j) * mag)
+						vy.set(i, vy.at(i) - dy * mass.at(j) * mag)
+						vx.set(j, vx.at(j) + dx * mass.at(i) * mag)
+						vy.set(j, vy.at(j) + dy * mass.at(i) * mag)
+						last = dsq
+					}
+				}
+				i = 0
+				while i < 3; i += 1 {
+					x.set(i, x.at(i) + 0.01 * vx.at(i))
+					y.set(i, y.at(i) + 0.01 * vy.at(i))
+				}
+			}
+			Console.write("\{last:.12} \{x.at(0):.12} \{y.at(1):.12} \{vx.at(2):.12} \{vy.at(0):.12}\n")
+		}
+	}
+	main()
+	t.expect_output("26.453993694499 0.002660893856 -0.919110039483 0.142072735259 0.130876582711
+		"21.420728548462 0.007376622480 -0.677548491103 0.318051584187 0.142706293782
+	"")
+}
+
+pub func test_both_backends_give_the_same_four_bodies = (ref Tester t) {
+	func main = () {
+		var float[4] x = [0.0, 1.5, -2.0, 2.5]
+		var float[4] y = [0.5, -1.0, 3.0, 2.5]
+		var float[4] vx = [0.0, 0.25, 0.0, 2.5]
+		var float[4] vy = [0.125, 0.0, -0.25, 2.5]
+		var float[4] mass = [4.0, 1.0, 2.0, 2.5]
+		var round = 0
+		while round < 2; round += 1 {
+			var last = 0.0
+			var step = 0
+			while step < 50; step += 1 {
+				var i = 0
+				while i < 4; i += 1 {
+					var j = i + 1
+					while j < 4; j += 1 {
+						const dx = x.at(i) - x.at(j)
+						const dy = y.at(i) - y.at(j)
+						const dsq = dx * dx + dy * dy
+						const mag = 0.01 / (dsq * Math.sqrt(dsq) + 0.5)
+						vx.set(i, vx.at(i) - dx * mass.at(j) * mag)
+						vy.set(i, vy.at(i) - dy * mass.at(j) * mag)
+						vx.set(j, vx.at(j) + dx * mass.at(i) * mag)
+						vy.set(j, vy.at(j) + dy * mass.at(i) * mag)
+						last = dsq
+					}
+				}
+				i = 0
+				while i < 4; i += 1 {
+					x.set(i, x.at(i) + 0.01 * vx.at(i))
+					y.set(i, y.at(i) + 0.01 * vy.at(i))
+				}
+			}
+			Console.write("\{last:.12} \{x.at(0):.12} \{y.at(1):.12} \{vx.at(2):.12} \{vy.at(0):.12}\n")
+		}
+	}
+	main()
+	t.expect_output("32.525548362745 0.020577620732 -0.900987570774 0.190992235394 0.181583048697
+		"49.452792470096 0.064571012222 -0.616390019669 0.400817523998 0.218081540720
+	"")
+}

@@ -1,0 +1,116 @@
+import System
+import System::Test
+
+// Regression tests for the FOLLOWUP.md "Latent ownership-tracking holes":
+// value-struct methods overwriting caller-tracked string fields, and mv
+// sites only splicing the current scope frame.
+// A value-struct method writing `self.name = <literal>` overwrites the
+// caller's heap-tracked field value with a non-heap one. The caller's
+// heap_string_fields record must be dropped at the call site — a surviving
+// record freed the literal at scope exit (invalid free / abort). The
+// displaced heap value conservatively leaks, so this runs without the leak
+// audit.
+pub func test_value_struct_method_overwriting_tracked_string_field = (ref Tester t) {
+	mv struct Person {
+		mv string name
+
+		func rename = (ref self, string new_name) {
+			self.name = new_name.copy()
+		}
+	}
+
+	var p = Person("Alice")
+	p.name = 42.to_string()
+	p.rename("Zed")
+	Console.write("\{p.name}")
+	t.expect_output("Zed")
+}
+
+// Same shape, plus the caller reassigning the field afterwards: the stale
+// record would eagerly free the method's literal at that assignment.
+pub func test_caller_reassignment_after_self_write_uses_fresh_ownership_state = (ref Tester t) {
+	mv struct Person {
+		mv string name
+
+		func rename = (ref self, string new_name) {
+			self.name = new_name.copy()
+		}
+	}
+
+	var p = Person("Alice")
+	p.name = 42.to_string()
+	p.rename("Zed")
+	p.name = "Cat"
+	Console.write("\{p.name}")
+	t.expect_output("Cat")
+}
+
+// The write happens in a method the called method invokes on `self` — the
+// scanner must follow same-struct self-calls.
+pub func test_self_write_through_a_delegated_self_call = (ref Tester t) {
+	mv struct Person {
+		mv string name
+
+		func rename = (ref self, string new_name) {
+			self.name = new_name.copy()
+		}
+
+		func reset = (ref self) {
+			self.rename("Reset")
+		}
+	}
+
+	var p = Person("Alice")
+	p.name = 42.to_string()
+	p.reset()
+	p.name = "Cat"
+	Console.write("\{p.name}")
+	t.expect_output("Cat")
+}
+
+// A `mv` call inside an if branch with the variable declared in the outer
+// scope: the C backend's mv-site splice only searched the current frame, so
+// the outer scope-exit cleanup freed the instance the callee already owned
+// (double-free).
+pub func test_mv_of_outer_scope_variable_inside_if_branch = (ref Tester t) {
+	mv struct Box {
+		var v = 0
+	}
+
+	func consume = (mv Box b, out int) {
+		return b.v
+	}
+
+	var b = Box()
+	b.v = 7
+	if b.v > 0 {
+		var int got = consume(mv b)
+		Console.write("\{got}")
+	}
+	Console.write("done")
+	t.expect_output("7done")
+}
+
+// Same hole on the method-call mv path (build_access_node).
+pub func test_method_call_mv_of_outer_scope_variable_inside_if_branch = (ref Tester t) {
+	mv struct Box {
+		var v = 0
+	}
+
+	struct Collector {
+		var total = 0
+
+		func take = (ref self, mv Box b) {
+			self.total = self.total + b.v
+		}
+	}
+
+	var b = Box()
+	b.v = 7
+	var c = Collector()
+	if b.v > 0 {
+		c.take(mv b)
+	}
+	Console.write("\{c.total}")
+	t.expect_output("7")
+}

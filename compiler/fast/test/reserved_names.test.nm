@@ -1,0 +1,308 @@
+import System
+import System::Test
+
+pub func test_named_like_libc_functions_the_runtime_calls = (ref Tester t) {
+	func puts = (int a, out int) => a
+	func strlen = (int a, out int) => a * 2
+	func write = (int a, out int) => a * 3
+	func malloc = (int a, out int) => a * 4
+	func memcpy = (int a, out int) => a * 5
+	func _puts = (int a, out int) => a * 6
+	func strerror = (int a, out string) => "err \{a}"
+	func main = () {
+		Console.write_line("one")
+		const name = "n\{puts(1)}"
+		Console.write_line("\{name} \{name.length} \{strlen(1)} \{write(1)} \{malloc(1)} \{memcpy(1)}")
+		Console.write_line("\{_puts(1)} \{strerror(4)}")
+	}
+	main()
+	t.expect_output("one\nn1 2 2 3 4 5\n6 err 4\n")
+}
+
+pub func test_a_foreign_function_keeps_its_c_symbol = (ref Tester t) {
+	func puts = (int a, out int) => a
+	foreign func strlen = (string s, out uint64)
+	func main = () {
+		const n = strlen("hello")
+		Console.write_line("\{n} \{puts(2)}")
+	}
+	main()
+	t.expect_output("5 2\n")
+}
+
+pub func test_as_values_generic_and_nested = (ref Tester t) {
+	func div = (int a, out int) => a / 2
+	func root__div = (int a, out int) => a + 1
+	func nmu_div = (int a, out int) => a + 2
+	func index<T> = (T a, out T) => a
+	func apply = (func(int, out int) f, out int) => f(10)
+	func main = () {
+		func puts = (int a, out int) => a + 1
+		const read = (int a, out int) => a * 2
+		Console.write_line("\{div(8)} \{root__div(1)} \{nmu_div(1)} \{index<int>(3)} \{index<string>("s")}")
+		Console.write_line("\{apply(div)} \{apply(puts)} \{apply(read)} \{puts(1)} \{read(2)}")
+	}
+	main()
+	t.expect_output("4 2 3 3 s\n5 11 20 2 4\n")
+}
+
+pub func test_named_like_c_keywords_and_macros = (ref Tester t) {
+	func f = (int EOF, string asm, ref int errno, int? short, out int) {
+		errno = EOF + asm.length + (short ?? 0)
+		return errno
+	}
+	func fill = (ref string register, ref int? volatile) {
+		register = register + "!"
+		volatile = 3
+	}
+	func main = () {
+		const NULL = 6
+		var errno = 1
+		var typeof = 2
+		var asm = "s\{errno}"
+		var extern = List<string>()
+		extern.push(mv asm)
+		errno += typeof
+		const g = (int register, out int) => register + errno
+		var int? union = null
+		var double = "d"
+		fill(ref double, ref union)
+		double = double + "\{union ?? 0}"
+		for long of 0..2 {
+			union = (union ?? 0) + long
+		}
+		Console.write_line("\{NULL} \{errno} \{extern.length} \{g(1)} \{union ?? 0} \{double}")
+		Console.write_line("\{f(3, "abc", ref errno, union)} \{errno}")
+	}
+	main()
+	t.expect_output("6 3 1 4 4 d!3\n10 10\n")
+}
+
+// structs named like C types and keywords, and joined method labels
+pub func test_structs_named_like_c_types_and_keywords_and_joined_method_labels = (ref Tester t) {
+	struct div_t {
+		pub var quot = 1
+	}
+	mv struct FILE {
+		pub mv name = ""
+		pub func show = (self, out string) => "F" + self.name
+	}
+	mv struct stat {
+		pub mv files = List<FILE>()
+	}
+	struct double {
+		pub var int v
+	}
+	struct pthread {
+		pub var a = 1
+		pub func create = (self, out int) => 4
+	}
+	struct nomen {
+		pub var a = 1
+		pub func free = (self, out int) => 1
+		pub func str_dup = (self, out int) => 2
+	}
+	func main = () {
+		const d = div_t()
+		var s = stat()
+		var f = FILE()
+		f.name = "a\{d.quot}"
+		s.files.push(mv f)
+		for g of s.files {
+			Console.write_line(g.show())
+		}
+		const x = double(8)
+		const p = pthread()
+		const n = nomen()
+		var l = List<double>()
+		l.push(x)
+		Console.write_line("\{x.v} \{p.create()} \{n.free()} \{n.str_dup()} \{l.length}")
+	}
+	main()
+	t.expect_output("Fa1\n8 4 1 2 1\n")
+}
+
+pub func test_enums_payloads_and_traits = (ref Tester t) {
+	enum F {
+		case OK
+		case BAD
+	}
+	enum M {
+		case PI
+		case E
+	}
+	mv enum signal {
+		case stop
+		case go(int double, string register)
+	}
+	trait DIR {
+		func open = (self, out int)
+	}
+	struct D: DIR {
+		pub var a = 1
+		pub func open = (self, out int) => 9
+	}
+	func walk = (DIR d, out int) => d.open()
+	func main = () {
+		const F f = .OK
+		const m = M.E
+		Console.write_line("\{f == .OK} \{m == .PI} \{walk(D())}")
+		const signal s = .go(3, "e\{1}")
+		match s {
+			case .stop {}
+			case .go(long, short) { Console.write_line("\{long} \{short}") }
+		}
+	}
+	main()
+	t.expect_output("true false 9\n3 e1\n")
+}
+
+pub func test_declared_in_a_function = (ref Tester t) {
+	struct stat {
+		pub var a = 3
+	}
+	mv enum FILE {
+		case Open
+		case Shut(string why)
+	}
+	const s = stat()
+	const FILE f = .Shut("w\{s.a}")
+	match f {
+		case .Open { Console.write_line("open") }
+		case .Shut(why) { Console.write_line(why) }
+	}
+	t.expect_output("w3\n")
+}
+
+pub func test_errors_show_the_source_name = (ref Tester t) {
+	t.expect_error(
+		"import System
+		"struct stat {
+		"	pub var int a = 1
+		"}
+		"pub func main = () {
+		"	const stat s = 5
+		"}",
+		"type_mismatch",
+		6,
+	)
+}
+
+// named like C keywords and macros
+pub func test_named_like_c_keywords_and_macros_2 = (ref Tester t) {
+	mv struct P {
+		pub var int double
+		pub mv string register
+		pub var int? EOF
+		pub mv asm = List<string>()
+		pub func sum = (self, out int) => self.double + (self.EOF ?? 0)
+	}
+	mv struct Q {
+		pub mv P short
+		pub var signed = 1.5
+	}
+	func main = () {
+		var p = P(1, "r\{1}", null)
+		p.double += 2
+		p.EOF = 4
+		p.register = p.register + "->double"
+		p.asm.push("x\{p.double}")
+		Console.write_line("\{p.sum()} \{p.register} \{p.asm.length}")
+		var q = Q(mv p)
+		q.short.double = 11
+		Console.write_line("\{q.short.double} \{q.signed} \{q.short.asm.length}")
+	}
+	main()
+	t.expect_output("7 r1->double 1\n11 1.5 1\n")
+}
+
+pub func test_ref_parameters_and_bindings_named_like_c_functions = (ref Tester tester) {
+	struct Pt {
+		var int x
+	}
+	mv struct Node {
+		var v = 1
+	}
+	struct Clock {
+		var ticks = 3
+		pub func into = (self, ref int time) {
+			time = self.ticks
+			time += 0
+		}
+	}
+	func reset = (ref int log) {
+		log = 0
+	}
+	func stop = (ref bool time) {
+		time = false
+	}
+	func both = (ref int log, ref int exp) {
+		log = exp
+		exp += 1
+	}
+	func reg = (ref int register, string s) {
+		register = s.length
+	}
+	func text = (ref string remove) {
+		remove = remove + "!"
+	}
+	func point = (ref Pt remove) {
+		remove.x = 9
+		remove = Pt(remove.x + 1)
+	}
+	func node = (ref Node index) {
+		index.v = 7
+	}
+	func nul = (ref int? log) {
+		log = null
+	}
+	func fill = (ref int[2] time) {
+		time.set(0, 8)
+	}
+	func main = () {
+		var n = 5
+		reset(ref n)
+		var b = true
+		stop(ref b)
+		var a = 1
+		var c = 2
+		both(ref a, ref c)
+		var r = 0
+		reg(ref r, "four")
+		var s = "s\{r}"
+		text(ref s)
+		var p = Pt(1)
+		point(ref p)
+		var o = Node()
+		node(ref o)
+		var int? q = 3
+		nul(ref q)
+		var int[2] f = [1, 2]
+		fill(ref f)
+		var t = 0
+		Clock().into(ref t)
+		Console.write_line("\{n} \{b} \{a} \{c} \{r} \{s} \{p.x} \{o.v} \{q == null} \{f.at(0)} \{t}")
+		var m = Locked(4)
+		with(m) (ref log) {
+			log = 0
+		}
+		with(m) (ref log) {
+			Console.write_line("\{log}")
+		}
+		var ys = List<int>()
+		ys.push(6)
+		if ys.length > 0 {
+			ref time = ys.at(0)
+			time += 1
+			Console.write_line("\{time}")
+		}
+		for ref exp of ys {
+			exp = 0
+		}
+		if ys.length > 0 {
+			Console.write_line("\{ys.at(0)}")
+		}
+	}
+	main()
+	tester.expect_output("0 false 2 3 4 s4! 10 7 true 8 3\n0\n7\n0\n")
+}

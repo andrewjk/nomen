@@ -1,0 +1,883 @@
+import System
+import System::Test
+
+pub func test_simple_literal_index_violates_constraint = (ref Tester t) {
+	t.expect_error(
+		"import System
+		"func restricted = (int i: i > 0) {
+		"    Console.write(\"ok\")
+		"}
+		"func caller = () {
+		"    restricted(0)
+		"}",
+		"parameter_constraint_not_satisfied",
+		6,
+	)
+}
+
+pub func test_simple_literal_index_satisfies_constraint = (ref Tester t) {
+	t.expect_compiles(
+		"import System
+		"func restricted = (int i: i > 0) {
+		"    Console.write(\"ok\")
+		"}
+		"func caller = () {
+		"    restricted(5)
+		"}",
+	)
+}
+
+pub func test_array_length_constraint_violation = (ref Tester t) {
+	t.expect_error(
+		"import System
+		"func restricted = (Array<string> source, int i: i < source.length) {
+		"    Console.write(\"ok\")
+		"}
+		"func caller = () {
+		"    restricted(Array(\"a\", \"b\", \"c\"), 4)
+		"}",
+		"parameter_constraint_not_satisfied",
+		6,
+	)
+}
+
+pub func test_array_length_constraint_satisfied = (ref Tester t) {
+	t.expect_compiles(
+		"import System
+		"func restricted = (Array<string> source, int i: i < source.length) {
+		"    Console.write(\"ok\")
+		"}
+		"func caller = () {
+		"    restricted(Array(\"a\", \"b\", \"c\"), 2)
+		"}",
+	)
+}
+
+pub func test_compound_constraint_violated = (ref Tester t) {
+	t.expect_error(
+		"import System
+		"func restricted = (Array<string> source, int i: i >= 0 && i < source.length) {
+		"    Console.write(\"ok\")
+		"}
+		"func caller = () {
+		"    restricted(Array(\"a\", \"b\", \"c\"), 5)
+		"}",
+		"parameter_constraint_not_satisfied",
+		6,
+	)
+}
+
+pub func test_compound_constraint_satisfied = (ref Tester t) {
+	t.expect_compiles(
+		"import System
+		"func restricted = (Array<string> source, int i: i >= 0 && i < source.length) {
+		"    Console.write(\"ok\")
+		"}
+		"func caller = () {
+		"    restricted(Array(\"a\", \"b\", \"c\"), 2)
+		"}",
+	)
+}
+
+pub func test_compound_constraint_with_variable_array_violated = (ref Tester t) {
+	t.expect_error(
+		"import System
+		"func restricted = (Array<string> source, int i: i >= 0 && i < source.length) {
+		"    Console.write(\"ok\")
+		"}
+		"func caller = () {
+		"    var Array<string> things = Array(\"a\", \"b\", \"c\")
+		"    restricted(things, 4)
+		"}",
+		"parameter_constraint_not_satisfied",
+		7,
+	)
+}
+
+pub func test_for_loop_variable_satisfies_compound_constraint = (ref Tester t) {
+	t.expect_compiles(
+		"import System
+		"func restricted = (Array<string> source, int i: i >= 0 && i < source.length) {
+		"    Console.write(\"ok\")
+		"}
+		"func caller = () {
+		"    var Array<string> things = Array(\"a\", \"b\", \"c\")
+		"    for i of 0 .. things.length {
+		"        restricted(things, i)
+		"    }
+		"}",
+	)
+}
+
+pub func test_for_loop_variable_is_const_modification_is_rejected = (ref Tester t) {
+	t.expect_error(
+		"import System
+		"func restricted = (Array<string> source, int i: i >= 0 && i < source.length) {
+		"    Console.write(\"ok\")
+		"}
+		"func caller = () {
+		"    var Array<string> things = Array(\"a\", \"b\", \"c\")
+		"    for i of 0 .. things.length {
+		"        i += 1
+		"        restricted(things, i)
+		"    }
+		"}",
+		"update_const",
+		8,
+	)
+}
+
+pub func test_for_loop_variable_satisfies_lower_bound_only = (ref Tester t) {
+	t.expect_compiles(
+		"import System
+		"func check = (int i: i >= 0) {
+		"    Console.write(\"ok\")
+		"}
+		"func caller = () {
+		"    for i of 0 .. 10 {
+		"        check(i)
+		"    }
+		"}",
+	)
+}
+
+pub func test_for_loop_variable_satisfies_upper_bound_only = (ref Tester t) {
+	t.expect_compiles(
+		"import System
+		"func check = (int i: i < 10) {
+		"    Console.write(\"ok\")
+		"}
+		"func caller = () {
+		"    for i of 0 .. 10 {
+		"        check(i)
+		"    }
+		"}",
+	)
+}
+
+pub func test_for_loop_variable_range_does_not_satisfy_lower_bound = (ref Tester t) {
+	t.expect_error(
+		"import System
+		"func check = (int i: i >= 5) {
+		"    Console.write(\"ok\")
+		"}
+		"func caller = () {
+		"    for i of 0 .. 3 {
+		"        check(i)
+		"    }
+		"}",
+		"parameter_constraint_not_satisfied",
+		7,
+	)
+}
+
+pub func test_for_loop_variable_range_does_not_satisfy_upper_bound = (ref Tester t) {
+	t.expect_error(
+		"import System
+		"func check = (int i: i < 3) {
+		"    Console.write(\"ok\")
+		"}
+		"func caller = () {
+		"    for i of 0 .. 5 {
+		"        check(i)
+		"    }
+		"}",
+		"parameter_constraint_not_verified",
+		7,
+	)
+}
+
+pub func test_for_loop_variable_satisfies_i_constraint = (ref Tester t) {
+	t.expect_compiles(
+		"import System
+		"func check = (int i: i <= 9) {
+		"    Console.write(\"ok\")
+		"}
+		"func caller = () {
+		"    for i of 0 .. 10 {
+		"        check(i)
+		"    }
+		"}",
+	)
+}
+
+pub func test_while_loop_variable_satisfies_constraint_via_flow_analysis = (ref Tester t) {
+	t.expect_compiles(
+		"import System
+		"func restricted = (Array<string> source, int i: i >= 0 && i < source.length) {
+		"    Console.write(\"ok\")
+		"}
+		"func caller = () {
+		"    var Array<string> things = Array(\"a\", \"b\", \"c\")
+		"    var k = 0
+		"    while k < things.length; k += 1 {
+		"        restricted(things, k)
+		"    }
+		"}",
+	)
+}
+
+pub func test_constraint_comparing_int_with_string_errors = (ref Tester t) {
+	t.expect_error(
+		"import System
+		"func bad = (int i: i > \"abc\") {
+		"    Console.write(\"ok\")
+		"}",
+		"no_operator_for_type",
+		2,
+	)
+}
+
+pub func test_constraint_that_is_just_an_int_literal_errors = (ref Tester t) {
+	t.expect_error(
+		"import System
+		"func bad = (int i: 5) {
+		"    Console.write(\"ok\")
+		"}",
+		"constraint_not_bool",
+		2,
+	)
+}
+
+pub func test_constraint_that_is_arithmetic_expression_errors = (ref Tester t) {
+	t.expect_error(
+		"import System
+		"func bad = (int i: i + 1) {
+		"    Console.write(\"ok\")
+		"}",
+		"constraint_not_bool",
+		2,
+	)
+}
+
+pub func test_constraint_that_is_a_string_literal_errors = (ref Tester t) {
+	t.expect_error(
+		"import System
+		"func bad = (int i: \"hello\") {
+		"    Console.write(\"ok\")
+		"}",
+		"constraint_not_bool",
+		2,
+	)
+}
+
+pub func test_valid_bool_constraint_with_passes = (ref Tester t) {
+	t.expect_compiles(
+		"import System
+		"func ok = (int i: i >= 0 && i < 10) {
+		"    Console.write(\"ok\")
+		"}",
+	)
+}
+
+// The next cases document a real limitation: the flow analysis that proves
+// a buffer index is in bounds tracks while-loop conditions and direct
+// reassignments, but it does NOT narrow a value inside an `if x != -1`
+// branch (nor `if x > -1` / `if 0 <= x`). A linked-list container needs a
+// `-1` null sentinel for its empty head/tail and would guard every
+// dereference with `if head != -1`; because that guard is ignored, that
+// natural form cannot be used. The workaround is to guard with
+// `if head >= 0` instead — the checker narrows THAT form (it matches the
+// constraint's `i >= 0` half), which is how an O(1) linked list can be
+// written today.
+pub func test_buffer_index_guarded_by_if_x_1_is_still_rejected = (ref Tester t) {
+	t.expect_error(
+		"import System
+		"func caller = () {
+		"    var Buffer<int> data = Buffer<int>()
+		"    data.alloc_int(10)
+		"    var int head = -1
+		"    if head != -1 {
+		"        data.store_int(head, 1)
+		"    }
+		"}",
+		"cannot_access_function",
+		4,
+	)
+}
+
+pub func test_buffer_index_from_a_loaded_value_requires_a_guard = (ref Tester t) {
+	t.expect_error(
+		"import System
+		"func caller = () {
+		"    var Buffer<int> data = Buffer<int>()
+		"    data.alloc_int(10)
+		"    var Buffer<int> ptrs = Buffer<int>()
+		"    ptrs.alloc_int(10)
+		"    ptrs.store_int(0, 5)
+		"    var int n = ptrs.load_int(0)
+		"    data.store_int(n, 1)
+		"}",
+		"cannot_access_function",
+		4,
+	)
+}
+
+pub func test_constructor_with_violating_argument_errors = (ref Tester t) {
+	t.expect_error(
+		"struct Foo {
+		"    var int x: x > 5
+		"}
+		"func caller = () {
+		"    var Foo f = Foo(2)
+		"}",
+		"constraint_not_satisfied",
+		5,
+	)
+}
+
+pub func test_constructor_with_satisfying_argument_passes = (ref Tester t) {
+	t.expect_compiles(
+		"struct Foo {
+		"    var int x: x > 5
+		"}
+		"func caller = () {
+		"    var Foo f = Foo(10)
+		"}",
+	)
+}
+
+pub func test_default_value_satisfying_constraint_passes = (ref Tester t) {
+	t.expect_compiles(
+		"struct Foo {
+		"    var int x: x > 5 = 12
+		"}",
+	)
+}
+
+pub func test_default_value_violating_constraint_errors = (ref Tester t) {
+	t.expect_error(
+		"struct Foo {
+		"    var int x: x > 5 = 2
+		"}",
+		"constraint_not_satisfied",
+		2,
+	)
+}
+
+pub func test_field_assignment_violating_constraint_errors = (ref Tester t) {
+	t.expect_error(
+		"struct Foo {
+		"    var int x: x > 5
+		"}
+		"func caller = () {
+		"    var Foo f = Foo(10)
+		"    f.x = 2
+		"}",
+		"constraint_not_satisfied",
+		6,
+	)
+}
+
+pub func test_field_assignment_satisfying_constraint_passes = (ref Tester t) {
+	t.expect_compiles(
+		"struct Foo {
+		"    var int x: x > 5
+		"}
+		"func caller = () {
+		"    var Foo f = Foo(10)
+		"    f.x = 20
+		"}",
+	)
+}
+
+pub func test_constraint_with_wrong_type_errors = (ref Tester t) {
+	t.expect_error(
+		"var int x: x > \"abc\" = 5",
+		"no_operator_for_type",
+		1,
+	)
+}
+
+pub func test_constraint_that_is_not_boolean_errors = (ref Tester t) {
+	t.expect_error(
+		"var int x: x + 1 = 5",
+		"constraint_not_bool",
+		1,
+	)
+}
+
+// A guard clause `if cond { return }` (or `{ break }`) whose body always
+// exits establishes the NEGATION of cond for the fall-through, so a
+// following indexed access verifies without an extra `&&` guard.
+pub func test_disjunction_return_guard_verifies_at = (ref Tester t) {
+	t.expect_compiles(
+		"import System
+		"func probe = (List<int> list, int i, out int) {
+		"    if i < 0 || i >= list.length { return 0 }
+		"    return list.at(i)
+		"}",
+	)
+}
+
+pub func test_break_guard_inside_a_loop_verifies_at = (ref Tester t) {
+	t.expect_compiles(
+		"import System
+		"func probe = (List<int> list, out int) {
+		"    var int p = 0
+		"    while p < list.length {
+		"        if p >= list.length { break }
+		"        return list.at(p)
+		"    }
+		"    return 0
+		"}",
+	)
+}
+
+// single lower-bound return-guard carries into a later upper-bound if
+pub func test_single_lower_bound_return_guard_carries_into_a_later_upper = (ref Tester t) {
+	t.expect_compiles(
+		"import System
+		"func probe = (List<int> list, int i, out int) {
+		"    if i < 0 { return 0 }
+		"    if i < list.length { return list.at(i) }
+		"    return 0
+		"}",
+	)
+}
+
+// Two SEQUENTIAL single-return guards each establish their own
+// negated bound for the fall-through. Previously the second guard's
+// negation was suppressed because clone_status shallow-copied the
+// flow-bound arrays, leaking the applied bound back into the parent
+// and making the checker think the condition was provably true. The
+// deep-copy in clone_status fixes this.
+pub func test_two_sequential_return_guards_verify_at = (ref Tester t) {
+	t.expect_compiles(
+		"import System
+		"func probe = (List<int> list, int i, out int) {
+		"    if i < 0 { return 0 }
+		"    if i >= list.length { return 0 }
+		"    return list.at(i)
+		"}",
+	)
+}
+
+// The guard-discharge path is element-type agnostic: an OWNING struct
+// element type discharges `List.at`'s `i < self.length` constraint
+// exactly like a primitive (the bound is on the INDEX, not the
+// element). See BUGS.md #14.
+pub func test_mv_element_type_at_verifies_under_a_return_guard = (ref Tester t) {
+	t.expect_error(
+		"import System
+		"mv struct Item { mv string name }
+		"func probe = (List<Item> list, int i, out Item) {
+		"    if i < 0 { return Item(\"neg\") }
+		"    if i < list.length { return list.at(i) }
+		"    return Item(\"oob\")
+		"}",
+		"cannot_copy_owning_value",
+		5,
+	)
+}
+
+// A guard clause must (re-)establish its negated bounds on a `var`
+// local that was REASSIGNED before the guard — even by an earlier
+// clamp. The if/else reconciliation copies the pre-if (cleared)
+// bounds for `var` values, so applying the negation before the copy
+// lost it; the guard-clause application now runs after the
+// reconciliation.
+pub func test_return_guard_after_a_clamp_verifies_at_on_the_clamped_var = (ref Tester t) {
+	t.expect_compiles(
+		"import System
+		"func probe = (List<int> list, int start, out int) {
+		"    var int i = start
+		"    if i < 0 { i = 0 }
+		"    if i < 0 || i >= list.length { return 0 }
+		"    return list.at(i)
+		"}",
+	)
+}
+
+pub func test_return_guard_verifies_at_on_a_never_reassigned_var_local = (ref Tester t) {
+	t.expect_compiles(
+		"import System
+		"func probe = (List<int> list, out int) {
+		"    var int i = first_index(list)
+		"    if i < 0 || i >= list.length { return 0 }
+		"    return list.at(i)
+		"}
+		"func first_index = (List<int> list, out int) {
+		"    return 0
+		"}",
+	)
+}
+
+// The natural clamp-then-guard style for string.slice: clamp both
+// ends, guard the ordering, and the slice's parameter constraints
+// discharge from the guard's negated bounds.
+pub func test_clamp_then_guard_verifies_string_slice_bounds = (ref Tester t) {
+	t.expect_compiles(
+		"import System
+		"func probe = (string text, int start, int end, out string) {
+		"    var int s = start
+		"    var int e = end
+		"    if s < 0 { s = 0 }
+		"    if e > text.length { e = text.length }
+		"    if s > e { return text }
+		"    return text.slice(s, e).to_string()
+		"}",
+	)
+}
+
+// The view's storage ends at the list's length: an `end` past it would
+// read memory that isn't the list's.
+pub func test_list_slice_needs_an_end_within_the_list = (ref Tester t) {
+	t.expect_compiles(
+		"import System
+		"func probe = (List<int> list, int end, out int) {
+		"    if end < 0 || end > list.length { return 0 }
+		"    view part = list.slice(0, end)
+		"    return part.length
+		"}",
+	)
+}
+
+// List.slice needs an end within the list
+// The view's storage ends at the list's length: an `end` past it would
+// read memory that isn't the list's.
+pub func test_list_slice_needs_an_end_within_the_list_2 = (ref Tester t) {
+	t.expect_error(
+		"import System
+		"func probe = (List<int> list, int end, out int) {
+		"    if end < 0 { return 0 }
+		"    view part = list.slice(0, end)
+		"    return part.length
+		"}",
+		"parameter_constraint_not_verified",
+		4,
+	)
+}
+
+pub func test_0 = (ref Tester t) {
+	t.expect_compiles(
+		"import System
+		"func last = (List<int> list, out int) {
+		"    var int n = list.length
+		"    if n > 0 {
+		"        return list.at(n - 1)
+		"    }
+		"    return 0
+		"}",
+	)
+}
+
+pub func test_at_n_1_on_a_fixed_size_array_where_n_aliases_arr_length = (ref Tester t) {
+	t.expect_compiles(
+		"import System
+		"func last = (Array<int> arr, out int) {
+		"    var int n = arr.length
+		"    if n > 0 {
+		"        return arr.at(n - 1)
+		"    }
+		"    return 0
+		"}",
+	)
+}
+
+pub func test_at_n_1_on_a_string_where_n_aliases_s_length = (ref Tester t) {
+	t.expect_compiles(
+		"import System
+		"func last = (string s, out char) {
+		"    var int n = s.length
+		"    if n > 0 {
+		"        return s.at(n - 1)
+		"    }
+		"    return 65 as char
+		"}",
+	)
+}
+
+// Without the `n > 0` guard, `n - 1` can be -1 on an empty collection,
+// so the lower-half constraint is rejected — a genuine OOB risk. With
+// alias-through-arithmetic plus the non-negative-length alias bound
+// (`var int n = list.length` records `n.range_lower = 0`), the checker
+// can now PROVE the access can be unsafe (`n - 1` can be -1) and emits
+// "not satisfied"; without that precision it emits "cannot be verified".
+// Either rejection is acceptable — the access must be rejected.
+pub func test_at_n_1_with_no_non_empty_guard_is_rejected = (ref Tester t) {
+	t.expect_error(
+		"import System
+		"func last = (List<int> list, out int) {
+		"    var int n = list.length
+		"    return list.at(n - 1)
+		"}",
+		"parameter_constraint_not_verified",
+		4,
+	)
+}
+
+// A function with a return contract `out <= in_len` propagates an
+// inclusive upper bound onto its result at the call site. Combined
+// with a strict loop bound (`while j < end`), the existing transitive
+// logic proves `j < input.length` BEFORE the conservative off-by-one
+// "unsafe" check fires on the inherited inclusive bound. This is the
+// shape of `Regex.match`'s inner loop over `match_here`'s result.
+pub func test_call_result_bound_strict_loop_bound_verifies_at = (ref Tester t) {
+	t.expect_compiles(
+		"import System
+		"func bounded = (string input, int i, int len, out int: out <= len) {
+		"    if i > len { return len }
+		"    return i
+		"}
+		"func collect = (string input, out string) {
+		"    var int len = input.length
+		"    var i = 0
+		"    var result = \"\"
+		"    while i <= len; i += 1 {
+		"        if i > len { break }
+		"        var int end = bounded(input, i, len)
+		"        if end >= 0 {
+		"            var int j = i
+		"            while j < end; j += 1 {
+		"                result = result + \"\\{input.at(j)}\"
+		"            }
+		"            break
+		"        }
+		"    }
+		"    return result
+		"}",
+	)
+}
+
+// clamp between guards re-establishes numeric bounds (was: provably false)
+pub func test_clamp_between_guards_re_establishes_numeric_bounds_was_provably = (ref Tester t) {
+	t.expect_error(
+		"func probe = (out int) {
+		"    var t = Buffer<int>()
+		"    t.grow_int(8)
+		"    t.store_int(0, 6)
+		"    t.store_int(6, 55)
+		"    var int e = t.load_int(0)
+		"    if e < 0 {
+		"        return -1
+		"    }
+		"    if e > t.cap {
+		"        e = t.cap
+		"    }
+		"    if e < 0 || e >= t.cap {
+		"        return -2
+		"    }
+		"    return t.load_int(e)
+		"}
+		"Console.write(\"\\{probe()}\\n\")",
+		"cannot_access_function",
+		3,
+	)
+}
+
+// each || clause's negated bound narrows the range (clause order swapped)
+pub func test_each_clause_s_negated_bound_narrows_the_range_clause_order = (ref Tester t) {
+	t.expect_compiles(
+		"import System
+		"func pick = (Array<string> xs, out string) {
+		"    var int idx = xs.length - 1
+		"    if idx >= xs.length || idx < 0 {
+		"        return \"none\"
+		"    }
+		"    return xs.at(idx)
+		"}",
+	)
+}
+
+pub func test_provably_negative_without_a_guard_is_still_rejected = (ref Tester t) {
+	t.expect_error(
+		"import System
+		"func bad = (Buffer<int> t, out int) {
+		"    var int idx = -1
+		"    return t.load_int(idx)
+		"}",
+		"cannot_access_function",
+		4,
+	)
+}
+
+pub func test_no_lower_guard_means_the_lower_half_is_still_unproven = (ref Tester t) {
+	t.expect_error(
+		"import System
+		"func half = (Buffer<int> t, out int) {
+		"    var int e = t.load_int(0)
+		"    if e >= t.cap {
+		"        return -1
+		"    }
+		"    return t.load_int(e)
+		"}",
+		"cannot_access_function",
+		3,
+	)
+}
+
+pub func test_slice_on_a_string_literal_verifies_against_the_literal_length = (ref Tester t) {
+	func main = () {
+		var view mid = "abc".slice(1, 3)
+		Console.write("\{mid}\n")
+		Console.write("done\n")
+	}
+	main()
+	t.expect_output("bc\ndone\n")
+}
+
+pub func test_at_length_1_under_a_length_guard_verifies = (ref Tester t) {
+	func main = () {
+		var l = List<int>()
+		l.push(10)
+		l.push(20)
+		if l.length > 0 {
+			var int last = l.at(l.length - 1)
+			Console.write("last=\{last}\n")
+		}
+		var int first = l.at(0)
+		Console.write("first=\{first}\n")
+		Console.write("done\n")
+	}
+	main()
+	t.expect_output("last=20\nfirst=10\ndone\n")
+}
+
+// monomorphized #destroy calls the element destroy directly (no leak)
+pub func test_monomorphized_destroy_calls_the_element_destroy_directly_no_leak = (ref Tester t) {
+	t.expect_error(
+		"mv struct Animal {
+		"	var char letter
+		"	func #destroy = (ref self) {
+		"		self.letter = ' '
+		"	}
+		"}
+		"if true {
+		"	var HandleBuffer<Box<Animal>> buf = HandleBuffer<Box<Animal>>()
+		"	buf.alloc_int(4)
+		"}
+		"Console.write(\"done\\n\")",
+		"cannot_access_function",
+		9,
+	)
+}
+
+pub func test_store_int_rejects_0_val_0_prevents_the_leak_footgun = (ref Tester t) {
+	t.expect_error(
+		"mv struct Animal {
+		"	var char letter
+		"	func #destroy = (ref self) {
+		"		self.letter = ' '
+		"	}
+		"}
+		"var HandleBuffer<Box<Animal>> buf = HandleBuffer<Box<Animal>>()
+		"buf.alloc_int(4)
+		"buf.store_int(0, 0)",
+		"cannot_access_function",
+		8,
+	)
+}
+
+pub func test_param_contract_carries_a_length_fact = (ref Tester t) {
+	mv struct Ship {
+		var int fuel
+	}
+
+	func first_of = (List<Ship> ships: ships.length > 0, out int) {
+		var Ship s = ships.at(0)
+		return s.fuel
+	}
+	func main = () {
+		var ships = List<Ship>()
+		ships.push(mv Ship(10))
+		Console.write("\{first_of(ships)}")
+	}
+	main()
+	t.expect_output("10")
+}
+
+pub func test_param_contract_must_be_proven_at_the_call_site = (ref Tester t) {
+	t.expect_error(
+		"import System
+		"
+		"mv struct Ship {
+		"	var int fuel
+		"}
+		"
+		"func first_of = (List<Ship> ships: ships.length > 0, out int) {
+		"	var Ship s = ships.at(0)
+		"	return s.fuel
+		"}
+		"pub func main = () {
+		"	var ships = List<Ship>()
+		"	Console.write(\"\\{first_of(ships)}\")
+		"}",
+		"parameter_constraint_not_satisfied",
+		13,
+	)
+}
+
+pub func test_return_contract_carries_a_length_fact = (ref Tester t) {
+	mv struct Ship {
+		var int fuel
+	}
+
+	func make = (out List<Ship>: out.length > 0) {
+		var ships = List<Ship>()
+		ships.push(mv Ship(10))
+		return ships
+	}
+	func main = () {
+		var List<Ship> ships = make()
+		var Ship s = ships.at(0)
+		Console.write("\{s.fuel}")
+	}
+	main()
+	t.expect_output("10")
+}
+
+pub func test_a_float_above_3_isn_t_at_least_4 = (ref Tester t) {
+	t.expect_error(
+		"import System
+		"
+		"func need = (float m: m >= 4) {
+		"}
+		"func f = (float n) {
+		"	if n > 3 {
+		"		need(n)
+		"	}
+		"}
+		"
+		"pub func main = () {
+		"}",
+		"parameter_constraint_not_verified",
+		7,
+	)
+}
+
+// a float above 3 isn't at least 4
+pub func test_a_float_above_3_isn_t_at_least_4_2 = (ref Tester t) {
+	t.expect_compiles(
+		"import System
+		"
+		"func need = (float m: m >= 4) {
+		"}
+		"func f = (float n) {
+		"	if n > 4 {
+		"		need(n)
+		"	}
+		"}
+		"
+		"pub func main = () {
+		"}",
+	)
+}
+
+// a float above 3 isn't at least 4
+pub func test_a_float_above_3_isn_t_at_least_4_3 = (ref Tester t) {
+	t.expect_compiles(
+		"import System
+		"
+		"func need = (float m: m >= 4) {
+		"}
+		"func f = (float n) {
+		"	if n >= 4.5 {
+		"		need(n)
+		"	}
+		"}
+		"
+		"pub func main = () {
+		"}",
+	)
+}

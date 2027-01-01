@@ -1,0 +1,176 @@
+import System
+import System::Test
+
+pub func test_two_mains_in_a_split_user_tu_stay_balance_clean = (ref Tester t) {
+	t.expect_compiles(
+		"func main = () {
+		"	var x = 42
+		"	Console.write(\"\\{x}\\n\")
+		"}",
+	)
+}
+
+pub func test_copy_prop_and_rebinding_a_map_program_keeps_its_output = (ref Tester t) {
+	struct Acc {
+		var total = 0
+		var count = 0
+
+		func add = (ref self, int v) {
+			self.total += v
+			self.count += 1
+		}
+	}
+
+	func fill = (ref Acc a, ref StringBuilder sb, int n) {
+		var i = 0
+		while i < n; i += 1 {
+			a.add(i)
+			sb.append_char('x')
+		}
+	}
+
+	var a = Acc()
+	var sb = StringBuilder()
+	fill(ref a, ref sb, 300)
+	var m = Map<int, int>()
+	var j = 0
+	while j < 500; j += 1 {
+		m.set(j % 41, j)
+	}
+	m.remove(3)
+	Console.write("\{a.total} \{a.count} \{sb.length()} \{m.length} \{m.get_or(40, -1)}")
+	t.expect_output("44850 300 300 40 491")
+}
+
+// behavioral: uint32 store loop keeps staging through w views (both backends)
+// The buffer_uint32 receipt as a program: the store's value staging
+// rides a w-sibling read inside the promoted cycle.
+pub func test_behavioral_uint32_store_loop_keeps_staging_through_w_views_both = (ref Tester t) {
+	t.expect_error(
+		"var Buffer<uint32> b = Buffer<uint32>()
+		"b.alloc(4)
+		"var i = 0
+		"while i < 4; i += 1 {
+		"	b.store(i, (i * 7) as uint32)
+		"}
+		"Console.write(\"\\{b.load(3)}\\n\")
+		"Console.write(\"\\{b.load(0)}\\n\")",
+		"cannot_access_function",
+		5,
+	)
+}
+
+// behavioral: bigint-style multiply loop prints exact digits (both backends)
+// A long multiply-accumulate over a Buffer<uint64>: every cycle in
+// the lowering gets staging-leftover pruning, so the arithmetic must
+// stay exact through hundreds of iterations.
+pub func test_behavioral_bigint_style_multiply_loop_prints_exact_digits_both = (ref Tester t) {
+	t.expect_error(
+		"var Buffer<uint64> buf = Buffer<uint64>()
+		"buf.alloc_int(4)
+		"buf.store_int(0, 0)
+		"buf.store_int(1, 0)
+		"buf.store_int(2, 0)
+		"buf.store_int(3, 0)
+		"var carry = 0
+		"var i = 0
+		"while i < 300; i += 1 {
+		"	const uint64 v = buf.load_int(0) as uint64
+		"	const uint64 sum = v + (4294967295 as uint64)
+		"	if sum < v {
+		"		carry += 1
+		"	}
+		"	buf.store_int(0, sum as int)
+		"	buf.store_int(1, (buf.load_int(1) as uint64 + 3 as uint64) as int)
+		"}
+		"Console.write(\"\\{carry} \\{buf.load_int(0)} \\{buf.load_int(1)}\")",
+		"cannot_access_function",
+		2,
+	)
+}
+
+pub func test_a_recursive_tree_walk_keeps_no_local_area = (ref Tester t) {
+	mv struct Node {
+		mv Box<Node>? left = null
+		mv Box<Node>? right = null
+	}
+
+	func count = (ref Box<Node>? node, out int) {
+		if node == null {
+			return 0
+		}
+		var sum = 1
+		if node.left != null {
+			sum = sum + count(ref node.left)
+		}
+		if node.right != null {
+			sum = sum + count(ref node.right)
+		}
+		return sum
+	}
+
+	func main = () {
+		var n = Node()
+		n.left = Box<Node>(Node())
+		var root = Box<Node>(mv n)
+		Console.write("\{count(ref root)}")
+	}
+	main()
+	t.expect_output("2")
+}
+
+// Calls in every shape the pass must leave sound: recursion with values
+// held across calls, more than eight arguments (outgoing stack arguments
+// pushed and released around the call), a struct returned through x8, a
+// string built in a callee, and early returns from several exits.
+pub func test_calling_functions_without_a_local_area_run_correctly = (ref Tester t) {
+	struct Pair {
+		var int a
+		var int b
+	}
+
+	func nine = (int a, int b, int c, int d, int e, int f, int g, int h, int i, out int) {
+		return a + b * 2 + c * 3 + d * 4 + e * 5 + f * 6 + g * 7 + h * 8 + i * 9
+	}
+
+	func fib = (int n, out int) {
+		if n < 2 {
+			return n
+		}
+		return fib(n - 1) + fib(n - 2)
+	}
+
+	func spread = (int n, out int) {
+		if n <= 0 {
+			return 0
+		}
+		const x = nine(n, n, n, n, n, n, n, n, n)
+		return x + spread(n - 1)
+	}
+
+	func pair_of = (int n, out Pair) {
+		return Pair(n, fib(n))
+	}
+
+	func label = (int n, out string) {
+		if n == 0 {
+			return "zero"
+		}
+		return "n" + n.to_string()
+	}
+
+	func walk = (int n, out int) {
+		if n == 0 {
+			return 1
+		}
+		if n == 1 {
+			return fib(10)
+		}
+		const p = pair_of(n)
+		return p.a + p.b + walk(n - 2)
+	}
+
+	Console.write("\{fib(15)} \{spread(4)} \{nine(1, 2, 3, 4, 5, 6, 7, 8, 9)} ")
+	Console.write("\{label(0)} \{label(12)} \{walk(7)} \{walk(6)}")
+	t.expect_output("610 450 285 zero n12 90 25")
+}

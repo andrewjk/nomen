@@ -1,0 +1,417 @@
+import System
+import System::Test
+
+pub func test_param = (ref Tester t) {
+	t.expect_error(
+		"import System
+		"
+		"var names = List<string>()
+		"func wipe = () {
+		"	names.clear()
+		"}
+		"func f = (func () g) {
+		"	if names.length > 0 {
+		"		g()
+		"		Console.write_line(names.at(0))
+		"	}
+		"}
+		"pub func main = () {
+		"	names.push(\"a\")
+		"	f(wipe)
+		"}",
+		"parameter_constraint_not_verified",
+		10,
+	)
+}
+
+pub func test_drop = (ref Tester t) {
+	t.expect_error(
+		"import System
+		"
+		"var names = List<string>()
+		"mv struct L {
+		"	var int x
+		"	func #destroy = (self) {
+		"		names.clear()
+		"	}
+		"}
+		"func f = () {
+		"	if names.length > 0 {
+		"		{
+		"			const l = L(1)
+		"			Console.write_line(\"\\{l.x}\")
+		"		}
+		"		Console.write_line(names.at(0))
+		"	}
+		"}
+		"pub func main = () {
+		"	names.push(\"a\")
+		"	f()
+		"}",
+		"parameter_constraint_not_verified",
+		16,
+	)
+}
+
+pub func test_shake = (ref Tester t) {
+	t.expect_error(
+		"import System
+		"
+		"mv struct Bag {
+		"	mv items = List<int>()
+		"	pub func shake = (ref self) {
+		"		if self.items.length > 0 {
+		"			var discard = self.items.pop()
+		"		}
+		"	}
+		"}
+		"func f = (ref Bag bag) {
+		"	if bag.items.length > 0 {
+		"		bag.shake()
+		"		var y = bag.items.at(0)
+		"		Console.write_line(\"\\{y}\")
+		"	}
+		"}
+		"pub func main = () {
+		"	var bag = Bag()
+		"	bag.items.push(1)
+		"	f(ref bag)
+		"}",
+		"parameter_constraint_not_verified",
+		14,
+	)
+}
+
+pub func test_extent = (ref Tester t) {
+	t.expect_error(
+		"import System
+		"
+		"mv struct Shelf {
+		"	mv items = List<int>()
+		"	var extent = 0
+		"	pub func put = (ref self, int v, out: self.extent += 1) {
+		"		self.items.push(v)
+		"		self.extent += 1
+		"	}
+		"	pub func clear = (ref self) {
+		"		self.extent = 0
+		"	}
+		"	pub func get = (self, int i: i >= 0 && i < self.extent, out int) {
+		"		return i
+		"	}
+		"}
+		"mv struct Box2 {
+		"	mv s = Shelf()
+		"}
+		"func f = (ref Shelf s) {
+		"	if s.extent > 0 {
+		"		s.clear()
+		"		var y = s.get(0)
+		"	}
+		"}
+		"func g = (ref Box2 b) {
+		"	if b.s.extent > 0 {
+		"		b.s.clear()
+		"		var y = b.s.get(0)
+		"	}
+		"}
+		"pub func main = () {
+		"	var s = Shelf()
+		"	f(ref s)
+		"	var b = Box2()
+		"	g(ref b)
+		"}",
+		"parameter_constraint_not_verified",
+		23,
+	)
+}
+
+pub func test_temp_drop = (ref Tester t) {
+	t.expect_error(
+		"import System
+		"
+		"var names = List<string>()
+		"mv struct L {
+		"	pub var int x
+		"	func #destroy = (self) {
+		"		names.clear()
+		"	}
+		"}
+		"func make = (out L) => L(1)
+		"func f = () {
+		"	if names.length > 0 {
+		"		Console.write_line(\"\\{make().x}\")
+		"		Console.write_line(names.at(0))
+		"	}
+		"}
+		"func h = (ref L l) {
+		"	if names.length > 0 {
+		"		l = L(2)
+		"		Console.write_line(names.at(0))
+		"	}
+		"}
+		"func k = (ref List<L> l) {
+		"	if names.length > 0 {
+		"		l.clear()
+		"		Console.write_line(names.at(0))
+		"	}
+		"}
+		"pub func main = () {
+		"	names.push(\"a\")
+		"	f()
+		"}",
+		"parameter_constraint_not_verified",
+		14,
+	)
+}
+
+pub func test_temp = (ref Tester t) {
+	t.expect_error(
+		"import System
+		"
+		"var names = List<string>()
+		"mv struct L {
+		"	pub var int x
+		"	func #destroy = (self) {
+		"		names.clear()
+		"	}
+		"}
+		"func make = (out L) => L(1)
+		"func f = () {
+		"	if names.length > 0 {
+		"		Console.write_line(\"\\{make().x}\")
+		"		Console.write_line(names.at(0))
+		"	}
+		"}
+		"pub func main = () {
+		"	names.push(\"a\")
+		"	f()
+		"}",
+		"parameter_constraint_not_verified",
+		14,
+	)
+}
+
+pub func test_set = (ref Tester t) {
+	t.expect_error(
+		"import System
+		"
+		"var names = List<string>()
+		"mv struct L {
+		"	pub var int x
+		"	func #destroy = (self) {
+		"		names.clear()
+		"	}
+		"}
+		"func h = (ref L l) {
+		"	if names.length > 0 {
+		"		l = L(2)
+		"		Console.write_line(names.at(0))
+		"	}
+		"}
+		"pub func main = () {
+		"	names.push(\"a\")
+		"	var l = L(1)
+		"	h(ref l)
+		"}",
+		"parameter_constraint_not_verified",
+		13,
+	)
+}
+
+pub func test_clear = (ref Tester t) {
+	t.expect_error(
+		"import System
+		"
+		"var names = List<string>()
+		"mv struct L {
+		"	pub var int x
+		"	func #destroy = (self) {
+		"		names.clear()
+		"	}
+		"}
+		"func k = (ref List<L> l) {
+		"	if names.length > 0 {
+		"		l.clear()
+		"		Console.write_line(names.at(0))
+		"	}
+		"}
+		"pub func main = () {
+		"	names.push(\"a\")
+		"	var l = List<L>()
+		"	l.push(L(1))
+		"	k(ref l)
+		"}",
+		"parameter_constraint_not_verified",
+		13,
+	)
+}
+
+pub func test_cond = (ref Tester t) {
+	t.expect_error(
+		"import System
+		"
+		"var names = List<string>()
+		"mv struct L {
+		"	pub var int x
+		"	func #destroy = (self) {
+		"		names.clear()
+		"	}
+		"}
+		"func make = (out L) => L(1)
+		"func f = () {
+		"	if make().x == 1 && names.length > 0 {
+		"		Console.write_line(names.at(0))
+		"	}
+		"}
+		"pub func main = () {
+		"	names.push(\"a\")
+		"	f()
+		"}",
+		"parameter_constraint_not_verified",
+		13,
+	)
+}
+
+pub func test_loop = (ref Tester t) {
+	t.expect_error(
+		"import System
+		"
+		"var names = List<string>()
+		"mv struct L {
+		"	pub var int x
+		"	func #destroy = (self) {
+		"		names.clear()
+		"	}
+		"}
+		"func f = () {
+		"	if names.length > 0 {
+		"		for i of 0..3 {
+		"			Console.write_line(names.at(0))
+		"			const l = L(i)
+		"			Console.write_line(\"\\{l.x}\")
+		"		}
+		"	}
+		"}
+		"pub func main = () {
+		"	names.push(\"a\")
+		"	f()
+		"}",
+		"parameter_constraint_not_verified",
+		13,
+	)
+}
+
+pub func test_formv = (ref Tester t) {
+	t.expect_error(
+		"import System
+		"
+		"var names = List<string>()
+		"mv struct L {
+		"	pub var int x
+		"	func #destroy = (self) {
+		"		names.clear()
+		"	}
+		"}
+		"func f = (mv List<L> ls) {
+		"	if names.length > 0 {
+		"		for mv l of ls {
+		"			Console.write_line(\"\\{l.x}\")
+		"		}
+		"		Console.write_line(names.at(0))
+		"	}
+		"}
+		"pub func main = () {
+		"	names.push(\"a\")
+		"	var ls = List<L>()
+		"	ls.push(L(1))
+		"	f(mv ls)
+		"}",
+		"parameter_constraint_not_verified",
+		15,
+	)
+}
+
+pub func test_fine = (ref Tester t) {
+	t.expect_compiles(
+		"import System
+		"
+		"var names = List<string>()
+		"mv struct L {
+		"	pub var int x
+		"	func #destroy = (self) {
+		"		names.clear()
+		"	}
+		"}
+		"func f = () {
+		"	const l = L(1)
+		"	if names.length > 0 {
+		"		Console.write_line(names.at(0))
+		"	}
+		"	Console.write_line(\"\\{l.x}\")
+		"}
+		"pub func main = () {
+		"	names.push(\"a\")
+		"	f()
+		"}",
+	)
+}
+
+pub func test_break = (ref Tester t) {
+	t.expect_error(
+		"import System
+		"
+		"var names = List<string>()
+		"mv struct L {
+		"	pub var int x
+		"	func #destroy = (self) {
+		"		names.clear()
+		"	}
+		"}
+		"func f = () {
+		"	while true {
+		"		const l = L(1)
+		"		if names.length > 0 {
+		"			Console.write_line(\"\\{l.x}\")
+		"			break
+		"		}
+		"	}
+		"	Console.write_line(names.at(0))
+		"}
+		"pub func main = () {
+		"	names.push(\"a\")
+		"	f()
+		"}",
+		"parameter_constraint_not_verified",
+		18,
+	)
+}
+
+pub func test_fine2 = (ref Tester t) {
+	t.expect_compiles(
+		"import System
+		"
+		"var names = List<string>()
+		"mv struct L {
+		"	pub var int x
+		"	func #destroy = (self) {
+		"		names.clear()
+		"	}
+		"}
+		"func f = () {
+		"	const l = L(1)
+		"	for i of 0..names.length {
+		"		Console.write_line(names.at(i))
+		"	}
+		"	while names.length > 0 {
+		"		Console.write_line(names.at(0))
+		"		names.clear()
+		"	}
+		"	Console.write_line(\"\\{l.x}\")
+		"}
+		"pub func main = () {
+		"	names.push(\"a\")
+		"	f()
+		"}",
+	)
+}

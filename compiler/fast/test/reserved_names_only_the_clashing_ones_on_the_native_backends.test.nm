@@ -1,0 +1,17 @@
+import System
+import System::Test
+
+var strlen = 1
+var plain = 1
+func div = (int a, out int) => a
+func half = (int a, out int) => a
+func unused_div = (int a, out int) => a
+func program = () {
+	strlen += div(1) + half(plain)
+	Console.write_line("\{strlen}")
+}
+
+pub func test_only_the_clashing_ones_on_the_native_backends = (ref Tester t) {
+	t.expect_output("3\n")
+	program()
+}

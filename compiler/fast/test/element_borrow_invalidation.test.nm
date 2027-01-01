@@ -1,0 +1,103 @@
+import System
+import System::Test
+
+pub func test_a_ref_argument_call_between_the_alias_and_its_read_is_rejected = (ref Tester t) {
+	t.expect_error(
+		"import System
+		"
+		"mv struct Rec {
+		"	mv tags = List<string>()
+		"	var int id = 0
+		"}
+		"
+		"func consume = (ref List<Rec> xs) { xs.pop() }
+		"
+		"pub func main = (Init init) {
+		"	var List<Rec> xs = List<Rec>()
+		"	var Rec r = Rec()
+		"	r.id = 7
+		"	xs.push(mv r)
+		"
+		"		ref Rec a = xs.at(0)
+		"		consume(ref xs)
+		"		Console.write(\"\\{a.id}\")
+		"}",
+		"borrow_invalidated_mutation",
+		18,
+	)
+}
+
+// a container reassignment between the alias and its read is rejected
+pub func test_a_container_reassignment_between_the_alias_and_its_read_is = (ref Tester t) {
+	t.expect_error(
+		"import System
+		"
+		"mv struct Rec {
+		"	mv tags = List<string>()
+		"	var int id = 0
+		"}
+		"
+		"func consume = (ref List<Rec> xs) { xs.pop() }
+		"
+		"pub func main = (Init init) {
+		"	var List<Rec> xs = List<Rec>()
+		"	var Rec r = Rec()
+		"	r.id = 7
+		"	xs.push(mv r)
+		"
+		"		ref Rec a = xs.at(0)
+		"		xs = List<Rec>()
+		"		Console.write(\"\\{a.id}\")
+		"}",
+		"borrow_invalidated_mutation",
+		18,
+	)
+}
+
+pub func test_a_ref_argument_call_before_the_alias_is_taken_is_fine = (ref Tester t) {
+	t.expect_compiles(
+		"import System
+		"
+		"mv struct Rec {
+		"	mv tags = List<string>()
+		"	var int id = 0
+		"}
+		"
+		"func consume = (ref List<Rec> xs) { xs.pop() }
+		"
+		"pub func main = (Init init) {
+		"	var List<Rec> xs = List<Rec>()
+		"	var Rec r = Rec()
+		"	r.id = 7
+		"	xs.push(mv r)
+		"
+		"		consume(ref xs)
+		"		if xs.length > 0 {
+		"			ref Rec a = xs.at(0)
+		"			Console.write(\"\\{a.id}\")
+		"		}
+		"}",
+	)
+}
+
+pub func test_a_container_reassignment_after_the_alias_s_last_read_is_fine = (ref Tester t) {
+	mv struct Rec {
+		mv tags = List<string>()
+		var id = 0
+	}
+
+	func consume = (ref List<Rec> xs) { xs.pop() }
+
+	func main = () {
+		var xs = List<Rec>()
+		var r = Rec()
+		r.id = 7
+		xs.push(mv r)
+
+		ref Rec a = xs.at(0)
+		Console.write("\{a.id}")
+		xs = List<Rec>()
+	}
+	main()
+	t.expect_output("7")
+}

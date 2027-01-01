@@ -1,0 +1,141 @@
+import System
+import System::Test
+
+pub func test_generic_containers_for_several_element_types = (ref Tester t) {
+	struct Point {
+		var int x
+	}
+
+	extend struct List<T> {
+		func second_or = (self, T other, out T) {
+			if self.length > 1 {
+				return self.at(1)
+			}
+			return other
+		}
+		func add_two = (ref self, mv T a, mv T b) {
+			self.push(mv a)
+			self.push(mv b)
+		}
+	}
+
+	extend struct Map<TK, TV> {
+		func has_none = (self, out bool) => self.length == 0
+	}
+
+	func main = () {
+		var xs = List<int>()
+		Console.write("\{xs.second_or(7)} ")
+		xs.add_two(4, 5)
+		var names = List<string>()
+		names.add_two("ann", "bob")
+		var points = List<Point>()
+		points.add_two(Point(1), Point(2))
+		const m = Map<string, int>()
+		Console.write_line("\{xs.second_or(0)} \{names.second_or("x")} \{points.length} \{m.has_none()}")
+	}
+	main()
+	t.expect_output("7 5 bob 2 true\n")
+}
+
+pub func test_types_that_aren_t_generic_and_built_in_ones = (ref Tester t) {
+	extend struct StringBuilder {
+		func line = (ref self, string s) {
+			self.append(s)
+			self.append(";")
+		}
+	}
+
+	extend struct BigInt {
+		func tagged = (self, out string) => "big \{self.to_string()}"
+	}
+
+	extend struct string {
+		func shout = (self, out string) => "\{self}!"
+	}
+
+	extend struct int {
+		func doubled = (self, out int) => self * 2
+	}
+
+	func main = () {
+		var sb = StringBuilder()
+		sb.line("a")
+		sb.line("b")
+		const n = 21
+		Console.write_line("\{sb.to_string()} \{BigInt(7).tagged()} \{"hey".shout()} \{n.doubled()}")
+	}
+	main()
+	t.expect_output("a;b; big 7 hey! 42\n")
+}
+
+// an overload of the library's own method, with and without parameters
+pub func test_an_overload_of_the_library_s_own_method_with_and_without = (ref Tester t) {
+	extend struct Queue<T> {
+		func push = (ref self, mv T a, mv T b) {
+			self.push(mv a)
+			self.push(mv b)
+		}
+		func clear = (ref self, int keep) {
+			while self.length > keep {
+				self.pop()
+			}
+		}
+	}
+
+	func main = () {
+		var q = Queue<int>()
+		q.push(1)
+		q.push(2, 3)
+		Console.write("\{q.length} ")
+		q.clear(1)
+		Console.write("\{q.length} ")
+		q.clear()
+		Console.write_line("\{q.length}")
+	}
+	main()
+	t.expect_output("3 1 0\n")
+}
+
+pub func test_a_program_s_own_struct_can_still_do_both = (ref Tester t) {
+	t.expect_compiles(
+		"import System
+		"
+		"struct R {
+		"	readonly int n = 0
+		"}
+		"extend struct R {
+		"	func poke = (ref self, out: self.n = 100) { self.n = 100 }
+		"}
+		"
+		"pub func main = () {
+		"}",
+	)
+}
+
+pub func test_type_parameters_are_named_as_the_type_declares_them = (ref Tester t) {
+	t.expect_compiles(
+		"import System
+		"
+		"extend struct List {
+		"	func f = (self, T t) { }
+		"}
+		"
+		"pub func main = () {
+		"}",
+	)
+}
+
+pub func test_an_extension_is_only_checked_for_the_instances_that_call_it = (ref Tester t) {
+	t.expect_compiles(
+		"import System
+		"
+		"extend struct List<T> {
+		"	func pick = (self, T other, out T) => other
+		"}
+		"func f = (List<int> xs, List<BigInt> bs, out int) => xs.pick(3) + bs.length
+		"
+		"pub func main = () {
+		"}",
+	)
+}

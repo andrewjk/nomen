@@ -1,0 +1,246 @@
+import System
+import System::Test
+
+pub func test_a_moved_string_array_arm = (ref Tester t) {
+	func word = (int n, out string) {
+		return "w" + n.to_string()
+	}
+	func size = (string s, out int) {
+		return s.length
+	}
+	func arr = (int n, out Array<int>) {
+		return [n, n, n]
+	}
+	func words = (int n, out Array<string>) {
+		return [word(n), word(n + 1)]
+	}
+	func words2 = (int n, out string[]) {
+		return [word(n), word(n + 1)]
+	}
+	func main = () {
+		const c = size("ab") == 2
+		var w = words(5)
+		const a = if c -> mv w else -> words(2)
+		Console.write("\{a.at_or(0, "")}\n")
+	}
+	main()
+	t.expect_output("w5\n")
+}
+
+pub func test_a_moved_int_array_arm = (ref Tester t) {
+	func word = (int n, out string) {
+		return "w" + n.to_string()
+	}
+	func size = (string s, out int) {
+		return s.length
+	}
+	func arr = (int n, out Array<int>) {
+		return [n, n, n]
+	}
+	func words = (int n, out Array<string>) {
+		return [word(n), word(n + 1)]
+	}
+	func words2 = (int n, out string[]) {
+		return [word(n), word(n + 1)]
+	}
+	func main = () {
+		const c = size("ab") == 2
+		var w = arr(5)
+		const a = if !c -> mv w else -> arr(2)
+		Console.write("\{a.length}\n")
+	}
+	main()
+	t.expect_output("3\n")
+}
+
+pub func test_a_moved_arm_not_taken = (ref Tester t) {
+	func word = (int n, out string) {
+		return "w" + n.to_string()
+	}
+	func size = (string s, out int) {
+		return s.length
+	}
+	func arr = (int n, out Array<int>) {
+		return [n, n, n]
+	}
+	func words = (int n, out Array<string>) {
+		return [word(n), word(n + 1)]
+	}
+	func words2 = (int n, out string[]) {
+		return [word(n), word(n + 1)]
+	}
+	func main = () {
+		const c = size("ab") == 2
+		var w = words(5)
+		const a = if !c -> mv w else -> words(2)
+		Console.write("\{a.at_or(0, "")}\n")
+	}
+	main()
+	t.expect_output("w2\n")
+}
+
+pub func test_a_moved_arm_assigned = (ref Tester t) {
+	func word = (int n, out string) {
+		return "w" + n.to_string()
+	}
+	func size = (string s, out int) {
+		return s.length
+	}
+	func arr = (int n, out Array<int>) {
+		return [n, n, n]
+	}
+	func words = (int n, out Array<string>) {
+		return [word(n), word(n + 1)]
+	}
+	func words2 = (int n, out string[]) {
+		return [word(n), word(n + 1)]
+	}
+	func main = () {
+		const c = size("ab") == 2
+		var w = arr(5)
+		var a = arr(1)
+		a = if !c -> mv w else -> arr(2)
+		Console.write("\{a.length}\n")
+	}
+	main()
+	t.expect_output("3\n")
+}
+
+pub func test_a_moved_string_arm_assigned = (ref Tester t) {
+	func word = (int n, out string) {
+		return "w" + n.to_string()
+	}
+	func size = (string s, out int) {
+		return s.length
+	}
+	func arr = (int n, out Array<int>) {
+		return [n, n, n]
+	}
+	func words = (int n, out Array<string>) {
+		return [word(n), word(n + 1)]
+	}
+	func words2 = (int n, out string[]) {
+		return [word(n), word(n + 1)]
+	}
+	func main = () {
+		const c = size("ab") == 2
+		var w = words(5)
+		var a = words(1)
+		a = if c -> mv w else -> words(2)
+		Console.write("\{a.at_or(0, "")}\n")
+	}
+	main()
+	t.expect_output("w5\n")
+}
+
+pub func test_a_copied_arm = (ref Tester t) {
+	func word = (int n, out string) {
+		return "w" + n.to_string()
+	}
+	func size = (string s, out int) {
+		return s.length
+	}
+	func arr = (int n, out Array<int>) {
+		return [n, n, n]
+	}
+	func words = (int n, out Array<string>) {
+		return [word(n), word(n + 1)]
+	}
+	func words2 = (int n, out string[]) {
+		return [word(n), word(n + 1)]
+	}
+	func main = () {
+		const c = size("ab") == 2
+		const w = words(5)
+		const a = if c -> w.copy() else -> words(2)
+		Console.write("\{a.length} \{w.length}\n")
+	}
+	main()
+	t.expect_output("2 2\n")
+}
+
+pub func test_a_branch_arm_read_of_an_array_local_can_t_be_bound = (ref Tester t) {
+	t.expect_error(
+		"var Array<string> w = [\"x\"]
+		"const c = w.length == 1
+		"const a = match 1 {
+		"	case 1 -> if c -> [\"y\"] else -> w
+		"	case _ -> [\"q\"]
+		"}
+		"Console.write(\"\\{a.length} \\{w.length}\")",
+		"cannot_copy_owning_value",
+		4,
+	)
+}
+
+// `make(…)` returning `T[]` gives a heap array, like `Array<T>`.
+pub func test_a_returned_t_local_can_t_be_bound_bare = (ref Tester t) {
+	t.expect_error(
+		"func make = (out int[]) {
+		"	return [1] + [2]
+		"}
+		"func use = () {
+		"	const q = make()
+		"	const w = if q.length == 2 -> q else -> make()
+		"	Console.write(\"\\{w.length} \\{q.length}\")
+		"}
+		"use()",
+		"cannot_copy_owning_value",
+		6,
+	)
+}
+
+pub func test_a_returned_t_local_moved_copied_and_reassigned = (ref Tester t) {
+	func word = (int n, out string) {
+		return "w" + n.to_string()
+	}
+	func size = (string s, out int) {
+		return s.length
+	}
+	func arr = (int n, out Array<int>) {
+		return [n, n, n]
+	}
+	func words = (int n, out Array<string>) {
+		return [word(n), word(n + 1)]
+	}
+	func words2 = (int n, out string[]) {
+		return [word(n), word(n + 1)]
+	}
+	func main = () {
+		const q = words2(1)
+		var w = mv q
+		const z = w.copy()
+		w = words2(5)
+		Console.write("\{w.at_or(0, "")} \{z.at_or(1, "")} \{w.length}\n")
+	}
+	main()
+	t.expect_output("w5 w2 2\n")
+}
+
+pub func test_a_heap_array_moved_into_a_t_parameter_is_freed_once = (ref Tester t) {
+	func word = (int n, out string) {
+		return "w" + n.to_string()
+	}
+	func size = (string s, out int) {
+		return s.length
+	}
+	func arr = (int n, out Array<int>) {
+		return [n, n, n]
+	}
+	func words = (int n, out Array<string>) {
+		return [word(n), word(n + 1)]
+	}
+	func words2 = (int n, out string[]) {
+		return [word(n), word(n + 1)]
+	}
+
+	func take = (mv string[] xs, out int) {
+		return xs.length
+	}
+	func main = () {
+		const k = words2(1)
+		Console.write("\{take(mv k)}\n")
+	}
+	main()
+	t.expect_output("2\n")
+}

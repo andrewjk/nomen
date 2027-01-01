@@ -1,0 +1,22 @@
+import System
+import System::Test
+
+trait Greeter { func greet = (self, int n, out string) }
+mv struct Dog: Greeter {
+	func greet = (self, int n, out string) { return "woof" + n.to_string() }
+}
+var Greeter g = Dog()
+func use = (Greeter p, out string) {
+	return p.greet(5)
+}
+func relay = (out string) {
+	return use(g)
+}
+func program = () {
+	Console.write("\{relay()}")
+}
+
+pub func test_a_trait_global_passed_between_non_main_functions = (ref Tester t) {
+	t.expect_output("woof5")
+	program()
+}

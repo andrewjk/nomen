@@ -1,0 +1,237 @@
+import System
+import System::Test
+
+// return of a value computed inside the block (the demo's leak shape)
+pub func test_return_of_a_value_computed_inside_the_block_the_demo_s_leak = (ref Tester t) {
+	func work = (string letter, out string) {
+		Time.sleep_ms(30)
+		return letter
+	}
+
+	func run_fetch = (out string) {
+		async {
+			var ta = Thread(work("A")).start()
+			var tb = Thread(work("B")).start()
+			return (ta.result() !! "") + (tb.result() !! "")
+		}
+	}
+
+	func main = () {
+		Console.write_line(run_fetch())
+	}
+	main()
+	t.expect_output("AB\n")
+}
+
+pub func test_early_return_from_an_if_inside_the_block = (ref Tester tester) {
+	func work = (uint64 n, out uint64) {
+		Time.sleep_ms(30)
+		return n * 2
+	}
+
+	func pick = (uint64 n, out uint64) {
+		async {
+			if n > 0 {
+				var t = Thread(work(n)).start()
+				return t.result_uint64()
+			}
+			var f = Coroutine(work(21)).start()
+			Console.write_line("fallback")
+			var uint64 _ = f.result_uint64()
+		}
+		return 0
+	}
+
+	func main = () {
+		Console.write_line(pick(10).to_string())
+	}
+	main()
+	tester.expect_output("20\n")
+}
+
+pub func test_void_return_inside_the_block = (ref Tester tester) {
+	func work = (uint64 n, out uint64) {
+		Time.sleep_ms(30)
+		return n
+	}
+
+	func coord = (Channel<uint64> done) {
+		async {
+			var t = Thread(work(5)).start()
+			done.send(t.result_uint64())
+			if true {
+				return
+			}
+		}
+	}
+
+	func main = () {
+		var done = Channel<uint64>()
+		coord(done)
+		Console.write_line((done.receive() !! 0).to_string())
+	}
+	main()
+	tester.expect_output("5\n")
+}
+
+pub func test_return_inside_a_loop_inside_the_block_nested_nursery_join = (ref Tester tester) {
+	func work = (uint64 n, out uint64) {
+		Time.sleep_ms(20)
+		return n + 1
+	}
+
+	func first_over = (uint64 limit, out uint64) {
+		async {
+			var uint64 i = 0
+			while i < 5 {
+				var t = Thread(work(i)).start()
+				var uint64 r = t.result_uint64()
+				if r > limit {
+					return r
+				}
+				i += 1
+			}
+		}
+		return 0
+	}
+
+	func main = () {
+		Console.write_line(first_over(2).to_string())
+	}
+	main()
+	tester.expect_output("3\n")
+}
+
+pub func test_return = (ref Tester t) {
+	func watch = (Channel<string> log, string name, out int) {
+		var n = 0
+		while !Task.current_cancelled() && n < 300 {
+			Time.sleep_ms(10)
+			n += 1
+		}
+		if n < 300 {
+			log.send("\{name} cancelled")
+		}
+		return n
+	}
+
+	func first = (Channel<string> log, out int) {
+		async {
+			var w = Coroutine(watch(log, "sibling")).start()
+			return 1
+		}
+	}
+
+	func main = () {
+		const log = Channel<string>()
+		Console.write_line(first(log).to_string())
+		log.close()
+		for line of log {
+			Console.write_line(line)
+		}
+	}
+	main()
+	t.expect_output("1\nsibling cancelled\n")
+}
+
+pub func test_a_failing_propagates_out_of_the_block = (ref Tester t) {
+	func watch = (Channel<string> log, string name, out int) {
+		var n = 0
+		while !Task.current_cancelled() && n < 300 {
+			Time.sleep_ms(10)
+			n += 1
+		}
+		if n < 300 {
+			log.send("\{name} cancelled")
+		}
+		return n
+	}
+
+	error FetchError {
+		case notfound
+	}
+
+	func fetch = (out int ! FetchError) {
+		return .notfound
+	}
+
+	func load = (Channel<string> log, out int ! FetchError, Cancelled) {
+		async {
+			var w = Coroutine(watch(log, "sibling")).start()
+			var f = Coroutine(fetch()).start()
+			return f.result()!
+		}
+	}
+
+	func main = () {
+		const log = Channel<string>()
+		Console.write_line((load(log) !! -1).to_string())
+		log.close()
+		for line of log {
+			Console.write_line(line)
+		}
+	}
+	main()
+	t.expect_output("-1\nsibling cancelled\n")
+}
+
+// break and continue out of the block; a break inside it doesn't cancel
+pub func test_break_and_continue_out_of_the_block_a_break_inside_it_doesn_t = (ref Tester t) {
+	func watch = (Channel<string> log, string name, out int) {
+		var n = 0
+		while !Task.current_cancelled() && n < 300 {
+			Time.sleep_ms(10)
+			n += 1
+		}
+		if n < 300 {
+			log.send("\{name} cancelled")
+		}
+		return n
+	}
+
+	func quick = (out int) {
+		Time.sleep_ms(20)
+		return 7
+	}
+
+	func main = () {
+		const log = Channel<string>()
+		for k of 0..3 {
+			async {
+				var w = Coroutine(watch(log, "continue \{k}")).start()
+				if k < 2 {
+					continue
+				}
+				w.cancel()
+			}
+		}
+		for k of 0..3 {
+			async {
+				var w = Coroutine(watch(log, "break")).start()
+				break
+			}
+		}
+		var r = 0
+		async {
+			var q = Coroutine(quick()).start()
+			for k of 0..10 {
+				if k == 2 {
+					break
+				}
+			}
+			r = q.result() !! -1
+		}
+		Console.write_line(r.to_string())
+		log.close()
+		for line of log {
+			Console.write_line(line)
+		}
+	}
+	main()
+	t.expect_output("7
+		"continue 0 cancelled
+		"continue 1 cancelled
+		"continue 2 cancelled
+		"break cancelled
+	"")
+}

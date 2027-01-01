@@ -1,0 +1,49 @@
+import System
+import System::Test
+
+pub func test_flags_an_unsupported_escape_in_a_static_pattern = (ref Tester t) {
+	t.expect_error(
+		"Console.write(Regex.test(\"val\\\\z\", \"valz\").to_string())",
+		"unknown_value",
+		1,
+	)
+}
+
+pub func test_known_escapes_are_not_flagged = (ref Tester t) {
+	t.expect_error(
+		"Console.write(Regex.test(\"\\\\d+\\\\s*x\\\\t?\", \"99x\\t\").to_string())
+		"Console.write(Regex.count(\"[\\\\w\\\\r\\\\n]\", \"a\\rb\").to_string())
+		"Console.write(Regex.test_ci(\"\\\\.\", \"a.b\").to_string())",
+		"unknown_value",
+		1,
+	)
+}
+
+pub func test_a_real_control_byte_from_a_nomen_escape_is_not_flagged = (ref Tester t) {
+	t.expect_error(
+		"if Regex.test(\"\\r?\\n\\\\d\", \"line1\\n2\") {
+		"	Console.write(\"ok\")
+		"}",
+		"unknown_value",
+		1,
+	)
+}
+
+pub func test_a_dynamic_pattern_is_not_linted = (ref Tester t) {
+	t.expect_error(
+		"const p = \"val\\\\z\"
+		"Console.write(Regex.test(p, \"valz\").to_string())",
+		"unknown_value",
+		2,
+	)
+}
+
+pub func test_a_user_struct_named_regex_with_its_own_test_method_is_not_linted = (ref Tester t) {
+	struct Regex {
+		pub func test = (string pattern, string input, out bool) {
+			return pattern == input
+		}
+	}
+	Console.write(Regex.test("val\\z", "valz").to_string())
+	t.expect_output("false")
+}

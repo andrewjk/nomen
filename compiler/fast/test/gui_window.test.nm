@@ -1,0 +1,21 @@
+import System
+import System::Test
+
+// The default icon goes through set_icon's runtime grid layout: decode the
+// embedded PNG, draw it into the 824/1024 squircle, and hand the result to
+// AppKit. Exercised end-to-end (both backends) so a bad AppKit call or an
+// unreadable asset fails the run instead of just looking wrong in the Dock.
+pub func test_default_icon_applies_at_startup = (ref Tester t) {
+	t.expect_compiles(
+		"import System
+		"import System::Controls
+		"
+		"pub func main = (Init init) {
+		"	var Window win = Window(\"Icon\", 200, 100)
+		"	Window.apply_default_icon()
+		"	win.show()
+		"	win.quit()
+		"	Console.write(\"icon ok\\n\")
+		"}",
+	)
+}

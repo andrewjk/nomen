@@ -1,0 +1,188 @@
+import System
+import System::Test
+
+pub func test_struct_with_int_fields = (ref Tester t) {
+	struct Point: Stringable {
+		var int x
+		var int y
+	}
+	const p = Point(3, 4)
+	Console.write(p.to_string())
+	t.expect_output("Point(x=3, y=4)")
+}
+
+pub func test_struct_with_string_field = (ref Tester t) {
+	mv struct Dog: Stringable {
+		mv string name
+		var int age
+	}
+	const d = Dog("Rex", 5)
+	Console.write(d.to_string())
+	t.expect_output("Dog(name=Rex, age=5)")
+}
+
+pub func test_empty_struct = (ref Tester t) {
+	struct Empty: Stringable {
+	}
+	const e = Empty()
+	Console.write(e.to_string())
+	t.expect_output("Empty()")
+}
+
+pub func test_struct_with_bool_and_char_fields = (ref Tester t) {
+	struct Flags: Stringable {
+		var bool active
+		var char code
+	}
+	const f = Flags(true, 'A')
+	Console.write(f.to_string())
+	t.expect_output("Flags(active=true, code=A)")
+}
+
+pub func test_equal_int_structs = (ref Tester t) {
+	struct Point: Equatable {
+		var int x
+		var int y
+	}
+	const a = Point(1, 2)
+	const b = Point(1, 2)
+	if a == b {
+		Console.write("equal")
+	}
+	t.expect_output("equal")
+}
+
+pub func test_unequal_int_structs = (ref Tester t) {
+	struct Point: Equatable {
+		var int x
+		var int y
+	}
+	const a = Point(1, 2)
+	const c = Point(3, 4)
+	if a != c {
+		Console.write("not equal")
+	}
+	t.expect_output("not equal")
+}
+
+pub func test_equal_structs_are_not_unequal = (ref Tester t) {
+	struct Point: Equatable {
+		var int x
+		var int y
+	}
+	const a = Point(1, 2)
+	const b = Point(1, 2)
+	if !(a != b) {
+		Console.write("same")
+	}
+	t.expect_output("same")
+}
+
+pub func test_equality_with_string_fields = (ref Tester t) {
+	mv struct Name: Equatable {
+		mv string first
+		var int id
+	}
+	const a = Name("Alice", 1)
+	const b = Name("Alice", 1)
+	const c = Name("Bob", 2)
+	if a == b && a != c {
+		Console.write("ok")
+	}
+	t.expect_output("ok")
+}
+
+pub func test_empty_equatable_struct = (ref Tester t) {
+	struct Unit: Equatable {
+	}
+	const a = Unit()
+	const b = Unit()
+	if a == b {
+		Console.write("same")
+	}
+	t.expect_output("same")
+}
+
+pub func test_nested_equatable_struct_field = (ref Tester t) {
+	struct Point: Equatable, Stringable {
+		var int x
+		var int y
+	}
+	struct Line: Equatable, Stringable {
+		var Point start
+		var Point end
+	}
+	const a = Line(Point(0, 0), Point(1, 1))
+	const b = Line(Point(0, 0), Point(1, 1))
+	if a == b {
+		Console.write("same line")
+	}
+	t.expect_output("same line")
+}
+
+pub func test_nested_to_string_calls_inner_to_string = (ref Tester t) {
+	struct Point: Stringable {
+		var int x
+		var int y
+	}
+	struct Line: Stringable {
+		var Point start
+		var Point end
+	}
+	const l = Line(Point(0, 0), Point(1, 1))
+	Console.write(l.to_string())
+	t.expect_output("Line(start=Point(x=0, y=0), end=Point(x=1, y=1))")
+}
+
+pub func test_hash_combines_integer_fields = (ref Tester t) {
+	struct Point: Hashable {
+		var int x
+		var int y
+	}
+	const a = Point(1, 2)
+	const b = Point(1, 2)
+	const c = Point(3, 4)
+	if a.hash() == b.hash() {
+		if a.hash() != c.hash() {
+			Console.write("hash ok")
+		}
+	}
+	t.expect_output("hash ok")
+}
+
+pub func test_custom_to_string_overrides_derivation = (ref Tester t) {
+	struct Point: Stringable {
+		var int x
+		var int y
+		func to_string = (self, out string) {
+			return "custom " + self.x.to_string()
+		}
+	}
+	const p = Point(1, 2)
+	Console.write(p.to_string())
+	t.expect_output("custom 1")
+}
+
+pub func test_custom_eq_overrides_derivation = (ref Tester t) {
+	struct Val: Equatable {
+		var int n
+		func #op_eq = (self, Val other, out bool) {
+			return true
+		}
+	}
+	const a = Val(1)
+	const b = Val(99)
+	if a == b {
+		Console.write("always equal")
+	}
+	t.expect_output("always equal")
+}
+
+pub func test_equatable_struct_with_array_field_does_not_break = (ref Tester t) {
+	struct HasArray: Equatable {
+		var int n
+	}
+	const h = HasArray(5)
+	Console.write("\{h.n}")
+	t.expect_output("5")
+}

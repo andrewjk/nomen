@@ -1,0 +1,2162 @@
+import System
+import System::Test
+
+// generics -- container field push through a generic local (Holder<Leaf>)
+// Nested container monos behind user generics: a generic struct's
+// container-typed field (`Holder<T> { var items = StableList<T>() }`)
+// instantiated over another container or over a struct holding one. The
+// push argument must lower through the in-place splice with every chain
+// hop addressed against its MONOMORPHIZED layout — a generic-spelled root
+// type used to defeat the splice's field-path walk and leave invalid C
+// (`&Leaf_init()`, address of an rvalue) in the generated source. Both
+// backends run these binaries: the splice's reserve/construct/bump
+// sequence, the mono destroy chain, and the audit balance are exercised
+// for real.
+pub func test_generics_container_field_push_through_a_generic_local_holder = (ref Tester t) {
+	struct Leaf {
+		var value = 0
+	}
+
+	mv struct Holder<T> {
+		var items = StableList<T>()
+	}
+
+	var h = Holder<Holder<Leaf>>()
+	var inner = Holder<Leaf>()
+	var leaf = Leaf()
+	leaf.value = 42
+	inner.items.push(mv leaf)
+	h.items.push(mv inner)
+	Console.write_line(h.items.at_or_panic(0).items.at_or_panic(0).value.to_string())
+	Console.write_line(h.items.length.to_string())
+	t.expect_output("42\n1\n")
+}
+
+// generics -- two-hop field path through nested generic field (Wrap<Leaf>)
+pub func test_generics_two_hop_field_path_through_nested_generic_field_wrap = (ref Tester t) {
+	struct Leaf {
+		var value = 0
+	}
+
+	mv struct Holder<T> {
+		var items = StableList<T>()
+	}
+
+	mv struct Wrap<T> {
+		var h = Holder<T>()
+	}
+
+	var w = Wrap<Leaf>()
+	w.h.items.push(Leaf())
+	var second = Leaf()
+	second.value = 7
+	w.h.items.push(mv second)
+	Console.write_line(w.h.items.at_or_panic(0).value.to_string())
+	Console.write_line(w.h.items.at_or_panic(1).value.to_string())
+	Console.write_line(w.h.items.length.to_string())
+	t.expect_output("0\n7\n2\n")
+}
+
+pub func test_generics_generic_over_a_container_holder_stablelist_leaf = (ref Tester t) {
+	t.expect_error(
+		"struct Leaf {
+		"	var value = 0
+		"}
+		"
+		"mv struct Holder<T> {
+		"	var items = StableList<T>()
+		"}
+		"
+		"var h = Holder<StableList<Leaf>>()
+		"var inner = StableList<Leaf>()
+		"var leaf = Leaf()
+		"leaf.value = 9
+		"inner.push(mv leaf)
+		"h.items.push(mv inner)
+		"h.items.push(StableList<Leaf>())
+		"Console.write_line(h.items.at_or_panic(0).at_or_panic(0).value.to_string())
+		"Console.write_line(h.items.length.to_string())
+		"Console.write_line(json_encode(ref h))",
+		"function_not_found",
+		18,
+	)
+}
+
+// generics -- generic instantiated over a struct holding a container
+// The json_encode line is the comptime-json crash shape (2026-11-16): the
+// generic-mono element pushed with `mv`, then encoded — the element's
+// encode recurses into another container mono and segfaulted aarch64 in
+// the closing inline append (x19/x20 zeroed mid-splice). Fixed by the
+// full idempotent mono destroy + StableList load deep-copy; kept here as
+// the regression lock (audit on, both backends).
+pub func test_generics_generic_instantiated_over_a_struct_holding_a_container = (ref Tester t) {
+	t.expect_error(
+		"mv struct Leaf {
+		"	mv inner = StableList<int>()
+		"}
+		"
+		"mv struct Holder<T> {
+		"	var items = StableList<T>()
+		"}
+		"
+		"var h = Holder<Leaf>()
+		"var leaf = Leaf()
+		"leaf.inner.push(7)
+		"h.items.push(mv leaf)
+		"Console.write_line(h.items.at_or_panic(0).inner.at_or_panic(0).to_string())
+		"Console.write_line(h.items.length.to_string())
+		"Console.write_line(json_encode(ref h))",
+		"function_not_found",
+		15,
+	)
+}
+
+// generics -- container-field generics check clean for the raw program
+pub func test_generics_container_field_generics_check_clean_for_the_raw = (ref Tester t) {
+	struct Leaf {
+		var value = 0
+	}
+
+	mv struct Holder<T> {
+		var items = StableList<T>()
+	}
+
+	mv struct Wrap<T> {
+		var h = Holder<T>()
+	}
+
+	var h = Holder<Holder<Leaf>>()
+	var inner = Holder<Leaf>()
+	inner.items.push(Leaf())
+	h.items.push(mv inner)
+	var w = Wrap<StableList<Leaf>>()
+	Console.write_line(h.items.at_or_panic(0).items.at_or_panic(0).value.to_string())
+	Console.write_line(w.h.items.length.to_string())
+	t.expect_output("0\n0\n")
+}
+
+// Option<Box> fresh construction, match, field access (both backends)
+pub func test_option_box_fresh_construction_match_field_access_both_backends = (ref Tester t) {
+	mv struct Box {
+		pub var v = 0
+		pub func #init = (ref self, int v) {
+			self.v = v
+		}
+	}
+
+	func main = () {
+		var Option<Box> o = Option.some(Box(42))
+		Console.write_line(match o {
+				case .some(b) -> b.v.to_string()
+				case .none -> "missing"
+			})
+		var Option<Box> n = Option<Box>.none
+		Console.write_line(match n {
+				case .some(b) -> b.v.to_string()
+				case .none -> "missing"
+			})
+	}
+	main()
+	t.expect_output("42\nmissing\n")
+}
+
+// Option<Trait> mv construction, match, vtable dispatch (both backends)
+pub func test_option_trait_mv_construction_match_vtable_dispatch_both_backends = (ref Tester t) {
+	trait Animal {
+		pub func legs = (self, out int)
+	}
+
+	mv struct Dog: Animal {
+		pub func legs = (self, out int) {
+			return 4
+		}
+	}
+
+	func main = () {
+		var d = Dog()
+		var Option<Animal> o = Option.some(mv d)
+		var int n = match o {
+			case .some(a) -> a.legs()
+			case _ -> 0
+		}
+		Console.write_line(n.to_string())
+		var Option<Animal> e = Option<Animal>.none
+		var int m = match e {
+			case .some(a) -> a.legs()
+			case _ -> 0
+		}
+		Console.write_line(m.to_string())
+	}
+	main()
+	t.expect_output("4\n0\n")
+}
+
+// A fresh-constructor argument (not a moved local) must also be boxed into
+// the trait payload — the constructor result is materialized directly in
+// the heap box, so the enum's scope-exit free reclaims a heap instance
+// (not the constructor's stack temporary).
+pub func test_option_trait_fresh_constructor_payload_both_backends = (ref Tester t) {
+	trait Animal {
+		pub func legs = (self, out int)
+	}
+
+	mv struct Dog: Animal {
+		pub var n = 0
+		pub func #init = (ref self, int n) {
+			self.n = n
+		}
+		pub func legs = (self, out int) {
+			return self.n
+		}
+	}
+
+	func main = () {
+		var Option<Animal> o = Option.some(Dog(4))
+		var int n = match o {
+			case .some(a) -> a.legs()
+			case _ -> 0
+		}
+		Console.write_line(n.to_string())
+		var Option<Animal> p = Option<Animal>.some(Dog(9))
+		var int m = match p {
+			case .some(a) -> a.legs()
+			case _ -> 0
+		}
+		Console.write_line(m.to_string())
+	}
+	main()
+	t.expect_output("4\n9\n")
+}
+
+// A string-field conformer: the mv transfers its (uniformly heap) string
+// to the box, so the box owns it and no copy is orphaned (LEAK). The case
+// method returns an int (a string-returning dispatch inside a match has a
+// separate pre-existing C leak — see FOLLOWUP.md).
+pub func test_option_trait_string_field_conformer_payload_both_backends = (ref Tester tester) {
+	trait Counter {
+		pub func count = (self, out int)
+	}
+
+	mv struct Tally: Counter {
+		pub mv string label
+		pub func count = (self, out int) {
+			return 3
+		}
+	}
+
+	func main = () {
+		var t = Tally("hi")
+		var Option<Counter> o = Option.some(mv t)
+		Console.write_line(match o {
+				case .some(a) -> a.count().to_string()
+				case _ -> "0"
+			})
+		var Option<Counter> p = Option.some(Tally("yo"))
+		Console.write_line(match p {
+				case .some(a) -> a.count().to_string()
+				case _ -> "0"
+			})
+	}
+	main()
+	tester.expect_output("3\n3\n")
+}
+
+// Option<Trait> string-returning dispatch in a match binding (both backends)
+// A trait-dispatched `string` method bound in a match case returns an OWNED
+// heap copy (the conformer's return boundary strdups the literal). The
+// binding's mv wrapper must free it — it previously leaked on C.
+pub func test_option_trait_string_returning_dispatch_in_a_match_binding_both = (ref Tester t) {
+	trait Speaker {
+		pub func speak = (self, out string)
+	}
+
+	mv struct Named: Speaker {
+		pub func speak = (self, out string) {
+			return "spoke"
+		}
+	}
+
+	func main = () {
+		var n = Named()
+		var Option<Speaker> o = Option.some(mv n)
+		Console.write_line(match o {
+				case .some(a) -> a.speak()
+				case _ -> "?"
+			})
+	}
+	main()
+	t.expect_output("spoke\n")
+}
+
+pub func test_owned_local_transfers_implicitly_and_stays_sound_both_backends = (ref Tester t) {
+	mv struct Box {
+		pub var v = 0
+		pub func #init = (ref self, int v) {
+			self.v = v
+		}
+	}
+
+	func main = () {
+		var b = Box(7)
+		var Option<Box> o = Option.some(b)
+		Console.write_line("owned")
+	}
+	main()
+	t.expect_output("owned\n")
+}
+
+pub func test_borrowed_value_into_a_case_payload_is_rejected = (ref Tester t) {
+	t.expect_error(
+		"import System
+		"
+		"mv struct Box {
+		"	pub var int v = 0
+		"}
+		"
+		"struct Host {
+		"	mv Box item
+		"	pub func #init = (ref self, Box b) {
+		"		self.item = b
+		"	}
+		"	pub func maybe = (self, out Option<Box>) {
+		"		return Option.some(self.item)
+		"	}
+		"}
+		"
+		"pub func main = (Init init) {
+		"	var Host h = Host(Box(5))
+		"	var Option<Box> o = h.maybe()
+		"	Console.write_line(\"unreachable\")
+		"}",
+		"field_not_found",
+		18,
+	)
+}
+
+pub func test_inferred_locals_in_a_generic_declared_below_its_use_build_on_c = (ref Tester t) {
+	func main = () {
+		const b = Bag<int>()
+		const s = Bag<string>()
+		Console.write("\{b.tag(5)} \{s.tag("x")} \{b.span(3, 700)} \{s.span(20, 5)}")
+	}
+
+	struct Bag<T: Hashable> {
+		var n = 0
+		pub func tag = (self, T key, out bool) {
+			const h = (key.hash() as uint32) | 2147483648
+			var i = (h as int) & 7
+			if i < 0 {
+				i = 0
+			}
+			return h >= 2147483648 && i < 8
+		}
+		pub func span = (self, int n, int len, out int) {
+			var lo = n
+			const hi = len
+			if lo < 10 {
+				var top = hi
+				if top > 10 {
+					top = 10
+				}
+				lo = top
+			}
+			var steps = 0
+			while lo < hi {
+				const base = (lo >> 8) << 8
+				var top = hi
+				if top > base + 256 {
+					top = base + 256
+				}
+				lo = top
+				steps += 1
+			}
+			const scaled = lo * 2 + self.n
+			return scaled + steps
+		}
+	}
+	main()
+	t.expect_output("true true 1403 40")
+}
+
+pub func test_inferred_locals_in_a_generic_declared_above_its_use_build_on_c = (ref Tester t) {
+	struct Bag<T: Hashable> {
+		var n = 0
+		pub func tag = (self, T key, out bool) {
+			const h = (key.hash() as uint32) | 2147483648
+			var i = (h as int) & 7
+			if i < 0 {
+				i = 0
+			}
+			return h >= 2147483648 && i < 8
+		}
+		pub func span = (self, int n, int len, out int) {
+			var lo = n
+			const hi = len
+			if lo < 10 {
+				var top = hi
+				if top > 10 {
+					top = 10
+				}
+				lo = top
+			}
+			var steps = 0
+			while lo < hi {
+				const base = (lo >> 8) << 8
+				var top = hi
+				if top > base + 256 {
+					top = base + 256
+				}
+				lo = top
+				steps += 1
+			}
+			const scaled = lo * 2 + self.n
+			return scaled + steps
+		}
+	}
+
+	func main = () {
+		const b = Bag<int>()
+		const s = Bag<string>()
+		Console.write("\{b.tag(5)} \{s.tag("x")} \{b.span(3, 700)} \{s.span(20, 5)}")
+	}
+	main()
+	t.expect_output("true true 1403 40")
+}
+
+pub func test_an_inferred_uint32_local_with_bit_31_set_widens_unsigned = (ref Tester tester) {
+	func main = () {
+		const t = Tags<int>()
+		Console.write("\{t.wide(1, 5)} \{t.as_int(1, 5)} \{t.equal(1, 5)}")
+	}
+
+	struct Tags<T> {
+		var n = 0
+		pub func wide = (self, T key, uint32 tag, out uint64) {
+			const h = tag | 2147483648
+			var t = h
+			var uint64 total = 0
+			var i = 0
+			while i < 3 {
+				total += self.bump(t as uint64)
+				i += 1
+			}
+			return total - 3 - (t as uint64) * 3 + (h as uint64)
+		}
+		pub func as_int = (self, T key, uint32 tag, out int) {
+			const h = tag | 2147483648
+			const back = h as int
+			return back
+		}
+		pub func equal = (self, T key, uint32 tag, out bool) {
+			const h = tag | 2147483648
+			const t = h
+			var uint64 big = 2147483653
+			return (t as uint64) == big && t == h
+		}
+		func bump = (self, uint64 v, out uint64) {
+			return v + 1
+		}
+	}
+	main()
+	tester.expect_output("2147483653 2147483653 true")
+}
+
+pub func test_methods_bind_their_own_type_parameters_on_every_backend = (ref Tester t) {
+	mv struct Pair<T> {
+		var T first
+		var T second
+
+		pub func map<U> = (self, func(T, out U) f, out Pair<U>) {
+			return Pair<U>(f(self.first), f(self.second))
+		}
+
+		pub func fold<A> = (self, A start, func(A, T, out A) f, out A) {
+			return f(f(start, self.first), self.second)
+		}
+	}
+
+	struct Labeler {
+		var prefix = 7
+
+		pub func label<V> = (self, V value, func(V, out string) show, out string) {
+			return "#\{self.prefix}" + show(value)
+		}
+
+		pub func pick<V> = (self, bool first, V a, V b, out V) {
+			if first {
+				return a
+			}
+			return b
+		}
+	}
+
+	const p = Pair<int>(3, 4)
+	const squared = p.map((int x, out int) => x * x)
+	Console.write_line("\{squared.first} \{squared.second}")
+	const doubled = p.map((int x, out int) => x * 2)
+	Console.write_line("\{doubled.first} \{doubled.second}")
+	Console.write_line("\{p.fold(10, (int acc, int x, out int) => acc + x)}")
+	const words = Pair<string>("n3", "n4")
+	const joined = words.fold("", (string acc, string w, out string) => acc + w)
+	Console.write_line(joined)
+
+	const l = Labeler()
+	Console.write_line(l.label(42, (int n, out string) => "\{n}"))
+	Console.write_line(l.label(true, (bool b, out string) => "\{b}"))
+	Console.write_line("\{l.pick(true, 1, 2)} \{l.pick(false, 5, 6)}")
+	Console.write_line(l.pick<string>(false, "a", "b"))
+	t.expect_output("9 16
+		"6 8
+		"17
+		"n3n4
+		"#742
+		"#7true
+		"1 6
+		"b
+	"")
+}
+
+pub func test_a_written_type_argument_count_must_match = (ref Tester t) {
+	t.expect_error(
+		"import System
+		"
+		"struct Box2 {
+		"    var n = 0
+		"
+		"    pub func same<V> = (self, V v, out V) {
+		"        return v
+		"    }
+		"}
+		"
+		"const b = Box2()
+		"const x = b.same<int, int>(1)",
+		"type_argument_count",
+		12,
+	)
+}
+
+pub func test_a_generic_method_may_call_another = (ref Tester t) {
+	mv struct Pair<T> {
+		var T first
+		var T second
+
+		pub func map<U> = (self, func(T, out U) f, out Pair<U>) {
+			return Pair<U>(f(self.first), f(self.second))
+		}
+
+		pub func map_twice<U> = (self, func(T, out U) f, out Pair<U>) {
+			const once = self.map(f)
+			return Pair<U>(once.first, once.second)
+		}
+	}
+
+	const p = Pair<int>(5, 6)
+	const q = p.map_twice((int x, out int) => x + 1)
+	Console.write_line("\{q.first} \{q.second}")
+	t.expect_output("6 7\n")
+}
+
+pub func test_plain_bindings_survive_the_per_mono_body_clone = (ref Tester t) {
+	mv struct Holder<TK, TV> {
+		var n = 0
+		pub func #init = (ref self, ...[TK, TV] pairs) {
+			var i = 0
+			while i < pairs.length; i += 1 {
+				var [k, v] = pairs.at(i)
+				Console.write("\{k}\{v}")
+				self.n += 1
+			}
+		}
+	}
+	var h = Holder<string, int>(["a", 1], ["b", 2])
+	Console.write_line("\{h.n}")
+	t.expect_output("a1b22\n")
+}
+
+pub func test_mv_bindings_survive_the_per_mono_body_clone = (ref Tester t) {
+	t.expect_error(
+		"mv struct Holder<TK, TV> {
+		"	var int n = 0
+		"	func take = (ref self, mv TK k) {
+		"		self.n = self.n + 1
+		"	}
+		"	pub func #init = (ref self, ...[TK, TV] pairs) {
+		"		var i = 0
+		"		while i < pairs.length; i += 1 {
+		"			var [mv k, mv v] = pairs.at(i)
+		"			self.take(mv k)
+		"		}
+		"	}
+		"}
+		"var Holder<string, int> h = Holder<string, int>([\"a\", 1])
+		"Console.write_line(\"\\{h.n}\")",
+		"borrows_payload_still",
+		10,
+	)
+}
+
+pub func test_a_ref_self_call_on_a_variadic_param_is_accepted = (ref Tester t) {
+	func f = (...int xs) {
+		if xs.length > 0 {
+			xs.set(0, 99)
+			Console.write("\{xs.at(0)}")
+		}
+	}
+	f(1, 2)
+	t.expect_output("99")
+}
+
+pub func test_option_t_return_monomorphizes_and_runs = (ref Tester t) {
+	struct Holder<T> {
+		var bool has
+
+		pub func try_get = (self, mv T item, out Option<T>) {
+			if self.has {
+				return Option<T>.some(mv item)
+			}
+			var Option<T> none = Option<T>.none
+			return none
+		}
+	}
+	var h = Holder<string>(true)
+	var Option<string> opt = h.try_get("hello")
+	Console.write_line(match opt {
+			case .some(v) -> v
+			case .none -> "missing"
+		})
+	var empty = Holder<int>(false)
+	var Option<int> absent = empty.try_get(0)
+	Console.write_line(match absent {
+			case .some(v) -> v.to_string()
+			case .none -> "missing"
+		})
+	t.expect_output("hello\nmissing\n")
+}
+
+pub func test_fields_of_a_returned_generic_struct = (ref Tester t) {
+	mv struct Pair<T> {
+		var T first
+		var T second
+
+		pub func map<U> = (self, func(T, out U) f, out Pair<U>) {
+			return Pair<U>(f(self.first), f(self.second))
+		}
+
+		pub func names = (self, out Pair<string>) {
+			return Pair<string>("a\{self.first}", "b\{self.second}")
+		}
+	}
+
+	func words = (Pair<int> p, out Pair<string>) {
+		return Pair<string>("n\{p.first}", "n\{p.second}")
+	}
+	func odd = (Pair<int> p, out Pair<bool>) {
+		return Pair<bool>(p.first % 2 == 1, p.second % 2 == 1)
+	}
+	const w = words(Pair<int>(3, 4))
+	Console.write_line(w.first + " " + w.second)
+	const b = odd(Pair<int>(3, 4))
+	Console.write_line("\{b.first} \{b.second}")
+	t.expect_output("n3 n4\ntrue false\n")
+}
+
+pub func test_fields_of_a_generic_struct_from_a_method = (ref Tester t) {
+	mv struct Pair<T> {
+		var T first
+		var T second
+
+		pub func map<U> = (self, func(T, out U) f, out Pair<U>) {
+			return Pair<U>(f(self.first), f(self.second))
+		}
+
+		pub func names = (self, out Pair<string>) {
+			return Pair<string>("a\{self.first}", "b\{self.second}")
+		}
+	}
+
+	const p = Pair<int>(3, 4)
+	const s = p.map((int x, out string) => "n\{x}")
+	Console.write_line(s.first + " " + s.second)
+	const b = p.map((int x, out bool) => x % 2 == 1)
+	Console.write_line("\{b.first} \{b.second}")
+	const n = p.names()
+	Console.write_line(n.first + " " + n.second)
+	t.expect_output("n3 n4\ntrue false\na3 b4\n")
+}
+
+pub func test_field_writes_on_a_generic_struct = (ref Tester t) {
+	mv struct Pair<T> {
+		var T first
+		var T second
+
+		pub func map<U> = (self, func(T, out U) f, out Pair<U>) {
+			return Pair<U>(f(self.first), f(self.second))
+		}
+
+		pub func names = (self, out Pair<string>) {
+			return Pair<string>("a\{self.first}", "b\{self.second}")
+		}
+	}
+
+	mv struct Holder {
+		mv Pair<bool> flags
+	}
+	func odd = (Pair<int> p, out Pair<bool>) {
+		return Pair<bool>(p.first % 2 == 1, p.second % 2 == 1)
+	}
+	func show = (bool x, out string) {
+		return "\{x}"
+	}
+	var w = Pair<string>("a", "b")
+	w.second = "z"
+	Console.write_line(w.first + " " + w.second)
+	var b = odd(Pair<int>(3, 4))
+	b.second = true
+	b.first = false
+	Console.write_line(show(b.first) + " " + show(b.second))
+	const h = Holder(odd(Pair<int>(4, 5)))
+	Console.write_line("\{h.flags.first} \{h.flags.second}")
+	t.expect_output("a z\nfalse true\nfalse true\n")
+}
+
+// Inside a generic body, a method call on a field of a generic local
+// (`dst.items.push(...)` for `var dst = Bag<T>(...)`) or of a generic
+// parameter resolves against the monomorphized struct's field type, not
+// the generic `List<T>` (which linked to an undefined `List_T_push`). The
+// `Bag<T>(List<T>())` constructor, deferred in the generic body, passes its
+// call-result argument by address on C (it used to pass it by value).
+pub func test_method_calls_on_fields_of_generic_locals_and_params = (ref Tester t) {
+	mv struct Bag<T> {
+		mv List<T> items
+
+		pub func doubled = (self, out Bag<T>) {
+			var dst = Bag<T>(List<T>())
+			var i = 0
+			while i < self.items.length; i += 1 {
+				dst.items.push(self.items.at(i))
+				dst.items.push(self.items.at(i))
+			}
+			return dst
+		}
+
+		pub func add_all = (ref self, Bag<T> other) {
+			var i = 0
+			while i < other.items.length; i += 1 {
+				self.items.push(other.items.at(i))
+			}
+		}
+	}
+
+	func main = () {
+		var b = Bag<int>(List<int>())
+		b.items.push(3)
+		b.items.push(4)
+		var d = b.doubled()
+		d.add_all(b)
+		Console.write_line("\{d.items.length} \{d.items.at_or(0, 0)} \{d.items.at_or(5, 0)}")
+	}
+	main()
+	t.expect_output("6 3 4\n")
+}
+
+// A generic function declared in a function body (every generic in a
+// script's `main`) specializes over that body's local structs: on JS the
+// clone is emitted beside its generic, inside the function, so it can reach
+// the structs' methods.
+pub func test_a_generic_specialization_calls_a_local_struct_s_method = (ref Tester t) {
+	struct Version {
+		var int major
+		var int minor
+
+		pub func later = (self, Version other, out bool) {
+			if self.major != other.major {
+				return self.major > other.major
+			}
+			return self.minor > other.minor
+		}
+	}
+	func newest<T> = (T a, T b, out T) {
+		if a.later(b) {
+			return a
+		}
+		return b
+	}
+	func twice<T> = (T value, out string) {
+		return "\{value} \{value}"
+	}
+	const v = newest(Version(1, 9), Version(2, 0))
+	Console.write_line("\{v.major}.\{v.minor}")
+	Console.write_line(twice(4))
+	t.expect_output("2.0\n4 4\n")
+}
+
+pub func test_mono_body_substitutes_t_through_hoisted_arg_temps_c = (ref Tester t) {
+	mv struct Box<T> {
+		var T value
+
+		func modify = (ref self, func(T, out T) f) {
+			self.value = f(self.value)
+		}
+	}
+
+	var bs = Box<string>("a")
+	var func(string, out string) bang = (s, out string) => s + "!"
+	bs.modify(bang)
+	Console.write_line(bs.value)
+	t.expect_output("a!\n")
+}
+
+// cross-file generic return -- element type resolves in entry-first merge order
+pub func test_cross_file_generic_return_element_type_resolves_in_entry_first = (ref Tester t) {
+	// file://test/main.test.nm
+
+	func main = () {
+		const diffs = combined("a", "a")
+		var i = 0
+		while i < diffs.length {
+			if diffs.at(i).moved {
+				Console.write_line("moved")
+			} else {
+				Console.write_line("not moved")
+			}
+			i += 1
+		}
+	}
+
+	// file://src/combined.nm
+
+	pub mv struct Diff {
+		var moved = false
+	}
+
+	pub func combined = (string a, string b, out List<Diff>) {
+		var d = List<Diff>()
+		if a == b {
+			var e = Diff()
+			e.moved = true
+			d.push(mv e)
+		}
+		return d
+	}
+	main()
+	t.expect_output("moved\n")
+}
+
+// cross-file generic return -- element type resolves in callee-first merge order
+pub func test_cross_file_generic_return_element_type_resolves_in_callee_first = (ref Tester t) {
+	// file://src/combined.nm
+
+	pub mv struct Diff {
+		var moved = false
+	}
+
+	pub func combined = (string a, string b, out List<Diff>) {
+		var d = List<Diff>()
+		if a == b {
+			var e = Diff()
+			e.moved = true
+			d.push(mv e)
+		}
+		return d
+	}
+
+	// file://test/main.test.nm
+
+	func main = () {
+		const diffs = combined("a", "a")
+		var i = 0
+		while i < diffs.length {
+			if diffs.at(i).moved {
+				Console.write_line("moved")
+			} else {
+				Console.write_line("not moved")
+			}
+			i += 1
+		}
+	}
+	main()
+	t.expect_output("moved\n")
+}
+
+// cross-file user-declared generic return -- element type resolves regardless of merge order
+pub func test_cross_file_user_declared_generic_return_element_type_resolves = (ref Tester t) {
+	// file://test/main.test.nm
+
+	func main = () {
+		const h = make_holder(41)
+		const v = h.get()
+		var int doubled = v + v
+		Console.write_line("\{doubled}")
+	}
+
+	// file://src/holder.nm
+	pub struct Holder<T> {
+		var T value
+
+		pub func get = (self, out T) {
+			return self.value
+		}
+	}
+
+	pub func make_holder = (int v, out Holder<int>) {
+		var h = Holder<int>(v)
+		return h
+	}
+	main()
+	t.expect_output("82\n")
+}
+
+// cross-file user-declared generic return -- element type resolves regardless of merge order
+pub func test_cross_file_user_declared_generic_return_element_type_resolves_2 = (ref Tester t) {
+	// file://src/holder.nm
+	pub struct Holder<T> {
+		var T value
+
+		pub func get = (self, out T) {
+			return self.value
+		}
+	}
+
+	pub func make_holder = (int v, out Holder<int>) {
+		var h = Holder<int>(v)
+		return h
+	}
+
+	// file://test/main.test.nm
+
+	func main = () {
+		const h = make_holder(41)
+		const v = h.get()
+		var int doubled = v + v
+		Console.write_line("\{doubled}")
+	}
+	main()
+	t.expect_output("82\n")
+}
+
+// A generic function's body is cloned for each specialization; the clone
+// keeps each arm's pattern and guard (they used to be dropped, leaving a
+// `case _ && …` arm as an unknown value `_`).
+pub func test_guards_and_range_patterns_in_a_generic_function = (ref Tester t) {
+	func pick<T> = (T fallback, int n, out string) {
+		return match n {
+			case 0 -> "zero"
+			case 1..=9 -> "small"
+			case _ && n < 0 -> "negative"
+			case _ -> "big"
+		}
+	}
+
+	func main = () {
+		Console.write_line("\{pick(1, 0)} \{pick(1, 5)} \{pick(1, -3)} \{pick(1, 50)}")
+	}
+	main()
+	t.expect_output("zero small negative big\n")
+}
+
+pub func test_returns_lift_when_the_struct_is_declared_first = (ref Tester t) {
+	error BoxError {
+		case empty
+		case full
+	}
+
+	mv struct Holder<T> {
+		var items = List<T>()
+		pub func take = (self, out int) {
+			return self.items.length
+		}
+		pub func first = (self, out T ! BoxError) {
+			if self.items.length == 0 {
+				return .empty
+			}
+			const n = self.take()
+			if n > 5 {
+				return .full
+			}
+			return self.items.at_or_panic(0)
+		}
+	}
+
+	func main = () {
+		var h = Holder<int>()
+		const a = h.first() !! -1
+		h.items.push(42)
+		const b = h.first() !! -1
+		var s = Holder<string>()
+		s.items.push("hi")
+		const c = s.first() !! "none"
+		Console.write("\{a} \{b} \{c}\n")
+	}
+	main()
+	t.expect_output("-1 42 hi\n")
+}
+
+pub func test_an_error_value_returned_from_a_generic_method_lifts_into_fail = (ref Tester t) {
+	error Oops {
+		case code(int n)
+	}
+
+	struct Pair<T> {
+		var T first
+
+		pub func pick = (self, int n, out T ! Oops) {
+			if n > 0 {
+				const err = Oops.code(n)
+				return err
+			}
+			return self.first
+		}
+	}
+
+	func main = () {
+		const p = Pair<int>(4)
+		const q = Pair<bool>(true)
+		match p.pick(3) {
+			case .ok(v) -> Console.write("ok \{v} ")
+			case .fail(e) {
+				match e {
+					case .code(n) -> Console.write("code \{n} ")
+				}
+			}
+		}
+		Console.write("\{p.pick(0) !! 0} \{q.pick(0) !! false} \{q.pick(1) !! false}\n")
+	}
+	main()
+	t.expect_output("code 3 4 true false\n")
+}
+
+pub func test_returns_lift_when_the_struct_is_declared_after_its_use = (ref Tester t) {
+	func main = () {
+		var h = Holder<string>()
+		const a = h.first() !! "none"
+		h.items.push("x")
+		const b = h.first() !! "none"
+		const c = h.check(0) !! "bad"
+		const d = h.check(3) !! "bad"
+		var u = "ok"
+		match h.must(1) {
+			case .ok { u = "ok" }
+			case .fail(err) { u = "fail" }
+		}
+		var e = "?"
+		match h.code(2) {
+			case .ok(v) { e = v.copy() }
+			case .fail(err) {
+				match err {
+					case .empty { e = "empty" }
+					case .full { e = "full" }
+					case .code(n) { e = "code \{n}" }
+				}
+			}
+		}
+		Console.write("\{a} \{b} \{c} \{d} \{u} \{e}\n")
+	}
+
+	error BoxError {
+		case empty
+		case full
+		case code(int n)
+	}
+
+	mv struct Holder<T> {
+		var items = List<T>()
+		pub func first = (self, out T ! BoxError) {
+			if self.items.length == 0 {
+				return .empty
+			}
+			const n = self.items.length
+			if n > 5 {
+				return .full
+			}
+			return self.items.at_or_panic(0)
+		}
+		pub func check = (self, int i, out string ! BoxError) {
+			if i > 2 {
+				return .code(i)
+			}
+			return "fine"
+		}
+		pub func must = (self, int i, out ! BoxError) {
+			if i > 0 {
+				return .full
+			}
+		}
+		pub func code = (self, int i, out string ! BoxError) {
+			const err = BoxError.code(i)
+			return err
+		}
+	}
+	main()
+	t.expect_output("none x fine bad fail code 2\n")
+}
+
+pub func test_a_match_on_a_result_in_a_method_checks_per_instantiation = (ref Tester t) {
+	error BoxError {
+		case empty
+		case full
+	}
+
+	mv struct Holder<T> {
+		var items = List<T>()
+		pub func take = (self, int n, out T ! BoxError) {
+			if self.items.length <= n {
+				return .empty
+			}
+			return self.items.at_or_panic(n)
+		}
+		pub func count = (self, int n, out int ! BoxError) {
+			if n > 5 {
+				return .full
+			}
+			return self.items.length + n
+		}
+		pub func describe = (self, int n, out string) {
+			match self.take(n) {
+				case .ok(v) { return "ok" }
+				case .fail(err) {
+					match err {
+						case .empty { return "empty" }
+						case .full { return "full" }
+					}
+				}
+			}
+		}
+		pub func counted = (self, int n, out string) {
+			match self.count(n) {
+				case .ok(c) { return "\{c}" }
+				case .fail(err) { return "fail" }
+			}
+		}
+	}
+
+	func main = () {
+		var h = Holder<int>()
+		h.items.push(7)
+		var s = Late<string>()
+		s.items.push("a")
+		Console.write("\{h.describe(0)} \{h.describe(3)} \{h.counted(2)} \{h.counted(9)}\n")
+		Console.write("\{s.describe(0)} \{s.describe(1)} \{s.counted(1)} \{s.counted(9)}\n")
+	}
+
+	mv struct Late<T> {
+		var items = List<T>()
+		pub func take = (self, int n, out T ! BoxError) {
+			if self.items.length <= n {
+				return .empty
+			}
+			return self.items.at_or_panic(n)
+		}
+		pub func count = (self, int n, out int ! BoxError) {
+			if n > 5 {
+				return .full
+			}
+			return self.items.length + n
+		}
+		pub func describe = (self, int n, out string) {
+			match self.take(n) {
+				case .ok(v) { return "ok" }
+				case .fail(err) {
+					match err {
+						case .empty { return "empty" }
+						case .full { return "full" }
+					}
+				}
+			}
+		}
+		pub func counted = (self, int n, out string) {
+			match self.count(n) {
+				case .ok(c) { return "\{c}" }
+				case .fail(err) { return "fail" }
+			}
+		}
+	}
+	main()
+	t.expect_output("ok empty 3 fail\nok empty 2 fail\n")
+}
+
+pub func test_a_composed_error_set_in_a_method_signature = (ref Tester t) {
+	error AErr {
+		case a
+	}
+	error BErr {
+		case b
+	}
+
+	mv struct Holder<T> {
+		var items = List<T>()
+		pub func name = (self, int i, out string ! AErr, BErr) {
+			if i == 1 {
+				return AErr.a
+			}
+			if i == 2 {
+				return BErr.b
+			}
+			return "fine"
+		}
+	}
+
+	func main = () {
+		var h = Holder<int>()
+		const a = h.name(0) !! "x"
+		const b = h.name(1) !! "x"
+		const c = h.name(2) !! "y"
+		var l = Late<string>()
+		const d = l.name(0) !! "x"
+		const e = l.name(2) !! "y"
+		Console.write("\{a} \{b} \{c} \{d} \{e}\n")
+	}
+
+	mv struct Late<T> {
+		var items = List<T>()
+		pub func name = (self, int i, out string ! AErr, BErr) {
+			if i == 1 {
+				return AErr.a
+			}
+			if i == 2 {
+				return BErr.b
+			}
+			return "fine"
+		}
+	}
+	main()
+	t.expect_output("fine x y fine y\n")
+}
+
+pub func test_owning_instantiation_of_a_bare_template_is_rejected = (ref Tester t) {
+	t.expect_error(
+		"struct Wrapper<T> {
+		"	var T value
+		"}
+		"var Wrapper<string> w = Wrapper<string>(\"x\")",
+		"instantiates_owning_type",
+		4,
+	)
+}
+
+pub func test_a_container_typed_field_fires_the_same_rule = (ref Tester t) {
+	t.expect_error(
+		"struct Holder<T> {
+		"	var List<T> items = List<T>()
+		"}
+		"var Holder<string> h = Holder<string>()",
+		"instantiates_owning_type",
+		4,
+	)
+}
+
+pub func test_value_only_instantiations_stay_accepted = (ref Tester t) {
+	struct Wrapper<T> {
+		var T value
+	}
+	var w = Wrapper<int>(5)
+	Console.write_line("\{w.value}")
+	t.expect_output("5\n")
+}
+
+pub func test_the_spelled_mv_template_accepts_the_owning_instantiation = (ref Tester t) {
+	mv struct Wrapper<T> {
+		var T value
+	}
+	var w = Wrapper<string>("x")
+	Console.write_line("\{w.value}")
+	t.expect_output("x\n")
+}
+
+pub func test_each_unique_instantiation_reports_once_value_ones_never = (ref Tester t) {
+	t.expect_error(
+		"struct Wrapper<T> {
+		"	var T value
+		"}
+		"var Wrapper<string> a = Wrapper<string>(\"x\")
+		"var Wrapper<string> b = Wrapper<string>(\"y\")
+		"var Wrapper<int> c = Wrapper<int>(5)",
+		"instantiates_owning_type",
+		4,
+	)
+}
+
+pub func test_generics_generic_function_field_access_resolves_concrete_type = (ref Tester t) {
+	struct Box<T> {
+		var T value
+	}
+
+	func getValue<T> = (Box<T> box) {
+		var int v = box.value
+		Console.write(v.to_string())
+	}
+
+	getValue(Box<int>(42))
+	t.expect_output("42")
+}
+
+pub func test_generics_generic_function_build_aarch64 = (ref Tester t) {
+	struct Box<T> {
+		var T value
+	}
+
+	func printBox<T> = (Box<T> box) {
+		var int v = box.value
+		Console.write(v.to_string())
+		Console.write("\n")
+	}
+
+	printBox(Box<int>(99))
+	t.expect_output("99\n")
+}
+
+pub func test_generics_generic_function_build_aarch64_checks = (ref Tester t) {
+	struct Box<T> {
+		var T value
+	}
+
+	func printBox<T> = (Box<T> box) {
+		var int v = box.value
+		Console.write(v.to_string())
+		Console.write("\n")
+	}
+
+	printBox(Box<int>(99))
+	t.expect_output("99\n")
+}
+
+pub func test_generics_generic_function_two_types_build_aarch64 = (ref Tester t) {
+	mv struct Pair<T, U> {
+		var T first
+		var U second
+	}
+
+	func printFirst<T, U> = (Pair<T, U> p) {
+		var int f = p.first
+		Console.write(f.to_string())
+		Console.write("\n")
+	}
+
+	printFirst(Pair<int, string>(10, "a"))
+	printFirst(Pair<int, string>(20, "b"))
+	t.expect_output("10\n20\n")
+}
+
+pub func test_generics_generic_function_two_types_build_aarch64_checks = (ref Tester t) {
+	mv struct Pair<T, U> {
+		var T first
+		var U second
+	}
+
+	func printFirst<T, U> = (Pair<T, U> p) {
+		var int f = p.first
+		Console.write(f.to_string())
+		Console.write("\n")
+	}
+
+	printFirst(Pair<int, string>(10, "a"))
+	printFirst(Pair<int, string>(20, "b"))
+	t.expect_output("10\n20\n")
+}
+
+// generics -- struct-typed field access returns correct values (both backends)
+pub func test_generics_struct_typed_field_access_returns_correct_values_both = (ref Tester t) {
+	struct Point {
+		var int x
+		var int y
+	}
+
+	struct Box<T> {
+		var T item
+	}
+
+	func go = (out int) {
+		var p = Point(31, 42)
+		var b = Box<Point>(p)
+		Console.write("[x=")
+		Console.write(b.item.x.to_string())
+		Console.write(",y=")
+		Console.write(b.item.y.to_string())
+		Console.write("]")
+		return 0
+	}
+
+	Console.write("\{go()}")
+	t.expect_output("[x=31,y=42]0")
+}
+
+// `var mv T name = ...` is accepted as the ownership-modifier spelling of
+// the canonical `mv T name = ...`. Inside a folded-constant arm the body
+// is never generically checked, so the mono pipeline alone must substitute
+// the declaration's type: the misparsed `mv`-as-a-type form emitted
+// `mv T;` + `<name> = ...` as garbage C.
+pub func test_generics_var_mv_declaration_inside_a_folded_constant_arm = (ref Tester t) {
+	mv struct Box<T> {
+		var T value
+		pub func probe = (ref self, out int) {
+			var extra = 0
+			if T_NEEDS_STRDUP {
+				var mv string owned = self.value.to_string()
+				extra = owned.length
+			}
+			return extra
+		}
+	}
+	var Box<string> b = Box("hi")
+	Console.write(b.probe().to_string())
+	t.expect_output("2")
+}
+
+pub func test_generics_var_mv_local_declaration_matches_the_mv_spelling = (ref Tester tester) {
+	var s = "hi".to_string()
+	var mv string t = s.to_string()
+	Console.write(t)
+	tester.expect_output("hi")
+}
+
+// generics -- var mv with no type word keeps the reserved-name error
+pub func test_generics_var_mv_with_no_type_word_keeps_the_reserved_name_error = (ref Tester t) {
+	t.expect_error(
+		"var mv = 5",
+		"reserved_word",
+		1,
+	)
+}
+
+// generics -- a free generic called from two functions specializes once
+pub func test_generics_a_free_generic_called_from_two_functions_specializes = (ref Tester t) {
+	t.expect_compiles(
+		"func twice<T> = (T value, out T) {
+		"	return value
+		"}
+		"
+		"func first = () {
+		"	var int a = twice(21)
+		"	Console.write(a.to_string())
+		"}
+		"
+		"func second = () {
+		"	var int b = twice(42)
+		"	Console.write(b.to_string())
+		"}
+		"
+		"pub func main = (Init init) {
+		"	first()
+		"	second()
+		"}",
+	)
+}
+
+// generics -- T() constructs the bound type (default ctor or scalar zero)
+pub func test_generics_t_constructs_the_bound_type_default_ctor_or_scalar_zero = (ref Tester t) {
+	mv struct Item {
+		var n = 5
+		mv s = "seed"
+	}
+
+	func default_of<T> = (T seed, out T) {
+		var x = T()
+		return x
+	}
+
+	func first_push<T> = (ref StableList<T> list, T seed) {
+		var item = T()
+		list.push(mv item)
+	}
+
+	var it = default_of(Item())
+	Console.write_line(it.n.to_string() + " " + it.s)
+	var z = default_of(7)
+	Console.write_line(z.to_string())
+	var items = StableList<Item>()
+	first_push(ref items, Item())
+	Console.write_line(items.length.to_string())
+	t.expect_output("5 seed\n0\n1\n")
+}
+
+pub func test_generics_different_instantiations_of_one_generic_don_t_mix = (ref Tester t) {
+	t.expect_error(
+		"struct Box<T> {
+		"    var T value
+		"}
+		"
+		"func take = (Box<int> b, out int) {
+		"    return b.value
+		"}
+		"
+		"const f = Box<float>(2.5)
+		"const n = take(f)
+		"const Box<int> d = f",
+		"type_mismatch",
+		10,
+	)
+}
+
+pub func test_generics_nested_type_arguments_are_compared = (ref Tester t) {
+	t.expect_error(
+		"struct Box<T> {
+		"    var T value
+		"}
+		"
+		"func take = (Box<Box<int>> b, out int) {
+		"    return b.value.value
+		"}
+		"
+		"const inner = Box<float>(2.5)
+		"const outer = Box<Box<float>>(inner)
+		"const n = take(outer)",
+		"type_mismatch",
+		11,
+	)
+}
+
+pub func test_generics_an_unused_type_parameter_tags_distinct_types = (ref Tester t) {
+	t.expect_error(
+		"struct World { }
+		"struct Screen { }
+		"
+		"struct Point<Space> {
+		"    var float x
+		"    var float y
+		"}
+		"
+		"func add = (Point<World> a, Point<World> b, out Point<World>) {
+		"    return Point<World>(a.x + b.x, a.y + b.y)
+		"}
+		"
+		"const a = Point<World>(1.0, 2.0)
+		"const b = Point<World>(3.0, 4.0)
+		"const c = add(a, b)
+		"const s = Point<Screen>(5.0, 6.0)
+		"const bad = add(a, s)",
+		"type_mismatch",
+		17,
+	)
+}
+
+pub func test_generics_a_nullable_type_argument_mismatch_reads_as_written = (ref Tester t) {
+	t.expect_error(
+		"func take = (List<int?> xs, out int) {
+		"    return xs.length
+		"}
+		"
+		"var xs = List<float?>()
+		"xs.push(null)
+		"const n = take(xs)",
+		"type_mismatch",
+		7,
+	)
+}
+
+pub func test_inferred_const_from_a_generic_struct_s_field_builds_on_c = (ref Tester t) {
+	var m = Map<string, int>()
+	m.add("a", 2)
+	m.add("a", 3)
+	m.add("b", 1)
+	Console.write("\{m.get_or("a", 0)} \{m.get_or("b", 0)}")
+	t.expect_output("5 1")
+}
+
+// A generic method that calls a func-typed parameter (`make()` for
+// `func (out TV) make`), on a struct declared BELOW its first use. The use
+// triggers the specialization before the generic body is checked, so the
+// clone lacked the checker's func-param stamp and the call's type: C emitted
+// `value = make();` (an untyped local and a plain call to a closure
+// pointer), and aarch64 failed to link. Every System library generic is in
+// that position. Covers a capture-free lambda, a capturing one, and an
+// owning (string) return.
+pub func test_func_param_call_in_a_generic_declared_after_use = (ref Tester t) {
+	func main = () {
+		var p = Pairs<string, int>()
+		const a = p.get_or_make(0, () => 7)
+		const b = p.get_or_make(0, () => 9)
+		var names = Pairs<int, string>()
+		const suffix = "!".to_string()
+		const s1 = names.get_or_make(0, () => "hi" + suffix)
+		const s2 = names.get_or_make(0, () => "bye")
+		const s3 = names.get_or_make(5, () => "new")
+		Console.write_line("\{a} \{b} \{p.values.length} \{s1} \{s2} \{s3} \{names.values.length}")
+	}
+
+	mv struct Pairs<TK, TV> {
+		var keys = List<TK>()
+		var values = List<TV>()
+
+		pub func get_or_make = (ref self, int i, func(out TV) make, out TV) {
+			if i >= 0 && i < self.values.length {
+				return self.values.at(i)
+			}
+			const value = make()
+			self.values.push(value)
+			return value
+		}
+	}
+	main()
+	t.expect_output("7 7 1 hi! hi! new 2\n")
+}
+
+pub func test_struct_key_nullable_int = (ref Tester t) {
+	struct K: Hashable, Equatable {
+		var int? v
+	}
+	var s = Set<K>()
+	s.add(K(1))
+	s.add(K(null))
+	s.add(K(1))
+	s.add(K(null))
+	Console.write_line("\{s.length} \{s.has(K(null))} \{s.has(K(2))}")
+	t.expect_output("2 true false\n")
+}
+
+pub func test_struct_key_nullable_string = (ref Tester t) {
+	mv struct K: Hashable, Equatable {
+		mv string? v
+	}
+	var s = Set<K>()
+	s.add(K("a"))
+	s.add(K(null))
+	s.add(K("a"))
+	Console.write_line("\{s.length} \{s.has(K(null))} \{s.has(K("b"))}")
+	t.expect_output("2 true false\n")
+}
+
+pub func test_null_vs_zero = (ref Tester t) {
+	struct K: Hashable, Equatable {
+		var int? v
+	}
+	var s = Set<K>()
+	s.add(K(0))
+	s.add(K(null))
+	Console.write_line("\{s.length} \{K(0) == K(null)} \{K(null) == K(null)}")
+	t.expect_output("2 false true\n")
+}
+
+pub func test_nullable_scalar_equality = (ref Tester t) {
+	struct H {
+		var int? v
+	}
+	var int? a = 0
+	var int? b = null
+	const h = H(0)
+	const g = H(null)
+	Console.write_line("\{a == b} \{h.v == g.v} \{h.v == b} \{g.v == b}")
+	t.expect_output("false false false true\n")
+}
+
+pub func test_duplicate_nullable_string_key = (ref Tester t) {
+	mv struct K: Hashable, Equatable {
+		mv string? v
+	}
+	var s = Set<K>()
+	s.add(K("a"))
+	s.add(K("a"))
+	Console.write_line("\{s.length}")
+	t.expect_output("1\n")
+}
+
+pub func test_temporary_operand = (ref Tester t) {
+	mv struct K: Hashable, Equatable {
+		mv string v
+	}
+	const h = K("a").hash()
+	Console.write_line("\{h > 0}")
+	t.expect_output("true\n")
+}
+
+pub func test_map_duplicate_mv_key = (ref Tester t) {
+	mv struct K: Hashable, Equatable {
+		mv string v
+	}
+	var m = Map<K, int>()
+	m.set(K("a"), 1)
+	m.set(K("a"), 2)
+	Console.write_line("\{m.length} \{m.get_or(K("a"), 0)}")
+	t.expect_output("1 2\n")
+}
+
+pub func test_coalesce_in_arithmetic = (ref Tester t) {
+	mv struct K {
+		mv string? v
+	}
+	const a = K("ab")
+	var uint acc = 5
+	acc = acc + (a.v ?. hash() ?? 0) + 1
+	const uint want = ("ab".hash() + 6)
+	var uint b2 = 5
+	b2 = b2 + (a.v ?. hash() ?? 0)
+	const uint w2 = ("ab".hash() + 5)
+	var int? n = 3
+	var c = 10
+	c = c + (n ?? 0) + 1
+	Console.write_line("\{acc == want} \{b2 == w2} \{c}")
+	t.expect_output("true true 14\n")
+}
+
+pub func test_set_int_opt = (ref Tester t) {
+	var s = Set<int?>()
+	s.add(1)
+	s.add(null)
+	s.add(0)
+	s.add(1)
+	s.add(null)
+	Console.write_line("\{s.length} \{s.has(null)} \{s.has(0)} \{s.has(2)}")
+	t.expect_output("3 true true false\n")
+}
+
+pub func test_map_opt_key = (ref Tester t) {
+	var m = Map<string?, int>()
+	m.set("a", 1)
+	m.set(null, 2)
+	m.set("a", 3)
+	Console.write_line("\{m.length} \{m.get_or("a", 0)} \{m.get_or(null, 0)} \{m.get_or("b", 0)} \{m.has(null)}")
+	t.expect_output("2 3 2 0 true\n")
+}
+
+pub func test_set_string_opt = (ref Tester t) {
+	var s = Set<string?>()
+	s.add("x")
+	s.add(null)
+	s.add("x")
+	Console.write_line("\{s.length} \{s.has("x")} \{s.has(null)} \{s.has("y")}")
+	t.expect_output("2 true true false\n")
+}
+
+pub func test_set_struct_opt = (ref Tester t) {
+	struct P: Hashable, Equatable {
+		var int x
+		var int y
+	}
+	var s = Set<P?>()
+	s.add(P(1, 2))
+	s.add(null)
+	s.add(P(1, 2))
+	s.add(P(2, 1))
+	Console.write_line("\{s.length} \{s.has(P(2, 1))} \{s.has(null)} \{s.has(P(3, 3))}")
+	t.expect_output("3 true true false\n")
+}
+
+pub func test_two_conformers_nullable_chain = (ref Tester tester) {
+	mv struct K: Hashable, Equatable {
+		mv string? v
+	}
+	struct P: Hashable, Equatable {
+		var int x
+	}
+	var s = Set<K>()
+	s.add(K("a"))
+	s.add(K(null))
+	var t = Set<P?>()
+	t.add(P(1))
+	t.add(null)
+	t.add(P(1))
+	Console.write_line("\{s.length} \{t.length} \{t.has(P(1))}")
+	tester.expect_output("2 2 true\n")
+}
+
+pub func test_map_int_opt_key = (ref Tester t) {
+	var m = Map<int?, string>()
+	m.set(0, "zero")
+	m.set(null, "none")
+	m.set(0, "nil")
+	const a = m.get_or(0, "?")
+	const b = m.get_or(null, "?")
+	Console.write_line("\{m.length} \{a} \{b}")
+	t.expect_output("2 nil none\n")
+}
+
+pub func test_enum_opt_payload = (ref Tester t) {
+	enum E {
+		case some(int? value)
+		case none
+	}
+	const a = E.some(null)
+	const b = E.some(4)
+	match a {
+		case .some(v) -> Console.write_line("a \{v ?? -1}")
+		case .none -> Console.write_line("a none")
+	}
+	match b {
+		case .some(v) -> Console.write_line("b \{v ?? -1}")
+		case .none -> Console.write_line("b none")
+	}
+	t.expect_output("a -1\nb 4\n")
+}
+
+pub func test_enum_arr_payload = (ref Tester t) {
+	mv enum Msg {
+		case lines(string[] items)
+		case tick(int n)
+	}
+	const m = Msg.lines(["a", "b", "c"])
+	match m {
+		case .lines(xs) -> Console.write_line("lines \{xs.length}")
+		case .tick(n) -> Console.write_line("tick \{n}")
+	}
+	t.expect_output("lines 3\n")
+}
+
+pub func test_an_error_in_a_generic_body_names_the_call_that_instantiated_it = (ref Tester t) {
+	t.expect_error(
+		"import System
+		"mv struct Cat {
+		"  var int lives = 9
+		"}
+		"func describe_all<T> = (T a, T b, out string) {
+		"  return a.to_string() + \", \" + b.to_string()
+		"}
+		"pub func main = () {
+		"  Console.write_line(describe_all(Cat(), Cat()))
+		"}",
+		"function_not_found",
+		6,
+	)
+}
+
+pub func test_nested_instantiations_chain_innermost_first = (ref Tester t) {
+	t.expect_error(
+		"import System
+		"mv struct Cat {
+		"  var int lives = 9
+		"}
+		"func describe<T> = (T a, out string) {
+		"  return a.to_string()
+		"}
+		"func twice<U> = (U a, out string) {
+		"  return describe(a) + describe(a)
+		"}
+		"pub func main = () {
+		"  Console.write_line(twice(Cat()))
+		"}",
+		"function_not_found",
+		6,
+	)
+}
+
+pub func test_option_opt = (ref Tester t) {
+	const Option<int?> a = .some(null)
+	const Option<int?> b = .some(5)
+	match a {
+		case .some(v) -> Console.write_line("a \{v ?? -1}")
+		case .none -> Console.write_line("a none")
+	}
+	match b {
+		case .some(v) -> Console.write_line("b \{v ?? -1}")
+		case .none -> Console.write_line("b none")
+	}
+	t.expect_output("a -1\nb 5\n")
+}
+
+pub func test_result_arr = (ref Tester t) {
+	func mk = (bool ok, out Result<int[], string>) {
+		if ok {
+			return .ok([1, 2, 3])
+		}
+		return .fail("bad")
+	}
+	const r = mk(true)
+	match r {
+		case .ok(xs) -> Console.write_line("ok \{xs.length}")
+		case .fail(m) -> Console.write_line("fail \{m}")
+	}
+	t.expect_output("ok 3\n")
+}
+
+pub func test_pair_opt_fields = (ref Tester t) {
+	mv struct Pair<A, B> {
+		var A first
+		var B second
+	}
+	var p = Pair<int?, string>(null, "s")
+	p.first = 3
+	const f = p.first
+	Console.write_line("\{f ?? -1} \{p.second}")
+	t.expect_output("3 s\n")
+}
+
+pub func test_list_int_opt = (ref Tester t) {
+	var l = List<int?>()
+	l.push(1)
+	l.push(null)
+	const a = l.at_or_panic(0)
+	const b = l.at_or_panic(1)
+	Console.write_line("\{a ?? -1} \{b ?? -1} \{l.length}")
+	t.expect_output("1 -1 2\n")
+}
+
+pub func test_channel_int_opt = (ref Tester t) {
+	var ch = Channel<int?>()
+	ch.send(7)
+	ch.send(null)
+	const a = ch.receive() !! null
+	const b = ch.receive() !! null
+	Console.write_line("\{a ?? -1} \{b ?? -1}")
+	t.expect_output("7 -1\n")
+}
+
+pub func test_list_string_opt = (ref Tester t) {
+	var l = List<string?>()
+	l.push("hi")
+	l.push(null)
+	const a = l.at_or_panic(0)
+	const b = l.at_or_panic(1)
+	Console.write_line("\{a ?? "n"} \{b ?? "n"}")
+	t.expect_output("hi n\n")
+}
+
+pub func test_at_or_null = (ref Tester t) {
+	var l = List<int?>()
+	l.push(3)
+	l.push(null)
+	const a = l.at_or_null(0)
+	const b = l.at_or_null(1)
+	const c = l.at_or_null(9)
+	Console.write_line("\{a ?? -1} \{b ?? -1} \{c ?? -1}")
+	t.expect_output("3 -1 -1\n")
+}
+
+pub func test_free_func = (ref Tester t) {
+	func pick<T> = (T a, T b, bool first, out T) {
+		if first {
+			return a
+		}
+		return b
+	}
+	var int? x = 4
+	var int? y = null
+	const p = pick<int?>(x, y, true)
+	const q = pick<int?>(x, y, false)
+	Console.write_line("\{p ?? -1} \{q ?? -1}")
+	t.expect_output("4 -1\n")
+}
+
+pub func test_user_struct_arr = (ref Tester t) {
+	mv struct Slot<T> {
+		var T value
+	}
+	var s = Slot<int[]>([1, 2])
+	const n = s.value.length
+	Console.write_line("\{n}")
+	t.expect_output("2\n")
+}
+
+pub func test_map_get_or_null = (ref Tester t) {
+	var m = Map<string, string?>()
+	m.set("a", "x")
+	m.set("b", null)
+	const a = m.get_or("a", "d")
+	const b = m.get_or("b", "d")
+	Console.write_line("\{a ?? "n"} \{b ?? "n"}")
+	t.expect_output("x n\n")
+}
+
+pub func test_list_struct_opt = (ref Tester t) {
+	struct P {
+		var int x
+	}
+	var l = List<P?>()
+	l.push(P(4))
+	l.push(null)
+	const a = l.at_or_panic(0)
+	const b = l.at_or_panic(1)
+	Console.write_line("\{a?.x ?? -1} \{b?.x ?? -1}")
+	t.expect_output("4 -1\n")
+}
+
+pub func test_for_of = (ref Tester t) {
+	var l = List<int?>()
+	l.push(1)
+	l.push(null)
+	l.push(5)
+	var sum = 0
+	var nulls = 0
+	for v of l {
+		if v == null {
+			nulls += 1
+		} else {
+			sum += v
+		}
+	}
+	Console.write_line("\{sum} \{nulls}")
+	t.expect_output("6 1\n")
+}
+
+pub func test_map_value_opt = (ref Tester t) {
+	var m = Map<string, int?>()
+	m.set("a", 1)
+	m.set("b", null)
+	const a = m.get_or("a", 0)
+	const b = m.get_or("b", 0)
+	Console.write_line("\{a ?? -1} \{b ?? -1} \{m.length}")
+	t.expect_output("1 -1 2\n")
+}
+
+pub func test_list_array = (ref Tester t) {
+	var l = List<int[]>()
+	var xs = [1, 2, 3]
+	l.push(mv xs)
+	l.push([4, 5])
+	const a = l.at_or_panic(0)
+	const b = l.at_or_panic(1)
+	const a2 = a.at_or_panic(2)
+	Console.write_line("\{a.length} \{a2} \{b.length} \{l.length}")
+	t.expect_output("3 3 2 2\n")
+}
+
+pub func test_channel_array = (ref Tester t) {
+	var ch = Channel<string[]>()
+	ch.send(["a", "b"])
+	ch.send(["c"])
+	const a = ch.receive() !! [""]
+	const b = ch.receive() !! ["x", "y"]
+	ch.close()
+	const c = ch.receive() !! ["closed", "!"]
+	Console.write_line("\{a.length} \{a.at_or_panic(1)} \{b.at_or_panic(0)} \{c.at_or_panic(0)} \{c.length}")
+	t.expect_output("2 b c closed 2\n")
+}
+
+pub func test_array_field_borrow = (ref Tester t) {
+	mv struct W {
+		var Array<int> value
+	}
+	var l = List<W>()
+	l.push(W([1, 2, 3]))
+	const w = l.at(0)
+	const a = w.value
+	const a2 = a.at_or_panic(2)
+	Console.write_line("\{a.length} \{a2}")
+	t.expect_output("3 3\n")
+}
+
+pub func test_nullable_struct_field_read = (ref Tester t) {
+	struct P {
+		var int x
+	}
+	struct H {
+		var P? value
+	}
+	const h = H(null)
+	const g = H(P(7))
+	const b = h.value
+	const c = g.value
+	Console.write_line("\{b?.x ?? -1} \{c?.x ?? -1}")
+	t.expect_output("-1 7\n")
+}
+
+pub func test_string_read_outlives_removal = (ref Tester t) {
+	func run = () {
+		var names = List<string>()
+		names.push("x".copy())
+		const a = names.at_or_panic(0).copy()
+		names.remove_at_or_panic(0)
+		var tags = List<string?>()
+		tags.push("y".copy())
+		const b = tags.at_or_panic(0)
+		tags.remove_at_or_panic(0)
+		var m = Map<int, string>()
+		m.set(1, "z".copy())
+		const c = m.get_or_panic(1).copy()
+		m.remove(1)
+		Console.write_line("\{a} \{b ?? ""} \{c}")
+	}
+	run()
+	t.expect_output("x y z\n")
+}
+
+pub func test_held_across_a_push_is_rejected = (ref Tester t) {
+	t.expect_error(
+		"var l = List<int[]>()
+		"l.push([1, 2])
+		"
+		"const a = l.at_or_panic(0)
+		"l.push([4])
+		"Console.write_line(\"\\{a.length}\")",
+		"borrow_invalidated_mutation",
+		6,
+	)
+}
+
+pub func test_re_fetched_after_the_push_is_fine = (ref Tester t) {
+	var l = List<int[]>()
+	l.push([1, 2])
+
+	l.push([4])
+	const a = l.at_or_panic(0)
+	Console.write_line("\{a.length}")
+	t.expect_output("2\n")
+}
+
+// An overloaded method of a generic struct, called from one of its own
+// methods: the mono body isn't re-checked, so the call is stamped by the
+// overload its arguments pick (it used to take the first overload's label
+// and return type — a type error in C, a crash on aarch64).
+pub func test_an_overloaded_static_in_a_generic_struct_picks_by_its_arguments = (ref Tester t) {
+	struct Holder<T> {
+		var T value
+
+		pub func label = (int n, out int) {
+			return n * 2
+		}
+
+		pub func label = (string s, out string) {
+			return s + "!"
+		}
+
+		pub func show = (self, out string) {
+			const n = Holder.label(21)
+			const s = Holder.label("hi")
+			return "\{n} \{s}"
+		}
+	}
+
+	func main = () {
+		const h = Holder<int>(1)
+		Console.write_line(h.show())
+	}
+	main()
+	t.expect_output("42 hi!\n")
+}
+
+// an overloaded instance method in a generic struct picks by its arguments
+pub func test_an_overloaded_instance_method_in_a_generic_struct_picks_by_its = (ref Tester t) {
+	struct Holder<T> {
+		var T value
+
+		pub func label = (self, int n, out int) {
+			return n * 2
+		}
+
+		pub func label = (self, string s, out string) {
+			return s + "!"
+		}
+
+		pub func show = (self, out string) {
+			const n = self.label(21)
+			const s = self.label("hi")
+			return "\{n} \{s}"
+		}
+	}
+
+	func main = () {
+		const h = Holder<int>(1)
+		Console.write_line(h.show())
+	}
+	main()
+	t.expect_output("42 hi!\n")
+}
+
+pub func test_an_enum_case_says_what_type_a_generic_is_called_with = (ref Tester t) {
+	enum Shade: Stringable {
+		case light
+		case dark
+	}
+
+	enum Mark: Equatable, Stringable {
+		case dot
+		case ring(int r)
+	}
+
+	func same<T> = (T a, T b, out string) {
+		return META.name(T) + " \{a} \{a == b}"
+	}
+
+	func main = () {
+		Console.write_line(same(Shade.light, Shade.dark))
+		Console.write_line(same(Mark.ring(2), Mark.ring(2)))
+	}
+	main()
+	t.expect_output("Shade Shade.light false\nMark Mark.ring(r=2) true\n")
+}

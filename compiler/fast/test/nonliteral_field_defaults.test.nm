@@ -1,0 +1,138 @@
+import System
+import System::Test
+
+// auto-ctor evaluates the default; reassignment re-evaluates and reclaims
+pub func test_auto_ctor_evaluates_the_default_reassignment_re_evaluates_and = (ref Tester t) {
+	mv struct Pair {
+		mv string a = "de" + "fault"
+		mv string b
+	}
+
+	func main = () {
+		var p = Pair("x")
+		Console.write("a=\{p.a}\n")
+		Console.write("b=\{p.b}\n")
+		p = Pair("y")
+		Console.write("a=\{p.a}\n")
+		Console.write("b=\{p.b}\n")
+	}
+	main()
+	t.expect_output("a=default\nb=x\na=default\nb=y\n")
+}
+
+pub func test_custom_init_ctor_evaluates_the_default_before_the_body_runs = (ref Tester t) {
+	mv struct Pair {
+		mv string a = "de" + "fault"
+		mv string b
+
+		func #init = (ref self, string s) {
+			self.b = s.copy()
+		}
+	}
+
+	func main = () {
+		var p = Pair("x")
+		Console.write("a=\{p.a}\n")
+		Console.write("b=\{p.b}\n")
+	}
+	main()
+	t.expect_output("a=default\nb=x\n")
+}
+
+// override displacing the evaluated default reclaims it (return + decl)
+pub func test_override_displacing_the_evaluated_default_reclaims_it_return = (ref Tester t) {
+	mv struct Pair {
+		mv string a = "de" + "fault"
+		mv string b
+	}
+
+	func make = (out Pair) {
+		return [ .. Pair("x"), a = "override"]
+	}
+
+	func main = () {
+		var Pair p = make()
+		var Pair q = [ .. Pair("x"), a = "o2"]
+		Console.write("p=\{p.a}\{p.b}\n")
+		Console.write("q=\{q.a}\{q.b}\n")
+	}
+	main()
+	t.expect_output("p=overridex\nq=o2x\n")
+}
+
+// override displacing the evaluated default reclaims it (reassignment)
+pub func test_override_displacing_the_evaluated_default_reclaims_it = (ref Tester t) {
+	mv struct Pair {
+		mv string a = "de" + "fault"
+		mv string b
+	}
+
+	func main = () {
+		var p = Pair("x")
+		p = [ .. Pair("y"), a = "after"]
+		Console.write("a=\{p.a}\n")
+		Console.write("b=\{p.b}\n")
+	}
+	main()
+	t.expect_output("a=after\nb=y\n")
+}
+
+pub func test_class_typed_struct_evaluates_the_default_destroy_owns_it = (ref Tester t) {
+	mv struct Box {
+		mv string tag = "de" + "fault"
+	}
+
+	func main = () {
+		var b = Box()
+		Console.write("tag=\{b.tag}\n")
+	}
+	main()
+	t.expect_output("tag=default\n")
+}
+
+pub func test_non_string_default_expression_is_evaluated_by_the_auto_ctor = (ref Tester t) {
+	func answer = (out int) {
+		return 42
+	}
+
+	struct Config {
+		var int n = answer()
+		var m = 7
+	}
+
+	func main = () {
+		var c = Config()
+		Console.write("n=\{c.n}\n")
+		Console.write("m=\{c.m}\n")
+	}
+	main()
+	t.expect_output("n=42\nm=7\n")
+}
+
+// literal-returning default stays rodata; heap-returning default is owned
+pub func test_literal_returning_default_stays_rodata_heap_returning_default = (ref Tester t) {
+	func ro = (out string) {
+		return "static"
+	}
+
+	func fresh = (out string) {
+		return "fr" + "esh"
+	}
+
+	mv struct Lit {
+		mv string s = ro()
+	}
+
+	mv struct Owned {
+		mv string s = fresh()
+	}
+
+	func main = () {
+		var l = Lit()
+		var o = Owned()
+		Console.write("l=\{l.s}\n")
+		Console.write("o=\{o.s}\n")
+	}
+	main()
+	t.expect_output("l=static\no=fresh\n")
+}

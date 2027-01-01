@@ -1,0 +1,15 @@
+import System
+import System::Test
+
+pub func test_a_narrowing_cast_of_a_wider_variable = (ref Tester t) {
+	func f = (int x, out int) {
+		var v = ((1 as uint32) + (65535 as uint32)) as uint32
+		var w = (((114 as uint8) << 4) ^ ((114 as uint8) >> 4)) as uint8
+		return (switch { case (v as uint8) < w -> 2 case _ -> x }) & 65537
+	}
+	func main = () {
+		Console.write("\{f(1)} \{f(65539)}\n")
+	}
+	main()
+	t.expect_output("0 0\n")
+}

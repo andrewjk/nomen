@@ -1,0 +1,20 @@
+import System
+import System::Test
+
+var kept = ""
+
+func keep = (string name) {
+	kept = name.copy()
+}
+
+func program = () {
+	keep("a")
+	keep("b")
+	Console.write_line(kept)
+}
+
+// The free that only an audit build declares was called in every build.
+pub func test_a_string_global_is_freed_without_the_audit_runtime = (ref Tester t) {
+	t.expect_output("b\n")
+	program()
+}

@@ -1,0 +1,13 @@
+import System
+import System::Test
+
+func program = () {
+	Console.write_line(LATE)
+}
+
+pub const LATE = "hello"
+
+pub func test_check_function_using_a_const_declared_later_in_the_file = (ref Tester t) {
+	t.expect_output("hello\n")
+	program()
+}

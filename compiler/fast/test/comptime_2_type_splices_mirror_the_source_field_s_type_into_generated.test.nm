@@ -1,0 +1,27 @@
+import System
+import System::Test
+
+pub mv struct Config {
+	pub var timeout = 0
+	pub mv label = ""
+}
+
+#for field of META.info(Config).fields {
+	pub mv struct #{field.name} {
+		pub var #{field.type.name} stored
+	}
+}
+
+func program = () {
+	var t = timeout(30)
+	var l = label("hi")
+	Console.write_line("\{t.stored == 30}")
+	Console.write_line("\{t.stored == 31}")
+	Console.write_line("\{l.stored == "hi"}")
+}
+
+// type splices mirror the source field's type into generated members
+pub func test_type_splices_mirror_the_source_field_s_type_into_generated = (ref Tester tester) {
+	tester.expect_output("true\nfalse\ntrue\n")
+	program()
+}

@@ -1,0 +1,115 @@
+import System
+import System::Test
+
+// behavioral: pinned receiver loops print exact results on both backends
+pub func test_behavioral_pinned_receiver_loops_print_exact_results_on_both = (ref Tester t) {
+	t.expect_error(
+		"var buf = Buffer<uint64>()
+		"buf.alloc_int(8)
+		"var i = 0
+		"while i < 8; i += 1 {
+		"	buf.store_int(i, i)
+		"}
+		"i = 0
+		"while i < 8; i += 1 {
+		"	buf.store_int(i, buf.load_int(i) * 2)
+		"}
+		"var acc = 0
+		"i = 0
+		"while i < 8; i += 1 {
+		"	acc += buf.load_int(i)
+		"}
+		"Console.write(acc.to_string())",
+		"cannot_access_function",
+		2,
+	)
+}
+
+// behavioral: nested pinned loops keep pin and induction registers apart on both backends
+// The knucleotide count_seq receipt: an outer region pin shared its
+// register with an inner loop's induction (promotion's sharing path
+// could not see the pin) and the loop loaded `[x26, x26, lsl #3]` —
+// segfault. The lru receipt: an outer pin borrowed a register whose
+// occupant was live in a nested loop the block set missed. Both now
+// refuse; the nest still pins (3 brackets fire here) and prints exact.
+pub func test_behavioral_nested_pinned_loops_keep_pin_and_induction_registers = (ref Tester t) {
+	t.expect_error(
+		"import System
+		"
+		"func f = (ref Buffer<int> buf, out int) {
+		"	var int total = 0
+		"	var i = 0
+		"	while i < 8; i += 1 {
+		"		if i >= 0 && i < buf.cap {
+		"			total += buf.load_int(i)
+		"		}
+		"		var j = 0
+		"		while j < i; j += 1 {
+		"			if j >= 0 && j < buf.cap {
+		"				total += buf.load_int(j)
+		"			}
+		"		}
+		"	}
+		"	return total
+		"}
+		"
+		"pub func main = () {
+		"	var Buffer<int> buf = Buffer<int>()
+		"	buf.grow_int(8)
+		"	var i = 0
+		"	while i < 8; i += 1 {
+		"		buf.store_int(i, i + 1)
+		"	}
+		"	Console.write(\"\\{f(ref buf)}\")
+		"}",
+		"cannot_access_function",
+		22,
+	)
+}
+
+// behavioral: a bracket borrowing a site-keyed register keeps the sibling's slot
+pub func test_behavioral_a_bracket_borrowing_a_site_keyed_register_keeps_the = (ref Tester t) {
+	t.expect_error(
+		"import System
+		"
+		"func g = (int x, out int) {
+		"	return x * 3 + 1
+		"}
+		"
+		"func bump = (ref int x) {
+		"	x += 1
+		"}
+		"
+		"func f = (Buffer<int> a, int n, out int) {
+		"	var total = 0
+		"	var k = 0
+		"	while k < n; k += 1 {
+		"		var s0 = g(k)
+		"		total += g(s0) + s0 * s0 + s0
+		"	}
+		"	k = 0
+		"	while k < n; k += 1 {
+		"		var s0 = k * 7 + n
+		"		bump(ref s0)
+		"		var j = 0
+		"		while j < a.cap; j += 1 {
+		"			total += a.load_int(j)
+		"		}
+		"		total += s0
+		"	}
+		"	return total
+		"}
+		"
+		"pub func main = () {
+		"	var a = Buffer<int>()
+		"	a.alloc_int(16)
+		"	var i = 0
+		"	while i < 16; i += 1 {
+		"		a.store_int(i, i * i)
+		"	}
+		"	Console.write(f(a, 6).to_string())
+		"}",
+		"cannot_access_function",
+		33,
+	)
+}

@@ -1,0 +1,116 @@
+import System
+import System::Test
+
+pub func test_sibling_nested_structs_with_the_same_name_resolve_per_scope = (ref Tester t) {
+	struct Box {
+		var a = 1
+		var b = 2
+	}
+
+	func f = (out int) {
+		struct Box {
+			var x = 10
+			var y = 20
+		}
+		var b = Box()
+		return b.y
+	}
+
+	func g = (out int) {
+		struct Box {
+			var p = 30
+			var q = 40
+		}
+		var b = Box()
+		return b.q
+	}
+
+	func main = () {
+		var top = Box()
+		Console.write("\{f()}\{g()}\{top.b}\n")
+	}
+	main()
+	t.expect_output("20402\n")
+}
+
+// nested generic type and List of the top-level struct do not collide
+pub func test_nested_generic_type_and_list_of_the_top_level_struct_do_not = (ref Tester t) {
+	struct Box {
+		var n = 7
+	}
+
+	func use = (out int) {
+		struct Box<T> {
+			var T value
+		}
+		var b = Box<int>(42)
+		return b.value
+	}
+
+	func main = () {
+		var boxes = List<Box>()
+		boxes.push(Box())
+		Console.write("\{use()}\{boxes.length}\{Box().n}\n")
+	}
+	main()
+	t.expect_output("4217\n")
+}
+
+pub func test_sibling_nested_bitsets_with_the_same_name_resolve_per_scope = (ref Tester t) {
+	func f = (out bool) {
+		bitset Flags {
+			case read
+			case write
+		}
+		var Flags x = Flags.write
+		return (x & Flags.read) == Flags.read
+	}
+
+	func g = (out bool) {
+		bitset Flags {
+			case read
+			case write
+			case exec
+		}
+		var Flags x = Flags.exec
+		return (x & Flags.exec) == Flags.exec
+	}
+
+	func main = () {
+		Console.write("\{f()}-\{g()}\n")
+	}
+	main()
+	t.expect_output("false-true\n")
+}
+
+pub func test_sibling_nested_enums_with_the_same_name_resolve_per_scope = (ref Tester t) {
+	func f = (out string) {
+		enum Color {
+			case red
+			case green
+		}
+		var Color c = Color.green
+		return match c {
+			case .green -> "green"
+			case .red -> "red"
+		}
+	}
+
+	func g = (out string) {
+		enum Color {
+			case blue
+			case yellow
+		}
+		var Color c = Color.yellow
+		return match c {
+			case .yellow -> "yellow"
+			case .blue -> "blue"
+		}
+	}
+
+	func main = () {
+		Console.write("\{f()}-\{g()}\n")
+	}
+	main()
+	t.expect_output("green-yellow\n")
+}

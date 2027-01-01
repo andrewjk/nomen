@@ -1,0 +1,83 @@
+import System
+import System::Test
+
+pub func test_every_length_and_every_changed_byte = (ref Tester t) {
+	// The text of length n this test compares and hashes.
+	func letters = (int n, mv out string) {
+		var text = ""
+		for i of 0..n {
+			const at = i * 7 % 26
+			text = text + "abcdefghijklmnopqrstuvwxyz".substring(at, at + 1)
+		}
+		return text
+	}
+
+	// Values live across ==, whose long-text path calls memcmp.
+	func matches = (string a, string b, int p, int q, int r, out int) {
+		var total = p * 3 + q
+		if a == b {
+			total = total + r * 100
+		}
+		if b == a {
+			total = total + p * 1000
+		}
+		return total + q * 10000 + r
+	}
+
+	var equal = 0
+	var wrong = 0
+	var sum = 0 as uint
+	for n of 0..140 {
+		const text = letters(n)
+		const same = letters(n)
+		if text == same && text.hash() == same.hash() {
+			equal = equal + 1
+		}
+		sum = (sum ^ text.hash()) * 31
+		for at of 0..n {
+			const other = text.substring(0, at) + "~" + text.substring(at + 1, n)
+			if text == other || text.hash() == other.hash() {
+				wrong = wrong + 1
+			}
+		}
+	}
+	Console.write_line("\{equal} \{wrong} \{sum}")
+	t.expect_output("140 0 12535219020441162019\n")
+}
+
+pub func test_values_kept_across_short_and_long_compares = (ref Tester t) {
+	// The text of length n this test compares and hashes.
+	func letters = (int n, mv out string) {
+		var text = ""
+		for i of 0..n {
+			const at = i * 7 % 26
+			text = text + "abcdefghijklmnopqrstuvwxyz".substring(at, at + 1)
+		}
+		return text
+	}
+
+	// Values live across ==, whose long-text path calls memcmp.
+	func matches = (string a, string b, int p, int q, int r, out int) {
+		var total = p * 3 + q
+		if a == b {
+			total = total + r * 100
+		}
+		if b == a {
+			total = total + p * 1000
+		}
+		return total + q * 10000 + r
+	}
+
+	for n of [3, 9, 64, 65, 130] {
+		const text = letters(n)
+		const same = letters(n)
+		const other = letters(n - 1) + "~"
+		Console.write_line("\{matches(text, same, 2, 3, 4)} \{matches(text, other, 2, 3, 4)}")
+	}
+	t.expect_output("32413 30013
+		"32413 30013
+		"32413 30013
+		"32413 30013
+		"32413 30013
+	"")
+}

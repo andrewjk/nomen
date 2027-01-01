@@ -1,0 +1,17 @@
+import System
+import System::Test
+
+pub func test_coroutines_never_reuse_a_thread_local_s_address_c_trace_false = (ref Tester t) {
+	func child = (int n, Channel<int> done) {
+		let done.send(n)
+	}
+	func main = () {
+		var done = Channel<int>()
+		async {
+			Coroutine(child(1, done)).start()
+		}
+		Console.write("\{done.receive() !! 0}")
+	}
+	main()
+	t.expect_output("1")
+}

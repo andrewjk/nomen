@@ -1,0 +1,213 @@
+import System
+import System::Test
+
+pub func test_accumulating_into_one_element_runs_the_same_on_both_backends = (ref Tester t) {
+	// The loops benchmark's kernel and its variants: one element per inner loop
+	// carried in a register, loops that run zero times (the sync store must
+	// not run on the skip path), 64-bit elements, and elements whose index
+	// changes (no promotion).
+	func loops = (int32 u, int n, int m, out int32) {
+		if u == 0 || n < 0 || n > 100 {
+			return -1
+		}
+		var int32[100] a
+		for i of 0..100 {
+			a.set(i, (i as int32) - 50)
+		}
+		for i of 0..100 {
+			if i >= n {
+				break
+			}
+			for j of 0..m {
+				a.set(i, a.at(i) + (j as int32) % u)
+			}
+			a.set(i, a.at(i) * 3)
+		}
+		var int32 sum = 0
+		for i of 0..100 {
+			sum = sum + a.at(i)
+		}
+		return sum
+	}
+
+	func wide = (int m, out int) {
+		var int[4] a
+		for k of 0..4 {
+			a.set(k, k * 1000000000)
+			for j of 0..m {
+				a.set(k, a.at(k) - j * 7)
+			}
+		}
+		var int[16] h
+		for j of 0..m {
+			h.set(j % 16, h.at(j % 16) + j)
+		}
+		return a.at(0) + a.at(3) + h.at(5) + h.at(15)
+	}
+
+	Console.write_line("\{loops(7, 100, 1000)} \{loops(-5, 3, 10)} \{loops(3, 10, 0)} \{loops(0, 1, 1)}")
+	Console.write_line("\{wide(100)} \{wide(0)}")
+	t.expect_output("898950 -164 -960 -1\n2999931300 3000000000\n")
+}
+
+pub func test_the_splitmix_body_carries_all_three_folds = (ref Tester t) {
+	mv struct R {
+		var uint64 state = 0
+
+		func #init = (ref self, uint64 seed) {
+			self.state = seed
+		}
+
+		func next = (ref self, out uint64) {
+			self.state = self.state + 0x9E3779B97F4A7C15
+			var uint64 z = self.state
+			z = (z ^ (z >> 30)) * 0xBF58476D1CE4E5B9
+			z = (z ^ (z >> 27)) * 0x94D049BB133111EB
+			return z ^ (z >> 31)
+		}
+	}
+
+	var r = R(42)
+	Console.write("\{r.next()}\n")
+	Console.write("\{r.next()}\n")
+	t.expect_output("13679457532755275413\n2949826092126892291\n")
+}
+
+pub func test_behavioral_the_splitmix64_sequence_is_unchanged_both_backends = (ref Tester t) {
+	mv struct R {
+		var uint64 state = 0
+
+		func #init = (ref self, uint64 seed) {
+			self.state = seed
+		}
+
+		func next = (ref self, out uint64) {
+			self.state = self.state + 0x9E3779B97F4A7C15
+			var uint64 z = self.state
+			z = (z ^ (z >> 30)) * 0xBF58476D1CE4E5B9
+			z = (z ^ (z >> 27)) * 0x94D049BB133111EB
+			return z ^ (z >> 31)
+		}
+	}
+
+	var r = R(42)
+	Console.write("\{r.next()}\n")
+	Console.write("\{r.next()}\n")
+	t.expect_output("13679457532755275413\n2949826092126892291\n")
+}
+
+pub func test_foreign_direct_end_to_end = (ref Tester t) {
+	foreign func strlen = (string s, out int)
+	foreign func labs = (int n, out int)
+	foreign func strncmp = (string a, string b, int n, out int)
+	foreign func getenv = (string name, out string)
+
+	// The foreign call is the last thing the function does.
+	func len_of = (string s, out int) {
+		return strlen(s)
+	}
+
+	func main = () {
+		var total = 0
+		var i = 0
+		while i < 5; i += 1 {
+			total += len_of("abc") + labs(-i) + 12
+		}
+		const same = strncmp("abcdef", "abcxyz", 3) == 0
+		const differ = strncmp("abcdef", "abcxyz", 4) != 0
+		const missing = getenv("NOMEN_SURELY_UNSET_VAR")
+		Console.write_line("\{total} \{same} \{differ} [\{missing}]")
+	}
+	main()
+	t.expect_output("85 true true []\n")
+}
+
+pub func test_a_representative_program_lifts_clean_functions_segmented = (ref Tester t) {
+	var total = 0
+	var i = 0
+	while i < 5 {
+		total += i * 3
+		i += 1
+	}
+	Console.write(total.to_string())
+	Console.write("\n")
+	var f = 1.5
+	if f > 1.0 {
+		Console.write("big\n")
+	}
+	t.expect_output("30\nbig\n")
+}
+
+// ---- end to end ----
+pub func test_dynamic_programming_rows_run_the_same_on_both_backends = (ref Tester tester) {
+	// Prefix sums, a running minimum, and an edit distance: each reads the
+	// element the previous iteration stored.
+	func prefix = (int n, out int) {
+		if n < 0 || n > 10000 { return -1 }
+		const len = n + 1
+		var a = Array<int>.with(0, len)
+		for i of 1..len {
+			a.set(i, a.at(i - 1) + i)
+		}
+		return a.at_or(n, -1)
+	}
+
+	func distance = (string s1, string s2, out int) {
+		const m = s1.length
+		const len = m + 1
+		var prev = Array<int>.with(0, len)
+		var curr = Array<int>.with(0, len)
+		for i of 0..len { prev.set(i, i) }
+		for j of 1..s2.length + 1 {
+			curr.set(0, j)
+			const c2 = s2.at(j - 1)
+			for i of 1..len {
+				var cost = 1
+				if s1.at(i - 1) == c2 { cost = 0 }
+				var best = prev.at(i) + 1
+				const insertion = curr.at(i - 1) + 1
+				if insertion < best { best = insertion }
+				const substitution = prev.at(i - 1) + cost
+				if substitution < best { best = substitution }
+				curr.set(i, best)
+			}
+			const t = mv prev
+			prev = mv curr
+			curr = mv t
+		}
+		return prev.at_or(m, 0)
+	}
+
+	const d1 = distance("kitten", "sitting")
+	const d2 = distance("", "abc")
+	const d3 = distance("flaw", "lawn")
+	Console.write_line("\{prefix(0)} \{prefix(1)} \{prefix(10)} \{d1} \{d2} \{d3}")
+	tester.expect_output("0 1 55 3 3 2\n")
+}
+
+pub func test_behavioral_guarded_sieve_loop_counts_primes_both_backends = (ref Tester t) {
+	func sieve = (int n, out int) {
+		var flags = List<int>()
+		var k = 0
+		while k < n; k += 1 {
+			flags.push(0)
+		}
+		var count = 0
+		var i = 2
+		while i < n; i += 1 {
+			if i >= 0 && i < flags.length && flags.at(i) == 0 {
+				count += 1
+				var j = i * 2
+				while j < n; j += i {
+					if j >= 0 && j < flags.length {
+						flags.set(j, 1)
+					}
+				}
+			}
+		}
+		return count
+	}
+
+	Console.write("\{sieve(100)} \{sieve(10000)}")
+	t.expect_output("25 1229")
+}

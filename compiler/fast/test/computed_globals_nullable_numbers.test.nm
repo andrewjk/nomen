@@ -1,0 +1,41 @@
+import System
+import System::Test
+
+func calc = (int a, out int?) => if a == 0 -> null else -> a * 3
+var plain = 1
+var int? total = null
+var int? start = 7
+var int? g = calc(2)
+var int? z = calc(0)
+var f = 0.5
+func half = (int a, out float) => if a > 1 -> 3.5 else -> 0.5
+var float h = half(2)
+func triple = (int a, out int) => a * 3
+var int t = triple(2)
+func bump = () {
+	total = (total ?? 0) + 1
+	plain += 1
+	t += 1
+	h += 1.0
+	g = (g ?? 0) + 1
+	z = g
+}
+func add = (ref int? n, int by) {
+	n = (n ?? 0) + by
+}
+func program = () {
+	Console.write_line("\{total ?? 0} \{start ?? 0} \{g ?? 0} \{z == null} \{t} \{h}")
+	bump()
+	bump()
+	add(ref total, 5)
+	Console.write_line("\{total ?? 0} \{plain} \{g ?? 0} \{z ?? 0} \{t} \{h}")
+	total = null
+	start = null
+	Console.write_line("\{total == null} \{start == null}")
+}
+
+// Alone: each reads file-scope globals. Run under --audit.
+pub func test_nullable_numbers = (ref Tester tester) {
+	tester.expect_output("0 7 6 true 6 3.5\n7 3 8 8 8 5.5\ntrue true\n")
+	program()
+}

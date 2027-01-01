@@ -1,0 +1,59 @@
+import System
+import System::Test
+
+pub func test_function_with_string_params = (ref Tester t) {
+	func greet = (string name, string title) {
+		Console.write("\{title} \{name}")
+	}
+	greet("Andrew", "Manager")
+	t.expect_output("Manager Andrew")
+}
+
+pub func test_function_call_with_return_value = (ref Tester t) {
+	func add = (int a, int b, out int) => a + b
+	const x = add(1, 2)
+	Console.write("\{x}")
+	t.expect_output("3")
+}
+
+pub func test_function_call_with_default_param = (ref Tester t) {
+	func greet = (string name, string greeting = "Hello") {
+		Console.write("\{greeting} \{name}")
+	}
+	greet("Andrew")
+	t.expect_output("Hello Andrew")
+}
+
+pub func test_function_call_with_all_default_params_provided = (ref Tester t) {
+	func greet = (string name, string greeting = "Hello") {
+		Console.write("\{greeting} \{name}")
+	}
+	greet("Andrew", "Hi")
+	t.expect_output("Hi Andrew")
+}
+
+pub func test_chained_function_calls = (ref Tester t) {
+	func double = (int x, out int) => x * 2
+	func triple = (int x, out int) => x * 3
+	Console.write("\{triple(double(2))}")
+	t.expect_output("12")
+}
+
+pub func test_function_call_in_expression = (ref Tester t) {
+	func get_val = (out int) => 10
+	Console.write("\{get_val() + 5}")
+	t.expect_output("15")
+}
+
+pub func test_function_call_with_int_params = (ref Tester t) {
+	func multiply = (int a, int b, out int) => a * b
+	Console.write("\{multiply(4, 7)}")
+	t.expect_output("28")
+}
+
+pub func test_function_call_with_function_params = (ref Tester t) {
+	func multiply = (int a, out int) => a * 5
+	func apply_func_to_num = (int num, func(int, out int) f, out int) => f(num)
+	Console.write("\{apply_func_to_num(4, multiply)}")
+	t.expect_output("20")
+}

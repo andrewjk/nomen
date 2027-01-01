@@ -1,0 +1,267 @@
+import System
+import System::Test
+
+pub func test_hex_literal_equals_decimal_value = (ref Tester t) {
+	const hex = 0xFF
+	Console.write("\{hex}")
+	t.expect_output("255")
+}
+
+pub func test_octal_literal_equals_decimal_value = (ref Tester t) {
+	const oct = 0o377
+	Console.write("\{oct}")
+	t.expect_output("255")
+}
+
+pub func test_binary_literal_equals_decimal_value = (ref Tester t) {
+	const bin = 0b11111111
+	Console.write("\{bin}")
+	t.expect_output("255")
+}
+
+pub func test_all_three_bases_print_identically = (ref Tester t) {
+	const a = 0xFF
+	const b = 0o377
+	const c = 0b11111111
+	Console.write("\{a}\{b}\{c}")
+	t.expect_output("255255255")
+}
+
+pub func test_hex_literal_value_prints = (ref Tester t) {
+	const x = 0xCAFE
+	Console.write("\{x}")
+	t.expect_output("51966")
+}
+
+pub func test_case_insensitive_prefixes = (ref Tester t) {
+	const a = 0Xff
+	const b = 0O377
+	const c = 0B1010
+	Console.write("\{a}\{b}\{c}")
+	t.expect_output("25525510")
+}
+
+pub func test_underscore_digit_separators_are_ignored = (ref Tester t) {
+	const grouped = 0xCAFE_F00D
+	Console.write("\{grouped}")
+	t.expect_output("3405705229")
+}
+
+pub func test_decimal_underscores = (ref Tester t) {
+	const n = 1_000_000
+	Console.write("\{n}")
+	t.expect_output("1000000")
+}
+
+pub func test_int64_min_spelled_max_1_folds_exactly = (ref Tester t) {
+	var int64 m = -9223372036854775807 - 1
+	Console.write("\{m}")
+	t.expect_output("-9223372036854775808")
+}
+
+pub func test_0_big_folds_exactly_the_constant_operand_used_to_fold_first = (ref Tester t) {
+	var int64 m = 0 - 9223372036854775807
+	Console.write("\{m}")
+	t.expect_output("-9223372036854775807")
+}
+
+pub func test_the_positive_max_folds_exactly = (ref Tester t) {
+	var int64 m = 9223372036854775806 + 1
+	Console.write("\{m}")
+	t.expect_output("9223372036854775807")
+}
+
+// 3037000500^2 = 9223372037000250000 > 2^63 — the 64-bit register
+// wraps it to -9223372036709301616, and so must the fold.
+pub func test_an_overflowing_product_wraps_like_the_machine_s_mul = (ref Tester t) {
+	var int64 m = 3037000500 * 3037000500
+	Console.write("\{m}")
+	t.expect_output("-9223372036709301616")
+}
+
+// The old fold shifted in JS int32 (`1 << 62` → 1 << 30); the
+// machine's `lsl` is 64-bit.
+pub func test_a_shift_beyond_int32_width_folds_at_64_bit_like_lsl = (ref Tester t) {
+	var int64 s = 1 << 62
+	Console.write("\{s}")
+	t.expect_output("4611686018427387904")
+}
+
+pub func test_signed_division_truncates_toward_zero = (ref Tester t) {
+	var int64 q = -7 / 2
+	Console.write("\{q}")
+	t.expect_output("-3")
+}
+
+pub func test_type_inference_without_annotation = (ref Tester t) {
+	const x = 0xFF
+	const y = 0o77
+	const z = 0b1010
+	Console.write("\{x}\{y}\{z}")
+	t.expect_output("2556310")
+}
+
+pub func test_coerce_to_uint8 = (ref Tester t) {
+	const uint8 byte = 0xFF
+	Console.write("\{byte}")
+	t.expect_output("255")
+}
+
+pub func test_bitwise_ops_with_hex_literals = (ref Tester t) {
+	const mask = 0xF0
+	const value = 0x3C
+	const int result = (mask & value) | 0x01
+	Console.write("\{result}")
+	t.expect_output("49")
+}
+
+pub func test_hex_literal_used_in_arithmetic = (ref Tester t) {
+	const base = 0x10
+	const int result = base * 2 + 0xF
+	Console.write("\{result}")
+	t.expect_output("47")
+}
+
+pub func test_large_hex_literal_max_int32 = (ref Tester t) {
+	const big = 0x7FFFFFFF
+	Console.write("\{big}")
+	t.expect_output("2147483647")
+}
+
+pub func test_int64_to_string_with_hex_literal = (ref Tester t) {
+	const int64 big = 0x100000000
+	Console.write("\{big}")
+	t.expect_output("4294967296")
+}
+
+pub func test_uint64_to_string_with_hex_literal = (ref Tester t) {
+	const uint64 big = 0xFFFFFFFFFFFFFFFF
+	Console.write("\{big}")
+	t.expect_output("18446744073709551615")
+}
+
+pub func test_signed_hex_literal = (ref Tester t) {
+	const neg = -0xFF
+	Console.write("\{neg}")
+	t.expect_output("-255")
+}
+
+pub func test_literals_in_arrays = (ref Tester t) {
+	const int[] codes = [0xFF, 0o377, 0b1010]
+	Console.write("\{codes.at(0)}\{codes.at(1)}\{codes.at(2)}")
+	t.expect_output("25525510")
+}
+
+// Large literals (>16 bits) cannot be encoded as a aarch64 `mv` (movz)
+// immediate and must lower to a `ldr =imm` literal-pool load. They must also
+// be emitted in decimal — the assembler rejects `#0x..`/`#0o..`/`#0b..`.
+// Regression for the FNV-1a prime `0x01000193` failing to assemble on the
+// aarch64 backend (`mov x2, #0x01000193` → "expected compatible register or
+// logical immediate").
+pub func test_large_hex_as_arithmetic_operand = (ref Tester t) {
+	const int h = 0x01000193 * 65536
+	Console.write("\{h}")
+	t.expect_output("1099538038784")
+}
+
+pub func test_large_hex_operand_against_a_variable_fnv_1a_shape = (ref Tester t) {
+	func hash_step = (int h, out int) {
+		return (h * 0x01000193) & 0xFFFFFFFF
+	}
+	Console.write("\{hash_step(1)}")
+	t.expect_output("16777619")
+}
+
+pub func test_large_hex_as_array_literal_element = (ref Tester t) {
+	const int[] v = [0x01000193, 42]
+	Console.write("\{v.at(0)}\{v.at(1)}")
+	t.expect_output("1677761942")
+}
+
+pub func test_large_binary_and_octal_operands = (ref Tester t) {
+	const b = 0b10000000000000000
+	const o = 0o10
+	Console.write("\{b * o}")
+	t.expect_output("524288")
+}
+
+pub func test_hex_binary_octal_and_grouped_defaults_with_and_without_init = (ref Tester t) {
+	struct Colors {
+		var fg = 0xd4d4d4
+		var mask = 0b1010
+		var mode = 0o755
+		var big = 1_000_000
+	}
+
+	mv struct Named {
+		var bg = 0x1e1e1e
+		mv name = ""
+
+		pub func #init = (ref self {}, int add) {
+			self.bg += add
+		}
+	}
+
+	func main = () {
+		const c = Colors()
+		const n = Named(1)
+		Console.write_line("\{c.fg} \{c.mask} \{c.mode} \{c.big} \{n.bg}")
+	}
+	main()
+	t.expect_output("13948116 10 493 1000000 1973791\n")
+}
+
+// An int literal on the LEFT of arithmetic or a comparison takes the sized
+// int type on the right, as a literal on the right already does (`3 * x`
+// with `x` an `int64` is `int64`, like `x * 3`).
+pub func test_a_left_int_literal_adapts_to_a_sized_int = (ref Tester t) {
+	const x = 7 as int64
+	const b = 200 as uint8
+	const z = 3 * x
+	const w = 3 + x
+	const u = 3 - x
+	const c = 3 < x
+	const d = 255 - b
+	Console.write_line("\{z} \{w} \{u} \{c} \{d}")
+	t.expect_output("21 10 -4 true 55\n")
+}
+
+pub func test_int_to_string_digit_boundaries = (ref Tester t) {
+	var p = 1
+	var k = 0
+	while k < 19 {
+		const lo = p - 1
+		const hi = 0 - p
+		var sb = StringBuilder()
+		sb.append(lo)
+		Console.write_line("\{lo.to_string()} \{p} \{p + 1} \{hi} \{sb.to_string()}")
+		p = p * 10
+		k += 1
+	}
+	const big = 9223372036854775807
+	const small = 0 - big - 1
+	var sb = StringBuilder()
+	sb.append(small)
+	Console.write_line("\{big} \{small} \{small.to_string()} \{sb.to_string()} \{0 - 7} \{0 - 42}")
+	t.expect_output("0 1 2 -1 0
+		"9 10 11 -10 9
+		"99 100 101 -100 99
+		"999 1000 1001 -1000 999
+		"9999 10000 10001 -10000 9999
+		"99999 100000 100001 -100000 99999
+		"999999 1000000 1000001 -1000000 999999
+		"9999999 10000000 10000001 -10000000 9999999
+		"99999999 100000000 100000001 -100000000 99999999
+		"999999999 1000000000 1000000001 -1000000000 999999999
+		"9999999999 10000000000 10000000001 -10000000000 9999999999
+		"99999999999 100000000000 100000000001 -100000000000 99999999999
+		"999999999999 1000000000000 1000000000001 -1000000000000 999999999999
+		"9999999999999 10000000000000 10000000000001 -10000000000000 9999999999999
+		"99999999999999 100000000000000 100000000000001 -100000000000000 99999999999999
+		"999999999999999 1000000000000000 1000000000000001 -1000000000000000 999999999999999
+		"9999999999999999 10000000000000000 10000000000000001 -10000000000000000 9999999999999999
+		"99999999999999999 100000000000000000 100000000000000001 -100000000000000000 99999999999999999
+		"999999999999999999 1000000000000000000 1000000000000000001 -1000000000000000000 999999999999999999
+		"9223372036854775807 -9223372036854775808 -9223372036854775808 -9223372036854775808 -7 -42
+	"")
+}

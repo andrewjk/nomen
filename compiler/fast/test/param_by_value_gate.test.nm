@@ -1,0 +1,201 @@
+import System
+import System::Test
+
+// callee reads through the const borrow; caller unaffected, no leak
+pub func test_callee_reads_through_the_const_borrow_caller_unaffected_no_leak = (ref Tester t) {
+	mv struct Info { mv markup = "" }
+
+	func fill = (Info p) {
+		Console.write_line("callee sees: " + p.markup)
+	}
+
+	var a = Info()
+	var pre = "pre"
+	a.markup = pre.copy()
+	fill(a)
+	Console.write_line("caller sees: " + a.markup)
+	if a.markup == pre {
+		Console.write_line("unchanged: true")
+	} else {
+		Console.write_line("unchanged: false")
+	}
+	t.expect_output("callee sees: pre\ncaller sees: pre\nunchanged: true\n")
+}
+
+pub func test_callee_moves_the_param_into_a_local_var_and_writes_it = (ref Tester t) {
+	mv struct Info { mv markup = "" }
+
+	func fill = (mv Info p) {
+		var local = mv p
+		var w = "written"
+		local.markup = mv w
+		Console.write_line("callee sees: " + local.markup)
+	}
+
+	var a = Info()
+	fill(mv a)
+	Console.write_line("caller done")
+	t.expect_output("callee sees: written\ncaller done\n")
+}
+
+pub func test_no_dead_auto_free_block_after_a_return_that_always_exits = (ref Tester tester) {
+	mv struct Pair { var int n = 0 mv string tag = "" }
+	func next = (mv Pair p, out Pair) {
+		var q = Pair()
+		q.n = p.n + 1
+		q.tag = p.tag.copy()
+		return q
+	}
+	var donor = Pair()
+	donor.n = 5
+	donor.tag = "t"
+	var p = next(mv donor)
+	Console.write_line(p.tag)
+	tester.expect_output("t\n")
+}
+
+pub func test_ref_arg_mutates_the_caller_s_struct_in_place = (ref Tester t) {
+	mv struct Info { mv markup = "" }
+
+	func fill = (ref Info p) {
+		var w = "via-ref"
+		p.markup = mv w
+	}
+
+	var a = Info()
+	fill(ref a)
+	Console.write_line(a.markup)
+	t.expect_output("via-ref\n")
+}
+
+pub func test_read_only_callees_no_longer_error = (ref Tester t) {
+	mv struct Info { mv markup = "" }
+	func use = (Info p) {
+		Console.write_line(p.markup)
+	}
+	var a = Info()
+	use(a)
+	t.expect_output("\n")
+}
+
+pub func test_write_through_a_bare_mv_param_is_rejected_const_borrow = (ref Tester t) {
+	t.expect_error(
+		"mv struct Info { mv markup = \"\" }
+		"func fill = (Info p) {
+		"	p.markup = \"changed\"
+		"}
+		"var Info a = Info()
+		"fill(a)",
+		"cannot_mutate_field",
+		3,
+	)
+}
+
+pub func test_mv_into_a_local_const_the_container_push_staging_shape = (ref Tester t) {
+	t.expect_error(
+		"mv struct Delimiter {
+		"	pub mv markup = \"\"
+		"	pub var start = 0
+		"	pub var length = 0
+		"}
+		"func set_at = (ref List<Delimiter> delimiters, int index, Delimiter value) {
+		"	const Delimiter slot = mv value
+		"	delimiters.push(mv slot)
+		"}
+		"var delimiters = List<Delimiter>()
+		"var d = Delimiter()
+		"d.markup = \"**\".to_string()
+		"set_at(ref delimiters, 0, d)",
+		"borrowed_parameter_transfer",
+		7,
+	)
+}
+
+// mv with a swap (the swap revalidates the callee's copy, not the caller's)
+pub func test_mv_with_a_swap_the_swap_revalidates_the_callee_s_copy_not_the = (ref Tester t) {
+	t.expect_error(
+		"mv struct Info { mv markup = \"\" }
+		"func steal = (ref List<Info> list, Info p) {
+		"	const Info slot = mv p swap Info()
+		"	list.push(mv slot)
+		"}
+		"var list = List<Info>()
+		"var a = Info()
+		"a.markup = \"x\".to_string()
+		"steal(ref list, a)",
+		"cannot_mutate_field",
+		3,
+	)
+}
+
+pub func test_by_value_return_of_the_bare_param = (ref Tester t) {
+	t.expect_error(
+		"mv struct Info { mv markup = \"\" }
+		"func passthrough = (Info p, out Info) {
+		"	return p
+		"}
+		"var a = Info()
+		"a.markup = \"x\".to_string()
+		"var e = passthrough(a)
+		"Console.write_line(e.markup)",
+		"cannot_copy_owning_value",
+		3,
+	)
+}
+
+pub func test_mv_into_an_owning_container_parameter = (ref Tester t) {
+	t.expect_error(
+		"mv struct Info { mv markup = \"\" }
+		"func consume = (ref List<Info> list, Info p) {
+		"	list.push(mv p)
+		"}
+		"var list = List<Info>()
+		"var a = Info()
+		"a.markup = \"x\".to_string()
+		"consume(ref list, a)",
+		"borrowed_parameter_transfer",
+		3,
+	)
+}
+
+pub func test_assignment_transfer_into_a_local = (ref Tester t) {
+	t.expect_error(
+		"mv struct Info { mv markup = \"\" }
+		"func steal = (Info p) {
+		"	var local = Info()
+		"	local = mv p
+		"	Console.write_line(local.markup)
+		"}
+		"var a = Info()
+		"a.markup = \"x\".to_string()
+		"steal(a)",
+		"borrowed_parameter_transfer",
+		4,
+	)
+}
+
+// declaring the parameter mv (with mv at the call site) is the sanctioned spelling
+pub func test_declaring_the_parameter_mv_with_mv_at_the_call_site_is_the = (ref Tester t) {
+	mv struct Info { mv markup = "" }
+	func stage = (ref List<Info> list, mv Info p) {
+		list.push(mv p)
+	}
+	var list = List<Info>()
+	var a = Info()
+	a.markup = "kept".to_string()
+	stage(ref list, mv a)
+	Console.write_line(list.at_or_panic(0).markup)
+	t.expect_output("kept\n")
+}
+
+// a scalar-field mv struct param keeps the plain by-value convention
+pub func test_a_scalar_field_mv_struct_param_keeps_the_plain_by_value = (ref Tester t) {
+	mv struct Box { var int value }
+	func identity = (Box b, out Box) {
+		return b
+	}
+	var a = Box(42)
+	var b = identity(a)
+	Console.write_line("\{a.value},\{b.value}")
+	t.expect_output("42,42\n")
+}

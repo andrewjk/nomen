@@ -1,0 +1,29 @@
+import System
+import System::Test
+
+const Array<int> G = [9, 8, 7]
+
+func count = (Array<int> xs, out int) {
+	return xs.length
+}
+
+func program = () {
+	var Array<int>? a = null
+	const Array<int> fb = [7, 8]
+	const t1 = a ?? fb
+	const t2 = a ?? G
+	const alias = fb.copy()
+	var pick = G
+	if t1.length > 5 {
+		pick = fb.copy()
+	}
+	Console.write_line("\{t1.length} \{t2.length} \{count(fb)} \{count(G)} \{alias.length} \{pick.length} \{t2.at_or(1, 0)}")
+}
+
+// global const Array<int> as a ?? fallback and in other arrays' places
+// The table is static storage, not a heap array: `??` copies it to a
+// heap temp so the result is one shape whichever side is live.
+pub func test_global_const_array_int_as_a_fallback_and_in_other_arrays_places = (ref Tester t) {
+	t.expect_output("2 3 2 3 2 3 8\n")
+	program()
+}

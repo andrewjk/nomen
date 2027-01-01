@@ -1,0 +1,166 @@
+import System
+import System::Test
+
+pub func test_with_nothing_known_it_gives_a_value_that_breaks_the_rule = (ref Tester t) {
+	t.expect_error(
+		"import System
+		"func read = (List<int> xs, List<int> ys, int i, int j, out int) {
+		"	if j > 0 {
+		"		return xs.at(i)
+		"	}
+		"	return 0
+		"}",
+		"parameter_constraint_not_verified",
+		4,
+	)
+}
+
+pub func test_it_leaves_out_the_half_that_is_proved = (ref Tester t) {
+	t.expect_error(
+		"import System
+		"func read = (List<int> xs, List<int> ys, int i, int j, out int) {
+		"	if i >= 0 {
+		"		return xs.at(i)
+		"	}
+		"	return 0
+		"}",
+		"parameter_constraint_not_verified",
+		4,
+	)
+}
+
+pub func test_an_off_by_one_gives_the_values_where_it_is_off = (ref Tester t) {
+	t.expect_error(
+		"import System
+		"func read = (List<int> xs, List<int> ys, int i, int j, out int) {
+		"	if i >= 0 && i <= xs.length {
+		"		return xs.at(i)
+		"	}
+		"	return 0
+		"}",
+		"parameter_constraint_not_verified",
+		4,
+	)
+}
+
+// an off-by-one gives the values where it is off
+pub func test_an_off_by_one_gives_the_values_where_it_is_off_2 = (ref Tester t) {
+	t.expect_error(
+		"import System
+		"func read = (List<int> xs, List<int> ys, int i, int j, out int) {
+		"	if i >= 0 && i < xs.length {
+		"		return xs.at(i + 1)
+		"	}
+		"	return 0
+		"}",
+		"parameter_constraint_not_verified",
+		4,
+	)
+}
+
+pub func test_a_guard_about_another_list_shows_as_what_is_known = (ref Tester t) {
+	t.expect_error(
+		"import System
+		"func read = (List<int> xs, List<int> ys, int i, int j, out int) {
+		"	if i >= 0 && i < ys.length {
+		"		return xs.at(i)
+		"	}
+		"	return 0
+		"}",
+		"parameter_constraint_not_verified",
+		4,
+	)
+}
+
+pub func test_a_value_the_code_fixes_is_a_fact_not_an_example = (ref Tester t) {
+	t.expect_error(
+		"import System
+		"func read = (out int) {
+		"	const int[3] xs = [1, 2, 3]
+		"	return xs.at(5)
+		"}",
+		"parameter_constraint_not_satisfied",
+		4,
+	)
+}
+
+pub func test_an_example_fits_every_fact_a_0_guard_too = (ref Tester t) {
+	t.expect_error(
+		"import System
+		"func show = (int n: n > 0) {
+		"	Console.write_line(\"\\{n}\")
+		"}
+		"func call = (int n) {
+		"	if n != 0 {
+		"		show(n)
+		"	}
+		"}",
+		"parameter_constraint_not_verified",
+		7,
+	)
+}
+
+pub func test_arithmetic_it_can_t_follow_is_undecided_not_wrong = (ref Tester t) {
+	t.expect_error(
+		"import System
+		"func read = (List<int> xs, List<int> ys, int i, int j, out int) {
+		"	if xs.length > 0 {
+		"		return xs.at(i % xs.length)
+		"	}
+		"	return 0
+		"}",
+		"parameter_constraint_not_verified",
+		4,
+	)
+}
+
+pub func test_a_call_s_result_is_shown_as_it_was_written = (ref Tester t) {
+	t.expect_error(
+		"import System
+		"func pick = (int i, out int) => i * 2
+		"func read = (List<int> xs, int i, out int) {
+		"	return xs.at(pick(i))
+		"}",
+		"parameter_constraint_not_verified",
+		4,
+	)
+}
+
+pub func test_a_divisor_a_return_and_an_assignment_say_what_is_known_too = (ref Tester t) {
+	t.expect_error(
+		"import System
+		"func f = (int a, int b, out int) {
+		"	return a / b
+		"}",
+		"parameter_constraint_not_verified",
+		3,
+	)
+}
+
+// a divisor, a return and an assignment say what is known too
+pub func test_a_divisor_a_return_and_an_assignment_say_what_is_known_too_2 = (ref Tester t) {
+	t.expect_error(
+		"import System
+		"func f = (int n, out int: out > 0) {
+		"	return n
+		"}",
+		"return_constraint_not_verified",
+		3,
+	)
+}
+
+// a divisor, a return and an assignment say what is known too
+pub func test_a_divisor_a_return_and_an_assignment_say_what_is_known_too_3 = (ref Tester t) {
+	t.expect_error(
+		"import System
+		"func f = (int n) {
+		"	var int x: x >= 1 && x < 10 = 3
+		"	if n > 0 {
+		"		x = n
+		"	}
+		"	Console.write_line(\"\\{x}\")
+		"}",
+		"constraint_not_verified",
+		5,
+	)
+}

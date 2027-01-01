@@ -1,0 +1,399 @@
+import System
+import System::Test
+
+pub func test_a_method_s_view = (ref Tester tester) {
+	mv struct Doc {
+		mv string text
+		pub func all = (self, out view string) {
+			return self.text.slice(0, self.text.length)
+		}
+	}
+	func print_all = (string[] xs) {
+		for x of xs { Console.write("\{x} ") }
+		Console.write_line("")
+	}
+	func print_pack = (...string[] xs) {
+		for x of xs { Console.write("\{x} ") }
+		Console.write_line("")
+	}
+	func pair = (Doc d, out string[]) {
+		return [d.all(), "x"]
+	}
+	mv struct Holder {
+		mv string[2] xs
+	}
+
+	func test = () {
+		const doc = Doc("abc".copy())
+		const t = [doc.all(), "x"]
+		for x of t { Console.write_line(x) }
+		Console.write(doc.text)
+	}
+	test()
+	tester.expect_output("abc\nx\nabc")
+}
+
+pub func test_a_declared_type = (ref Tester tester) {
+	mv struct Doc {
+		mv string text
+		pub func all = (self, out view string) {
+			return self.text.slice(0, self.text.length)
+		}
+	}
+	func print_all = (string[] xs) {
+		for x of xs { Console.write("\{x} ") }
+		Console.write_line("")
+	}
+	func print_pack = (...string[] xs) {
+		for x of xs { Console.write("\{x} ") }
+		Console.write_line("")
+	}
+	func pair = (Doc d, out string[]) {
+		return [d.all(), "x"]
+	}
+	mv struct Holder {
+		mv string[2] xs
+	}
+
+	func test = () {
+		const doc = Doc("abc".copy())
+		const Array<string> t = [doc.all()]
+		Console.write_line(t.at(0))
+		Console.write(doc.text)
+	}
+	test()
+	tester.expect_output("abc\nabc")
+}
+
+pub func test_a_view_variable = (ref Tester tester) {
+	mv struct Doc {
+		mv string text
+		pub func all = (self, out view string) {
+			return self.text.slice(0, self.text.length)
+		}
+	}
+	func print_all = (string[] xs) {
+		for x of xs { Console.write("\{x} ") }
+		Console.write_line("")
+	}
+	func print_pack = (...string[] xs) {
+		for x of xs { Console.write("\{x} ") }
+		Console.write_line("")
+	}
+	func pair = (Doc d, out string[]) {
+		return [d.all(), "x"]
+	}
+	mv struct Holder {
+		mv string[2] xs
+	}
+
+	func test = () {
+		const doc = Doc("abc".copy())
+		view v = doc.all()
+		const t = [v, "x"]
+		Console.write_line(t.at(0))
+		Console.write(doc.text)
+	}
+	test()
+	tester.expect_output("abc\nabc")
+}
+
+pub func test_a_slice = (ref Tester t) {
+	t.expect_error(
+		"mv struct Doc {
+		"	mv string text
+		"	pub func all = (self, out view string) {
+		"		return self.text.slice(0, self.text.length)
+		"	}
+		"}
+		"func print_all = (string[] xs) {
+		"	for x of xs { Console.write(\"\\{x} \") }
+		"	Console.write_line(\"\")
+		"}
+		"func print_pack = (...string[] xs) {
+		"	for x of xs { Console.write(\"\\{x} \") }
+		"	Console.write_line(\"\")
+		"}
+		"func pair = (Doc d, out string[]) {
+		"	return [d.all(), \"x\"]
+		"}
+		"mv struct Holder {
+		"	mv string[2] xs
+		"}
+		"
+		"func test = () {
+		"	const doc = Doc(\"abc\".copy())
+		"	const t = [doc.text.slice(0, doc.text.length)]
+		"	Console.write_line(t.at(0))
+		"	Console.write(doc.text)
+		"}
+		"test()",
+		"cannot_pass_view",
+		25,
+	)
+}
+
+pub func test_an_argument = (ref Tester t) {
+	mv struct Doc {
+		mv string text
+		pub func all = (self, out view string) {
+			return self.text.slice(0, self.text.length)
+		}
+	}
+	func print_all = (string[] xs) {
+		for x of xs { Console.write("\{x} ") }
+		Console.write_line("")
+	}
+	func print_pack = (...string[] xs) {
+		for x of xs { Console.write("\{x} ") }
+		Console.write_line("")
+	}
+	func pair = (Doc d, out string[]) {
+		return [d.all(), "x"]
+	}
+	mv struct Holder {
+		mv string[2] xs
+	}
+
+	func test = () {
+		const doc = Doc("abc".copy())
+		print_all([doc.all(), "x"])
+		Console.write(doc.text)
+	}
+	test()
+	t.expect_output("abc x \nabc")
+}
+
+pub func test_packed_arguments = (ref Tester t) {
+	t.expect_error(
+		"mv struct Doc {
+		"	mv string text
+		"	pub func all = (self, out view string) {
+		"		return self.text.slice(0, self.text.length)
+		"	}
+		"}
+		"func print_all = (string[] xs) {
+		"	for x of xs { Console.write(\"\\{x} \") }
+		"	Console.write_line(\"\")
+		"}
+		"func print_pack = (...string[] xs) {
+		"	for x of xs { Console.write(\"\\{x} \") }
+		"	Console.write_line(\"\")
+		"}
+		"func pair = (Doc d, out string[]) {
+		"	return [d.all(), \"x\"]
+		"}
+		"mv struct Holder {
+		"	mv string[2] xs
+		"}
+		"
+		"func test = () {
+		"	const doc = Doc(\"abc\".copy())
+		"	print_pack(doc.all(), \"x\")
+		"	Console.write(doc.text)
+		"}
+		"test()",
+		"type_mismatch",
+		24,
+	)
+}
+
+pub func test_a_return = (ref Tester tester) {
+	mv struct Doc {
+		mv string text
+		pub func all = (self, out view string) {
+			return self.text.slice(0, self.text.length)
+		}
+	}
+	func print_all = (string[] xs) {
+		for x of xs { Console.write("\{x} ") }
+		Console.write_line("")
+	}
+	func print_pack = (...string[] xs) {
+		for x of xs { Console.write("\{x} ") }
+		Console.write_line("")
+	}
+	func pair = (Doc d, out string[]) {
+		return [d.all(), "x"]
+	}
+	mv struct Holder {
+		mv string[2] xs
+	}
+
+	func test = () {
+		const doc = Doc("abc".copy())
+		const t = pair(doc)
+		Console.write_line(t.at_or(0, "none"))
+		Console.write(doc.text)
+	}
+	test()
+	tester.expect_output("abc\nabc")
+}
+
+pub func test_a_loop_s_list = (ref Tester t) {
+	mv struct Doc {
+		mv string text
+		pub func all = (self, out view string) {
+			return self.text.slice(0, self.text.length)
+		}
+	}
+	func print_all = (string[] xs) {
+		for x of xs { Console.write("\{x} ") }
+		Console.write_line("")
+	}
+	func print_pack = (...string[] xs) {
+		for x of xs { Console.write("\{x} ") }
+		Console.write_line("")
+	}
+	func pair = (Doc d, out string[]) {
+		return [d.all(), "x"]
+	}
+	mv struct Holder {
+		mv string[2] xs
+	}
+
+	func test = () {
+		const doc = Doc("abc".copy())
+		for x of [doc.all(), "x"] { Console.write_line(x) }
+		Console.write(doc.text)
+	}
+	test()
+	t.expect_output("abc\nx\nabc")
+}
+
+pub func test_rows = (ref Tester t) {
+	t.expect_error(
+		"mv struct Doc {
+		"	mv string text
+		"	pub func all = (self, out view string) {
+		"		return self.text.slice(0, self.text.length)
+		"	}
+		"}
+		"func print_all = (string[] xs) {
+		"	for x of xs { Console.write(\"\\{x} \") }
+		"	Console.write_line(\"\")
+		"}
+		"func print_pack = (...string[] xs) {
+		"	for x of xs { Console.write(\"\\{x} \") }
+		"	Console.write_line(\"\")
+		"}
+		"func pair = (Doc d, out string[]) {
+		"	return [d.all(), \"x\"]
+		"}
+		"mv struct Holder {
+		"	mv string[2] xs
+		"}
+		"
+		"func test = () {
+		"	const doc = Doc(\"abc\".copy())
+		"	const t = [[doc.all()], [\"x\"]]
+		"	for r of t { for x of r { Console.write_line(x) } }
+		"	Console.write(doc.text)
+		"}
+		"test()",
+		"cannot_pass_view",
+		25,
+	)
+}
+
+pub func test_a_field = (ref Tester t) {
+	mv struct Doc {
+		mv string text
+		pub func all = (self, out view string) {
+			return self.text.slice(0, self.text.length)
+		}
+	}
+	func print_all = (string[] xs) {
+		for x of xs { Console.write("\{x} ") }
+		Console.write_line("")
+	}
+	func print_pack = (...string[] xs) {
+		for x of xs { Console.write("\{x} ") }
+		Console.write_line("")
+	}
+	func pair = (Doc d, out string[]) {
+		return [d.all(), "x"]
+	}
+	mv struct Holder {
+		mv string[2] xs
+	}
+
+	func test = () {
+		const doc = Doc("abc".copy())
+		const h = Holder([doc.all(), "x"])
+		for x of h.xs { Console.write_line(x) }
+		Console.write(doc.text)
+	}
+	test()
+	t.expect_output("abc\nx\nabc")
+}
+
+pub func test_a_branch = (ref Tester t) {
+	t.expect_error(
+		"mv struct Doc {
+		"	mv string text
+		"	pub func all = (self, out view string) {
+		"		return self.text.slice(0, self.text.length)
+		"	}
+		"}
+		"func print_all = (string[] xs) {
+		"	for x of xs { Console.write(\"\\{x} \") }
+		"	Console.write_line(\"\")
+		"}
+		"func print_pack = (...string[] xs) {
+		"	for x of xs { Console.write(\"\\{x} \") }
+		"	Console.write_line(\"\")
+		"}
+		"func pair = (Doc d, out string[]) {
+		"	return [d.all(), \"x\"]
+		"}
+		"mv struct Holder {
+		"	mv string[2] xs
+		"}
+		"
+		"func test = () {
+		"	const doc = Doc(\"abc\".copy())
+		"	const t = [if doc.text.length > 2 -> doc.all() else -> \"no\", \"x\"]
+		"	Console.write_line(t.at(0))
+		"	Console.write(doc.text)
+		"}
+		"test()",
+		"cannot_pass_view",
+		24,
+	)
+}
+
+pub func test_a_view_variable_from_a_branch = (ref Tester t) {
+	t.expect_error(
+		"mv struct Doc {
+		"	mv string text
+		"	pub func all = (self, out view string) {
+		"		return self.text.slice(0, self.text.length)
+		"	}
+		"}
+		"func print_all = (string[] xs) {
+		"	for x of xs { Console.write(\"\\{x} \") }
+		"	Console.write_line(\"\")
+		"}
+		"func print_pack = (...string[] xs) {
+		"	for x of xs { Console.write(\"\\{x} \") }
+		"	Console.write_line(\"\")
+		"}
+		"func pair = (Doc d, out string[]) {
+		"	return [d.all(), \"x\"]
+		"}
+		"mv struct Holder {
+		"	mv string[2] xs
+		"}
+		"
+		"func test = () {
+		"	const doc = Doc(\"abc\".copy())
+		"	view v = if doc.text.length > 5 -> doc.all() else -> \"no\"
+		"	Console.write_line(v.to_string())
+		"	Console.write(doc.text)
+		"}
+		"test()",
+		"cannot_pass_view",
+		24,
+	)
+}

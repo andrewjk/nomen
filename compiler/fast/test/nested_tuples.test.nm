@@ -1,0 +1,83 @@
+import System
+import System::Test
+
+pub func test_nested_tuples_own_their_inner_strings = (ref Tester tester) {
+	func f = (int n, out [[int, string], string]) {
+		return [[n, "a" + n.to_string()], "b" + n.to_string()]
+	}
+
+	func g = (out [[int, string], string]) {
+		return [[1, "lit"], "lit2"]
+	}
+
+	func h = (int n, out [[int, string], string]) {
+		const inner = [n, "h" + n.to_string()]
+		return [mv inner, "k"]
+	}
+
+	func reassigned = (out string) {
+		var v = f(3)
+		v = f(4)
+		v = [[5, "five"], "x"]
+		return v._0._1 + v._1
+	}
+
+	func main = () {
+		const [p, w] = f(1)
+		Console.write_line("\{p._1} \{w}")
+		const r = f(2)
+		Console.write_line("\{r._0._1} \{r._1}")
+		const q = g()
+		Console.write_line("\{q._0._1} \{q._1}")
+		const k = h(6)
+		Console.write_line("\{k._0._1} \{k._1}")
+		Console.write_line(reassigned())
+		const lit = [[7, "seven"], "s"]
+		Console.write_line("\{lit._0._1} \{lit._1}")
+		async {
+			var both = Task.all(Thread(f(8)).start(), Thread(f(9)).start())
+			const [a, b] = both.result() !! [[[0, ""], ""], [[0, ""], ""]]
+			Console.write_line("\{a._0._1} \{b._1}")
+			var t = Thread(f(10)).start()
+			const x = match t.result() {
+				case .ok(v) -> v
+				case .fail(e) -> [[0, "f"], "g"]
+			}
+			Console.write_line("\{x._0._1} \{x._1}")
+			var t2 = Thread(f(11)).start()
+			const y = t2.result() !! [[0, "f"], "g"]
+			Console.write_line("\{y._0._1} \{y._1}")
+			const t3 = Thread(f(12)).start()
+		}
+	}
+	main()
+	tester.expect_output("a1 b1
+		"a2 b2
+		"lit lit2
+		"h6 k
+		"fivex
+		"seven s
+		"a8 b9
+		"a10 b10
+		"a11 b11
+	"")
+}
+
+pub func test_a_channel_of_nested_tuples = (ref Tester t) {
+	func f = (int n, out [[int, string], string]) {
+		return [[n, "a" + n.to_string()], "b" + n.to_string()]
+	}
+
+	func main = () {
+		var ch = Channel<[[int, string], string]>(4)
+		ch.send(f(1))
+		ch.send([[2, "lit"], "two"])
+		ch.send(f(3))
+		ch.close()
+		const a = ch.receive() !! [[0, ""], ""]
+		const [p, w] = ch.receive() !! [[0, ""], ""]
+		Console.write_line("\{a._0._1} \{a._1} \{p._1} \{w}")
+	}
+	main()
+	t.expect_output("a1 b1 lit two\n")
+}

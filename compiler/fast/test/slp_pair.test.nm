@@ -1,0 +1,83 @@
+import System
+import System::Test
+
+// pair-fused binaries still produce correct output on both backends
+// P(1,2,3), P(4,5,6), P(7,8,9), P(10,11,12); dt = 0.5 — one full
+// advance-like pass, then ps.at(1) reads back (4.75, 5.75). Both
+// backends must agree (the C backend is untouched by this pass).
+pub func test_pair_fused_binaries_still_produce_correct_output_on_both = (ref Tester t) {
+	struct Pt {
+		var float x
+		var float y
+		var float z
+	}
+
+	func advance_like = (ref Pt[4] ps, float dt) {
+		var i = 0
+		while i < 4; i += 1 {
+			const float a_x = ps.at(i).x
+			const float a_y = ps.at(i).y
+			var float vx = ps.at(i).x
+			var float vy = ps.at(i).y
+			var int j = i + 1
+			while j < 4; j += 1 {
+				const float dx = a_x - ps.at(j).x
+				const float dy = a_y - ps.at(j).y
+				const mag = 0.5
+				vx = vx - dx * mag
+				vy = vy - dy * mag
+				ps.at(j).x = ps.at(j).x + dx * mag
+				ps.at(j).y = ps.at(j).y + dy * mag
+			}
+			ps.at(i).x = vx
+			ps.at(i).y = vy
+		}
+	}
+
+	func main = () {
+		var Pt[4] ps = [
+			Pt(1.0, 2.0, 3.0),
+			Pt(4.0, 5.0, 6.0),
+			Pt(7.0, 8.0, 9.0),
+			Pt(10.0, 11.0, 12.0),
+		]
+		advance_like(ref ps, 0.5)
+		Console.write(ps.at(1).x.to_string())
+		Console.write("\n")
+		Console.write(ps.at(1).y.to_string())
+		Console.write("\n")
+	}
+	main()
+	t.expect_output("4.75\n5.75\n")
+}
+
+pub func test_square_sum_over_a_lane_pair_reduces_with_faddp = (ref Tester t) {
+	struct Qt {
+		var float x
+		var float y
+		var float z
+	}
+	func probe = (ref Qt[4] qs, out float) {
+		var acc = 0.0
+		var i = 0
+		while i < 4; i += 1 {
+			const float dx = acc - qs.at(i).x
+			const float dy = acc - qs.at(i).y
+			const float d2 = dx * dx + dy * dy + 1.0
+			acc = acc + d2
+		}
+		return acc
+	}
+	func main = () {
+		var Qt[4] qs = [
+			Qt(1.0, 2.0, 3.0),
+			Qt(4.0, 5.0, 6.0),
+			Qt(7.0, 8.0, 9.0),
+			Qt(10.0, 11.0, 12.0),
+		]
+		Console.write(probe(ref qs).to_string())
+		Console.write("\n")
+	}
+	main()
+	t.expect_output("3840.0\n")
+}

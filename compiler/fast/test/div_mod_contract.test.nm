@@ -1,0 +1,291 @@
+import System
+import System::Test
+
+pub func test_literal_zero_division = (ref Tester t) {
+	t.expect_error(
+		"import System
+		"
+		"func main_body = (out int) {
+		"	var int x = 5 / 0
+		"	return x
+		"}
+		"
+		"pub func main = (Init init) {
+		"	Console.write(\"\\{main_body()}\")
+		"}",
+		"parameter_constraint_not_satisfied",
+		4,
+	)
+}
+
+pub func test_literal_zero_modulo = (ref Tester t) {
+	t.expect_error(
+		"import System
+		"
+		"func main_body = (out int) {
+		"	var int x = 5 % 0
+		"	return x
+		"}
+		"
+		"pub func main = (Init init) {
+		"	Console.write(\"\\{main_body()}\")
+		"}",
+		"parameter_constraint_not_satisfied",
+		4,
+	)
+}
+
+pub func test_const_zero_divisor = (ref Tester t) {
+	t.expect_error(
+		"import System
+		"
+		"func main_body = (out int) {
+		"	const int d = 0
+		"	var int x = 5 / d
+		"	return x
+		"}
+		"
+		"pub func main = (Init init) {
+		"	Console.write(\"\\{main_body()}\")
+		"}",
+		"parameter_constraint_not_satisfied",
+		5,
+	)
+}
+
+// unverifiable runtime divisor is rejected outside the core library
+pub func test_unverifiable_runtime_divisor_is_rejected_outside_the_core = (ref Tester t) {
+	t.expect_error(
+		"import System
+		"
+		"func main_body = (out int) {
+		"	func half = (int n, out int) { return 10 / n }
+		"	return half(5)
+		"}
+		"
+		"pub func main = (Init init) {
+		"	Console.write(\"\\{main_body()}\")
+		"}",
+		"parameter_constraint_not_verified",
+		4,
+	)
+}
+
+pub func test_float_division_by_zero_is_unconstrained_ieee = (ref Tester t) {
+	func main_body = (out int) {
+		var f = 1.5
+		var float g = f / 0.0
+		return 0
+	}
+
+	func main = () {
+		Console.write("\{main_body()}")
+	}
+	main()
+	t.expect_output("0")
+}
+
+// a non-zero literal divides — runtime correct on both backends (divmod_lit_div)
+pub func test_a_non_zero_literal_divides_runtime_correct_on_both_backends = (ref Tester t) {
+	func main_body = (out int) {
+		var int q = 10 / 2
+		return q
+	}
+
+	func main = () {
+		Console.write("\{main_body()}")
+	}
+	main()
+	t.expect_output("5")
+}
+
+// a non-zero literal divides — runtime correct on both backends (divmod_lit_mod)
+pub func test_a_non_zero_literal_divides_runtime_correct_on_both_backends_2 = (ref Tester t) {
+	func main_body = (out int) {
+		var int r = 17 % 5
+		return r
+	}
+
+	func main = () {
+		Console.write("\{main_body()}")
+	}
+	main()
+	t.expect_output("2")
+}
+
+pub func test_a_non_zero_const_divides = (ref Tester t) {
+	func main_body = (out int) {
+		const d = 4
+		var int q = 20 / d
+		return q
+	}
+
+	func main = () {
+		Console.write("\{main_body()}")
+	}
+	main()
+	t.expect_output("5")
+}
+
+pub func test_an_initializer_known_divisor_discharges_var_n_2 = (ref Tester t) {
+	func main_body = (out int) {
+		var n = 2
+		var int q = 10 / n
+		return q
+	}
+
+	func main = () {
+		Console.write("\{main_body()}")
+	}
+	main()
+	t.expect_output("5")
+}
+
+pub func test_an_if_n_0_guard_discharges_runtime_correct = (ref Tester t) {
+	func main_body = (out int) {
+		var n = 2
+		var q = 0
+		if n != 0 { q = 10 / n }
+		return q
+	}
+
+	func main = () {
+		Console.write("\{main_body()}")
+	}
+	main()
+	t.expect_output("5")
+}
+
+pub func test_0_guard_discharges = (ref Tester t) {
+	func main_body = (out int) {
+		var n = 2
+		if n > 0 { var int q = 10 / n }
+		return 0
+	}
+
+	func main = () {
+		Console.write("\{main_body()}")
+	}
+	main()
+	t.expect_output("0")
+}
+
+pub func test_a_clamp_if_n_1_n_1_discharges_runtime_correct = (ref Tester t) {
+	func main_body = (out int) {
+		var n = 0
+		if n < 1 { n = 1 }
+		return 10 / n
+	}
+
+	func main = () {
+		Console.write("\{main_body()}")
+	}
+	main()
+	t.expect_output("10")
+}
+
+pub func test_compound_with_a_guarded_divisor_runtime_correct = (ref Tester t) {
+	func main_body = (out int) {
+		var total = 17
+		var m = 100
+		if m != 0 { total %= m }
+		return total
+	}
+
+	func main = () {
+		Console.write("\{main_body()}")
+	}
+	main()
+	t.expect_output("17")
+}
+
+pub func test_a_contract_carrying_helper_guard_inside_division_discharged = (ref Tester t) {
+	func half = (int n, out int) {
+		if n != 0 {
+			return 10 / n
+		}
+		return 0
+	}
+
+	func main_body = (out int) {
+		return half(5)
+	}
+
+	func main = () {
+		Console.write("\{main_body()}")
+	}
+	main()
+	t.expect_output("2")
+}
+
+pub func test_a_provably_violating_argument_errors_at_the_operation_site = (ref Tester t) {
+	t.expect_error(
+		"import System
+		"
+		"struct Ratio {
+		"	var int value
+		"
+		"	pub func #op_div = (self, int scale: scale != 0, out Ratio) {
+		"		return Ratio(self.value / scale)
+		"	}
+		"}
+		"
+		"func main_body = (out int) {
+		"	var r = Ratio(100)
+		"	var x = r / 0
+		"	return x.value
+		"}
+		"
+		"pub func main = (Init init) {
+		"	Console.write(\"\\{main_body()}\")
+		"}",
+		"parameter_constraint_not_satisfied",
+		13,
+	)
+}
+
+pub func test_a_non_zero_literal_argument_compiles_and_runs_both_backends = (ref Tester t) {
+	struct Ratio {
+		var int value
+
+		pub func #op_div = (self, int scale: scale != 0, out Ratio) {
+			return Ratio(self.value / scale)
+		}
+	}
+
+	func main_body = (out int) {
+		var r = Ratio(100)
+		var x = r / 4
+		return x.value
+	}
+
+	func main = () {
+		Console.write("\{main_body()}")
+	}
+	main()
+	t.expect_output("25")
+}
+
+// the declared constraint discharges the operator body's own division
+pub func test_the_declared_constraint_discharges_the_operator_body_s_own = (ref Tester t) {
+	struct Vec {
+		var int x
+		var int y
+
+		pub func scaled = (self, int by: by != 0, out Vec) {
+			return Vec(self.x / by, self.y / by)
+		}
+	}
+
+	func main_body = (out int) {
+		var v = Vec(20, 60)
+		var Vec s = v.scaled(2)
+		return s.x + s.y / 2
+	}
+
+	func main = () {
+		Console.write("\{main_body()}")
+	}
+	main()
+	t.expect_output("25")
+}

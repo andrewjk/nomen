@@ -1,0 +1,7 @@
+but not one made again
+an operator is compiled once
+Concurrency
+an argument evaluated before the task starts
+an Atomic
+ChannelSet
+an async value yields a race

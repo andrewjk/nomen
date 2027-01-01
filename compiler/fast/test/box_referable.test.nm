@@ -1,0 +1,114 @@
+import System
+import System::Test
+
+pub func test_a_well_formed_conformer_is_a_box = (ref Tester t) {
+	t.expect_error(
+		"import System
+		"
+		"struct P {
+		"	var int v
+		"}
+		"
+		"mv struct Cell<T> : BoxReferable<T> {
+		"	mv T __value
+		"}
+		"
+		"pub func main = () {
+		"	var c = Cell<P>(P(4))
+		"	c.v += 1
+		"	Console.write_line(\"\\{c.v}\")
+		"}",
+		"field_not_found",
+		13,
+	)
+}
+
+pub func test_a_conformer_must_be_generic = (ref Tester t) {
+	t.expect_error(
+		"import System
+		"
+		"mv struct Cell : BoxReferable<string> {
+		"	mv string __value
+		"}
+		"
+		"pub func main = () {
+		"}",
+		"cannot_access_type",
+		3,
+	)
+}
+
+pub func test_the_field_must_be_declared = (ref Tester t) {
+	t.expect_error(
+		"import System
+		"
+		"mv struct Cell<T> : BoxReferable<T> {
+		"}
+		"
+		"pub func main = () {
+		"}",
+		"cannot_access_type",
+		3,
+	)
+}
+
+pub func test_the_field_must_be_spelled_mv = (ref Tester t) {
+	t.expect_error(
+		"import System
+		"
+		"mv struct Cell<T> : BoxReferable<T> {
+		"	var T __value
+		"}
+		"
+		"pub func main = () {
+		"}",
+		"cannot_access_type",
+		3,
+	)
+}
+
+pub func test_the_field_must_hold_the_bound_parameter = (ref Tester t) {
+	t.expect_error(
+		"import System
+		"
+		"mv struct Cell<T> : BoxReferable<T> {
+		"	mv T? __value
+		"}
+		"
+		"pub func main = () {
+		"}",
+		"cannot_access_type",
+		3,
+	)
+}
+
+pub func test_a_conformer_holds_nothing_else = (ref Tester t) {
+	t.expect_error(
+		"import System
+		"
+		"mv struct Cell<T> : BoxReferable<T> {
+		"	mv T __value
+		"	var int count
+		"}
+		"
+		"pub func main = () {
+		"}",
+		"cannot_access_type",
+		3,
+	)
+}
+
+pub func test_user_code_can_t_conform_to_the_internal_marker = (ref Tester t) {
+	t.expect_error(
+		"import System
+		"
+		"mv struct Cell<T> : BoxReferable<T> {
+		"	mv T __value
+		"}
+		"
+		"pub func main = () {
+		"}",
+		"cannot_access_type",
+		3,
+	)
+}

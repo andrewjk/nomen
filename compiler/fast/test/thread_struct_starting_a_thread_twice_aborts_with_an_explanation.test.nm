@@ -1,0 +1,21 @@
+import System
+import System::Test
+
+func work = (int n, out uint64) {
+	return n as uint64
+}
+
+func program = () {
+	async {
+		var t = Thread(work(1))
+		var h = t.start()
+		Console.write_line("started")
+		t.start()
+	}
+}
+
+pub func test_starting_a_thread_twice_aborts_with_an_explanation = (ref Tester tester) {
+	tester.expect_exit(134)
+	tester.expect_output("started\n")
+	program()
+}

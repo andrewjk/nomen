@@ -1,0 +1,24 @@
+import System
+import System::Test
+
+pub var events = List<string>()
+
+struct Tracker {
+	var n = 0
+
+	pub func add = (self) {
+		events.push("x")
+	}
+}
+
+func program = () {
+	const t = Tracker()
+	t.add()
+	t.add()
+	Console.write("\{events.length}")
+}
+
+pub func test_a_generic_global_read_from_a_method_is_a_file_scope_global = (ref Tester tester) {
+	tester.expect_output("2")
+	program()
+}

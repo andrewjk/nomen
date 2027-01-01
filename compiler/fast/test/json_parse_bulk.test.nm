@@ -1,0 +1,69 @@
+import System
+import System::Test
+
+// 50 plain bytes → one bulk append (stringify adds the quotes: 52);
+// escapes decode to a<TAB>b"c\d, and the unknown `\q` keeps `q`
+// verbatim (stringify re-escapes them: a\tb\"c\\dq); the number run
+// is copied in one append.
+pub func test_plain_runs_every_escape_case_and_number_runs_round_trip = (ref Tester t) {
+	t.expect_error(
+		"var t1 = JsonTree()
+		"var n1 = Json.parse(\"\\\"01234567890123456789012345678901234567890123456789\\\"\", ref t1)
+		"var v1 = Json.stringify(ref t1, n1)
+		"Console.write(\"len=\\{v1.length} first=\\{v1.at_or_panic(1)} last=\\{v1.at_or_panic(50)}\\n\")
+		"var t2 = JsonTree()
+		"var n2 = Json.parse(\"\\\"a\\\\tb\\\\\\\"c\\\\\\\\d\\\\q\\\"\", ref t2)
+		"var v2 = Json.stringify(ref t2, n2)
+		"var i = 1
+		"while i < v2.length - 1; i += 1 {
+		"	Console.write(\"\\{v2.at_or_panic(i) as int} \")
+		"}
+		"Console.write(\"\\n\")
+		"var t3 = JsonTree()
+		"var n3 = Json.parse(\"[-12.5e+3, 7]\", ref t3)
+		"Console.write(Json.stringify(ref t3, n3))
+		"Console.write(\"\\n\")",
+		"function_not_found",
+		1,
+	)
+}
+
+pub func test_the_aarch64_scanner_bulk_appends_runs_instead_of_per_byte_chars = (ref Tester t) {
+	t.expect_error(
+		"var t1 = JsonTree()
+		"var n1 = Json.parse(\"\\\"01234567890123456789012345678901234567890123456789\\\"\", ref t1)
+		"var v1 = Json.stringify(ref t1, n1)
+		"Console.write(\"len=\\{v1.length} first=\\{v1.at_or_panic(1)} last=\\{v1.at_or_panic(50)}\\n\")
+		"var t2 = JsonTree()
+		"var n2 = Json.parse(\"\\\"a\\\\tb\\\\\\\"c\\\\\\\\d\\\\q\\\"\", ref t2)
+		"var v2 = Json.stringify(ref t2, n2)
+		"var i = 1
+		"while i < v2.length - 1; i += 1 {
+		"	Console.write(\"\\{v2.at_or_panic(i) as int} \")
+		"}
+		"Console.write(\"\\n\")
+		"var t3 = JsonTree()
+		"var n3 = Json.parse(\"[-12.5e+3, 7]\", ref t3)
+		"Console.write(Json.stringify(ref t3, n3))
+		"Console.write(\"\\n\")",
+		"function_not_found",
+		1,
+	)
+}
+
+// Plain and empty values take the one-copy fast path; the escaped one
+// (an escaped quote and backslash) falls back to the builder path.
+pub func test_typed_decode_copies_plain_strings_and_decodes_escaped_ones = (ref Tester t) {
+	t.expect_error(
+		"mv struct Item {
+		"	mv a = \"\"
+		"	mv b = \"\"
+		"	mv c = \"\"
+		"}
+		"var item = Item()
+		"json_decode_into(\"{\\\"a\\\": \\\"plain\\\", \\\"b\\\": \\\"x\\\\\\\"y\\\\\\\\z\\\", \\\"c\\\": \\\"\\\"}\", ref item)
+		"Console.write(\"[\\{item.a}] [\\{item.b}] [\\{item.c}]\\n\")",
+		"function_not_found",
+		7,
+	)
+}

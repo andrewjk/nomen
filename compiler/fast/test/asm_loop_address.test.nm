@@ -1,0 +1,57 @@
+import System
+import System::Test
+
+pub func test_neighbouring_elements_and_flags = (ref Tester tester) {
+	func row = (string a, string b, out int) {
+		const m = a.length
+		const len = m + 1
+		var prev = Array<int>.with(0, len)
+		var curr = Array<int>.with(0, len)
+		for i of 0..len {
+			prev.set(i, i)
+		}
+		for j of 1..b.length + 1 {
+			curr.set(0, j)
+			const c = b.at(j - 1)
+			for i of 1..len {
+				var cost = 1
+				if a.at(i - 1) == c {
+					cost = 0
+				}
+				var best = prev.at(i) + 1
+				const left = curr.at(i - 1) + 1
+				if left < best {
+					best = left
+				}
+				const corner = prev.at(i - 1) + cost
+				if corner < best {
+					best = corner
+				}
+				curr.set(i, best)
+			}
+			const t = mv prev
+			prev = mv curr
+			curr = mv t
+		}
+		return prev.at_or(m, 0)
+	}
+	func steps = (int n, out int) {
+		var int[6] seen
+		var sum = 0
+		for i of 0..n {
+			var flag = 0
+			if i % 3 == 0 {
+				flag = 100000
+			}
+			const k = i % 6
+			if k >= 0 && k < 6 {
+				seen.set(k, seen.at(k) + flag + 70000)
+				sum += seen.at(k) % 99991
+			}
+		}
+		return sum
+	}
+	Console.write_line("\{row("kitten", "sitting")} \{row("flaw", "lawn")} \{row("a", "bcd")}")
+	Console.write_line("\{steps(0)} \{steps(1)} \{steps(20)}")
+	tester.expect_output("3 2 3\n0 70009 880342\n")
+}

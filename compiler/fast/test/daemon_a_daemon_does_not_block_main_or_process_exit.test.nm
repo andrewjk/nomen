@@ -1,0 +1,23 @@
+import System
+import System::Test
+
+func flusher = (Channel<uint64> ch) {
+	ch.send(1)                         // report startup
+	while true { Time.sleep_ms(1000) } // process-lifetime service loop
+}
+
+var sink = Channel<uint64>()         // app-lifetime: the daemon shares it
+
+func program = () {
+	Thread(flusher(sink)).detach()
+	var uint64 v = sink.receive() !! 0      // the daemon is up
+	if v == 1 {
+		Console.write_line("daemon alive")
+	}
+	// returning does not wait for the daemon
+}
+
+pub func test_a_daemon_does_not_block_main_or_process_exit = (ref Tester t) {
+	t.expect_output("daemon alive\n")
+	program()
+}

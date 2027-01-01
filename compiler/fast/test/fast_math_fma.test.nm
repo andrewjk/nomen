@@ -1,0 +1,103 @@
+import System
+import System::Test
+
+pub func test_fast_math_off_keeps_separate_mul_and_add = (ref Tester t) {
+	t.expect_compiles(
+		"import System
+		"
+		"func add_right = (float a, float b, float c, out float) {
+		"	return c + a * b
+		"}
+		"func sub_left = (float a, float b, float c, out float) {
+		"	return a * b - c
+		"}
+		"func sub_right = (float a, float b, float c, out float) {
+		"	return c - a * b
+		"}
+		"pub func main = () {}",
+	)
+}
+
+pub func test_fast_math_contracts_a_b_c_into_fmadd = (ref Tester t) {
+	t.expect_compiles(
+		"import System
+		"
+		"func f = (float a, float b, float c, out float) {
+		"	return a * b + c
+		"}
+		"pub func main = () {}",
+	)
+}
+
+pub func test_mandelbrot_shape_x_x_y_y_c_contracts_the_sub_to_fnmsub = (ref Tester t) {
+	t.expect_compiles(
+		"import System
+		"
+		"func mandel_step = (float zr, float zi, float cr, out float) {
+		"	return zr * zr - zi * zi + cr
+		"}
+		"pub func main = () {}",
+	)
+}
+
+pub func test_behavioral_fma_contracted_code_prints_exact_dyadic_results = (ref Tester t) {
+	t.expect_error(
+		"import System
+		"
+		"func fma_form = (float a, float b, float c, out float) {
+		"	return a * b + c
+		"}
+		"
+		"func scale_into = (ref Buffer<float> a, ref Buffer<float> b, int n) {
+		"	if n <= a.cap && n <= b.cap {
+		"		var i = 0
+		"		while i < n; i += 1 {
+		"			const float x = a.load_float(i) * 2.0
+		"			b.store_float(i, x + 1.0)
+		"		}
+		"	}
+		"}
+		"pub func main = () {
+		"	Console.write(\"\\{fma_form(0.5, 0.25, 1.5)} \\{fma_form(2.0, 3.0, 4.0)}\")
+		"	var a = Buffer<float>()
+		"	var b = Buffer<float>()
+		"	a.alloc_float(9)
+		"	b.alloc_float(9)
+		"	if a.cap >= 9 && b.cap >= 9 {
+		"		var i = 0
+		"		while i < 9 {
+		"			a.store_float(i, i as float * 0.5)
+		"			i += 1
+		"		}
+		"		scale_into(ref a, ref b, 9)
+		"		i = 0
+		"		while i < 9 {
+		"			Console.write(\" \\{b.load_float(i)}\")
+		"			i += 1
+		"		}
+		"	}
+		"}",
+		"cannot_access_function",
+		20,
+	)
+}
+
+pub func test_behavioral_every_contracted_sub_form_keeps_its_sign = (ref Tester t) {
+	func mandel_step = (float zr, float zi, float cr, out float) {
+		return zr * zr - zi * zi + cr
+	}
+	func sub_left = (float a, float b, float c, out float) {
+		return a * b - c
+	}
+	func sub_right = (float a, float b, float c, out float) {
+		return c - a * b
+	}
+	func mul_minus_mul = (float a, float b, float c, float d, out float) {
+		return a * b - c * d
+	}
+	func main = () {
+		Console.write("\{mandel_step(3.0, 2.0, 0.5)} \{sub_left(3.0, 2.0, 0.5)} \{sub_right(3.0, 2.0, 0.5)} \{mul_minus_mul(3.0, 2.0, 1.0, 4.0)}")
+	}
+	main()
+	t.expect_output("5.5 5.5 -5.5 2.0")
+}

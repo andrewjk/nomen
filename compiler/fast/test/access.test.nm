@@ -1,0 +1,138 @@
+import System
+import System::Test
+
+pub func test_getting_int_field = (ref Tester t) {
+	mv struct Person {
+		var age = 0
+	}
+	var p = Person()
+	p.age = 25
+	Console.write("\{p.age}")
+	t.expect_output("25")
+}
+
+pub func test_getting_string_field = (ref Tester t) {
+	mv struct Person {
+		mv string name
+	}
+	var p = Person("Alice")
+	Console.write("\{p.name}")
+	t.expect_output("Alice")
+}
+
+pub func test_setting_int_field = (ref Tester t) {
+	mv struct Person {
+		var age = 0
+	}
+	var p = Person()
+	p.age = 20
+	Console.write("\{p.age}")
+	t.expect_output("20")
+}
+
+pub func test_getting_and_setting_field = (ref Tester t) {
+	mv struct Person {
+		var age = 0
+	}
+	var p = Person()
+	p.age = 10
+	p.age = 30
+	Console.write("\{p.age}")
+	t.expect_output("30")
+}
+
+pub func test_field_used_in_expression = (ref Tester t) {
+	struct MyPoint {
+		var int x
+		var int y
+	}
+	var p = MyPoint(3, 4)
+	const sum = p.x + p.y
+	Console.write("\{sum}")
+	t.expect_output("7")
+}
+
+pub func test_multiple_instances_independent = (ref Tester t) {
+	struct MyPoint {
+		var int x
+		var int y
+	}
+	var a = MyPoint(10, 20)
+	var b = MyPoint(30, 40)
+	a.x = 50
+	Console.write("\{a.x} \{a.y} \{b.x}")
+	t.expect_output("50 20 30")
+}
+
+pub func test_method_returning_value = (ref Tester t) {
+	mv struct Person {
+		var age = 0
+		func get_age = (self, out int) {
+			return self.age
+		}
+	}
+	var p = Person()
+	p.age = 42
+	Console.write("\{p.get_age()}")
+	t.expect_output("42")
+}
+
+pub func test_method_using_field_arithmetic = (ref Tester t) {
+	struct MyRect {
+		var width = 0
+		var height = 0
+		func area = (self, out int) {
+			return self.width * self.height
+		}
+	}
+	var r = MyRect()
+	r.width = 5
+	r.height = 6
+	Console.write("\{r.area()}")
+	t.expect_output("30")
+}
+
+pub func test_static_function_on_struct = (ref Tester t) {
+	struct Calc {
+		func double = (int x, out int) {
+			return x * 2
+		}
+	}
+	const result = Calc.double(21)
+	Console.write("\{result}")
+	t.expect_output("42")
+}
+
+pub func test_array_index_access = (ref Tester t) {
+	var nums = Array.with(0, 3)
+	nums.set(0, 10)
+	nums.set(1, 20)
+	nums.set(2, 30)
+	Console.write("\{nums.at(0)} \{nums.at(1)} \{nums.at(2)}")
+	t.expect_output("10 20 30")
+}
+
+pub func test_array_index_with_variable = (ref Tester t) {
+	var nums = Array.with(0, 3)
+	nums.set(0, 100)
+	nums.set(1, 200)
+	nums.set(2, 300)
+	var i = 1
+	Console.write("\{nums.at(i)}")
+	t.expect_output("200")
+}
+
+pub func test_field_update_then_method_call = (ref Tester t) {
+	struct Counter {
+		var count = 0
+		func increment = (ref self) {
+			self.count = self.count + 1
+		}
+	}
+	var c = Counter()
+	c.increment()
+	c.increment()
+	c.increment()
+	Console.write("\{c.count}")
+	t.expect_output("3")
+}

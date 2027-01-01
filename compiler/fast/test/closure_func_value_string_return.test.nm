@@ -1,0 +1,83 @@
+import System
+import System::Test
+
+pub func test_a_heap_string_returning_lambda_in_a_class_func_field_is_freed = (ref Tester t) {
+	mv struct Rule {
+		var func(string, out string) render
+	}
+
+	func main = () {
+		var prefix = "L> "
+		var r = Rule((s, out string) => prefix + s)
+		Console.write_line(r.render("body"))
+	}
+	main()
+	t.expect_output("L> body\n")
+}
+
+pub func test_a_borrowed_capture_returned_from_a_field_lambda_is_dup_d = (ref Tester t) {
+	mv struct Rule {
+		var func(string, out string) render
+	}
+
+	func main = () {
+		var prefix = "L> "
+		var r = Rule((s, out string) => prefix)
+		Console.write_line("\{r.render("x")}")
+	}
+	main()
+	t.expect_output("L> \n")
+}
+
+// SKIPPED (D3 endgame): strings move at bindings, so the lambda env
+// OWNS the captured `prefix` — but env disposal does not free the
+// owned capture: every string-capturing lambda leaks 1 allocation
+// (compiler gap, src/). Re-enable when env string disposal is fixed.
+pub func test_a_borrowed_capture_consumed_by_an_op_inside_the_callee_is_dup_d = (ref Tester t) {
+	struct Shout {
+		func exclaim = (self, func(out string) f, out string) { return f() + "!" }
+	}
+
+	func main = () {
+		var prefix = "L> "
+		var s = Shout()
+		Console.write_line("\{s.exclaim((out string) => prefix)}")
+	}
+	main()
+	t.expect_output("L> !\n")
+}
+
+pub func test_a_trait_dispatched_borrow_returned_from_a_lambda_is_dup_d = (ref Tester t) {
+	trait Show {
+		func show = (self, out string)
+	}
+
+	mv struct Dog: Show {
+		mv string name
+		func show = (self, out string) => self.name.copy()
+	}
+
+	func main = () {
+		var Show s = Dog("Rex")
+		var func(out string) get = (out string) => s.show()
+		Console.write_line("\{get() + "!"}")
+	}
+	main()
+	t.expect_output("Rex!\n")
+}
+
+// a named function value returning a param borrow is dup'd by its thunk
+pub func test_a_named_function_value_returning_a_param_borrow_is_dup_d_by_its = (ref Tester t) {
+	func greet = (string whom, out string) { return whom }
+
+	struct Shout {
+		func exclaim = (self, func(string, out string) f, out string) { return f("x") + "!" }
+	}
+
+	func main = () {
+		var s = Shout()
+		Console.write_line("\{s.exclaim(greet)}")
+	}
+	main()
+	t.expect_output("x!\n")
+}

@@ -1,0 +1,418 @@
+import System
+import System::Test
+
+pub func test_inferred_nested_read = (ref Tester t) {
+	var g = [[1, 2], [3, 4]]
+	Console.write("\{g.at(1).at(0)} \{g.at(0).at(1)}")
+	t.expect_output("3 2")
+}
+
+pub func test_annotated_int_read_lengths = (ref Tester t) {
+	var int[][] g = [[1, 2], [3, 4]]
+	Console.write("\{g.length} \{g.at(0).length} \{g.at(1).length}")
+	t.expect_output("2 2 2")
+}
+
+pub func test_array_array_int_spelling = (ref Tester t) {
+	var Array<Array<int>> g = [[5, 6]]
+	Console.write("\{g.at(0).at(1)}")
+	t.expect_output("6")
+}
+
+pub func test_mixed_inner_lengths = (ref Tester t) {
+	var g = [[1, 2, 3], [4]]
+	Console.write("\{g.at(0).length} \{g.at(1).length} \{g.at(1).at(0)}")
+	t.expect_output("3 1 4")
+}
+
+pub func test_fixed_length_outer = (ref Tester t) {
+	var int[2][] g = [[1], [2, 3]]
+	Console.write("\{g.at(1).at(1)}")
+	t.expect_output("3")
+}
+
+pub func test_row_loop_idiom_row_local_bounds = (ref Tester t) {
+	var g = [[1, 2], [3, 4]]
+	var total = 0
+	var i = 0
+	while i < g.length {
+		var row = g.at(i)
+		var j = 0
+		while j < row.length {
+			total = total + row.at(j)
+			j = j + 1
+		}
+		i = i + 1
+	}
+	Console.write("\{total}")
+	t.expect_output("10")
+}
+
+pub func test_set_through_an_inner_row = (ref Tester t) {
+	var g = [[1, 2], [3, 4]]
+	g.at(0).set(1, 9)
+	Console.write("\{g.at(0).at(0)} \{g.at(0).at(1)}")
+	t.expect_output("1 9")
+}
+
+pub func test_for_of_over_rows = (ref Tester t) {
+	var g = [[1, 2], [3, 4]]
+	for row of g {
+		var j = 0
+		while j < row.length {
+			Console.write("\{row.at(j)}")
+			j = j + 1
+		}
+	}
+	t.expect_output("1234")
+}
+
+pub func test_string_inner_elements_own_their_rows_audit_clean = (ref Tester t) {
+	var g = [["ab", "cd"], ["ef"]]
+	Console.write("\{g.at(0).at(1)} \{g.at(1).at(0)} \{g.at(0).length}")
+	t.expect_output("cd ef 2")
+}
+
+pub func test_string_set_lengths = (ref Tester t) {
+	var string[][] g = [["a"], ["b", "c"]]
+	g.at(1).set(0, "z")
+	Console.write("\{g.at(1).at(0)} \{g.at(1).length}")
+	t.expect_output("z 2")
+}
+
+pub func test_three_levels_read_write = (ref Tester t) {
+	var int[][][] g = [[[1, 2], [3]], [[4]]]
+	g.at(0).at(1).set(0, 9)
+	Console.write("\{g.at(0).at(1).at(0)} \{g.at(1).at(0).at(0)} \{g.length} \{g.at(0).length}")
+	t.expect_output("9 4 2 2")
+}
+
+pub func test_nested_array_returned_from_a_function = (ref Tester t) {
+	t.expect_error(
+		"func make_grid = (out int[][]) {
+		"	return [[1, 2], [3, 4, 5]]
+		"}
+		"var g = make_grid()
+		"Console.write(\"\\{g.length} \\{g.at(1).at(2)} \\{g.at(0).length}\")",
+		"parameter_constraint_not_verified",
+		5,
+	)
+}
+
+pub func test_nested_array_literal_returned_from_a_function = (ref Tester t) {
+	t.expect_error(
+		"func make_grid = (out int[][]) {
+		"	return [[7, 8]]
+		"}
+		"var g = make_grid()
+		"Console.write(\"\\{g.at(0).at(1)} \\{g.length}\")",
+		"parameter_constraint_not_verified",
+		5,
+	)
+}
+
+pub func test_nested_array_in_a_struct_field_literal_seeded = (ref Tester t) {
+	mv struct Board {
+		var int[][] grid
+	}
+	var b = Board([[1, 2], [3]])
+	Console.write("\{b.grid.at(1).at(0)} \{b.grid.at(0).at(1)}")
+	t.expect_output("3 2")
+}
+
+pub func test_nested_array_passed_to_a_function_param_borrow = (ref Tester tester) {
+	func total = (int[][] g, out int) {
+		var t = 0
+		var i = 0
+		while i < g.length {
+			var j = 0
+			while j < g.at(i).length {
+				t = t + g.at(i).at(j)
+				j = j + 1
+			}
+			i = i + 1
+		}
+		return t
+	}
+	var g = [[1, 2], [3, 4]]
+	Console.write("\{total(g)} \{g.at(0).at(0)}")
+	tester.expect_output("10 1")
+}
+
+pub func test_library_accessors_on_a_row_at_or_at_or_panic = (ref Tester tester) {
+	mv struct Rec {
+		mv string name
+	}
+	var w = [["ab", "cd"], ["ef"]]
+	Console.write(w.at(1).at_or(0, "?") + w.at(0).at_or(1, "?") + w.at(1).at_or(5, "?") + " ")
+	var n = [[5, 6], [7]]
+	Console.write("\{n.at(1).at_or(0, 9)} \{n.at(0).at_or_panic(1)} ")
+	var r = [[Rec("a"), Rec("b")], [Rec("c")]]
+	Console.write(r.at(0).at_or_panic(1).name + r.at(1).at_or_panic(0).name + " ")
+	var t = [[[1, 2], [3]], [[4]]]
+	Console.write("\{t.at(0).at(1).at_or(0, 9)}")
+	tester.expect_output("efcd? 7 6 bc 3")
+}
+
+pub func test_owning_struct_rows_mv_element_teardown = (ref Tester t) {
+	mv struct Rec {
+		mv string name
+	}
+	var g = [[Rec("a"), Rec("b")], [Rec("c")]]
+	Console.write("\{g.at(0).at(1).name} \{g.at(1).at(0).name} \{g.at(0).length}")
+	t.expect_output("b c 2")
+}
+
+pub func test_first_at_end_return_the_row_row_keyed_array_mono = (ref Tester tester) {
+	mv struct Rec {
+		mv string name
+	}
+	func main = () {
+		const g = [[1, 2], [3]]
+		Console.write("\{g.first().length} \{g.at_end().length} \{g.first().at_or(1, 0)} ")
+		const w = [["ab", "cd"], ["ef"]]
+		Console.write(w.first().at_or(1, "?") + w.at_end().at_or(0, "?") + " ")
+		const r = [[Rec("a"), Rec("b")], [Rec("c")]]
+		Console.write(r.first().at_or_panic(1).name + r.at_end().at_or_panic(0).name + " ")
+		const t = [[[1, 2], [3]], [[4, 5, 6]]]
+		Console.write("\{t.first().length} \{t.at_end().first().length} \{t.first().at_end().at_or(0, 9)}")
+	}
+	main()
+	tester.expect_output("2 1 2 cdef bc 2 3 3")
+}
+
+pub func test_set_replaces_a_row_copy_in_displaced_row_freed = (ref Tester tester) {
+	mv struct Rec {
+		mv string name
+	}
+	func main = () {
+		var g = [[1, 2], [3]]
+		g.set(1, [5, 6, 7])
+		var row = [8, 9]
+		g.set(0, row)
+		g.set(1, g.at(0))
+		Console.write("\{g.at(0).length} \{g.at(1).length} \{row.length} ")
+		var w = [["ab", "cd"], ["ef"]]
+		w.set(0, ["x"])
+		const r2 = ["p", "q"]
+		w.set(1, r2)
+		Console.write(w.at(0).at(0) + w.at(1).at(1) + r2.at(0) + " ")
+		var r = [[Rec("a"), Rec("b")], [Rec("c")]]
+		r.set(1, r.at(0))
+		Console.write(r.at(1).at(1).name + r.at(0).at(0).name + " ")
+		var t = [[[1, 2], [3]], [[4]]]
+		t.set(1, [[5, 6, 7], [8]])
+		t.at(0).set(1, [9, 9])
+		Console.write("\{t.at(1).at(0).length} \{t.at(0).at(1).length}")
+	}
+	main()
+	tester.expect_output("2 2 2 xqp ba 3 2")
+}
+
+pub func test_with_fills_independent_row_copies = (ref Tester tester) {
+	mv struct Rec {
+		mv string name
+	}
+	func main = () {
+		const row = [1, 2]
+		var s = Array<Array<int>>.with(row, 3)
+		s.at(0).set(0, 9)
+		s.set(2, [7])
+		Console.write("\{s.length} \{s.at(0).at(0)} \{s.at(1).at(0)} \{s.at(2).length} \{row.at(0)} ")
+		const w = Array<Array<string>>.with(["a", "b"], 2)
+		var r = Array<Array<Rec>>.with([Rec("x")], 2)
+		r.set(0, [Rec("q"), Rec("z")])
+		Console.write(w.at(1).at(1) + r.at(0).at(1).name + r.at(1).at(0).name + " ")
+		const g = [[1], [2, 3]]
+		const t = Array<Array<Array<int>>>.with(g, 2)
+		const e = Array<Array<int>>.with([], 2)
+		Console.write("\{t.length} \{t.at(1).at(1).at(1)} \{e.at(1).length}")
+	}
+	main()
+	tester.expect_output("3 9 1 1 1 bzx 2 3 0")
+}
+
+pub func test_with_a_non_row_value_is_rejected = (ref Tester t) {
+	t.expect_error(
+		"const s = Array<Array<int>>.with(5, 2)",
+		"type_mismatch",
+		1,
+	)
+}
+
+pub func test_literal_rows_from_variables_are_copied_in = (ref Tester t) {
+	t.expect_error(
+		"import System
+		"mv struct Rec {
+		"	mv string name
+		"}
+		"func make = (out Array<int>) {
+		"	return Array<int>.with(4, 2)
+		"}
+		"pub func main = () {
+		"	var r = [7, 8]
+		"	var h = [r, [3], r]
+		"	r.set(0, 1)
+		"	h.at(0).set(1, 5)
+		"	Console.write(\"\\{h.at(0).at(0)} \\{h.at(2).at(1)} \\{r.at(1)} \")
+		"	var hr = Array<int>.with(7, 2)
+		"	var g = [hr, make()]
+		"	hr.set(0, 1)
+		"	Console.write(\"\\{g.at(0).at(0)} \\{g.at(1).at(1)} \")
+		"	const s = [\"a\"]
+		"	var hs = Array<string>.with(\"b\", 1)
+		"	const q = [Rec(\"x\")]
+		"	const w = [s, hs]
+		"	const k = [q, q]
+		"	Console.write(w.at(0).at(0) + w.at(1).at(0) + k.at(1).at(0).name + \" \")
+		"	const n = [[1], [2, 3]]
+		"	const t = [n, [[4]], n]
+		"	const u = [n.at(1), [4]]
+		"	Console.write(\"\\{t.at(2).at(1).at(1)} \\{u.at(0).length}\")
+		"}",
+		"parameter_constraint_not_verified",
+		17,
+	)
+}
+
+pub func test_slice_views_the_rows = (ref Tester tester) {
+	mv struct Rec {
+		mv string name
+	}
+	func main = () {
+		const g = [[1, 2], [3], [4, 5, 6]]
+		view v = g.slice(1, 3)
+		const row = v.at(1)
+		Console.write("\{v.length} \{v.at(1).length} \{v.at(1).at(2)} \{row.at_or(0, 0)} ")
+		Console.write("\{g.slice(0, 2).at(1).at(0)} \{g.slice(1, 1).length} ")
+		const w = [["a", "b"], ["c"]]
+		const r = [[Rec("x")], [Rec("y"), Rec("z")]]
+		view vw = w.slice(0, 1)
+		view vr = r.slice(1, 2)
+		Console.write(vw.at(0).at(1) + vr.at(0).at(1).name + " ")
+		const t = [[[1, 2], [3]], [[4]]]
+		view vt = t.slice(0, 1)
+		const s = Array<Array<int>>.with([5, 6], 3)
+		view vs = s.slice(1, 3)
+		Console.write("\{vt.at(0).length} \{vt.at(0).at(1).at(0)} \{vs.at(1).at(1)}")
+	}
+	main()
+	tester.expect_output("2 3 6 4 3 0 bz 2 3 6")
+}
+
+pub func test_view_of_mv_structs = (ref Tester t) {
+	mv struct Rec {
+		mv string name
+	}
+	func main = () {
+		const r = [Rec("y"), Rec("z")]
+		view vr = r.slice(1, 2)
+		Console.write_line(vr.at(0).name)
+	}
+	main()
+	t.expect_output("z\n")
+}
+
+pub func test_a_field_default_can_be_a_nested_array = (ref Tester t) {
+	mv struct Item {
+		mv s = "hi"
+		mv l = List<int>()
+	}
+	mv struct D {
+		pub var Array<Array<int>> grid = [[1], [2, 3], []]
+		pub var Array<Array<string>> words = [["a", "b"], ["c"]]
+		pub var Array<Array<Item>> items = [[Item()], [], [Item(), Item()]]
+		pub var Array<Array<Array<int>>> cube = [[[1], [2, 3]], [[4]]]
+		pub var int[][] raw = [[7, 8]]
+		pub var Array<Array<bool>> none = []
+	}
+	mv struct C {
+		pub var Array<Array<string>> words = [["x"]]
+		pub var n = 0
+		pub func #init = (ref self, int n) {
+			self.n = n
+		}
+	}
+	func main = () {
+		var d = D()
+		Console.write_line("\{d.grid.length} \{d.grid.at(1).at(1)} \{d.words.at(0).at(1)} \{d.items.at(2).length} \{d.cube.at(0).at(1).at(1)} \{d.raw.at(0).at(1)} \{d.none.length}")
+		d.grid = [[9]]
+		d.words = [["z"]]
+		Console.write_line("\{d.grid.at(0).at(0)} \{d.words.at(0).at(0)}")
+		const e = D()
+		Console.write_line("\{e.grid.at(0).at(0)} \{e.items.at(0).length}")
+		const c = C(4)
+		Console.write_line("\{c.words.at(0).at(0)} \{c.n}")
+	}
+	main()
+	t.expect_output("3 3 b 2 3 8 0\n9 z\n1 1\nx 4\n")
+}
+
+pub func test_the_length_of_a_row_of_structs_in_a_field = (ref Tester t) {
+	mv struct Item {
+		mv s = "hi"
+	}
+	mv struct D {
+		pub var Array<Array<Item>> items = []
+	}
+	func main = () {
+		const Array<Array<Item>> g = [[Item()], [Item(), Item()]]
+		Console.write_line("\{g.at(1).length}")
+		const n = g.at(1).length
+		Console.write_line("\{n}")
+		var d = D()
+		d.items = [[Item()], [Item(), Item()]]
+		if d.items.length > 1 {
+			const m = d.items.at(1).length
+			Console.write_line("\{m}")
+		}
+	}
+	main()
+	t.expect_output("2\n2\n2\n")
+}
+
+pub func test_a_loop_over_a_nested_array_returned_by_a_call = (ref Tester t) {
+	mv struct Item {
+		mv s = "hi"
+	}
+	func rows = (out Array<Array<int>>) {
+		return [[1], [2, 3]]
+	}
+	func items = (out Array<Array<Item>>) {
+		return [[Item()], [Item(), Item()]]
+	}
+	func main = () {
+		for r of rows() {
+			Console.write_line("\{r.length}")
+		}
+		for r of items() {
+			Console.write_line("\{r.length}")
+		}
+		const g = rows()
+		for r of g {
+			Console.write_line("\{r.length}")
+		}
+	}
+	main()
+	t.expect_output("1\n2\n1\n2\n1\n2\n")
+}
+
+pub func test_a_struct_copy_has_its_own_rows = (ref Tester t) {
+	mv struct Item {
+		mv s = "hi"
+	}
+	mv struct D {
+		pub var Array<Array<Item>> items = [[Item()], [Item(), Item()]]
+		pub var Array<Array<string>> words = [["a", "b"]]
+		pub var Array<Array<int>> grid = [[1], [2, 3]]
+	}
+	func main = () {
+		var d = D()
+		const e = d.copy()
+		d.grid.at(1).set(0, 9)
+		d.words.at(0).set(0, "z")
+		Console.write_line("\{e.items.at(1).length} \{e.words.at(0).at(0)} \{e.grid.at(1).at(0)} \{d.grid.at(1).at(0)}")
+	}
+	main()
+	t.expect_output("2 a 2 9\n")
+}

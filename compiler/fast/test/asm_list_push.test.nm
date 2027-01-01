@@ -1,0 +1,94 @@
+import System
+import System::Test
+
+pub func test_pushes_in_loops_keep_their_lists_right_as_they_grow = (ref Tester tester) {
+	mv struct Table {
+		mv rows = List<int>()
+		mv cells = List<int>()
+	}
+	func table = (int n, mv out Table) {
+		var t = Table()
+		for r of 0..n {
+			t.rows.push(t.cells.length)
+			for c of 0..r {
+				if (r + c) % 3 != 1 {
+					t.cells.push(r * 10 + c)
+				}
+			}
+		}
+		return t
+	}
+	func split = (ref List<int> low, ref List<int> high, int n) {
+		for i of 0..n {
+			if i % 3 == 0 {
+				low.push(i)
+			}
+			if i % 3 != 0 {
+				high.push(i - 100)
+			}
+		}
+	}
+	func running = (int n, out int) {
+		var list = List<int>()
+		var acc = 1
+		for i of 0..n {
+			list.push(acc)
+			acc = acc + list.at(list.length - 1) + list.length
+			if acc > 4000 {
+				break
+			}
+		}
+		return acc * 100 + list.length
+	}
+	func narrow = (int n, out int) {
+		var bytes = List<uint8>()
+		var halves = List<float>()
+		for i of 0..n {
+			const uint8 b = (i * 7) as uint8
+			const h = (i as float) * 0.5
+			bytes.push(b)
+			halves.push(h)
+		}
+		var sum = 0
+		for i of 0..bytes.length {
+			sum += bytes.at(i) as int
+		}
+		for i of 0..halves.length {
+			sum += (halves.at(i) * 2.0) as int
+		}
+		return sum
+	}
+	for n of 0..10 {
+		const t = table(n)
+		var sum = 0
+		for i of 0..t.cells.length {
+			sum = sum * 3 + t.cells.at(i)
+		}
+		for i of 0..t.rows.length {
+			sum = sum * 3 + t.rows.at(i)
+		}
+		var low = List<int>()
+		var high = List<int>()
+		split(ref low, ref high, n)
+		split(ref high, ref low, n)
+		var mix = 0
+		for i of 0..low.length {
+			mix = mix * 5 + low.at(i)
+		}
+		for i of 0..high.length {
+			mix = mix * 5 + high.at(i)
+		}
+		Console.write_line("\{sum} \{mix} \{running(n)} \{narrow(n)}")
+	}
+	tester.expect_output("0 0 100 0
+		"0 0 301 0
+		"0 -2970 802 8
+		"2187 -77090 1903 24
+		"68933 -338572 4204 48
+		"1901242 -8470272 8905 80
+		"463473450 -211713122 18406 120
+		"112629358504 -179659354 37507 168
+		"27368952865748 -4489324104 75808 224
+		"59855900494145451 -112220069604 152509 288
+	"")
+}

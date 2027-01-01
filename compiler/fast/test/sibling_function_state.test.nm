@@ -1,0 +1,164 @@
+import System
+import System::Test
+
+pub func test_folded_string_locals_with_the_same_name = (ref Tester t) {
+	func first = () {
+		var s = "ab"
+		var n = 4
+		var string r = s * n
+		Console.write_line(r)
+	}
+
+	func second = () {
+		var s = "a"
+		var n = 3
+		var string r = s * n + "!"
+		Console.write_line(r)
+	}
+
+	func main = () {
+		first()
+		second()
+	}
+	main()
+	t.expect_output("abababab\naaa!\n")
+}
+
+pub func test_tuple_locals_with_heap_string_fields = (ref Tester t) {
+	func make_str = (out string) {
+		return "zz"
+	}
+
+	func first = () {
+		var a = [make_str(), 1]
+		var b = [1, make_str(), true]
+		Console.write_line("\{a._0} \{b._1}")
+	}
+
+	func second = () {
+		var [a, b] = [11, "hello"]
+		Console.write_line("\{a} \{b}")
+	}
+
+	func third = () {
+		var [a, _, c] = [10, "mid", true]
+		Console.write_line("\{a} \{c}")
+	}
+
+	func main = () {
+		first()
+		second()
+		third()
+	}
+	main()
+	t.expect_output("zz zz\n11 hello\n10 true\n")
+}
+
+pub func test_literal_string_destructured_after_an_annotated_tuple = (ref Tester tester) {
+	func first = () {
+		var [int, string] t = [42, "answer"]
+		Console.write_line(t._1)
+	}
+
+	func second = () {
+		var [a, b] = [11, "hello"]
+		Console.write_line("\{a} \{b}")
+	}
+
+	func main = () {
+		first()
+		second()
+	}
+	main()
+	tester.expect_output("answer\n11 hello\n")
+}
+
+pub func test_nested_enums_with_the_same_name = (ref Tester t) {
+	func first = () {
+		checked enum Attempt {
+			case ok
+			case fail(int code)
+		}
+
+		func try_it = (int n, out Attempt) {
+			if n > 0 {
+				return Attempt.ok
+			}
+			return Attempt.fail(n)
+		}
+
+		var _ = try_it(1)
+		match try_it(-4) {
+			case .ok {
+				Console.write_line("ok")
+			}
+			case .fail(code) {
+				Console.write_line("error \{code}")
+			}
+		}
+	}
+
+	func second = () {
+		checked enum Attempt {
+			case ok
+			case fail(int code)
+		}
+
+		func try_it = (out Attempt) {
+			return Attempt.ok
+		}
+
+		var _ = try_it()
+		Console.write_line("done")
+	}
+
+	func main = () {
+		first()
+		second()
+	}
+	main()
+	t.expect_output("error -4\ndone\n")
+}
+
+// Both functions nest an `S` and an `Outer { mv S inner }`, so both `S`s
+// are relabelled. The relabelled `Outer.inner` type wasn't resolved before
+// copy synthesis, so `Outer.copy()` shared `inner` with the original and
+// its strings were freed twice.
+pub func test_sibling_nested_structs_copy_their_nested_struct_fields = (ref Tester tester) {
+	func first = () {
+		mv struct S {
+			mv string s
+		}
+
+		mv struct Outer {
+			mv S inner
+		}
+
+		const a = Outer(S("a" + "b"))
+		const b = a.copy()
+		Console.write("\{b.inner.s} ")
+	}
+
+	func second = () {
+		mv struct S {
+			mv string s
+		}
+
+		mv struct Outer {
+			mv S inner
+			mv string name
+		}
+
+		var t = Outer(S("x" + "y"), "n" + "m")
+		const u = t.copy()
+		t.inner.s = "z"
+		Console.write("\{u.inner.s}\{u.name} \{t.inner.s}")
+	}
+
+	func main = () {
+		first()
+		second()
+	}
+	main()
+	tester.expect_output("ab xynm z")
+}

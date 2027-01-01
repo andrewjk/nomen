@@ -1,0 +1,136 @@
+import System
+import System::Test
+
+pub func test_mv_trait_param_is_accepted_and_freed_by_the_callee_audit = (ref Tester t) {
+	trait Animal {
+		pub func speak = (self, out string)
+	}
+
+	mv struct Dog: Animal {
+		pub func speak = (self, out string) {
+			return "woof"
+		}
+	}
+
+	mv struct Cat: Animal {
+		pub func speak = (self, out string) {
+			return "meow"
+		}
+	}
+
+	pub func take = (mv Animal a) {
+	}
+
+	func main = () {
+		take(Dog())
+		Console.write("done\n")
+	}
+	main()
+	t.expect_output("done\n")
+}
+
+// mv Trait param stored into a List<Trait> (the RendererSet.add shape)
+pub func test_mv_trait_param_stored_into_a_list_trait_the_rendererset_add = (ref Tester t) {
+	trait Animal {
+		pub func speak = (self, out string)
+	}
+
+	mv struct Dog: Animal {
+		pub func speak = (self, out string) {
+			return "woof"
+		}
+	}
+
+	mv struct Cat: Animal {
+		pub func speak = (self, out string) {
+			return "meow"
+		}
+	}
+
+	pub mv struct Registry {
+		pub mv items = List<Animal>()
+
+		pub func add = (ref self, mv Animal r) {
+			self.items.push(mv r)
+		}
+	}
+
+	func main = () {
+		var reg = Registry()
+		reg.add(Dog())
+		reg.add(Cat())
+		Console.write("\{reg.items.at_or_panic(0).speak()} \{reg.items.at_or_panic(1).speak()}\n")
+		Console.write("done\n")
+	}
+	main()
+	t.expect_output("woof meow\ndone\n")
+}
+
+pub func test_mv_trait_param_stored_into_a_map_string_trait = (ref Tester t) {
+	t.expect_error(
+		"import System
+		"
+		"trait Animal {
+		"	pub func speak = (self, out string)
+		"}
+		"
+		"mv struct Dog : Animal {
+		"	pub func speak = (self, out string) {
+		"		return \"woof\"
+		"	}
+		"}
+		"
+		"mv struct Cat : Animal {
+		"	pub func speak = (self, out string) {
+		"		return \"meow\"
+		"	}
+		"}
+		"
+		"
+		"pub mv struct Registry {
+		"	pub mv Map<string, Animal> by_name = Map<string, Animal>()
+		"
+		"	pub func add = (ref self, string name, mv Animal r) {
+		"		self.by_name.set(mv name, mv r)
+		"	}
+		"}
+		"
+		"pub func main = (Init init) {
+		"	var Registry reg = Registry()
+		"	reg.add(\"c\", Cat())
+		"	Console.write(\"\\{reg.by_name.get_or(\"c\", Dog()).speak()}\\n\")
+		"	Console.write(\"done\\n\")
+		"}",
+		"borrowed_parameter_transfer",
+		24,
+	)
+}
+
+pub func test_read_only_non_mv_trait_params_still_work_unchanged = (ref Tester t) {
+	trait Animal {
+		pub func speak = (self, out string)
+	}
+
+	mv struct Dog: Animal {
+		pub func speak = (self, out string) {
+			return "woof"
+		}
+	}
+
+	mv struct Cat: Animal {
+		pub func speak = (self, out string) {
+			return "meow"
+		}
+	}
+
+	pub func show = (Animal a) {
+		Console.write("\{a.speak()}\n")
+	}
+
+	func main = () {
+		show(Dog())
+		Console.write("done\n")
+	}
+	main()
+	t.expect_output("woof\ndone\n")
+}

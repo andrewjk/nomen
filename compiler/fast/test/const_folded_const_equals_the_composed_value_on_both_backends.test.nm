@@ -1,0 +1,14 @@
+import System
+import System::Test
+
+pub const PART_A = "x:"
+pub const PART_B = PART_A + "y"
+
+func program = () {
+	Console.write_line(PART_B + "z")
+}
+
+pub func test_folded_const_equals_the_composed_value_on_both_backends = (ref Tester t) {
+	t.expect_output("x:yz\n")
+	program()
+}

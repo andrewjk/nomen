@@ -1,0 +1,223 @@
+import System
+import System::Test
+
+pub func test_a_direct_call_is_rejected = (ref Tester t) {
+	t.expect_error(
+		"import System
+		"
+		"mv struct Counter {
+		"	var int count = 0
+		"	mv Map<string, int> m
+		"	pub func bump = (ref self) {
+		"		self.count += 1
+		"	}
+		"}
+		"
+		"mv struct W {
+		"	mv Counter c
+		"	mv Box<Counter> b
+		"}
+		"
+		"pub func main = () {
+		"	const q = Counter(mv Map<string, int>())
+		"	q.bump()
+		"	Console.write_line(\"\\{q.count}\")
+		"}",
+		"update_const",
+		18,
+	)
+}
+
+pub func test_a_call_through_a_field_is_rejected = (ref Tester t) {
+	t.expect_error(
+		"import System
+		"
+		"mv struct Counter {
+		"	var int count = 0
+		"	mv Map<string, int> m
+		"	pub func bump = (ref self) {
+		"		self.count += 1
+		"	}
+		"}
+		"
+		"mv struct W {
+		"	mv Counter c
+		"	mv Box<Counter> b
+		"}
+		"
+		"pub func main = () {
+		"	const q = Counter(mv Map<string, int>())
+		"	q.m.set(\"a\", 1)
+		"	Console.write_line(\"\\{q.count}\")
+		"}",
+		"cannot_mutate_field",
+		18,
+	)
+}
+
+pub func test_a_call_through_nested_value_fields_is_rejected = (ref Tester t) {
+	t.expect_error(
+		"import System
+		"
+		"mv struct Counter {
+		"	var int count = 0
+		"	mv Map<string, int> m
+		"	pub func bump = (ref self) {
+		"		self.count += 1
+		"	}
+		"}
+		"
+		"mv struct W {
+		"	mv Counter c
+		"	mv Box<Counter> b
+		"}
+		"
+		"pub func main = () {
+		"	const w = W(Counter(mv Map<string, int>()), Box<Counter>(Counter(mv Map<string, int>())))
+		"	w.c.m.set(\"a\", 1)
+		"	Console.write_line(\"\\{w.c.count}\")
+		"}",
+		"cannot_mutate_field",
+		18,
+	)
+}
+
+pub func test_a_call_through_a_box_is_rejected_like_assignment_through_it = (ref Tester t) {
+	t.expect_error(
+		"import System
+		"
+		"mv struct Counter {
+		"	var int count = 0
+		"	mv Map<string, int> m
+		"	pub func bump = (ref self) {
+		"		self.count += 1
+		"	}
+		"}
+		"
+		"mv struct W {
+		"	mv Counter c
+		"	mv Box<Counter> b
+		"}
+		"
+		"pub func main = () {
+		"	const b = Box<Counter>(Counter(mv Map<string, int>()))
+		"	b.bump()
+		"	b.m.set(\"a\", 1)
+		"	b.count = 3
+		"	Console.write_line(\"\\{b.count}\")
+		"}",
+		"cannot_mutate_field",
+		18,
+	)
+}
+
+pub func test_a_call_through_a_box_field_is_rejected = (ref Tester t) {
+	t.expect_error(
+		"import System
+		"
+		"mv struct Counter {
+		"	var int count = 0
+		"	mv Map<string, int> m
+		"	pub func bump = (ref self) {
+		"		self.count += 1
+		"	}
+		"}
+		"
+		"mv struct W {
+		"	mv Counter c
+		"	mv Box<Counter> b
+		"}
+		"
+		"pub func main = () {
+		"	const w = W(Counter(mv Map<string, int>()), Box<Counter>(Counter(mv Map<string, int>())))
+		"	w.b.bump()
+		"	Console.write_line(\"\\{w.b.count}\")
+		"}",
+		"cannot_mutate_field",
+		18,
+	)
+}
+
+pub func test_a_var_box_may_be_mutated = (ref Tester t) {
+	mv struct Counter {
+		var count = 0
+		mv Map<string, int> m
+		pub func bump = (ref self) {
+			self.count += 1
+		}
+	}
+
+	mv struct W {
+		mv Counter c
+		mv Box<Counter> b
+	}
+
+	func main = () {
+		var b = Box<Counter>(Counter(mv Map<string, int>()))
+		b.bump()
+		b.m.set("a", 1)
+		b.count = 3
+		Console.write_line("\{b.count}")
+	}
+	main()
+	t.expect_output("3\n")
+}
+
+pub func test_a_var_may_be_mutated_through_a_field = (ref Tester t) {
+	mv struct Counter {
+		var count = 0
+		mv Map<string, int> m
+		pub func bump = (ref self) {
+			self.count += 1
+		}
+	}
+
+	mv struct W {
+		mv Counter c
+		mv Box<Counter> b
+	}
+
+	func main = () {
+		var q = Counter(mv Map<string, int>())
+		q.m.set("a", 1)
+		Console.write_line("\{q.count}")
+	}
+	main()
+	t.expect_output("0\n")
+}
+
+pub func test_behavioral_rematerialized_float_loop_constants_both_backends = (ref Tester t) {
+	func half_sum = (float x, int n, out float) {
+		var acc = 0.0
+		var i = 0
+		while i < n; i += 1 {
+			acc = acc + 0.5 * x
+		}
+		return acc
+	}
+
+	func main = () {
+		Console.write("\{half_sum(2.0, 4)}\n")
+	}
+	main()
+	t.expect_output("4.0\n")
+}
+
+pub func test_aarch64_folds_literal_op_chains_into_the_data_directive = (ref Tester t) {
+	t.expect_compiles(
+		"import System
+		"
+		"pub const LEVELS = 3 + 4
+		"pub const MASK = (1 << 20) - 1
+		"pub const NEG = 0 - 9",
+	)
+}
+
+pub func test_aarch64_folds_references_to_other_consts_any_declaration_order = (ref Tester t) {
+	t.expect_compiles(
+		"import System
+		"
+		"pub const B = A + 1
+		"pub const A = 40",
+	)
+}

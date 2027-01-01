@@ -1,0 +1,575 @@
+import System
+import System::Test
+
+// A field-less bounded struct instantiates with a conforming type
+// arg. The bound is validated at monomorphization (`Marker<Dog>()`
+// triggers the conformance check). Kept field-less to isolate the
+// bound feature from the separate generic-struct-field-storage path.
+pub func test_bounded_param_accepts_a_conforming_type_arg_and_builds = (ref Tester t) {
+	trait Named {
+		func id = (self, out int)
+	}
+
+	struct Dog: Named {
+		func id = (self, out int) {
+			return 5
+		}
+	}
+
+	struct Marker<T: Named> {
+	}
+
+	var m = Marker<Dog>()
+	Console.write("ok")
+	t.expect_output("ok")
+}
+
+pub func test_multiple_bounds_t_a_b_accept_a_type_conforming_to_both = (ref Tester t) {
+	trait Named {
+		func id = (self, out int)
+	}
+	trait Counted {
+		func count = (self, out int)
+	}
+
+	struct Widget: Named, Counted {
+		func id = (self, out int) {
+			return 7
+		}
+		func count = (self, out int) {
+			return 3
+		}
+	}
+
+	struct Box<T: Named + Counted> {
+	}
+
+	var b = Box<Widget>()
+	Console.write("ok")
+	t.expect_output("ok")
+}
+
+pub func test_list_trait_and_list_string_fields_coexist_c_auto_free = (ref Tester t) {
+	trait Rule {
+		pub func name = (self, out string)
+	}
+
+	mv struct TextRule: Rule {
+		pub func name = (self, out string) {
+			return "text"
+		}
+	}
+
+	mv struct Holder {
+		pub mv rules = List<Rule>()
+		pub mv names = List<string>()
+
+		pub func #init = (ref self) {
+		}
+	}
+
+	func main = () {
+		var h = Holder()
+		h.rules.push(TextRule())
+		h.names.push("x")
+		Console.write("\{h.names.at_or_panic(0)}\n")
+		Console.write("done\n")
+	}
+	main()
+	t.expect_output("x\ndone\n")
+}
+
+pub func test_by_value_list_string_param_after_a_trait_list_compiles = (ref Tester t) {
+	trait Rule {
+		pub func name = (self, out string)
+	}
+
+	mv struct TextRule: Rule {
+		pub func name = (self, out string) {
+			return "text"
+		}
+	}
+
+	func count = (List<string> items, out int) {
+		return items.length
+	}
+
+	func main = () {
+		var rules = List<Rule>()
+		rules.push(TextRule())
+		var items = List<string>()
+		items.push("a")
+		items.push("b")
+		Console.write("\{count(items)}\n")
+		Console.write("done\n")
+	}
+	main()
+	t.expect_output("2\ndone\n")
+}
+
+// The trait record must be tied to the DECLARATION, not a body-global
+// name map: a trait-typed local's binding used to outlive its scope, so
+// a same-named string local in a SIBLING scope was reclaimed with
+// `Rule_destroy(v)` — invalid C (`passing 'nomen_string' to parameter of
+// incompatible type 'void *'`).
+pub func test_same_named_string_local_in_a_sibling_scope_is_not_poisoned = (ref Tester t) {
+	trait Rule {
+		pub func name = (self, out string)
+	}
+
+	mv struct TextRule: Rule {
+		pub func name = (self, out string) {
+			return "text"
+		}
+	}
+
+	func main = () {
+		if true {
+			var Rule v = TextRule()
+			Console.write("\{v.name()}\n")
+		}
+		if true {
+			var v = "str"
+			Console.write("\{v}\n")
+		}
+		Console.write("done\n")
+	}
+	main()
+	t.expect_output("text\nstr\ndone\n")
+}
+
+// Shadowing: an OUTER trait-typed local live across an inner same-named
+// non-trait declaration. The inner scope's reclaim must not free the
+// outer instance, and the outer local must still be reclaimed (and
+// re-destroyed on reassignment) through its own trait shim.
+pub func test_inner_same_named_local_shadows_an_outer_trait_local = (ref Tester t) {
+	trait Rule {
+		pub func name = (self, out string)
+	}
+
+	mv struct TextRule: Rule {
+		pub func name = (self, out string) {
+			return "text"
+		}
+	}
+
+	mv struct BoldRule: Rule {
+		pub func name = (self, out string) {
+			return "bold"
+		}
+	}
+
+	func main = () {
+		var Rule v = TextRule()
+		if true {
+			var v = "inner"
+			Console.write("\{v}\n")
+		}
+		v = BoldRule()
+		Console.write("\{v.name()}\n")
+		Console.write("done\n")
+	}
+	main()
+	t.expect_output("inner\nbold\ndone\n")
+}
+
+// A class-backed trait local used to leave name-keyed state behind when
+// its scope ended (C: class_vars, aarch64: trait_class_locals), and a
+// same-named value-struct-backed trait local in a sibling scope then
+// inherited it. C passed the struct by value where the instance pointer
+// was expected (clang type error); aarch64 dereferenced the inline
+// struct's first field as a vtable pointer (SIGSEGV). Both backends now
+// scope their bindings (class_vars_frames / trait_class_frames), so
+// each block dispatches through its own storage form: pointer + deref
+// for the class, &local for the inline struct.
+pub func test_value_struct_trait_local_after_a_same_named_class_backed_sibling = (ref Tester t) {
+	trait Speak {
+		pub func speak = (self, out string)
+	}
+
+	mv struct Dog: Speak {
+		pub func speak = (self, out string) {
+			return "woof"
+		}
+	}
+
+	struct Robot: Speak {
+		pub var id = 0
+		pub func speak = (self, out string) {
+			return "beep"
+		}
+		pub func #init = (ref self) {
+		}
+	}
+
+	func main = () {
+		if true {
+			var Speak s = Dog()
+			Console.write("\{s.speak()}\n")
+		}
+		if true {
+			var Speak s = Robot()
+			Console.write("\{s.speak()}\n")
+		}
+		Console.write("done\n")
+	}
+	main()
+	t.expect_output("woof\nbeep\ndone\n")
+}
+
+// The Map rehash body declares locals `k`/`v`; before the per-function
+// scoping those names could be poisoned by a trait-typed local in
+// another monomorphized body, emitting `Trait_destroy(v)` for the
+// rehashed strings (invalid C).
+pub func test_map_string_string_rehash_next_to_a_trait_list = (ref Tester t) {
+	trait Rule {
+		pub func name = (self, out string)
+	}
+
+	mv struct TextRule: Rule {
+		pub func name = (self, out string) {
+			return "text"
+		}
+	}
+
+	func main = () {
+		var rules = List<Rule>()
+		rules.push(TextRule())
+
+		var m = Map<string, string>()
+		m.set("a", "1")
+		m.set("b", "2")
+		m.set("c", "3")
+		m.set("d", "4")
+		m.set("e", "5")
+		m.set("f", "6")
+		m.set("g", "7")
+		var first = m.get_or("g", "")
+		Console.write("\{first}\n")
+	}
+	main()
+	t.expect_output("7\n")
+}
+
+pub func test_map_string_struct_stores_and_loads_value_structs = (ref Tester t) {
+	pub mv struct LinkReference {
+		pub mv url = ""
+		pub mv title = ""
+	}
+
+	func main = () {
+		var refs = Map<string, LinkReference>()
+		var r = LinkReference()
+		r.url = "http://example"
+		r.title = "Example"
+		// B1 cutover: LinkReference is mv — Map.set takes a mv TV; the
+		// donor transfers (and is not read again).
+		refs.set("l1", mv r)
+		if refs.has("l1") {
+			var LinkReference got = refs.get_or("l1", LinkReference())
+			Console.write("\{got.url} \{got.title}\n")
+		}
+		Console.write("done\n")
+	}
+	main()
+	t.expect_output("http://example Example\ndone\n")
+}
+
+pub func test_buffer_speaker_field_type_routes_to_handlebuffer_speaker = (ref Tester t) {
+	trait Speaker { func speak = (self, out string) }
+	mv struct Dog: Speaker { func speak = (self, out string) { return "woof" } }
+
+	if true {
+		var list = List<Speaker>()
+		Console.write("ok")
+	}
+	t.expect_output("ok")
+}
+
+pub func test_list_speaker_destroys_class_elements_via_vtable_dispatch = (ref Tester t) {
+	trait Speaker { func speak = (self, out string) }
+	mv struct Dog: Speaker {
+		mv string name
+		func speak = (self, out string) { return self.name.copy() }
+		func #destroy = (ref self) {
+			Console.write("destroying " + self.name)
+		}
+	}
+
+	if true {
+		var pets = List<Speaker>()
+		pets.push(mv Dog("Rex"))
+	}
+	Console.write("\ndone")
+	t.expect_output("destroying Rex\ndone")
+}
+
+// List<Speaker> without a user #destroy still reclaims class fields
+// Dog has no user #destroy, but the class auto-destroy walks its
+// fields (string name) and frees them. With audit on, this would
+// leak without proper destroy dispatch through the vtable.
+pub func test_list_speaker_without_a_user_destroy_still_reclaims_class_fields = (ref Tester t) {
+	trait Speaker { func speak = (self, out string) }
+	mv struct Dog: Speaker {
+		mv string name
+		func speak = (self, out string) { return self.name.copy() }
+	}
+
+	if true {
+		var pets = List<Speaker>()
+		pets.push(mv Dog("Rex"))
+	}
+	Console.write("done")
+	t.expect_output("done")
+}
+
+// Both Dog_destroy and Cat_destroy dispatch through the Speaker vtable
+// destroy slot. Order matches insertion order (the buffer is walked
+// front-to-back on destroy).
+pub func test_list_speaker_with_multiple_conforming_classes_dispatches_each = (ref Tester t) {
+	trait Speaker { func speak = (self, out string) }
+	mv struct Dog: Speaker {
+		mv string name
+		func speak = (self, out string) { return self.name.copy() }
+		func #destroy = (ref self) {
+			Console.write("dog " + self.name)
+		}
+	}
+	mv struct Cat: Speaker {
+		mv string name
+		func speak = (self, out string) { return self.name.copy() }
+		func #destroy = (ref self) {
+			Console.write("cat " + self.name)
+		}
+	}
+
+	if true {
+		var pets = List<Speaker>()
+		pets.push(mv Dog("Rex"))
+		pets.push(mv Cat("Tom"))
+	}
+	Console.write(" done")
+	t.expect_output("dog Rexcat Tom done")
+}
+
+pub func test_method_call_on_a_container_element_receiver_both_backends = (ref Tester t) {
+	trait Rule {
+		func test = (self, string line, out bool)
+	}
+	mv struct HeadingC: Rule {
+		pub func test = (self, string line, out bool) {
+			return line.at_or(0, ' ') == '#'
+		}
+	}
+	struct HeadingV: Rule {
+		pub func test = (self, string line, out bool) {
+			return line.at_or(0, ' ') == '#'
+		}
+	}
+
+	func test = () {
+		var Array<HeadingC> rules = [HeadingC()]
+		if rules.at(0).test("# h") {
+			Console.write_line("heading")
+		}
+	}
+	test()
+	Console.write_line("done")
+	t.expect_output("heading\ndone\n")
+}
+
+// trait slot alongside a container element, both dispatch (B4 handles)
+// The class-era shape borrowed a trait slot FROM a container element
+// (`var Rule p = rules.at(0)`); post-B4 boxing takes ownership and a
+// container element read cannot be boxed (its owner stays behind).
+// The surviving shape: an independent boxed slot plus the container
+// element dispatching through its stored vtable.
+pub func test_trait_slot_alongside_a_container_element_both_dispatch_b4 = (ref Tester t) {
+	trait Rule {
+		func test = (self, string line, out bool)
+	}
+	mv struct HeadingC: Rule {
+		pub func test = (self, string line, out bool) {
+			return line.at_or(0, ' ') == '#'
+		}
+	}
+	struct HeadingV: Rule {
+		pub func test = (self, string line, out bool) {
+			return line.at_or(0, ' ') == '#'
+		}
+	}
+
+	func test = () {
+		var Array<HeadingC> rules = [HeadingC()]
+		var Rule p = HeadingC()
+		if p.test("# h") {
+			Console.write_line("p-ok")
+		}
+		if rules.at_or_panic(0).test("# h") {
+			Console.write_line("elem-ok")
+		}
+	}
+	test()
+	Console.write_line("done")
+	t.expect_output("p-ok\nelem-ok\ndone\n")
+}
+
+pub func test_reassigning_a_trait_slot_keeps_the_container_element_alive = (ref Tester t) {
+	trait Rule {
+		func test = (self, string line, out bool)
+	}
+	mv struct HeadingC: Rule {
+		pub func test = (self, string line, out bool) {
+			return line.at_or(0, ' ') == '#'
+		}
+	}
+	struct HeadingV: Rule {
+		pub func test = (self, string line, out bool) {
+			return line.at_or(0, ' ') == '#'
+		}
+	}
+
+	func test = () {
+		var Array<HeadingC> rules = [HeadingC()]
+		var Rule p = HeadingC()
+		p = HeadingC()
+		if rules.at_or_panic(0).test("# h") {
+			Console.write_line("elem-ok")
+		}
+		if p.test("# h") {
+			Console.write_line("p-ok")
+		}
+	}
+	test()
+	Console.write_line("done")
+	t.expect_output("elem-ok\np-ok\ndone\n")
+}
+
+// The re-boxing loop: each iteration reclaims the previous instance
+// eagerly, and the final instance's anchor lives in the declaration
+// frame so it is destroyed+freed exactly once at function exit.
+pub func test_repeated_stores_into_a_trait_slot_reclaim_cleanly_audit = (ref Tester t) {
+	trait Rule {
+		func test = (self, string line, out bool)
+	}
+	mv struct HeadingC: Rule {
+		pub func test = (self, string line, out bool) {
+			return line.at_or(0, ' ') == '#'
+		}
+	}
+	struct HeadingV: Rule {
+		pub func test = (self, string line, out bool) {
+			return line.at_or(0, ' ') == '#'
+		}
+	}
+
+	func test = () {
+		var Array<HeadingC> rules = [HeadingC()]
+		var Rule p = HeadingC()
+		var i = 0
+		while i < 3 {
+			p = HeadingC()
+			i = i + 1
+		}
+		if p.test("# h") {
+			Console.write_line("p-ok")
+		}
+		if rules.at_or_panic(0).test("# h") {
+			Console.write_line("elem-ok")
+		}
+	}
+	test()
+	Console.write_line("done")
+	t.expect_output("p-ok\nelem-ok\ndone\n")
+}
+
+pub func test_value_struct_backed_trait_local_dispatch_still_takes_its_address = (ref Tester t) {
+	trait Rule {
+		func test = (self, string line, out bool)
+	}
+	mv struct HeadingC: Rule {
+		pub func test = (self, string line, out bool) {
+			return line.at_or(0, ' ') == '#'
+		}
+	}
+	struct HeadingV: Rule {
+		pub func test = (self, string line, out bool) {
+			return line.at_or(0, ' ') == '#'
+		}
+	}
+
+	func test = () {
+		var Rule r = HeadingV()
+		if r.test("# h") {
+			Console.write_line("v-ok")
+		}
+	}
+	test()
+	Console.write_line("done")
+	t.expect_output("v-ok\ndone\n")
+}
+
+// The derive migration (the Comptime II backlog item): `Stringable` /
+// `Equatable` / `Hashable` carry their derivations as `#for`-based
+// reflection default bodies (`META.info(#self).fields`), and conformance
+// without a hand-written method binds the default per conformer. The
+// hardcoded checker synthesis is gone.
+pub func test_attribute_configured_derives_hash_ignore_skips_a_field = (ref Tester t) {
+	t.expect_compiles(
+		"import System
+		"
+		"		@label(\"point\")
+		"		mv struct Pt: Hashable {
+		"			var int x
+		"			@hash_ignore
+		"			var int noise
+		"		}
+		"		func f = () {
+		"			#for field of META.info(Pt).fields {
+		"				if field.has_attr(\"hash_ignore\") {
+		"					Console.write_line(field.name + \" skipped\")
+		"				}
+		"			}
+		"		}",
+	)
+}
+
+// the Hashable default dispatches scalars to uint casts, structs to .hash()
+pub func test_the_hashable_default_dispatches_scalars_to_uint_casts_structs = (ref Tester t) {
+	t.expect_compiles(
+		"mv struct Inner: Hashable {
+		"	var int v
+		"}
+		"mv struct Outer: Hashable {
+		"	var int n
+		"	var bool flag
+		"	var char code
+		"	mv string name
+		"	mv Inner inner
+		"}
+		"pub func main = () {
+		"	var a = Outer(1, true, 'x', \"hi\", Inner(7))
+		"	var b = Outer(1, true, 'x', \"hi\", Inner(7))
+		"	var c = Outer(2, true, 'x', \"hi\", Inner(7))
+		"	Console.write_line(\"\\{a.hash() == b.hash()}\")
+		"	Console.write_line(\"\\{a.hash() != c.hash()}\")
+		"}",
+	)
+}
+
+pub func test_hash_ignore_keeps_an_identity_only_field_out_of_the_hash = (ref Tester t) {
+	mv struct Token: Hashable {
+		var int kind
+		@hash_ignore
+		mv string scratch
+	}
+	func main = () {
+		var a = Token(3, "first")
+		var b = Token(3, "second")
+		var c = Token(4, "first")
+		Console.write_line("\{a.hash() == b.hash()}")
+		Console.write_line("\{a.hash() != c.hash()}")
+	}
+	main()
+	t.expect_output("true\ntrue\n")
+}

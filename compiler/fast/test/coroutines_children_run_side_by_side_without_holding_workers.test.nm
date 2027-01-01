@@ -1,0 +1,63 @@
+import System
+import System::Test
+
+var done = Atomic<int>()
+var ticks = Atomic<int>()
+
+func run_child = () {
+	const res = Process.shell("sleep 0.3; echo ok") !! ProcessOutput()
+	if res.stdout == "ok\n" && res.exit_code == 0 {
+		done.fetch_add(1)
+	}
+}
+
+func stream_child = () {
+	var child = Process(
+		"/bin/sh",
+		["-c", "for i in 1 2 3; do echo $i; sleep 0.1; done"],
+	).spawn() !! return
+	var n = 0
+	var chunk = child.read_stdout() !! ""
+	while chunk.length > 0 {
+		n += chunk.length
+		chunk = child.read_stdout() !! ""
+	}
+	const code = child.wait() !! -1
+	if n == 6 && code == 0 {
+		done.fetch_add(1)
+	}
+}
+
+func status_child = () {
+	const code = Process("sh", ["-c", "sleep 0.2; exit 3"]).status() !! -1
+	if code == 3 {
+		done.fetch_add(1)
+	}
+}
+
+func ticker = () {
+	for i of 0..20 {
+		Time.sleep_ms(10)
+		ticks.fetch_add(1)
+	}
+}
+
+func program = () {
+	var _ = Task.set_pool_size(2)
+	const t0 = Time.now_ms()
+	async {
+		for c of 0..16 {
+			Coroutine(run_child()).start()
+		}
+		Coroutine(stream_child()).start()
+		Coroutine(status_child()).start()
+		Coroutine(ticker()).start()
+	}
+	const elapsed = Time.now_ms() - t0
+	Console.write_line("done \{done.load()}, ticks \{ticks.load()}, overlapped \{elapsed < 1500}")
+}
+
+pub func test_children_run_side_by_side_without_holding_workers = (ref Tester t) {
+	t.expect_output("done 18, ticks 20, overlapped true\n")
+	program()
+}

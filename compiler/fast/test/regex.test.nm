@@ -1,0 +1,1316 @@
+import System
+import System::Test
+
+pub func test_regex_cases_regex_spans = (ref Tester t) {
+	t.expect_error(
+		"const re = Regex.compile(\"(a+)(b)?(c)\")
+		"var spans = List<int>()
+		"var from = 0
+		"while re.spans(\"xaac abc\", from, ref spans) {
+		"	for at of spans {
+		"		Console.write(\"\\{at} \")
+		"	}
+		"	Console.write(\"|\")
+		"	from = spans.at_or(1, 0)
+		"}
+		"Console.write(\"\\{spans.length}\")",
+		"unknown_value",
+		1,
+	)
+}
+
+pub func test_regex_cases_regex_test_literal = (ref Tester t) {
+	t.expect_error(
+		"if Regex.test(\"fox\", \"the quick brown fox\") {
+		"	Console.write(\"yes\")
+		"} else {
+		"	Console.write(\"no\")
+		"}",
+		"unknown_value",
+		1,
+	)
+}
+
+pub func test_regex_cases_regex_test_none = (ref Tester t) {
+	t.expect_error(
+		"if Regex.test(\"cat\", \"the quick brown fox\") {
+		"	Console.write(\"yes\")
+		"} else {
+		"	Console.write(\"no\")
+		"}",
+		"unknown_value",
+		1,
+	)
+}
+
+pub func test_regex_cases_regex_test_class = (ref Tester t) {
+	t.expect_error(
+		"if Regex.test(\"[0-9]+\", \"abc123def\") {
+		"	Console.write(\"digit\")
+		"} else {
+		"	Console.write(\"none\")
+		"}",
+		"unknown_value",
+		1,
+	)
+}
+
+pub func test_regex_cases_regex_test_anchor = (ref Tester t) {
+	t.expect_error(
+		"if Regex.test(\"^hello\", \"hello world\") {
+		"	Console.write(\"anchored\")
+		"} else {
+		"	Console.write(\"no\")
+		"}",
+		"unknown_value",
+		1,
+	)
+}
+
+pub func test_regex_cases_regex_match_first = (ref Tester t) {
+	t.expect_error(
+		"const string m = Regex.match(\"[0-9]+\", \"abc123def456\")
+		"Console.write(m)",
+		"unknown_value",
+		1,
+	)
+}
+
+pub func test_regex_cases_regex_match_none = (ref Tester t) {
+	t.expect_error(
+		"const string m = Regex.match(\"xyz\", \"hello\")
+		"if m.length == 0 {
+		"	Console.write(\"empty\")
+		"} else {
+		"	Console.write(m)
+		"}",
+		"unknown_value",
+		1,
+	)
+}
+
+pub func test_regex_cases_regex_match_word = (ref Tester t) {
+	t.expect_error(
+		"const string m = Regex.match(\"[a-z]+\", \"123 hello 456\")
+		"Console.write(m)",
+		"unknown_value",
+		1,
+	)
+}
+
+pub func test_regex_cases_regex_count_basic = (ref Tester t) {
+	t.expect_error(
+		"const int c = Regex.count(\"ab\", \"ababab\")
+		"Console.write(c.to_string())",
+		"unknown_value",
+		1,
+	)
+}
+
+pub func test_regex_cases_regex_count_none = (ref Tester t) {
+	t.expect_error(
+		"const int c = Regex.count(\"xyz\", \"hello world\")
+		"Console.write(c.to_string())",
+		"unknown_value",
+		1,
+	)
+}
+
+pub func test_regex_cases_regex_count_one = (ref Tester t) {
+	t.expect_error(
+		"const int c = Regex.count(\"fox\", \"the quick brown fox\")
+		"Console.write(c.to_string())",
+		"unknown_value",
+		1,
+	)
+}
+
+pub func test_regex_cases_regex_count_class = (ref Tester t) {
+	t.expect_error(
+		"const int c = Regex.count(\"[0-9]+\", \"abc123def456ghi789\")
+		"Console.write(c.to_string())",
+		"unknown_value",
+		1,
+	)
+}
+
+pub func test_regex_cases_regex_count_alt = (ref Tester t) {
+	t.expect_error(
+		"const int c = Regex.count(\"cat|dog\", \"cat and dog and cat\")
+		"Console.write(c.to_string())",
+		"unknown_value",
+		1,
+	)
+}
+
+pub func test_regex_cases_regex_count_overlap = (ref Tester t) {
+	t.expect_error(
+		"const int c = Regex.count(\"aa\", \"aaaa\")
+		"Console.write(c.to_string())",
+		"unknown_value",
+		1,
+	)
+}
+
+pub func test_regex_cases_regex_replace_basic = (ref Tester t) {
+	t.expect_error(
+		"const string r = Regex.replace_all(\"o\", \"foo boo moo\", \"0\")
+		"Console.write(r)",
+		"unknown_value",
+		1,
+	)
+}
+
+pub func test_regex_cases_regex_replace_none = (ref Tester t) {
+	t.expect_error(
+		"const string r = Regex.replace_all(\"xyz\", \"hello world\", \"0\")
+		"Console.write(r)",
+		"unknown_value",
+		1,
+	)
+}
+
+pub func test_regex_cases_regex_replace_empty = (ref Tester t) {
+	t.expect_error(
+		"const string r = Regex.replace_all(\" \", \"a b c\", \"\")
+		"Console.write(r)",
+		"unknown_value",
+		1,
+	)
+}
+
+pub func test_regex_cases_regex_replace_multi = (ref Tester t) {
+	t.expect_error(
+		"const string r = Regex.replace_all(\"fox\", \"the fox and the fox\", \"DOG\")
+		"Console.write(r)",
+		"unknown_value",
+		1,
+	)
+}
+
+pub func test_regex_cases_regex_replace_class = (ref Tester t) {
+	t.expect_error(
+		"const string r = Regex.replace_all(\"[0-9]\", \"a1b2c3\", \"X\")
+		"Console.write(r)",
+		"unknown_value",
+		1,
+	)
+}
+
+pub func test_regex_cases_regex_replace_alt = (ref Tester t) {
+	t.expect_error(
+		"const string r = Regex.replace_all(\"cat|dog\", \"cat and dog\", \"ANIMAL\")
+		"Console.write(r)",
+		"unknown_value",
+		1,
+	)
+}
+
+pub func test_regex_cases_regex_replace_consec = (ref Tester t) {
+	t.expect_error(
+		"const string r = Regex.replace_all(\"ab\", \"ababc\", \"X\")
+		"Console.write(r)",
+		"unknown_value",
+		1,
+	)
+}
+
+pub func test_regex_cases_regex_replace_empty_input = (ref Tester t) {
+	t.expect_error(
+		"const string r = Regex.replace_all(\"x\", \"\", \"y\")
+		"Console.write(r)",
+		"unknown_value",
+		1,
+	)
+}
+
+pub func test_regex_cases_regex_prefilter_opt_group_count = (ref Tester t) {
+	t.expect_error(
+		"Console.write(Regex.count(\"(ab)?c\", \"c ab c x\").to_string())",
+		"unknown_value",
+		1,
+	)
+}
+
+pub func test_regex_cases_regex_prefilter_star_group_count = (ref Tester t) {
+	t.expect_error(
+		"Console.write(Regex.count(\"(ab)*c\", \"c abc ababc\").to_string())",
+		"unknown_value",
+		1,
+	)
+}
+
+pub func test_regex_cases_regex_prefilter_group_alt_count = (ref Tester t) {
+	t.expect_error(
+		"Console.write(Regex.count(\"(x|y)z\", \"xz yz zz\").to_string())",
+		"unknown_value",
+		1,
+	)
+}
+
+pub func test_regex_cases_regex_prefilter_chained_opt_count = (ref Tester t) {
+	t.expect_error(
+		"Console.write(Regex.count(\"(a)?(b)?c\", \"c bc ac abc\").to_string())",
+		"unknown_value",
+		1,
+	)
+}
+
+pub func test_regex_cases_regex_prefilter_opt_literal_count = (ref Tester t) {
+	t.expect_error(
+		"Console.write(Regex.count(\"a?b\", \"b ab aab\").to_string())",
+		"unknown_value",
+		1,
+	)
+}
+
+pub func test_regex_cases_regex_prefilter_opt_class_count = (ref Tester t) {
+	t.expect_error(
+		"Console.write(Regex.count(\"[ab]?c\", \"c ac xbc\").to_string())",
+		"unknown_value",
+		1,
+	)
+}
+
+pub func test_regex_cases_regex_prefilter_opt_shorthand_count = (ref Tester t) {
+	t.expect_error(
+		"Console.write(Regex.count(\"\\\\d?x\", \"x 3x\").to_string())",
+		"unknown_value",
+		1,
+	)
+}
+
+pub func test_regex_cases_regex_prefilter_lazy_opt_count = (ref Tester t) {
+	t.expect_error(
+		"Console.write(Regex.count(\"a??b\", \"b ab\").to_string())",
+		"unknown_value",
+		1,
+	)
+}
+
+pub func test_regex_cases_regex_prefilter_plus_count = (ref Tester t) {
+	t.expect_error(
+		"Console.write(Regex.count(\"a+b\", \"b xab aab\").to_string())",
+		"unknown_value",
+		1,
+	)
+}
+
+pub func test_regex_cases_regex_prefilter_opt_cr_text = (ref Tester t) {
+	t.expect_error(
+		"if Regex.test(\"\\r?\\n\", \"line1\\nline2\") {
+		"	Console.write(\"blank\")
+		"} else {
+		"	Console.write(\"none\")
+		"}",
+		"unknown_value",
+		1,
+	)
+}
+
+pub func test_regex_cases_regex_prefilter_anchor_count = (ref Tester t) {
+	t.expect_error(
+		"Console.write(Regex.count(\"^ab\", \"ab ab\").to_string())",
+		"unknown_value",
+		1,
+	)
+}
+
+pub func test_regex_cases_regex_prefilter_neg_class_count = (ref Tester t) {
+	t.expect_error(
+		"Console.write(Regex.count(\"[^a]b\", \"bb cb ab xb\").to_string())",
+		"unknown_value",
+		1,
+	)
+}
+
+pub func test_regex_cases_regex_prefilter_wildcard_count = (ref Tester t) {
+	t.expect_error(
+		"Console.write(Regex.count(\".b\", \"ab bb\").to_string())",
+		"unknown_value",
+		1,
+	)
+}
+
+pub func test_regex_cases_regex_prefilter_fasta_clean = (ref Tester t) {
+	t.expect_error(
+		"const string r = Regex.replace_all(\"(>[^\\n]+)?\\n\", \">one\\nACGT\\n>two\\nTGCA\\n\", \"\")
+		"Console.write(r)",
+		"unknown_value",
+		1,
+	)
+}
+
+pub func test_regex_cases_regex_escape_control = (ref Tester t) {
+	t.expect_error(
+		"Console.write(\"\\{Regex.test(\"\\\\r\\\\n|\\\\n\", \"line1\\nline2\")}\\n\")
+		"Console.write(\"\\{Regex.count(\"\\\\t\", \"a\\tb\")}\\n\")
+		"Console.write(\"\\{Regex.count(\"[\\\\r]\", \"a\\rb\")}\\n\")
+		"Console.write(\"\\{Regex.test_ci(\"car\\\\r\", \"car\\r\")}\\n\")
+		"Console.write(\"\\{Regex.count(\"\\\\rz\", \"arz\")}\\n\")",
+		"unknown_value",
+		1,
+	)
+}
+
+pub func test_regex_cases_regex_escape_prefilter = (ref Tester t) {
+	t.expect_error(
+		"Console.write(\"\\{Regex.count(\"(\\\\r)?\\\\n\", \"a\\rb\\nc\\nd\")}\\n\")
+		"Console.write(\"\\{Regex.count(\"\\\\t+\", \"x\\t\\ty\")}\\n\")",
+		"unknown_value",
+		1,
+	)
+}
+
+pub func test_regex_cases_regex_escape_literal_letter = (ref Tester t) {
+	t.expect_error(
+		"Console.write(\"\\{Regex.test(\"val\\\\z\", \"valz\")}\\n\")",
+		"unknown_value",
+		1,
+	)
+}
+
+pub func test_regex_cases_regex_noncap_match = (ref Tester t) {
+	t.expect_error(
+		"if Regex.test(\"(?:ab)+\", \"xababy\") {
+		"	Console.write(\"yes\")
+		"} else {
+		"	Console.write(\"no\")
+		"}",
+		"unknown_value",
+		1,
+	)
+}
+
+pub func test_regex_cases_regex_noncap_capture_indices = (ref Tester t) {
+	t.expect_error(
+		"var List<string> dst = List<string>()
+		"if Regex.captures(\"(?:a)(b)(c)\", \"abc\", ref dst) {
+		"	if dst.length == 3 {
+		"		Console.write(dst.at(0))
+		"		Console.write(\":\")
+		"		Console.write(dst.at(1))
+		"		Console.write(\":\")
+		"		Console.write(dst.at(2))
+		"	}
+		"}",
+		"unknown_value",
+		2,
+	)
+}
+
+pub func test_regex_cases_regex_noncap_quantified = (ref Tester t) {
+	t.expect_error(
+		"Console.write(Regex.match(\"(?:ab)+\", \"zzababzz\"))",
+		"unknown_value",
+		1,
+	)
+}
+
+pub func test_regex_cases_regex_noncap_alt = (ref Tester t) {
+	t.expect_error(
+		"const string r = Regex.replace_all(\"(?:cat|dog)\", \"cat and dog\", \"X\")
+		"Console.write(r)",
+		"unknown_value",
+		1,
+	)
+}
+
+pub func test_regex_cases_regex_noncap_counted = (ref Tester t) {
+	t.expect_error(
+		"Console.write(Regex.match(\"(?:ab){2,3}\", \"zzabababzz\"))",
+		"unknown_value",
+		1,
+	)
+}
+
+pub func test_regex_cases_regex_counted_exact = (ref Tester t) {
+	t.expect_error(
+		"Console.write(Regex.match(\"[0-9]{3}\", \"a12345\"))",
+		"unknown_value",
+		1,
+	)
+}
+
+pub func test_regex_cases_regex_counted_min = (ref Tester t) {
+	t.expect_error(
+		"Console.write(Regex.match(\"a{2,}\", \"xaaaa\"))",
+		"unknown_value",
+		1,
+	)
+}
+
+pub func test_regex_cases_regex_counted_range = (ref Tester t) {
+	t.expect_error(
+		"Console.write(Regex.match(\"[0-9]{2,3}\", \"a12345\"))",
+		"unknown_value",
+		1,
+	)
+}
+
+pub func test_regex_cases_regex_counted_lazy = (ref Tester t) {
+	t.expect_error(
+		"Console.write(Regex.match(\"[0-9]{2,3}?\", \"a12345\"))",
+		"unknown_value",
+		1,
+	)
+}
+
+pub func test_regex_cases_regex_counted_nullable = (ref Tester t) {
+	t.expect_error(
+		"Console.write(Regex.count(\"a{0,2}b\", \"b ab aab\").to_string())",
+		"unknown_value",
+		1,
+	)
+}
+
+pub func test_regex_cases_regex_counted_fail = (ref Tester t) {
+	t.expect_error(
+		"if Regex.test(\"a{5}\", \"aaaa\") {
+		"	Console.write(\"yes\")
+		"} else {
+		"	Console.write(\"no\")
+		"}",
+		"unknown_value",
+		1,
+	)
+}
+
+pub func test_regex_cases_regex_counted_scheme = (ref Tester t) {
+	t.expect_error(
+		"Console.write(Regex.match(\"[a-z][a-z0-9+.-]{1,31}\", \"scheme+ext\"))",
+		"unknown_value",
+		1,
+	)
+}
+
+pub func test_regex_cases_regex_counted_exact_stop = (ref Tester t) {
+	t.expect_error(
+		"Console.write(Regex.match(\"[a-z]{2}\", \"abcdef\"))",
+		"unknown_value",
+		1,
+	)
+}
+
+pub func test_regex_cases_regex_lookbehind_pos = (ref Tester t) {
+	t.expect_error(
+		"Console.write(Regex.count(\"(?<=a)b\", \"ab ab cb\").to_string())",
+		"unknown_value",
+		1,
+	)
+}
+
+pub func test_regex_cases_regex_lookbehind_neg = (ref Tester t) {
+	t.expect_error(
+		"Console.write(Regex.replace_all(\"(?<!a)b\", \"ab cb\", \"X\"))",
+		"unknown_value",
+		1,
+	)
+}
+
+pub func test_regex_cases_regex_lookahead_pos = (ref Tester t) {
+	t.expect_error(
+		"if Regex.test(\"foo(?=bar)\", \"foobar\") {
+		"	Console.write(\"yes\")
+		"} else {
+		"	Console.write(\"no\")
+		"}",
+		"unknown_value",
+		1,
+	)
+}
+
+pub func test_regex_cases_regex_lookahead_neg = (ref Tester t) {
+	t.expect_error(
+		"if Regex.test(\"foo(?!bar)\", \"foobaz\") {
+		"	Console.write(\"yes\")
+		"} else {
+		"	Console.write(\"no\")
+		"}",
+		"unknown_value",
+		1,
+	)
+}
+
+pub func test_regex_cases_regex_lookbehind_split = (ref Tester t) {
+	t.expect_error(
+		"const string r = Regex.replace_all(\"(?<!-)[|]\", \"a|b|-|c\", \"/\")
+		"Console.write(r)",
+		"unknown_value",
+		1,
+	)
+}
+
+pub func test_regex_cases_regex_lookbehind_widths = (ref Tester t) {
+	t.expect_error(
+		"Console.write_line(Regex.replace_all(\"(?<=a{2,3})b\", \"ab aab aaab\", \"X\"))
+		"Console.write_line(Regex.replace_all(\"(?<=x+)b\", \"b xb xxxb\", \"X\"))
+		"Console.write_line(Regex.replace_all(\"(?<=(ab|c))d\", \"abd cd bd\", \"X\"))
+		"Console.write(Regex.replace_all(\"(?<!foo|b)r\", \"foor br ar\", \"X\"))",
+		"unknown_value",
+		1,
+	)
+}
+
+pub func test_regex_cases_regex_alt_continuation = (ref Tester t) {
+	t.expect_error(
+		"var RegexMatch m = RegexMatch()
+		"Regex.find(\"(head|header)(\\\\s|$|>)\", \"header>\", ref m)
+		"Console.write(\"\\{m.found} [\\{m.text}]\\n\")",
+		"unknown_type",
+		1,
+	)
+}
+
+pub func test_regex_cases_regex_alt_captures = (ref Tester t) {
+	t.expect_error(
+		"var List<string> caps = List<string>()
+		"var bool ok = Regex.captures(\"(head|header)(\\\\s|$|>)\", \"<header>\", ref caps)
+		"var string joined = \"\"
+		"for c of caps {
+		"	joined = joined + \"[\" + c + \"]\"
+		"}
+		"Console.write(\"\\{ok} \\{joined}\\n\")",
+		"unknown_value",
+		2,
+	)
+}
+
+pub func test_regex_cases_regex_alt_leftmost = (ref Tester t) {
+	t.expect_error(
+		"var List<string> caps = List<string>()
+		"var bool ok = Regex.captures(\"(head|header)\", \"header\", ref caps)
+		"var string joined = \"\"
+		"for c of caps {
+		"	joined = joined + \"[\" + c + \"]\"
+		"}
+		"Console.write(\"\\{ok} \\{joined}\\n\")",
+		"unknown_value",
+		2,
+	)
+}
+
+pub func test_regex_cases_regex_alt_quantified = (ref Tester t) {
+	t.expect_error(
+		"Console.write(\"\\{Regex.test(\"^(head|header)+$\", \"headerhead\")}\\n\")
+		"Console.write(\"\\{Regex.test(\"^(head|header)?er$\", \"header\")}\\n\")
+		"Console.write(\"\\{Regex.test(\"^(head|header)?er$\", \"heade\")}\\n\")",
+		"unknown_value",
+		1,
+	)
+}
+
+pub func test_regex_cases_regex_alt_nested = (ref Tester t) {
+	t.expect_error(
+		"Console.write(\"\\{Regex.test(\"^(a|bc|)x$\", \"bcx\")}\\n\")
+		"Console.write(\"\\{Regex.test(\"^(a|bc|)x$\", \"x\")}\\n\")
+		"Console.write(\"\\{Regex.test(\"^((a|b)c)d$\", \"acd\")}\\n\")",
+		"unknown_value",
+		1,
+	)
+}
+
+pub func test_regex_cases_regex_backref_basic = (ref Tester t) {
+	t.expect_error(
+		"var RegexMatch m = RegexMatch()
+		"Regex.find(\"(ab)\\1341\", \"xababab\", ref m)
+		"Console.write(\"[\" + m.text + \"] \" + \"\\{m.start} \\{m.end}\\n\")
+		"Regex.find(\"(ab)\\1341\", \"xabac\", ref m)
+		"Console.write(\"\\{m.found}\\n\")",
+		"unknown_type",
+		1,
+	)
+}
+
+pub func test_regex_cases_regex_backref_multi = (ref Tester t) {
+	t.expect_error(
+		"var RegexMatch m = RegexMatch()
+		"Regex.find(\"(a)(b)\\1342\\1341\", \"abba\", ref m)
+		"Console.write(\"[\" + m.text + \"]\\n\")
+		"Regex.find(\"(a)(b)\\1342\\1341\", \"abab\", ref m)
+		"Console.write(\"\\{m.found}\\n\")",
+		"unknown_type",
+		1,
+	)
+}
+
+pub func test_regex_cases_regex_backref_alternation = (ref Tester t) {
+	t.expect_error(
+		"Console.write(\"\\{Regex.test(\"(a|b)\\1341\", \"aa\")}\\n\")
+		"Console.write(\"\\{Regex.test(\"(a|b)\\1341\", \"bb\")}\\n\")
+		"Console.write(\"\\{Regex.test(\"(a|b)\\1341\", \"ab\")}\\n\")",
+		"unknown_value",
+		1,
+	)
+}
+
+pub func test_regex_cases_regex_backref_unset = (ref Tester t) {
+	t.expect_error(
+		"Console.write(\"\\{Regex.test(\"(x)?y\\1341z\", \"yz\")}\\n\")
+		"Console.write(\"\\{Regex.test(\"(x)?y\\1341z\", \"xyxz\")}\\n\")",
+		"unknown_value",
+		1,
+	)
+}
+
+pub func test_regex_cases_regex_backref_star = (ref Tester t) {
+	t.expect_error(
+		"var RegexMatch m = RegexMatch()
+		"Regex.find(\"(a)\\1341*\", \"aaa\", ref m)
+		"Console.write(\"[\" + m.text + \"]\\n\")
+		"Regex.find(\"(ab)\\1341+\", \"ababab\", ref m)
+		"Console.write(\"[\" + m.text + \"]\\n\")",
+		"unknown_type",
+		1,
+	)
+}
+
+pub func test_regex_cases_regex_backref_lazy = (ref Tester t) {
+	t.expect_error(
+		"var RegexMatch m = RegexMatch()
+		"Regex.find(\"(a)\\1341+?x\", \"aaax\", ref m)
+		"Console.write(\"[\" + m.text + \"]\\n\")
+		"Regex.find(\"(a)\\1341+?x\", \"aaxaax\", ref m)
+		"Console.write(\"[\" + m.text + \"]\\n\")",
+		"unknown_type",
+		1,
+	)
+}
+
+pub func test_regex_cases_regex_backref_captures = (ref Tester t) {
+	t.expect_error(
+		"var List<string> groups = List<string>()
+		"if Regex.captures(\"([ab])\\1341\", \"abb\", ref groups) {
+		"	if groups.length == 2 {
+		"		Console.write(\"[\" + groups.at(0) + \"] [\" + groups.at(1) + \"]\\n\")
+		"	}
+		"}",
+		"unknown_value",
+		2,
+	)
+}
+
+pub func test_regex_cases_regex_captures_basic = (ref Tester t) {
+	t.expect_error(
+		"var List<string> groups = List<string>()
+		"if Regex.captures(\"a(b)c\", \"xabc\", ref groups) {
+		"	if groups.length == 2 {
+		"		Console.write(\"[\\{groups.at(0)}] [\\{groups.at(1)}]\\n\")
+		"	}
+		"}",
+		"unknown_value",
+		2,
+	)
+}
+
+pub func test_regex_cases_regex_captures_multi = (ref Tester t) {
+	t.expect_error(
+		"var List<string> groups = List<string>()
+		"if Regex.captures(\"([a-z]+)-([0-9]+)\", \"id: ab-12;\", ref groups) {
+		"	if groups.length == 3 {
+		"		Console.write(\"\\{groups.at(0)}|\\{groups.at(1)}|\\{groups.at(2)}\\n\")
+		"	}
+		"}",
+		"unknown_value",
+		2,
+	)
+}
+
+pub func test_regex_cases_regex_captures_alternation = (ref Tester t) {
+	t.expect_error(
+		"var List<string> groups = List<string>()
+		"if Regex.captures(\"(foo|bar)\", \"xbarz\", ref groups) {
+		"	if groups.length == 2 {
+		"		Console.write(\"[\\{groups.at(0)}] [\\{groups.at(1)}]\\n\")
+		"	}
+		"}",
+		"unknown_value",
+		2,
+	)
+}
+
+pub func test_regex_cases_regex_captures_unmatched = (ref Tester t) {
+	t.expect_error(
+		"var List<string> groups = List<string>()
+		"if Regex.captures(\"a(b)?c\", \"ac\", ref groups) {
+		"	if groups.length == 2 {
+		"		Console.write(\"[\\{groups.at(0)}] [\\{groups.at(1)}]\\n\")
+		"	}
+		"}",
+		"unknown_value",
+		2,
+	)
+}
+
+pub func test_regex_cases_regex_captures_repeat_last = (ref Tester t) {
+	t.expect_error(
+		"var List<string> groups = List<string>()
+		"if Regex.captures(\"(a)+\", \"aaa\", ref groups) {
+		"	if groups.length == 2 {
+		"		Console.write(\"[\\{groups.at(0)}] [\\{groups.at(1)}]\\n\")
+		"	}
+		"}",
+		"unknown_value",
+		2,
+	)
+}
+
+pub func test_regex_cases_regex_captures_nested = (ref Tester t) {
+	t.expect_error(
+		"var List<string> groups = List<string>()
+		"if Regex.captures(\"((a)(b))c\", \"abc\", ref groups) {
+		"	var int i = 0
+		"	while i < groups.length; i += 1 {
+		"		Console.write(\"[\\{groups.at(i)}]\")
+		"	}
+		"	Console.write(\"\\n\")
+		"}",
+		"unknown_value",
+		2,
+	)
+}
+
+pub func test_regex_cases_regex_captures_no_match = (ref Tester t) {
+	t.expect_error(
+		"var List<string> groups = List<string>()
+		"if Regex.captures(\"a(b)c\", \"xyz\", ref groups) {
+		"	Console.write(\"matched\\n\")
+		"}
+		"Console.write(\"\\{groups.length}\\n\")",
+		"unknown_value",
+		2,
+	)
+}
+
+pub func test_regex_cases_regex_ci_test = (ref Tester t) {
+	t.expect_error(
+		"Console.write(\"\\{Regex.test(\"hello\", \"HeLLo world\")}\\n\")
+		"Console.write(\"\\{Regex.test_ci(\"hello\", \"HeLLo world\")}\\n\")
+		"Console.write(\"\\{Regex.test_ci(\"world\", \"HeLLo world\")}\\n\")
+		"Console.write(\"\\{Regex.test_ci(\"xyz\", \"HeLLo world\")}\\n\")",
+		"unknown_value",
+		1,
+	)
+}
+
+pub func test_regex_cases_regex_ci_match_find = (ref Tester t) {
+	t.expect_error(
+		"var string m = Regex.match_ci(\"[a-z]+\", \"ABC def\")
+		"Console.write(\"[\" + m + \"]\\n\")
+		"var RegexMatch f = RegexMatch()
+		"Regex.find_ci(\"abc\", \"XAbC\", ref f)
+		"Console.write(\"[\" + f.text + \"] \\{f.start} \\{f.end}\\n\")",
+		"unknown_type",
+		3,
+	)
+}
+
+pub func test_regex_cases_regex_ci_captures = (ref Tester t) {
+	t.expect_error(
+		"var List<string> groups = List<string>()
+		"if Regex.captures_ci(\"(hello)-([a-z]+)\", \"say HELLO-WORLD!\", ref groups) {
+		"	if groups.length == 3 {
+		"		Console.write(\"[\\{groups.at(0)}] [\\{groups.at(1)}] [\\{groups.at(2)}]\\n\")
+		"	}
+		"}",
+		"unknown_value",
+		2,
+	)
+}
+
+pub func test_regex_cases_regex_ci_replace = (ref Tester t) {
+	t.expect_error(
+		"Console.write(Regex.replace_all_ci(\"foo\", \"FOO foo Fo f\", \"bar\"))
+		"Console.write(\"\\n\")",
+		"unknown_value",
+		1,
+	)
+}
+
+pub func test_regex_cases_regex_ci_class = (ref Tester t) {
+	t.expect_error(
+		"Console.write(\"\\{Regex.test_ci(\"[a-c]+\", \"ABC\")}\\n\")
+		"Console.write(\"\\{Regex.test_ci(\"[^a]+\", \"AAA\")}\\n\")
+		"Console.write(\"\\{Regex.test_ci(\"[^a]+\", \"bBb\")}\\n\")",
+		"unknown_value",
+		1,
+	)
+}
+
+pub func test_regex_cases_regex_find_positions = (ref Tester t) {
+	t.expect_error(
+		"var RegexMatch m = RegexMatch()
+		"Regex.find(\"[0-9]+\", \"abc123def456\", ref m)
+		"Console.write(\"\\{m.found} \\{m.start} \\{m.end} \\{m.length} [\\{m.text}]\\n\")",
+		"unknown_type",
+		1,
+	)
+}
+
+pub func test_regex_cases_regex_find_no_match = (ref Tester t) {
+	t.expect_error(
+		"var RegexMatch m = RegexMatch()
+		"m.text = \"stale\"
+		"Regex.find(\"[0-9]+\", \"abc\", ref m)
+		"Console.write(\"\\{m.found} \\{m.start} \\{m.end} \\{m.length} [\\{m.text}]\\n\")",
+		"unknown_type",
+		1,
+	)
+}
+
+pub func test_regex_cases_regex_find_empty_match = (ref Tester t) {
+	t.expect_error(
+		"var RegexMatch m = RegexMatch()
+		"Regex.find(\"x*\", \"ab\", ref m)
+		"Console.write(\"\\{m.found} \\{m.start} \\{m.end} \\{m.length}\\n\")",
+		"unknown_type",
+		1,
+	)
+}
+
+pub func test_regex_cases_regex_find_bookkeeping = (ref Tester t) {
+	t.expect_error(
+		"var string input = \"a1bb22ccc333\"
+		"var RegexMatch m = RegexMatch()
+		"Regex.find(\"[0-9]+\", input, ref m)
+		"var int total = 0
+		"var int offset = 0
+		"while m.found {
+		"	total += m.length
+		"	offset += m.end
+		"	var string rest = input.substring(offset, input.length)
+		"	Regex.find(\"[0-9]+\", rest, ref m)
+		"}
+		"Console.write(\"\\{total}\\n\")",
+		"unknown_type",
+		2,
+	)
+}
+
+pub func test_regex_cases_regex_lazy_dot = (ref Tester t) {
+	t.expect_error(
+		"var RegexMatch m = RegexMatch()
+		"Regex.find(\"a.+?b\", \"aXXbYb\", ref m)
+		"Console.write(\"[\\{m.text}] \\{m.start} \\{m.end}\\n\")
+		"Regex.find(\"a.+b\", \"aXXbYb\", ref m)
+		"Console.write(\"[\\{m.text}] \\{m.start} \\{m.end}\\n\")",
+		"unknown_type",
+		1,
+	)
+}
+
+pub func test_regex_cases_regex_lazy_comment = (ref Tester t) {
+	t.expect_error(
+		"var RegexMatch m = RegexMatch()
+		"Regex.find(\"<!--.+?-->\", \"a<!-- x -->b<!-- y -->c\", ref m)
+		"Console.write(\"[\\{m.text}] \\{m.start} \\{m.end}\\n\")",
+		"unknown_type",
+		1,
+	)
+}
+
+pub func test_regex_cases_regex_lazy_star_optional = (ref Tester t) {
+	t.expect_error(
+		"var RegexMatch m = RegexMatch()
+		"Regex.find(\"a.*?c\", \"abcabc\", ref m)
+		"Console.write(\"[\\{m.text}]\\n\")
+		"Regex.find(\"ab??c\", \"abc\", ref m)
+		"Console.write(\"[\\{m.text}]\\n\")
+		"Regex.find(\"ab?c\", \"abc\", ref m)
+		"Console.write(\"[\\{m.text}]\\n\")",
+		"unknown_type",
+		1,
+	)
+}
+
+pub func test_regex_cases_regex_lazy_star_empty = (ref Tester t) {
+	t.expect_error(
+		"var RegexMatch m = RegexMatch()
+		"Regex.find(\"a*?b\", \"aaab\", ref m)
+		"Console.write(\"[\\{m.text}] \\{m.start} \\{m.end}\\n\")
+		"Regex.find(\"a*?b\", \"bbb\", ref m)
+		"Console.write(\"[\\{m.text}] \\{m.start} \\{m.end}\\n\")",
+		"unknown_type",
+		1,
+	)
+}
+
+pub func test_regex_cases_regex_lazy_group = (ref Tester t) {
+	t.expect_error(
+		"var RegexMatch m = RegexMatch()
+		"Regex.find(\"a+?a\", \"aaa\", ref m)
+		"Console.write(\"[\\{m.text}]\\n\")
+		"Regex.find(\"a+a\", \"aaa\", ref m)
+		"Console.write(\"[\\{m.text}]\\n\")
+		"var List<string> groups = List<string>()
+		"if Regex.captures(\"(a+?)(a*)\", \"aaa\", ref groups) {
+		"	if groups.length == 3 {
+		"		Console.write(\"[\\{groups.at(1)}] [\\{groups.at(2)}]\\n\")
+		"	}
+		"}",
+		"unknown_type",
+		1,
+	)
+}
+
+pub func test_regex_cases_regex_shorthand_digit = (ref Tester t) {
+	t.expect_error(
+		"var RegexMatch m = RegexMatch()
+		"Regex.find(\"\\\\d+\", \"abc 123 def\", ref m)
+		"Console.write(\"[\" + m.text + \"] \" + \"\\{m.start} \\{m.end}\\n\")
+		"Console.write(\"\\{Regex.test(\"\\\\d\", \"x\")}\\n\")",
+		"unknown_type",
+		1,
+	)
+}
+
+pub func test_regex_cases_regex_shorthand_word = (ref Tester t) {
+	t.expect_error(
+		"var RegexMatch m = RegexMatch()
+		"Regex.find(\"\\\\w+\", \"  foo_bar1!  \", ref m)
+		"Console.write(\"[\" + m.text + \"]\\n\")
+		"Console.write(\"\\{Regex.test(\"\\\\w\", \"!\")}\\n\")
+		"Console.write(\"\\{Regex.test(\"\\\\w\", \"_\")}\\n\")",
+		"unknown_type",
+		1,
+	)
+}
+
+pub func test_regex_cases_regex_word_boundary = (ref Tester t) {
+	t.expect_error(
+		"for p of [\"\\\\bcat\\\\b\", \"\\\\Bcat\", \"cat\\\\B\", \"\\\\b[a-z]+\", \"a\\\\b|b\", \"(?:^|x)\\\\bcat\", \"[^c]\\\\b\"] {
+		"	const re = Regex.compile(p)
+		"	var line = \"\"
+		"	for text of [\"cat\", \"a cat.\", \"concat\", \"cat_1\", \"xcat\", \"\"] {
+		"		line += re.replace_all(text, \"#\") + \"|\"
+		"	}
+		"	Console.write_line(line)
+		"}
+		"Console.write_line(\"\\{Regex.test_ci(\"\\\\bCAT\\\\b\", \"a cat\")} \\{Regex.test_ci(\"\\\\Bcat\", \"a cat\")}\")",
+		"unknown_value",
+		2,
+	)
+}
+
+pub func test_regex_cases_regex_backtracks_into_groups = (ref Tester t) {
+	t.expect_error(
+		"for p of [\"(a+)ab\", \"(a|ab)(c|bcd)$\", \"^(\\\\S+), (\\\\S+)$\", \"(?:a|ab){2}c\", \"(x(?:\\\\d|1[0-7]))\\\\]\", \"(a*)+b\", \"(a?)?b\", \"[^[]*\\\\[(x|y)[\\\\],]\", \"[\\\\]a]+\", \"[ -!#-[\\\\]-~]+\", \"(\\\\([^)]*\\\\))?;\", \"(?<=a+)b\", \"^([a-z]*?)(?:@P)?$\", \"(?:ab??)??c\"] {
+		"	const re = Regex.compile(p)
+		"	var line = \"\"
+		"	for text of [\"aaab\", \"abcd\", \"x1, x19\", \"aabc\", \"[x12]\", \"f(a, [b]);\", \"a]\\\"b\", \"x@P\", \"\"] {
+		"		line += re.replace_all(text, \"#\") + \"|\"
+		"	}
+		"	Console.write_line(line)
+		"}",
+		"unknown_value",
+		2,
+	)
+}
+
+pub func test_regex_cases_regex_shorthand_space = (ref Tester t) {
+	t.expect_error(
+		"var RegexMatch m = RegexMatch()
+		"Regex.find(\"\\\\s+\", \"a\\t\\nb c\", ref m)
+		"Console.write(\"[\" + m.text + \"]\\n\")
+		"Console.write(\"\\{Regex.test(\"\\\\s\", \"x\")}\\n\")",
+		"unknown_type",
+		1,
+	)
+}
+
+pub func test_regex_cases_regex_shorthand_complements = (ref Tester t) {
+	t.expect_error(
+		"var RegexMatch m = RegexMatch()
+		"Regex.find(\"\\\\D+\", \"12ab34\", ref m)
+		"Console.write(\"[\" + m.text + \"]\\n\")
+		"Regex.find(\"\\\\W+\", \"ab.-!cd\", ref m)
+		"Console.write(\"[\" + m.text + \"]\\n\")
+		"Regex.find(\"\\\\S+\", \"  xy \", ref m)
+		"Console.write(\"[\" + m.text + \"]\\n\")",
+		"unknown_type",
+		1,
+	)
+}
+
+pub func test_regex_cases_regex_shorthand_in_class = (ref Tester t) {
+	t.expect_error(
+		"var RegexMatch m = RegexMatch()
+		"Regex.find(\"[\\\\d_]+\", \"a 12_4 b\", ref m)
+		"Console.write(\"[\" + m.text + \"]\\n\")
+		"Console.write(\"\\{Regex.test(\"[\\\\s]\", \"x\")}\\n\")",
+		"unknown_type",
+		1,
+	)
+}
+
+pub func test_regex_cases_regex_shorthand_count_replace = (ref Tester t) {
+	t.expect_error(
+		"Console.write(\"\\{Regex.count(\"\\\\d\", \"a1b22c333\")}\\n\")
+		"Console.write(Regex.replace_all(\"\\\\d\", \"a1b22c333\", \"N\"))
+		"Console.write(\"\\n\")",
+		"unknown_value",
+		1,
+	)
+}
+
+pub func test_regex_cases_regex_shorthand_ci = (ref Tester t) {
+	t.expect_error(
+		"var RegexMatch m = RegexMatch()
+		"Regex.find_ci(\"\\\\d+\", \"ab:77\", ref m)
+		"Console.write(\"[\" + m.text + \"]\\n\")
+		"Console.write(\"\\{Regex.test_ci(\"\\\\w\", \"!\")}\\n\")",
+		"unknown_type",
+		1,
+	)
+}
+
+pub func test_regex_cases_regex_shift_and_count = (ref Tester t) {
+	t.expect_error(
+		"Console.write(\"\\{Regex.count(\"agggtaaa|tttaccct\", \"agggtaaatttaccctxxagggtaaa\")} \")
+		"Console.write(\"\\{Regex.count(\"[cgt]gggtaaa|tttaccc[acg]\", \"cgggtaaatttacccaggggtaaa\")} \")
+		"Console.write(\"\\{Regex.count(\"aa\", \"aaaaa\")} \")
+		"Console.write(\"\\{Regex.count(\"ab|c\", \"abcab\")} \")
+		"Console.write(\"\\{Regex.count(\"\\\\.\\\\.\", \"a...b....\")} \")
+		"Console.write(\"\\{Regex.count(\"[^a]b\", \"abxbbb\")}\\n\")",
+		"unknown_value",
+		1,
+	)
+}
+
+pub func test_regex_cases_regex_shift_and_replace = (ref Tester t) {
+	t.expect_error(
+		"Console.write(Regex.replace_all(\"a[NSt]|BY\", \"xaNyBYzat\", \"<2>\") + \"\\n\")
+		"Console.write(Regex.replace_all(\"tHa[Nt]\", \"tHaNtHat\", \"<4>\") + \"\\n\")
+		"Console.write(Regex.replace_all(\"bc\", \"abc\", \"!\") + \"\\n\")
+		"Console.write(Regex.replace_all(\"zz\", \"abc\", \"!\") + \"\\n\")
+		"Console.write(Regex.replace_all_ci(\"ab\", \"xAbyaB\", \"-\") + \"\\n\")",
+		"unknown_value",
+		1,
+	)
+}
+
+pub func test_regex_cases_regex_shift_and_unequal = (ref Tester t) {
+	t.expect_error(
+		"Console.write(\"\\{Regex.count(\"abcd|bc\", \"abcd\")} \")
+		"Console.write(\"\\{Regex.count(\"cat|horse|ox\", \"a horse, a cat and an ox; oxcat\")}\\n\")
+		"Console.write(Regex.replace_all(\"abcd|bc\", \"abcbcd\", \"!\") + \"\\n\")
+		"Console.write(Regex.replace_all(\"ab|abc\", \"abcab\", \"-\") + \"\\n\")
+		"Console.write(Regex.replace_all(\"abc|ab\", \"abcab\", \"-\") + \"\\n\")
+		"Console.write(Regex.replace_all(\"xab|a\", \"xab\", \"!\") + \"\\n\")
+		"Console.write(Regex.replace_all(\"xabq|a\", \"xabz\", \"!\") + \"\\n\")
+		"Console.write(Regex.replace_all(\"abc|a\", \"abd abc\", \"!\") + \"\\n\")
+		"Console.write(Regex.replace_all(\"a|abc\", \"abc\", \"!\") + \"\\n\")",
+		"unknown_value",
+		1,
+	)
+}
+
+pub func test_group_count_ignores_classes_and_escapes = (ref Tester t) {
+	t.expect_error(
+		"var List<string> groups = List<string>()
+		"if Regex.captures(\"\\134([ab](y)\", \"(by\", ref groups) {
+		"	if groups.length == 2 {
+		"		Console.write(\"[\\{groups.at(0)}] [\\{groups.at(1)}]\\n\")
+		"	}
+		"}",
+		"unknown_value",
+		2,
+	)
+}
+
+pub func test_escaped_punctuation_is_structure_escaped_letters_fold = (ref Tester t) {
+	t.expect_error(
+		"Console.write(\"\\{Regex.test_ci(\"\\134(x\\134)\", \"(X)\")}\\n\")
+		"Console.write(\"\\{Regex.test_ci(\"\\134(x\\134)\", \"(x)\")}\\n\")
+		"Console.write(\"\\{Regex.test_ci(\"a\\134qz\", \"AQZ\")}\\n\")",
+		"unknown_value",
+		1,
+	)
+}
+
+pub func test_compiled_regex_cases_rc_methods = (ref Tester t) {
+	t.expect_error(
+		"const re = Regex.compile(\"([a-z]+)=([0-9]+)\")
+		"Console.write(\"\\{re.test(\"x a=1\")} \\{re.test(\"nothing\")} \")
+		"Console.write(re.match(\"x ab=12 c=3\") + \" \")
+		"Console.write(\"\\{re.count(\"a=1 b=2 c\")} \")
+		"Console.write(re.replace_all(\"a=1, b=2\", \"#\") + \" \")
+		"var m = RegexMatch()
+		"re.find(\"-- k=7\", ref m)
+		"Console.write(\"\\{m.found} \\{m.start} \\{m.end} \\{m.length} \\{m.text} \")
+		"var caps = List<string>()
+		"if re.captures(\"set width=80\", ref caps) {
+		"	for c of caps {
+		"		Console.write(\"<\" + c + \">\")
+		"	}
+		"}",
+		"unknown_value",
+		1,
+	)
+}
+
+pub func test_compiled_regex_cases_rc_reuse = (ref Tester t) {
+	t.expect_error(
+		"const re = Regex.compile(\"[0-9]+\")
+		"const inputs = [\"a1\", \"b\", \"c22\", \"\", \"333\"]
+		"for s of inputs {
+		"	Console.write(re.match(s) + \",\")
+		"}",
+		"unknown_value",
+		1,
+	)
+}
+
+pub func test_compiled_regex_cases_rc_ci = (ref Tester t) {
+	t.expect_error(
+		"const re = Regex.compile_ci(\"^hel+o|world\")
+		"Console.write(\"\\{re.test(\"HELLO there\")} \\{re.test(\"a WoRlD\")} \\{re.test(\"say hello\")} \")
+		"Console.write(re.match(\"HeLLo\") + \" \")
+		"Console.write(\"\\{Regex.count_ci(\"ab\", \"AB ab aB x\")} \")
+		"Console.write(Regex.replace_all_ci(\"cat\", \"Cat cAT dog\", \"-\") + \" \")
+		"var m = RegexMatch()
+		"Regex.find_ci(\"B+\", \"aaBbB\", ref m)
+		"Console.write(\"\\{m.start} \\{m.text}\")",
+		"unknown_value",
+		1,
+	)
+}
+
+pub func test_compiled_regex_cases_rc_anchored = (ref Tester t) {
+	t.expect_error(
+		"const tag = Regex.compile(\"^<(a|b|span)>\")
+		"Console.write(\"\\{tag.test(\"<span>x\")} \\{tag.test(\"x<span>\")} \\{tag.test(\"\")} \")
+		"var m = RegexMatch()
+		"tag.find(\"text <a> more\", ref m)
+		"Console.write(\"\\{m.found} \")
+		"tag.find(\"<b> more\", ref m)
+		"Console.write(\"\\{m.found} \\{m.start} \\{m.end} \")
+		"var caps = List<string>()
+		"Console.write(\"\\{tag.captures(\"x <a>\", ref caps)} \\{caps.length} \")
+		"Console.write(\"\\{Regex.count(\"^a\", \"aaa\")} \")
+		"Console.write(Regex.replace_all(\"^a\", \"aaa\", \"-\") + \" \")
+		"Console.write(\"\\{Regex.test(\"^a|^b\", \"ba\")} \\{Regex.test(\"^a|^b\", \"ca\")} \")
+		"Console.write(Regex.match(\"^$\", \"\") + \"|\" + Regex.match(\"^x*\", \"xxy\") + \" \")
+		"Console.write(\"\\{Regex.test(\"^$\", \"a\")}\")",
+		"unknown_value",
+		1,
+	)
+}
+
+pub func test_compiled_regex_cases_rc_partly_anchored = (ref Tester t) {
+	t.expect_error(
+		"var m = RegexMatch()
+		"Regex.find(\"^a|b\", \"xxb\", ref m)
+		"Console.write(\"\\{m.found} \\{m.start} \")
+		"Regex.find(\"(^a)|b\", \"xab\", ref m)
+		"Console.write(\"\\{m.found} \\{m.start} \")
+		"Console.write(\"\\{Regex.count(\"^a|b\", \"abab\")}\")",
+		"function_not_found",
+		1,
+	)
+}
+
+pub func test_compiled_regex_cases_rc_nullable = (ref Tester t) {
+	t.expect_error(
+		"var m = RegexMatch()
+		"Regex.find(\"x*\", \"abc\", ref m)
+		"Console.write(\"\\{m.found} \\{m.start} \\{m.length} \")
+		"Regex.find(\"b*\", \"abc\", ref m)
+		"Console.write(\"\\{m.found} \\{m.start} \\{m.length} \")
+		"Regex.find(\"a|\", \"zza\", ref m)
+		"Console.write(\"\\{m.found} \\{m.start} \\{m.length} \")
+		"Regex.find(\"c?d?\", \"\", ref m)
+		"Console.write(\"\\{m.found} \\{m.start} \")
+		"const opt = Regex.compile(\"(ab)?\")
+		"opt.find(\"xab\", ref m)
+		"Console.write(\"\\{m.found} \\{m.start} \\{m.length} \")
+		"Console.write(\"\\{opt.count(\"xab\")} \")
+		"Console.write(opt.replace_all(\"xab\", \"-\"))",
+		"function_not_found",
+		1,
+	)
+}
+
+pub func test_compiled_regex_cases_rc_prefilter_find = (ref Tester t) {
+	t.expect_error(
+		"var m = RegexMatch()
+		"const re = Regex.compile(\"[0-9]+|z\")
+		"re.find(\"abc 42\", ref m)
+		"Console.write(\"\\{m.start} \\{m.text} \")
+		"re.find(\"abz\", ref m)
+		"Console.write(\"\\{m.start} \\{m.text} \")
+		"re.find(\"abc\", ref m)
+		"Console.write(\"\\{m.found} \\{m.start} \\{m.text}|\")
+		"Regex.find(\"(?=b)b\", \"aab\", ref m)
+		"Console.write(\"\\{m.start} \")
+		"const sh = Regex.compile(\"[\\\\d_]+\")
+		"sh.find(\"a 12_4 b\", ref m)
+		"Console.write(\"\\{m.start} \\{m.text} \\{sh.count(\"a 12_4 b 5\")} \")
+		"Console.write(sh.replace_all(\"a 12_4 b\", \"#\"))",
+		"function_not_found",
+		1,
+	)
+}
+
+pub func test_compiled_regex_in_a_struct_field = (ref Tester t) {
+	t.expect_error(
+		"mv struct Scanner {
+		"	mv tag = Regex.compile(\"^<[a-z]+>\")
+		"	var hits = 0
+		"}
+		"
+		"func scan = (ref Scanner s, string text) {
+		"	var i = 0
+		"	while i < text.length; i += 1 {
+		"		if text.at(i) == '<' {
+		"			const tail = text.substring(i, text.length)
+		"			if s.tag.test(tail) {
+		"				s.hits += 1
+		"			}
+		"		}
+		"	}
+		"}
+		"
+		"var s = Scanner()
+		"scan(ref s, \"a <b> < c <em>x</em> <\")
+		"Console.write(\"\\{s.hits}\\n\")",
+		"unknown_value",
+		2,
+	)
+}
+
+pub func test_every_backend_agrees_with_regexp = (ref Tester t) {
+	t.expect_error(
+		"func show = (string pattern, string input) {
+		"	const re = Regex.compile(pattern)
+		"	var m = RegexMatch()
+		"	re.find(input, ref m)
+		"	var start = -1
+		"	var end = -1
+		"	if m.found {
+		"		start = m.start
+		"		end = m.end
+		"	}
+		"	Console.write(re.match(input) + \"|\\{re.count(input)}|\" + re.replace_all(input, \"#\"))
+		"	Console.write(\"|\\{start}|\\{end};\")
+		"}
+		"
+		"show(\".*stephen\", \"a stephen\\nno\\nxx stephen yy stephen\\nstephen\")
+		"show(\".+x\", \"x\\nax\\nbbx ccx\\n\")
+		"show(\".*?b\", \"aab\\nb\\ncab\")
+		"show(\".*end\", \"x\\nend\\nthe end\")
+		"show(\"[a-z]+ing\", \"Singing; ring ing kinging\")
+		"show(\"[a-z]+ing \", \"go singing now, bring it, ring\")
+		"show(\"[0-9]+px\", \"abc px 12px 3 px 45px\")
+		"show(\"a{2,3}b\", \"aaaab ab aab\")
+		"show(\"\\\\s[a-z]{0,4}ing\\\\s\", \"a running sing ing  ring x\")
+		"show(\"[a-q][^u-z]{3}x\", \"abcdx qrstx ebbbx ax\")
+		"show(\"x[a-z]?y\", \"xy xay xaay\")
+		"show(\"[a-z]*foo\", \"foo afoo bfoofoo\")
+		"show(\"ab.cd\", \"abxcd ab\\ncd abcd abccd\")
+		"show(\".*[0-9]\", \"ab\\n5c\\nxy9\\nq\")
+		"show(\".+[xy]\", \"x\\nay\\nbbx ccy\\nx\")",
+		"unknown_value",
+		2,
+	)
+}

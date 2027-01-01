@@ -1,0 +1,14 @@
+import System
+import System::Test
+
+func program = () {
+	Console.write_line(LATE_COMPOSED)
+}
+
+pub const LATE_A = "hel"
+pub const LATE_COMPOSED = LATE_A + "lo"
+
+pub func test_check_composed_string_const_declared_later_in_the_file = (ref Tester t) {
+	t.expect_output("hello\n")
+	program()
+}

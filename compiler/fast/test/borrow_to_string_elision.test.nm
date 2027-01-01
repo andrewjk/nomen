@@ -1,0 +1,86 @@
+import System
+import System::Test
+
+pub func test_elided_borrow_through_a_field_receiver_self_name = (ref Tester t) {
+	func consume = (string s, out int) {
+		return s.length
+	}
+
+	mv struct Box {
+		mv string name
+		pub func show = (self) {
+			Console.write_line(consume(self.name.to_string()).to_string())
+			Console.write_line(self.name)
+		}
+	}
+
+	func main = () {
+		var b = Box("carton")
+		b.show()
+	}
+	main()
+	t.expect_output("6\ncarton\n")
+}
+
+pub func test_elided_call_arg_one_strdup_total_the_owned_declaration = (ref Tester t) {
+	func consume = (string s, out int) {
+		return s.length
+	}
+
+	func main = () {
+		var s = "hello".to_string()
+
+		var n = consume(s.to_string())
+		Console.write(n.to_string())
+	}
+	main()
+	t.expect_output("5")
+}
+
+pub func test_concat_operand_the_copy_and_its_post_concat_free_disappear = (ref Tester tester) {
+	func consume = (string s, out int) {
+		return s.length
+	}
+
+	func main = () {
+		var s = "hello".to_string()
+
+		var t = "x" + s.to_string()
+		Console.write(t)
+	}
+	main()
+	tester.expect_output("xhello")
+}
+
+pub func test_view_params_are_outside_the_tranche_copies_stay = (ref Tester t) {
+	func show_view = (view string v, out int) {
+		return v.length
+	}
+
+	func main = () {
+		var s = "hello".to_string()
+		var a = show_view(s.to_string())
+		Console.write(a.to_string())
+	}
+	main()
+	t.expect_output("5")
+}
+
+// int receiver to_string is untouched: its temp is still hoisted and freed
+pub func test_int_receiver_to_string_is_untouched_its_temp_is_still_hoisted = (ref Tester t) {
+	var n = 41
+	Console.write(n.to_string())
+	t.expect_output("41")
+}
+
+pub func test_interpolation_argument_the_copy_and_its_free_disappear = (ref Tester t) {
+	func greet = (string name, out string) {
+		return "hello \{name}!"
+	}
+
+	func main = () {
+		Console.write(greet("pat"))
+	}
+	main()
+	t.expect_output("hello pat!")
+}

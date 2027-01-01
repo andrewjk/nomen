@@ -1,0 +1,104 @@
+import System
+import System::Test
+
+// Every store in these loops could be mistaken for one that leaves the
+// list headers alone, or the other way round.
+pub func test_loops_that_change_the_fields_they_read = (ref Tester t) {
+	mv struct Pair {
+		mv a = List<int>()
+		mv b = List<int>()
+		var limit = 0
+	}
+	func shrink = (ref Pair p, out int) {
+		var i = 0
+		var n = 0
+		while i < p.limit && i < p.a.length {
+			p.a.set(i, p.a.at(i) + 1)
+			if p.a.at(i) > 3 {
+				p.limit = p.limit - 1
+			}
+			n += 1
+			i += 1
+		}
+		return n
+	}
+	func grow = (ref Pair p, int most, out int) {
+		var i = 0
+		while i < p.b.length && p.b.length < most {
+			p.b.push(p.b.at(i) * 2)
+			i += 1
+		}
+		return p.b.length
+	}
+	func bump = (ref List<int> row, ref List<int> totals, int by) {
+		for j of 0..row.length {
+			row.set(j, row.at(j) + by)
+			if j < totals.length {
+				totals.set(j, totals.at(j) + row.at(j))
+			}
+		}
+	}
+	func fill = (ref List<int> to, List<int> from, out int) {
+		var n = 0
+		for i of 0..to.length {
+			if i < from.length {
+				to.set(i, from.at(i))
+				n += to.at(i)
+			}
+		}
+		return n
+	}
+	var p = Pair()
+	for i of 0..6 {
+		p.a.push(i)
+	}
+	p.limit = 6
+	Console.write_line("\{shrink(ref p)} \{p.limit} \{p.a.at_or(3, -1)}")
+	p.b.push(1)
+	p.b.push(3)
+	Console.write_line("\{grow(ref p, 9)} \{p.b.at_or(8, -1)}")
+	var totals = List<int>()
+	totals.push(0)
+	totals.push(0)
+	for i of 0..3 {
+		bump(ref p.b, ref totals, i)
+	}
+	Console.write_line("\{totals.at_or(0, -1)} \{totals.at_or(1, -1)} \{p.b.at_or(2, -1)}")
+	Console.write_line("\{fill(ref p.a, p.b)} \{p.a.at_or(5, -1)}")
+	t.expect_output("5 4 4\n9 16\n7 13 5\n46 15\n")
+}
+
+pub func test_float_lists_with_literals_in_the_loop = (ref Tester t) {
+	mv struct Wave {
+		mv y = List<float>()
+		mv v = List<float>()
+	}
+	func step = (ref Wave w, float dt) {
+		var i = 0
+		while i < w.y.length && i < w.v.length {
+			w.v.set(i, w.v.at(i) * 0.75 - w.y.at(i) * 1.3)
+			w.y.set(i, w.y.at(i) + w.v.at(i) * dt)
+			if w.y.at(i) < -0.2 {
+				w.y.set(i, 0.1)
+			}
+			i += 1
+		}
+	}
+	var w = Wave()
+	for i of 0..5 {
+		w.y.push((i as float) * 0.3)
+		w.v.push(0.7)
+	}
+	for _ of 0..40 {
+		step(ref w, 0.25)
+	}
+	var sum = 0.0
+	for i of 0..w.y.length {
+		if i >= w.v.length {
+			break
+		}
+		sum += w.y.at(i) * 100.0 + w.v.at(i)
+	}
+	Console.write_line("\{(sum * 1000.0) as int}")
+	t.expect_output("-512\n")
+}

@@ -1,0 +1,169 @@
+import System
+import System::Test
+
+pub func test_a_cancelled_thread_leaves_its_loop_through = (ref Tester tester) {
+	func endless = (out int ! Cancelled) {
+		var spins = 0
+		while true {
+			Task.check_cancelled()!
+			spins += 1
+		}
+		return spins
+	}
+
+	func main = () {
+		async {
+			var t = Thread(endless()).start()
+			Time.sleep_ms(20)
+			t.cancel()
+			match t.result() {
+				case .ok(v) -> Console.write_line("finished")
+				case .fail(e) -> Console.write_line("stopped")
+			}
+		}
+		async(timeout = 30) {
+			var _ = Thread(endless()).start()
+		}
+		Console.write_line("done")
+	}
+	main()
+	tester.expect_output("stopped\ndone\n")
+}
+
+pub func test_outside_any_task_it_succeeds = (ref Tester t) {
+	func crunch = (int n, out int ! Cancelled) {
+		var total = 0
+		for i of 0..n {
+			Task.check_cancelled()!
+			total += i
+		}
+		return total
+	}
+
+	func main = () {
+		Console.write_line("\{Task.current_cancelled()}")
+		Console.write_line("\{crunch(10) !! -1}")
+	}
+	main()
+	t.expect_output("false\n45\n")
+}
+
+pub func test_a_cancelled_sleeper_leaves_its_loop_through = (ref Tester tester) {
+	func watch = (out int ! Cancelled) {
+		var polls = 0
+		while true {
+			polls += 1
+			Task.sleep_ms(5)!
+		}
+		return polls
+	}
+
+	func main = () {
+		async {
+			var t = Thread(watch()).start()
+			Time.sleep_ms(30)
+			t.cancel()
+			match t.result() {
+				case .ok(v) -> Console.write_line("finished")
+				case .fail(e) -> Console.write_line("stopped")
+			}
+			var c = Coroutine(watch()).start()
+			Time.sleep_ms(30)
+			c.cancel()
+			match c.result() {
+				case .ok(v) -> Console.write_line("finished")
+				case .fail(e) -> Console.write_line("stopped")
+			}
+		}
+		Console.write_line("done")
+	}
+	main()
+	tester.expect_output("stopped\nstopped\ndone\n")
+}
+
+pub func test_outside_any_task_it_sleeps_and_succeeds = (ref Tester t) {
+	func nap = (out int ! Cancelled) {
+		Task.sleep_ms(10)!
+		return 7
+	}
+
+	func main = () {
+		Console.write_line("\{nap() !! -1}")
+	}
+	main()
+	t.expect_output("7\n")
+}
+
+pub func test_the_failure_becomes_the_enclosing_result_s_fail = (ref Tester t) {
+	error AError {
+		case a
+	}
+
+	error BError {
+		case b
+	}
+
+	func check_a = (int n, out ! AError) {
+		if n == 1 {
+			return .a
+		}
+	}
+
+	func one = (int n, out int ! AError) {
+		check_a(n)!
+		return n * 2
+	}
+
+	func two = (int n, out string ! AError, BError) {
+		check_a(n)!
+		if n == 2 {
+			return BError.b
+		}
+		return "s \{n}"
+	}
+
+	func main = () {
+		Console.write_line("\{one(3) !! -1}")
+		Console.write_line("\{one(1) !! -1}")
+		Console.write_line(two(3) !! "none")
+		match two(1) {
+			case .ok(v) -> Console.write_line(v)
+			case .fail(e) {
+				match e {
+					case .AError(x) -> Console.write_line("a")
+					case .BError(x) -> Console.write_line("b")
+				}
+			}
+		}
+		Console.write_line(two(2) !! "none")
+	}
+	main()
+	t.expect_output("6\n-1\ns 3\na\nnone\n")
+}
+
+pub func test_a_unit_function_that_falls_off_its_end_is_ok_on_every_backend = (ref Tester t) {
+	error AError {
+		case a
+	}
+
+	func check_a = (int n, out ! AError) {
+		if n == 1 {
+			return .a
+		}
+	}
+
+	func run = (int n, out ! AError) {
+		check_a(n)!
+		Console.write_line("passed \{n}")
+	}
+
+	func main = () {
+		var _ = run(3)
+		match check_a(3) {
+			case .ok -> Console.write_line("ok")
+			case .fail(e) -> Console.write_line("fail")
+		}
+	}
+	main()
+	t.expect_output("passed 3\nok\n")
+}

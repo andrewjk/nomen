@@ -1,0 +1,107 @@
+import System
+import System::Test
+
+pub func test_linkedlist_exact_count_add_tracks_at_discharges = (ref Tester t) {
+	var l = LinkedList<int>()
+	l.add(5)
+	var int a = l.at(0)
+	l.add(6)
+	var int b = l.at(1)
+	Console.write("\{a} \{b}")
+	t.expect_output("5 6")
+}
+
+// LinkedList exact count: add tracks, at discharges
+pub func test_linkedlist_exact_count_add_tracks_at_discharges_2 = (ref Tester t) {
+	t.expect_error(
+		"var l = LinkedList<int>()
+		"l.add(5)
+		"var int a = l.at(1)",
+		"parameter_constraint_not_verified",
+		3,
+	)
+}
+
+pub func test_tree_exact_count_add_tracks_at_discharges = (ref Tester tester) {
+	var t = Tree<int>()
+	t.add(5)
+	t.add(6)
+	var int a = t.at(1)
+	Console.write("\{a}")
+	tester.expect_output("6")
+}
+
+// Tree exact count: add tracks, at discharges
+pub func test_tree_exact_count_add_tracks_at_discharges_2 = (ref Tester t) {
+	t.expect_error(
+		"var t = Tree<int>()
+		"t.add(5)
+		"var int a = t.at(1)",
+		"parameter_constraint_not_verified",
+		3,
+	)
+}
+
+pub func test_link_setters_keep_the_exact_count_fact = (ref Tester t) {
+	var l = LinkedList<int>()
+	l.add(5)
+	l.set_next(0, -1)
+	var int a = l.at(0)
+	Console.write("\{a}")
+	t.expect_output("5")
+}
+
+pub func test_count_guards_discharge_equality_and_lower_bound = (ref Tester t) {
+	var l = LinkedList<int>()
+	l.add(5)
+	l.add(6)
+	if l.count == 2 {
+		var int a = l.at(1)
+		Console.write("\{a}")
+	}
+	t.expect_output("6")
+}
+
+// count guards discharge (equality and lower bound)
+pub func test_count_guards_discharge_equality_and_lower_bound_2 = (ref Tester t) {
+	t.expect_error(
+		"import System
+		"pub func main = (Tree<int> t: t.count > 0) {
+		"	var int a = t.at(0)
+		"	Console.write(\"\\{a}\")
+		"}",
+		"main_parameters",
+		2,
+	)
+}
+
+pub func test_contract_free_reads_at_or_at_or_panic_need_no_facts = (ref Tester t) {
+	t.expect_error(
+		"import System
+		"pub func main = (LinkedList<int> l: l.count == 0, Tree<int> t: t.count == 0) {
+		"	var int a = l.at_or(0, 7)
+		"	var int b = t.at_or(1, 9)
+		"	var int c = l.at_or_panic(0)
+		"	Console.write(\"\\{a} \\{b} \\{c}\")
+		"}",
+		"main_parameters",
+		2,
+	)
+}
+
+pub func test_runtime_tree_at_or_falls_back_and_reads_in_range = (ref Tester tester) {
+	var t = Tree<int>()
+	t.add(11)
+	var int a = t.at_or(0, 7)
+	var int b = t.at_or(5, 7)
+	Console.write("\{a} \{b}")
+	tester.expect_output("11 7")
+}
+
+pub func test_runtime_linkedlist_at_or_panic_reads_in_range = (ref Tester t) {
+	var l = LinkedList<int>()
+	l.add(4)
+	l.add(5)
+	Console.write("\{l.at_or_panic(1)}")
+	t.expect_output("5")
+}

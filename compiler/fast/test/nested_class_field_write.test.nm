@@ -1,0 +1,55 @@
+import System
+import System::Test
+
+pub func test_string_literal_assigned_into_a_mv_class_field = (ref Tester t) {
+	mv struct Inner { mv s = "" }
+	mv struct A { mv x = Inner() }
+
+	var a = A()
+	a.x.s = "value one"
+	Console.write_line(a.x.s)
+	t.expect_output("value one\n")
+}
+
+// Landed with the B1 backend cutover: the nested-hop store strdups and
+// the scope-exit destroy frees it.
+pub func test_heap_string_assigned_into_a_mv_class_field = (ref Tester t) {
+	mv struct Inner { mv s = "" }
+	mv struct A { mv x = Inner() }
+
+	var a = A()
+	a.x.s = 42.to_string()
+	Console.write_line(a.x.s)
+	t.expect_output("42\n")
+}
+
+pub func test_int_field_through_a_mv_class_field = (ref Tester t) {
+	mv struct Inner { var n = 0 }
+	mv struct A { mv x = Inner() }
+
+	var a = A()
+	a.x.n = 42
+	Console.write_line(a.x.n.to_string())
+	t.expect_output("42\n")
+}
+
+pub func test_string_field_two_class_hops_deep = (ref Tester t) {
+	mv struct Deep { mv s = "" }
+	mv struct Mid { mv d = Deep() }
+	mv struct A { mv m = Mid() }
+
+	var a = A()
+	a.m.d.s = "hi"
+	Console.write_line(a.m.d.s)
+	t.expect_output("hi\n")
+}
+
+pub func test_value_struct_nested_inside_a_class_field = (ref Tester t) {
+	struct Point { var x = 0 }
+	mv struct Holder { var p = Point() }
+
+	var h = Holder()
+	h.p.x = 7
+	Console.write_line(h.p.x.to_string())
+	t.expect_output("7\n")
+}

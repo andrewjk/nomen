@@ -1,0 +1,589 @@
+import System
+import System::Test
+
+pub func test_a_sibling_slot_set_survives_the_borrow = (ref Tester t) {
+	t.expect_error(
+		"import System
+		"
+		"mv struct Ship {
+		"	var int fuel
+		"}
+		"
+		"pub func main = (int i, int j) {
+		"	var ships = List<Ship>()
+		"	ships.push(mv Ship(10))
+		"	ships.push(mv Ship(20))
+		"
+		"		ref Ship first = ships.at(0)
+		"		ships.set(1, mv Ship(99))
+		"		Console.write(\"\\{first.fuel}\")
+		"}",
+		"main_parameters",
+		7,
+	)
+}
+
+pub func test_a_same_slot_set_is_still_rejected = (ref Tester t) {
+	t.expect_error(
+		"import System
+		"
+		"mv struct Ship {
+		"	var int fuel
+		"}
+		"
+		"pub func main = (int i, int j) {
+		"	var ships = List<Ship>()
+		"	ships.push(mv Ship(10))
+		"	ships.push(mv Ship(20))
+		"
+		"		ref Ship first = ships.at(0)
+		"		ships.set(0, mv Ship(99))
+		"		Console.write(\"\\{first.fuel}\")
+		"}",
+		"main_parameters",
+		7,
+	)
+}
+
+pub func test_push_still_invalidates_realloc_declared_set_path = (ref Tester t) {
+	t.expect_error(
+		"import System
+		"
+		"mv struct Ship {
+		"	var int fuel
+		"}
+		"
+		"pub func main = (int i, int j) {
+		"	var ships = List<Ship>()
+		"	ships.push(mv Ship(10))
+		"	ships.push(mv Ship(20))
+		"
+		"		ref Ship first = ships.at(0)
+		"		ships.push(mv Ship(3))
+		"		Console.write(\"\\{first.fuel}\")
+		"}",
+		"main_parameters",
+		7,
+	)
+}
+
+pub func test_pop_still_invalidates_tail_displacement_declared_set_path = (ref Tester t) {
+	t.expect_error(
+		"import System
+		"
+		"mv struct Ship {
+		"	var int fuel
+		"}
+		"
+		"pub func main = (int i, int j) {
+		"	var ships = List<Ship>()
+		"	ships.push(mv Ship(10))
+		"	ships.push(mv Ship(20))
+		"
+		"		ref Ship first = ships.at(0)
+		"		ships.pop()
+		"		Console.write(\"\\{first.fuel}\")
+		"}",
+		"main_parameters",
+		7,
+	)
+}
+
+pub func test_field_path_receivers_stamp_and_match_places = (ref Tester t) {
+	t.expect_error(
+		"import System
+		"
+		"mv struct Ship {
+		"	var int fuel
+		"}
+		"
+		"mv struct Fleet {
+		"	mv List<Ship> ships = List<Ship>()
+		"}
+		"
+		"pub func main = () {
+		"	var f = Fleet()
+		"	f.ships.push(mv Ship(1))
+		"	f.ships.push(mv Ship(2))
+		"	ref Ship first = f.ships.at(0)
+		"	f.ships.set_or_panic(1, mv Ship(9))
+		"		Console.write(\"\\{first.fuel}\")
+		"}",
+		"borrow_invalidated_mutation",
+		17,
+	)
+}
+
+// field-path receivers stamp and match places
+pub func test_field_path_receivers_stamp_and_match_places_2 = (ref Tester t) {
+	t.expect_error(
+		"import System
+		"
+		"mv struct Ship {
+		"	var int fuel
+		"}
+		"
+		"mv struct Fleet {
+		"	mv List<Ship> ships = List<Ship>()
+		"}
+		"
+		"pub func main = () {
+		"	var f = Fleet()
+		"	f.ships.push(mv Ship(1))
+		"	f.ships.push(mv Ship(2))
+		"	ref Ship first = f.ships.at(0)
+		"	f.ships.set_or_panic(0, mv Ship(9))
+		"		Console.write(\"\\{first.fuel}\")
+		"}",
+		"borrow_invalidated_mutation",
+		17,
+	)
+}
+
+// field-path receivers stamp and match places
+pub func test_field_path_receivers_stamp_and_match_places_3 = (ref Tester t) {
+	t.expect_error(
+		"import System
+		"
+		"mv struct Ship {
+		"	var int fuel
+		"}
+		"
+		"mv struct Fleet {
+		"	mv List<Ship> ships = List<Ship>()
+		"}
+		"
+		"pub func main = () {
+		"	var f = Fleet()
+		"	f.ships.push(mv Ship(1))
+		"	f.ships.push(mv Ship(2))
+		"	ref Ship first = f.ships.at(0)
+		"	f.ships.push(mv Ship(3))
+		"		Console.write(\"\\{first.fuel}\")
+		"}",
+		"borrow_invalidated_mutation",
+		17,
+	)
+}
+
+pub func test_an_i_j_guard_lets_set_j_spare_an_at_i_borrow = (ref Tester t) {
+	t.expect_error(
+		"import System
+		"
+		"mv struct Ship {
+		"	var int fuel
+		"}
+		"
+		"pub func main = (int i, int j) {
+		"	var ships = List<Ship>()
+		"	ships.push(mv Ship(10))
+		"	ships.push(mv Ship(20))
+		"
+		"		if i >= 0 && i < ships.length && j >= 0 && j < ships.length {
+		"			ref Ship first = ships.at(i)
+		"			if i != j {
+		"				ships.set(j, mv Ship(7))
+		"				Console.write(\"\\{first.fuel}\")
+		"			}
+		"		}
+		"}",
+		"main_parameters",
+		7,
+	)
+}
+
+pub func test_without_the_guard_the_name_vs_name_set_poisons_the_borrow = (ref Tester t) {
+	t.expect_error(
+		"import System
+		"
+		"mv struct Ship {
+		"	var int fuel
+		"}
+		"
+		"pub func main = (int i, int j) {
+		"	var ships = List<Ship>()
+		"	ships.push(mv Ship(10))
+		"	ships.push(mv Ship(20))
+		"
+		"		if i >= 0 && i < ships.length && j >= 0 && j < ships.length {
+		"			ref Ship first = ships.at(i)
+		"			ships.set(j, mv Ship(7))
+		"			Console.write(\"\\{first.fuel}\")
+		"		}
+		"}",
+		"main_parameters",
+		7,
+	)
+}
+
+pub func test_a_same_name_set_is_the_same_slot = (ref Tester t) {
+	t.expect_error(
+		"import System
+		"
+		"mv struct Ship {
+		"	var int fuel
+		"}
+		"
+		"pub func main = (int i, int j) {
+		"	var ships = List<Ship>()
+		"	ships.push(mv Ship(10))
+		"	ships.push(mv Ship(20))
+		"
+		"		var int idx = 1
+		"		if idx >= 0 && idx < ships.length {
+		"			ref Ship first = ships.at(idx)
+		"			ships.set(idx, mv Ship(7))
+		"			Console.write(\"\\{first.fuel}\")
+		"		}
+		"}",
+		"main_parameters",
+		7,
+	)
+}
+
+pub func test_reassigning_the_index_variable_downgrades_the_stamp = (ref Tester t) {
+	t.expect_error(
+		"import System
+		"
+		"mv struct Ship {
+		"	var int fuel
+		"}
+		"
+		"pub func main = (int i, int j) {
+		"	var ships = List<Ship>()
+		"	ships.push(mv Ship(10))
+		"	ships.push(mv Ship(20))
+		"
+		"		var int idx = 0
+		"		if idx >= 0 && idx < ships.length {
+		"			ref Ship first = ships.at(idx)
+		"			idx = 1
+		"			if idx >= 0 && idx < ships.length {
+		"				ships.set(idx, mv Ship(5))
+		"				Console.write(\"\\{first.fuel}\")
+		"			}
+		"		}
+		"}",
+		"main_parameters",
+		7,
+	)
+}
+
+pub func test_set_or_panic_gets_the_same_place_precision = (ref Tester t) {
+	t.expect_error(
+		"import System
+		"
+		"mv struct Ship {
+		"	var int fuel
+		"}
+		"
+		"pub func main = (int i, int j) {
+		"	var ships = List<Ship>()
+		"	ships.push(mv Ship(10))
+		"	ships.push(mv Ship(20))
+		"
+		"		ref Ship first = ships.at(0)
+		"		ships.set_or_panic(1, mv Ship(99))
+		"		Console.write(\"\\{first.fuel}\")
+		"}",
+		"main_parameters",
+		7,
+	)
+}
+
+pub func test_reclaims_a_deep_copied_container_field_of_the_loaded_element = (ref Tester t) {
+	mv struct Group {
+		mv items = List<int>()
+	}
+	var groups = List<Group>()
+	var g = Group()
+	g.items.push(1)
+	g.items.push(2)
+	groups.push(mv g)
+	for i of 0 .. groups.length {
+		Console.write("\{groups.at(i).items.length}")
+	}
+	t.expect_output("2")
+}
+
+// reclaims the container while leaving the aliased string field alone
+pub func test_reclaims_the_container_while_leaving_the_aliased_string_field = (ref Tester t) {
+	mv struct Person {
+		mv string name
+		mv items = List<int>()
+	}
+	var people = List<Person>()
+	var p = Person("Ada")
+	p.items.push(1)
+	p.items.push(2)
+	people.push(mv p)
+	for i of 0 .. people.length {
+		Console.write("\{people.at(i).name}:\{people.at(i).items.length} ")
+	}
+	t.expect_output("Ada:2 ")
+}
+
+// a bound borrow-accessor result still owns (and frees) its containers
+// Counterpoint: a real BINDING (`var g = groups.at(i)`) keeps the
+// mv path — its destroy reclaims the containers recursively.
+pub func test_a_bound_borrow_accessor_result_still_owns_and_frees_its = (ref Tester t) {
+	mv struct Group {
+		mv items = List<int>()
+	}
+	var groups = List<Group>()
+	var g = Group()
+	g.items.push(1)
+	g.items.push(2)
+	groups.push(mv g)
+	var total = 0
+	for i of 0 .. groups.length {
+		var Group copy = groups.at(i).copy()
+		total = total + copy.items.length
+	}
+	Console.write("\{total}")
+	t.expect_output("2")
+}
+
+// accessor returns a boxed element handle (mutation through it lands)
+// residual (FOLLOWUP). C runs the same program green ("first second").
+pub func test_accessor_returns_a_boxed_element_handle_mutation_through_it = (ref Tester t) {
+	t.expect_error(
+		"import System
+		"
+		"mv struct Node {
+		"	pub mv string name
+		"
+		"	pub func #init = (ref self) {
+		"		self.name = \"\" + \"\"
+		"	}
+		"}
+		"
+		"mv struct Nodes {
+		"	pub mv List<Box<Node>> items = List<Box<Node>>()
+		"
+		"	pub func #init = (ref self) {
+		"	}
+		"
+		"	pub func node = (self, int i, out Box<Node>) {
+		"		return self.items.at_or_panic(i)
+		"	}
+		"}
+		"
+		"pub func main = (Init init) {
+		"	var ns = Nodes()
+		"	ns.items.push(Box<Node>(Node()))
+		"	ns.items.push(Box<Node>(Node()))
+		"	var Box<Node> first = ns.node(0)
+		"	first.name = \"first\"
+		"	var Box<Node> second = ns.node(1)
+		"	second.name = \"second\"
+		"	Console.write(\"\\{ns.node(0).name} \\{ns.node(1).name}\\n\")
+		"	Console.write(\"done\\n\")
+		"}",
+		"cannot_copy_owning_value",
+		18,
+	)
+}
+
+// The class-era "return the field borrow" accessor has no R shape (a
+// box-by-value return shares the pointee — rejected); the surviving
+// form reads through the handle.
+pub func test_accessor_reads_through_the_boxed_field = (ref Tester t) {
+	mv struct Cell {
+		pub var int v
+	}
+
+	mv struct Holder {
+		pub mv Box<Cell> b
+
+		pub func get = (self, out int) {
+			return self.b.v
+		}
+	}
+
+	func main = () {
+		var h = Holder(mv Box<Cell>(Cell(9)))
+		var int got = h.get()
+		Console.write("v=\{got}\n")
+		Console.write("done\n")
+	}
+	main()
+	t.expect_output("v=9\ndone\n")
+}
+
+pub func test_a_mv_field_read_is_still_rejected_as_a_return = (ref Tester t) {
+	t.expect_error(
+		"import System
+		"
+		"mv struct Node {
+		"	pub mv string name
+		"
+		"	pub func #init = (ref self) {
+		"		self.name = \"\" + \"\"
+		"	}
+		"}
+		"
+		"mv struct Host {
+		"	pub mv Box<Node> first
+		"
+		"	pub func leak = (self, out Box<Node>) {
+		"		return self.first_inner()
+		"	}
+		"
+		"	pub func first_inner = (self, out Box<Node>) {
+		"		return self.first
+		"	}
+		"}
+		"
+		"pub func main = (Init init) {
+		"	var h = Host(Box<Node>(Node()))
+		"	var Box<Node> n = h.leak()
+		"	Console.write(\"\\{n.name}\\n\")
+		"}",
+		"cannot_copy_owning_value",
+		19,
+	)
+}
+
+pub func test_value_struct_and_class_fields_from_borrowed_params = (ref Tester t) {
+	mv struct Attr {
+		mv name = ""
+		mv value = ""
+	}
+
+	mv struct CAttr {
+		pub mv name = ""
+		pub mv value = ""
+	}
+
+	func make_attr = (string name, string value, out Attr) {
+		var a = Attr()
+		a.name = name.copy()
+		a.value = value.copy()
+		return a
+	}
+
+	func make_cattr = (string name, string value, out CAttr) {
+		var a = CAttr()
+		a.name = name.copy()
+		a.value = value.copy()
+		return a
+	}
+
+	var a = make_attr("n", "borrowed")
+	Console.write("s=\{a.name}:\{a.value}\n")
+	var c = make_cattr("cn", "cborrowed")
+	Console.write("c=\{c.name}:\{c.value}\n")
+	t.expect_output("s=n:borrowed\nc=cn:cborrowed\n")
+}
+
+pub func test_ref_class_and_ref_value_struct_fields_from_borrowed_params = (ref Tester t) {
+	mv struct C {
+		pub mv v = ""
+	}
+
+	mv struct S {
+		mv v = ""
+	}
+
+	func set_c = (ref C c, string v) {
+		c.v = v.copy()
+	}
+
+	func set_s = (ref S s, string v) {
+		s.v = v.copy()
+	}
+
+	var c = C()
+	set_c(ref c, "literal-c")
+	Console.write("c=\{c.v}\n")
+
+	var s = S()
+	set_s(ref s, "literal-s")
+	Console.write("s=\{s.v}\n")
+	t.expect_output("c=literal-c\ns=literal-s\n")
+}
+
+pub func test_kept_across_continue_and_returned = (ref Tester tester) {
+	mv struct Attr {
+		mv value = ""
+	}
+
+	func read_kept = (ref Attr a, out string) {
+		var kept = a.value.copy()
+		var i = 0
+		while i < 3 {
+			i = i + 1
+			if i == 1 {
+				continue
+			}
+			return kept
+		}
+		return kept
+	}
+
+	func read_only = (ref Attr a, out int) {
+		var t = a.value.copy()
+		return t.length
+	}
+
+	var a = Attr()
+	a.value = "hello"
+	Console.write("kept=\{read_kept(ref a)}\n")
+	Console.write("after=\{a.value}\n")
+	Console.write("len=\{read_only(ref a)}\n")
+	Console.write("still=\{a.value}\n")
+	tester.expect_output("kept=hello\nafter=hello\nlen=5\nstill=hello\n")
+}
+
+pub func test_borrow_initialized_force_heap_local_is_not_freed_as_a_borrow = (ref Tester t) {
+	mv struct Attr {
+		mv value = ""
+	}
+
+	mv struct Box {
+		mv List<Attr> items
+	}
+
+	var box = Box(List<Attr>())
+	var a = Attr()
+	a.value = "keep-hello"
+	box.items.push(mv a)
+	var filtered = List<Attr>()
+	var kept = Attr()
+	filtered.push(mv kept)
+	var i = 0
+	while i < box.items.length; i += 1 {
+		var it = box.items.at_or_panic(i)
+		var string value = it.value.copy()
+		var string stored = value.copy()
+		if !stored.starts_with("keep-") {
+			stored = "keep-" + value
+		}
+		Console.write("saw=\{stored}\n")
+	}
+	box.items = mv filtered
+	Console.write("count=\{box.items.length} kept=\{box.items.at_or_panic(0).value}\n")
+	t.expect_output("saw=keep-hello\ncount=1 kept=\n")
+}
+
+// the assignment-path twin: an unrecorded source never marks the target
+pub func test_the_assignment_path_twin_an_unrecorded_source_never_marks_the = (ref Tester t) {
+	mv struct Attr {
+		mv value = ""
+	}
+
+	mv struct Box {
+		mv List<Attr> items
+	}
+
+	var box = Box(List<Attr>())
+	var a = Attr()
+	a.value = "hello"
+	box.items.push(mv a)
+	var it = box.items.at_or_panic(0)
+	var string borrow = it.value.copy()
+	mv target = borrow
+	Console.write("target=\{target} field=\{box.items.at_or_panic(0).value}\n")
+	t.expect_output("target=hello field=hello\n")
+}

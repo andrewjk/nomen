@@ -1,0 +1,32 @@
+import System
+import System::Test
+
+pub func test_a_program_s_own_types_can_have_them = (ref Tester t) {
+	t.expect_compiles(
+		"import System
+		"import System::Controls
+		"import System::IO
+		"
+		"struct Point {
+		"	var int x
+		"	var int y
+		"}
+		"
+		"mv struct Marker {
+		"	var Point at
+		"	mv string label
+		"}
+		"
+		"func links_window = (Window w) {
+		"	w.set_title(\"unused\")
+		"}
+		"
+		"pub func main = () {
+		"	const m = Marker(Point(3, 4), \"here\")
+		"	match File.info(\"/\") {
+		"		case .ok(info) -> Console.write(\"\\{m.at.x} \\{m.at.y} \\{m.label} \\{info.is_directory()}\")
+		"		case .fail(e) -> Console.write(\"failed\")
+		"	}
+		"}",
+	)
+}

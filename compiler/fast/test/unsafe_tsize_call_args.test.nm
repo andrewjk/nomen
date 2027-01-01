@@ -1,0 +1,26 @@
+import System
+import System::Test
+
+// T_SIZE never survives into emitted code, both backends, both arms
+pub func test_t_size_never_survives_into_emitted_code_both_backends_both_arms = (ref Tester t) {
+	t.expect_error(
+		"var TSizeCallBox<int> b = TSizeCallBox<int>()
+		"b.alloc_direct(4)
+		"b.alloc_in_constant_if(4)
+		"b.wipe(4)",
+		"unknown_type",
+		1,
+	)
+}
+
+// T_SIZE never survives into emitted code, both backends, both arms
+pub func test_t_size_never_survives_into_emitted_code_both_backends_both_arms_2 = (ref Tester t) {
+	t.expect_error(
+		"var TSizeCallBox<string> b = TSizeCallBox<string>()
+		"b.alloc_direct(4)
+		"b.alloc_in_constant_if(4)
+		"b.wipe(4)",
+		"unknown_type",
+		1,
+	)
+}

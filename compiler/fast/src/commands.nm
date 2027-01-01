@@ -258,7 +258,7 @@ pub func run_command = (Init init) {
 		case "install" -> install_command(false)
 		case "update" -> install_command(true)
 		case "test" -> run_tests()
-		case "test-one" -> run_test_file(cmd_in)
+		case "test-one" -> run_test_file(cmd_in.copy())
 		case "lib-path" {
 			const folder = find_library(".")
 			if folder == "" {

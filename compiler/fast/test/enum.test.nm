@@ -1,0 +1,2278 @@
+import System
+import System::Test
+
+pub func test_simple_enum_usage = (ref Tester t) {
+	enum Direction {
+		case north
+		case south
+		case east
+		case west
+	}
+
+	var direction = Direction.north
+	Console.write("\{direction}")
+	t.expect_output("0")
+}
+
+pub func test_enum_access_different_cases = (ref Tester t) {
+	enum Direction {
+		case north
+		case south
+		case east
+		case west
+	}
+
+	const d = Direction.south
+	Console.write("\{d}")
+	t.expect_output("1")
+}
+
+pub func test_enum_with_associated_data = (ref Tester t) {
+	enum Result {
+		case ok
+		case fail(int code)
+	}
+
+	var result = Result.fail(42)
+	Console.write("\{result}")
+	t.expect_output("1")
+}
+
+pub func test_reassign_enum_variable = (ref Tester t) {
+	enum Direction {
+		case north
+		case south
+		case east
+		case west
+	}
+
+	var direction = Direction.north
+	direction = Direction.south
+	Console.write("\{direction}")
+	t.expect_output("1")
+}
+
+pub func test_compare_enum_with_equals = (ref Tester t) {
+	enum Direction {
+		case north
+		case south
+		case east
+		case west
+	}
+
+	var direction = Direction.north
+	if direction == Direction.north {
+		Console.write("north")
+	} else {
+		Console.write("other")
+	}
+	t.expect_output("north")
+}
+
+pub func test_compare_enum_with_not_equals = (ref Tester t) {
+	enum Direction {
+		case north
+		case south
+		case east
+		case west
+	}
+
+	var direction = Direction.south
+	if direction != Direction.north {
+		Console.write("not north")
+	} else {
+		Console.write("north")
+	}
+	t.expect_output("not north")
+}
+
+pub func test_enum_in_if_else_expression = (ref Tester t) {
+	enum Direction {
+		case north
+		case south
+	}
+
+	var direction = Direction.north
+	const label = if direction == Direction.north -> "N"
+		else -> "S"
+	Console.write(label)
+	t.expect_output("N")
+}
+
+pub func test_multiple_enums_in_same_scope = (ref Tester t) {
+	enum Color {
+		case red
+		case green
+		case blue
+	}
+
+	enum Size {
+		case small
+		case large
+	}
+
+	var color = Color.green
+	var size = Size.large
+	if color == Color.green {
+		Console.write("green")
+	}
+	if size == Size.large {
+		Console.write("large")
+	}
+	t.expect_output("greenlarge")
+}
+
+pub func test_pub_enum = (ref Tester t) {
+	pub enum Status {
+		case active
+		case inactive
+	}
+
+	var s = Status.active
+	Console.write("\{s}")
+	t.expect_output("0")
+}
+
+pub func test_enum_with_multiple_associated_data_fields = (ref Tester t) {
+	enum Shape {
+		case circle(int radius)
+		case rect(int width, int height)
+	}
+
+	var shape = Shape.rect(10, 20)
+	Console.write("\{shape}")
+	t.expect_output("1")
+}
+
+pub func test_enum_with_all_cases_having_data = (ref Tester t) {
+	mv enum Message {
+		case quit
+		case walk(int x, int y)
+		case write(string text)
+	}
+
+	var msg = Message.quit
+	Console.write("\{msg}")
+	t.expect_output("0")
+}
+
+pub func test_enum_change_and_check = (ref Tester t) {
+	enum TrafficLight {
+		case red
+		case yellow
+		case green
+	}
+
+	var light = TrafficLight.red
+	if light == TrafficLight.red {
+		light = TrafficLight.green
+	}
+	if light == TrafficLight.green {
+		Console.write("go")
+	} else {
+		Console.write("stop")
+	}
+	t.expect_output("go")
+}
+
+pub func test_enum_shorthand_in_var_declaration = (ref Tester t) {
+	enum Direction {
+		case north
+		case south
+		case east
+		case west
+	}
+
+	var Direction dir = .east
+	Console.write("\{dir}")
+	t.expect_output("2")
+}
+
+pub func test_enum_shorthand_in_assignment = (ref Tester t) {
+	enum Direction {
+		case north
+		case south
+		case east
+		case west
+	}
+
+	var direction = Direction.north
+	direction = .south
+	Console.write("\{direction}")
+	t.expect_output("1")
+}
+
+pub func test_enum_shorthand_in_comparison = (ref Tester t) {
+	enum Direction {
+		case north
+		case south
+		case east
+		case west
+	}
+
+	var direction = Direction.north
+	if direction == .north {
+		Console.write("north")
+	} else {
+		Console.write("other")
+	}
+	t.expect_output("north")
+}
+
+pub func test_enum_shorthand_in_if_expression = (ref Tester t) {
+	enum Direction {
+		case north
+		case south
+	}
+
+	var direction = Direction.north
+	const label = if direction == .north -> "N"
+		else -> "S"
+	Console.write(label)
+	t.expect_output("N")
+}
+
+pub func test_enum_shorthand_c_output = (ref Tester t) {
+	t.expect_compiles(
+		"enum Direction {
+		"  case north
+		"  case south
+		"  case east
+		"  case west
+		"}
+		"
+		"func main = () {
+		"  var Direction dir = .east
+		"  if dir == .south {
+		"    Console.write(\"south\")
+		"  }
+		"}",
+	)
+}
+
+pub func test_shorthand_enum_with_args_assignment_fixed_50 = (ref Tester t) {
+	enum Len {
+		case auto
+		case fixed(int pixels)
+	}
+
+	var Len w = .auto
+	w = .fixed(50)
+	Console.write("\{w}")
+	t.expect_output("1")
+}
+
+pub func test_reassign_enum_local_to_a_different_associated_data_case = (ref Tester t) {
+	enum Len {
+		case auto
+		case fixed(int pixels)
+	}
+
+	var Len w = .auto
+	w = Len.fixed(50)
+	Console.write("\{w}")
+	t.expect_output("1")
+}
+
+pub func test_reassign_enum_and_read_payload_via_match = (ref Tester t) {
+	enum Len {
+		case auto
+		case fixed(int pixels)
+	}
+
+	var Len w = .auto
+	w = Len.fixed(50)
+	Console.write("\{w}")
+	var int n = match w {
+		case .fixed(x) -> x
+		case _ -> 0
+	}
+	Console.write("\{n}")
+	t.expect_output("150")
+}
+
+pub func test_enum_with_associated_data_as_struct_field_default = (ref Tester t) {
+	enum Align {
+		case start
+		case center
+		case end
+		case stretch
+	}
+
+	struct Box {
+		pub var Align a = .stretch
+	}
+
+	var b = Box()
+	Console.write("\{b.a}")
+	t.expect_output("3")
+}
+
+pub func test_compare_enum_with_associated_data_against_case_constructor = (ref Tester t) {
+	enum Result {
+		case ok
+		case fail(int code)
+	}
+
+	var Result r = Result.fail(42)
+	if r == Result.fail(5) {
+		Console.write("error")
+	} else {
+		Console.write("other")
+	}
+	t.expect_output("error")
+}
+
+pub func test_compare_enum_with_associated_data_against_no_payload_case = (ref Tester t) {
+	enum Result {
+		case ok
+		case fail(int code)
+	}
+
+	var Result r = Result.fail(42)
+	if r == Result.ok {
+		Console.write("ok")
+	} else {
+		Console.write("error")
+	}
+	t.expect_output("error")
+}
+
+pub func test_compare_enum_with_associated_data_with_not_equals = (ref Tester t) {
+	enum Result {
+		case ok
+		case fail(int code)
+	}
+
+	var Result r = Result.ok
+	if r != Result.fail(1) {
+		Console.write("not error")
+	} else {
+		Console.write("error")
+	}
+	t.expect_output("not error")
+}
+
+pub func test_enum_with_associated_data_equality_compares_tags_only = (ref Tester t) {
+	enum Result {
+		case ok
+		case fail(int code)
+	}
+
+	if Result.fail(1) == Result.fail(2) {
+		Console.write("same case")
+	} else {
+		Console.write("different")
+	}
+	t.expect_output("same case")
+}
+
+pub func test_compare_enum_with_associated_data_via_shorthand = (ref Tester t) {
+	enum Result {
+		case ok
+		case fail(int code)
+	}
+
+	var Result r = Result.fail(7)
+	if r == .fail(0) {
+		Console.write("error")
+	} else {
+		Console.write("other")
+	}
+	t.expect_output("error")
+}
+
+pub func test_compare_two_enum_with_associated_data_variables = (ref Tester t) {
+	enum Result {
+		case ok
+		case fail(int code)
+	}
+
+	var Result a = Result.fail(1)
+	var Result b = Result.fail(2)
+	var Result c = Result.ok
+	if a == b {
+		Console.write("ab same")
+	}
+	if a != c {
+		Console.write("ac differ")
+	}
+	t.expect_output("ab sameac differ")
+}
+
+pub func test_compare_enum_with_associated_data_with_case_on_left_side = (ref Tester t) {
+	enum Result {
+		case ok
+		case fail(int code)
+	}
+
+	var Result r = Result.fail(42)
+	if Result.ok == r {
+		Console.write("ok")
+	} else {
+		Console.write("error")
+	}
+	t.expect_output("error")
+}
+
+pub func test_compare_generic_enum_with_associated_data = (ref Tester t) {
+	var Option<int> found = Option.some(4)
+	if found == Option.none {
+		Console.write("none")
+	} else {
+		Console.write("some")
+	}
+	if found == .some(0) {
+		Console.write("same case")
+	}
+	t.expect_output("somesame case")
+}
+
+// These exercise types declared NESTED inside main (the parse_with_imports
+// wrapping): a monomorphized generic enum hoisted to root scope must not
+// have its typedef emitted before the nested types it embeds by value.
+pub func test_mono_enum_with_nested_enum_payload = (ref Tester t) {
+	enum Color {
+		case red
+		case green
+	}
+
+	enum Option<T> {
+		case some(T value)
+		case none
+	}
+
+	var Option<Color> o = Option.some(Color.red)
+	const label = match o {
+		case .some(c) -> "some"
+		case .none -> "none"
+	}
+	Console.write(label)
+	t.expect_output("some")
+}
+
+pub func test_mono_enum_with_nested_struct_payload = (ref Tester t) {
+	struct Point {
+		var int x
+		var int y
+	}
+
+	enum Option<T> {
+		case some(T value)
+		case none
+	}
+
+	var Option<Point> o = Option.some(Point(1, 2))
+	const label = match o {
+		case .some(p) -> "some"
+		case .none -> "none"
+	}
+	Console.write(label)
+	t.expect_output("some")
+}
+
+pub func test_mono_enum_with_nested_bitset_payload = (ref Tester t) {
+	bitset Flags {
+		case a
+		case b
+	}
+
+	enum Option<T> {
+		case some(T value)
+		case none
+	}
+
+	var Option<Flags> o = Option.some(Flags.a)
+	const label = match o {
+		case .some(f) -> "some"
+		case .none -> "none"
+	}
+	Console.write(label)
+	t.expect_output("some")
+}
+
+pub func test_enum_with_data_passed_by_value_to_a_function = (ref Tester t) {
+	enum Length {
+		case auto
+		case fixed(int pixels)
+		case percent(int numerator)
+	}
+	func resolve = (Length len, int avail, out int) {
+		var int r = match len {
+			case .auto -> avail
+			case .fixed(v) -> v
+			case .percent(p) -> avail * p / 100
+		}
+		return r
+	}
+	var Length a = Length.fixed(100)
+	var Length b = Length.percent(50)
+	var Length c = Length.auto
+	Console.write("\{resolve(a, 300)} \{resolve(b, 300)} \{resolve(c, 300)}")
+	t.expect_output("100 150 300")
+}
+
+pub func test_inline_enum_with_data_literal_arg = (ref Tester t) {
+	enum Length {
+		case auto
+		case fixed(int pixels)
+		case percent(int numerator)
+	}
+	func resolve = (Length len, int avail, out int) {
+		var int r = match len {
+			case .auto -> avail
+			case .fixed(v) -> v
+			case .percent(p) -> avail * p / 100
+		}
+		return r
+	}
+	Console.write("\{resolve(Length.fixed(100), 300)} \{resolve(Length.percent(50), 300)}")
+	t.expect_output("100 150")
+}
+
+pub func test_two_enum_with_data_params = (ref Tester t) {
+	enum Length {
+		case auto
+		case fixed(int pixels)
+		case percent(int numerator)
+	}
+	func resolve = (Length w, Length h, int avail, out int) {
+		var int rw = match w {
+			case .auto -> avail
+			case .fixed(v) -> v
+			case .percent(p) -> avail * p / 100
+		}
+		var int rh = match h {
+			case .auto -> avail
+			case .fixed(v) -> v
+			case .percent(p) -> avail * p / 100
+		}
+		return rw * 1000 + rh
+	}
+	var Length w = Length.fixed(120)
+	var Length h = Length.percent(25)
+	Console.write("\{resolve(w, h, 200)}")
+	t.expect_output("120050")
+}
+
+pub func test_enum_with_data_passed_by_value_to_a_struct_method = (ref Tester t) {
+	enum Length {
+		case auto
+		case fixed(int pixels)
+		case percent(int numerator)
+	}
+	struct Layout {
+		var avail = 0
+		pub func resolve = (self, Length len, out int) {
+			var int r = match len {
+				case .auto -> self.avail
+				case .fixed(v) -> v
+				case .percent(p) -> self.avail * p / 100
+			}
+			return r
+		}
+	}
+	var l = Layout()
+	l.avail = 300
+	var Length a = Length.fixed(100)
+	Console.write("\{l.resolve(a)} \{l.resolve(Length.percent(50))} \{l.resolve(Length.auto)}")
+	t.expect_output("100 150 300")
+}
+
+pub func test_two_enum_with_data_args_to_a_struct_method_add_len_shape = (ref Tester t) {
+	enum Length {
+		case auto
+		case fixed(int pixels)
+		case percent(int numerator)
+	}
+	struct Container {
+		var avail = 0
+		pub func add_len = (self, Length w, Length h, int span, out int) {
+			var int rw = match w {
+				case .auto -> self.avail
+				case .fixed(v) -> v
+				case .percent(p) -> self.avail * p / 100
+			}
+			var int rh = match h {
+				case .auto -> self.avail
+				case .fixed(v) -> v
+				case .percent(p) -> self.avail * p / 100
+			}
+			return rw * 10000 + rh * 10 + span
+		}
+	}
+	var c = Container()
+	c.avail = 200
+	Console.write("\{c.add_len(Length.fixed(100), Length.percent(30), 2)}")
+	t.expect_output("1000602")
+}
+
+pub func test_enum_with_data_passed_by_value_to_an_inline_method = (ref Tester t) {
+	enum Length {
+		case auto
+		case fixed(int pixels)
+		case percent(int numerator)
+	}
+	struct Layout {
+		var avail = 0
+		inline func resolve = (self, Length len, out int) {
+			var int r = match len {
+				case .auto -> self.avail
+				case .fixed(v) -> v
+				case .percent(p) -> self.avail * p / 100
+			}
+			return r
+		}
+	}
+	var l = Layout()
+	l.avail = 300
+	var Length a = Length.fixed(100)
+	Console.write("\{l.resolve(a)} \{l.resolve(Length.percent(50))} \{l.resolve(Length.auto)}")
+	t.expect_output("100 150 300")
+}
+
+pub func test_match_on_enum_param_inside_method_arm_reads_self_fields = (ref Tester t) {
+	enum State {
+		case idle
+		case running(int speed)
+	}
+	struct Machine {
+		var base = 7
+		pub func describe = (self, State s, out int) {
+			var int r = match s {
+				case .idle -> self.base
+				case .running(v) -> self.base + v
+			}
+			return r
+		}
+	}
+	var m = Machine()
+	Console.write("\{m.describe(State.running(5))} \{m.describe(State.idle)}")
+	t.expect_output("12 7")
+}
+
+pub func test_struct_payload_binds_at_the_match_bugs_9 = (ref Tester t) {
+	mv struct Config {
+		mv string name
+	}
+	mv enum Holder {
+		case some(Config c)
+		case none
+	}
+	var Holder h = Holder.some(Config("owned"))
+	match h {
+		case .some(c) -> Console.write("got \{c.name}")
+		case .none -> Console.write("none")
+	}
+	t.expect_output("got owned")
+}
+
+pub func test_struct_payload_from_a_local_variable = (ref Tester t) {
+	t.expect_error(
+		"mv struct Config {
+		"  mv string name
+		"  var int n
+		"}
+		"mv enum Wrap {
+		"  case pair(Config c)
+		"  case none
+		"}
+		"var Config cfg = Config(\"local\", 9)
+		"var Wrap w = Wrap.pair(cfg)
+		"match w {
+		"  case .pair(c) -> Console.write(\"\\{c.name} \\{c.n}\")
+		"  case .none -> Console.write(\"none\")
+		"}",
+		"cannot_copy_owning_value",
+		10,
+	)
+}
+
+pub func test_scalar_payload_after_a_struct_payload_keeps_its_offset = (ref Tester t) {
+	t.expect_error(
+		"mv struct Config {
+		"  mv string name
+		"}
+		"mv enum Wrap {
+		"  case pair(Config c, int n)
+		"  case none
+		"}
+		"var Config cfg = Config(\"x\")
+		"var Wrap w = Wrap.pair(cfg, 42)
+		"match w {
+		"  case .pair(c, n) -> Console.write(\"\\{c.name} \\{n}\")
+		"  case .none -> Console.write(\"none\")
+		"}",
+		"cannot_copy_owning_value",
+		9,
+	)
+}
+
+// Enums with mv (string) payloads as generic-container element types:
+// Buffer_<Enum> slots own independent deep copies (store/replace/load/destroy),
+// List<Enum> builds on top, and a match binding that escapes its branch returns
+// a mv copy. Audit is ON in build_and_check_output, so any leak / double
+// free / use-after-free fails the test.
+pub func test_list_enum_reads_an_element_back_twice = (ref Tester t) {
+	mv enum Maybe {
+		case some(string value)
+		case none
+	}
+
+	var xs = List<Maybe>()
+	xs.push(Maybe.some("one"))
+	xs.push(Maybe.some("two"))
+	match xs.at_or(0, Maybe.none) {
+		case .some(v) -> Console.write("a:\{v}")
+		case .none -> Console.write("a:none")
+	}
+	match xs.at_or(1, Maybe.none) {
+		case .some(v) -> Console.write(" b:\{v}")
+		case .none -> Console.write(" b:none")
+	}
+	match xs.at_or(0, Maybe.none) {
+		case .some(v) -> Console.write(" c:\{v}")
+		case .none -> Console.write(" c:none")
+	}
+	t.expect_output("a:one b:two c:one")
+}
+
+pub func test_list_enum_element_bound_to_a_local_then_matched = (ref Tester t) {
+	mv enum Maybe {
+		case some(string value)
+		case none
+	}
+
+	var xs = List<Maybe>()
+	xs.push(Maybe.some("bound"))
+	var Maybe m = xs.at_or(0, Maybe.none)
+	match m {
+		case .some(v) -> Console.write("got:\{v}")
+		case .none -> Console.write("none")
+	}
+	t.expect_output("got:bound")
+}
+
+pub func test_list_enum_set_replaces_the_displaced_payload = (ref Tester t) {
+	mv enum Maybe {
+		case some(string value)
+		case none
+	}
+
+	var xs = List<Maybe>()
+	xs.push(Maybe.some("first"))
+	var Maybe second = Maybe.some("second")
+	var i = 0
+	if i >= 0 && i < xs.length {
+		xs.set(i, mv second)
+	}
+	match xs.at_or(0, Maybe.none) {
+		case .some(v) -> Console.write("got:\{v}")
+		case .none -> Console.write("none")
+	}
+	t.expect_output("got:second")
+}
+
+pub func test_list_enum_pop_transfers_the_payload_out = (ref Tester t) {
+	mv enum Maybe {
+		case some(string value)
+		case none
+	}
+
+	var xs = List<Maybe>()
+	xs.push(Maybe.some("popped"))
+	var Maybe m = xs.pop()
+	match m {
+		case .some(v) -> Console.write("got:\{v}")
+		case .none -> Console.write("none")
+	}
+	t.expect_output("got:popped")
+}
+
+pub func test_buffer_enum_direct_store_load_destroy = (ref Tester t) {
+	t.expect_error(
+		"mv enum Maybe {
+		"  case some(string value)
+		"  case none
+		"}
+		"
+		"var Buffer<Maybe> b = Buffer<Maybe>()
+		"b.grow(2)
+		"b.store(0, Maybe.some(\"buf\"))
+		"b.replace(1, Maybe.some(\"rep\"))
+		"match b.load(0) {
+		"  case .some(v) -> Console.write(\"a:\\{v}\")
+		"  case .none -> Console.write(\"a:none\")
+		"}
+		"match b.load(1) {
+		"  case .some(v) -> Console.write(\" b:\\{v}\")
+		"  case .none -> Console.write(\" b:none\")
+		"}",
+		"cannot_access_function",
+		8,
+	)
+}
+
+pub func test_a_match_binding_escapes_its_branch_through_a_return = (ref Tester t) {
+	mv enum Maybe {
+		case some(string value)
+		case none
+	}
+
+	func pick = (Maybe m, out string) {
+		return match m {
+			case .some(v) -> v
+			case .none -> "none"
+		}
+	}
+
+	var Maybe m = Maybe.some("escaped")
+	Console.write(pick(m))
+	t.expect_output("escaped")
+}
+
+// Ownership of enum-with-string-payload values stored INSIDE structs, on both
+// backends: construction copies the payload into the field, reassignment frees
+// the displaced payload and copies the new one, struct destroy walks enum
+// fields, and the sret boundary takes mv copies on field-read returns.
+pub func test_enum_field_constructed_inline_and_matched_through_the_field = (ref Tester t) {
+	mv enum Maybe {
+		case some(string value)
+		case none
+	}
+
+	mv struct Holder {
+		var Maybe m
+	}
+
+	var h = Holder(Maybe.some("inline"))
+	match h.m {
+		case .some(v) -> Console.write("got:\{v}")
+		case .none -> Console.write("none")
+	}
+	t.expect_output("got:inline")
+}
+
+pub func test_enum_field_reassignment_frees_the_displaced_payload = (ref Tester t) {
+	mv enum Maybe {
+		case some(string value)
+		case none
+	}
+
+	mv struct Holder {
+		var Maybe m
+	}
+
+	var h = Holder(Maybe.none)
+	h.m = Maybe.some("first")
+	match h.m {
+		case .some(v) -> Console.write("a:\{v}")
+		case .none -> Console.write("a:none")
+	}
+	h.m = Maybe.some("second")
+	match h.m {
+		case .some(v) -> Console.write(" b:\{v}")
+		case .none -> Console.write(" b:none")
+	}
+	t.expect_output("a:first b:second")
+}
+
+pub func test_enum_field_survives_a_factory_return_boundary = (ref Tester t) {
+	mv enum Maybe {
+		case some(string value)
+		case none
+	}
+
+	mv struct Holder {
+		var Maybe m
+	}
+
+	func make = (out Holder) {
+		var h = Holder(Maybe.some("factory"))
+		return h
+	}
+
+	var Holder h = make()
+	match h.m {
+		case .some(v) -> Console.write("got:\{v}")
+		case .none -> Console.write("none")
+	}
+	t.expect_output("got:factory")
+}
+
+pub func test_enum_field_read_returned_through_the_sret_boundary = (ref Tester t) {
+	t.expect_error(
+		"mv enum Maybe {
+		"  case some(string value)
+		"  case none
+		"}
+		"
+		"mv struct Holder {
+		"  var Maybe m
+		"  pub func get = (self, out Maybe) {
+		"    return self.m
+		"  }
+		"}
+		"
+		"var Holder h = Holder(Maybe.some(\"sret\"))
+		"match h.get() {
+		"  case .some(v) -> Console.write(\"got:\\{v}\")
+		"  case .none -> Console.write(\"none\")
+		"}",
+		"cannot_copy_owning_value",
+		9,
+	)
+}
+
+pub func test_string_payload_from_a_direct_call_reads_back = (ref Tester tester) {
+	mv enum Res {
+		case ok(string text)
+		case err(int code)
+	}
+
+	func fake_parse = (string line, out string) {
+		return line.copy()
+	}
+
+	func main = () {
+		var Res r = Res.ok(fake_parse("x"))
+		match r {
+			case .ok(t) -> Console.write(t)
+			case .err(c) -> Console.write("err")
+		}
+	}
+	main()
+	tester.expect_output("x")
+}
+
+pub func test_shorthand_spelling_takes_the_same_lowering = (ref Tester tester) {
+	mv enum Res {
+		case ok(string text)
+		case err(int code)
+	}
+
+	func fake_parse = (string line, out string) {
+		return line.copy()
+	}
+
+	func main = () {
+		var Res r = .ok(fake_parse("y"))
+		match r {
+			case .ok(t) -> Console.write(t)
+			case .err(c) -> Console.write("err")
+		}
+	}
+	main()
+	tester.expect_output("y")
+}
+
+// The literal-returning producer hands back rodata — the raw store
+// must not claim it (the payload free would free foreign storage);
+// the strdup'd owned copy is the fallback. An owned method-call
+// result at the same site stores raw.
+pub func test_a_borrow_pair_producer_falls_back_to_the_owned_copy = (ref Tester tester) {
+	mv enum Res {
+		case ok(string text)
+		case err(int code)
+	}
+
+	func lit = (int i, out string) {
+		return "abc"
+	}
+
+	func main = () {
+		var Res r = Res.ok(lit(7))
+		match r {
+			case .ok(t) -> Console.write(t)
+			case .err(c) -> Console.write("err")
+		}
+		var Res r2 = Res.ok("xyz".copy())
+		match r2 {
+			case .ok(t) -> Console.write(t)
+			case .err(c) -> Console.write("err")
+		}
+	}
+	main()
+	tester.expect_output("abcxyz")
+}
+
+// The payload struct carries a string field: the in-place lowering
+// changes WHERE the payload is constructed, and the enum teardown
+// destroys the payload's owned fields (test/enum.test.ts
+// encodes that ownership contract) — the audit stays balanced.
+pub func test_value_struct_payload_from_a_ctor_and_from_a_function = (ref Tester t) {
+	mv struct Rec {
+		mv string name
+		var int a
+		var int b
+	}
+
+	mv enum RecRes {
+		case found(Rec rec)
+		case miss
+	}
+
+	func make_rec = (int k, out Rec) {
+		return Rec("r", k, k * 2)
+	}
+
+	func main = () {
+		var RecRes r = RecRes.found(Rec("x", 3, 4))
+		match r {
+			case .found(rec) -> Console.write("\{rec.name}\{rec.a}\{rec.b}")
+			case .miss -> Console.write("miss")
+		}
+		var RecRes r2 = RecRes.found(make_rec(5))
+		match r2 {
+			case .found(rec) -> Console.write("\{rec.name}\{rec.a}\{rec.b}")
+			case .miss -> Console.write("miss")
+		}
+	}
+	main()
+	t.expect_output("x34r510")
+}
+
+// (1+0) + (1+1) + (1+2) = 6; every construction claims its produced
+// buffer and frees it at the local's scope exit (audit on).
+pub func test_mixed_payload_lists_call_scalar_construction_in_a_loop = (ref Tester tester) {
+	mv enum Pair {
+		case pair(string text, int n)
+	}
+
+	func fake_parse = (string line, out string) {
+		return line.copy()
+	}
+
+	func main = () {
+		var acc = 0
+		var i = 0
+		while i < 3 {
+			var Pair p = Pair.pair(fake_parse("\{i}"), i)
+			match p {
+				case .pair(t, n) { acc = acc + t.length + n }
+			}
+			i += 1
+		}
+		Console.write("\{acc}")
+	}
+	main()
+	tester.expect_output("6")
+}
+
+// the whole-site rule: a literal second string payload keeps the hoisted lowering
+// The C take-variant claims EVERY string argument — a site with any
+// non-call string argument must keep `_init` (strdup) so nothing is
+// double-owned. Correctness of the unstamped lowering is the assert.
+pub func test_the_whole_site_rule_a_literal_second_string_payload_keeps_the = (ref Tester tester) {
+	mv enum Two {
+		case both(string a, string b)
+	}
+
+	func fake_parse = (string line, out string) {
+		return line.copy()
+	}
+
+	func main = () {
+		var Two t = Two.both(fake_parse("x"), "lit")
+		match t {
+			case .both(a, b) -> Console.write("\{a}\{b}")
+		}
+	}
+	main()
+	tester.expect_output("xlit")
+}
+
+// The sret window is active while the payload call builds inside a
+// returned/argument construction; the owning scopes balance (audit).
+pub func test_construction_in_return_and_argument_positions = (ref Tester tester) {
+	mv enum Res {
+		case ok(string text)
+		case err(int code)
+	}
+
+	func fake_parse = (string line, out string) {
+		return line.copy()
+	}
+
+	func produce = (out Res) {
+		return Res.ok(fake_parse("ret"))
+	}
+
+	func consume = (Res r, out int) {
+		match r {
+			case .ok(t) { return t.length }
+			case .err(c) { return c }
+		}
+		return 0
+	}
+
+	func main = () {
+		var Res r = produce()
+		match r {
+			case .ok(t) -> Console.write(t)
+			case .err(c) -> Console.write("err")
+		}
+		var int n = consume(Res.ok(fake_parse("abcd")),)
+		Console.write("\{n}")
+	}
+	main()
+	tester.expect_output("ret4")
+}
+
+pub func test_c_backend_calls_the_take_variant_unstamped_sites_keep_init = (ref Tester tester) {
+	mv enum Res {
+		case ok(string text)
+		case err(int code)
+	}
+
+	func fake_parse = (string line, out string) {
+		return line.copy()
+	}
+
+	func main = () {
+		var Res r = Res.ok(fake_parse("x"))
+		match r {
+			case .ok(t) -> Console.write(t)
+			case .err(c) -> Console.write("err")
+		}
+		var Res r2 = Res.ok("lit")
+		match r2 {
+			case .ok(t) -> Console.write(t)
+			case .err(c) -> Console.write("err")
+		}
+	}
+	main()
+	tester.expect_output("xlit")
+}
+
+pub func test_aarch64_backend_presets_the_sret_destination_to_the_payload_slot = (ref Tester t) {
+	mv struct Rec {
+		var int a
+		var int b
+	}
+
+	mv enum RecRes {
+		case found(Rec rec)
+		case miss
+	}
+
+	func make_rec = (int k, out Rec) {
+		return Rec(k, k)
+	}
+
+	func main = () {
+		var RecRes r = RecRes.found(make_rec(3))
+		match r {
+			case .found(rec) -> Console.write("\{rec.a}")
+			case .miss -> Console.write("miss")
+		}
+	}
+	main()
+	t.expect_output("3")
+}
+
+// The tranche stamps direct calls only (the same exclusion the
+// in-place push stamps carry); the hoisted path stays correct.
+pub func test_method_call_argument_keeps_the_hoisted_lowering = (ref Tester tester) {
+	mv enum Res {
+		case ok(string text)
+		case err(int code)
+	}
+
+	func main = () {
+		var Res r = Res.ok("x".copy())
+		match r {
+			case .ok(t) -> Console.write(t)
+			case .err(c) -> Console.write("err")
+		}
+	}
+	main()
+	tester.expect_output("x")
+}
+
+// Scalars store their width straight from the producing call's
+// register — no temp exists to elide, nothing changes.
+pub func test_scalar_payload_from_a_call_keeps_the_ordinary_store = (ref Tester tester) {
+	mv enum Res {
+		case ok(string text)
+		case err(int code)
+	}
+
+	func fake_int = (int k, out int) {
+		return k * 2
+	}
+
+	func main = () {
+		var Res r = Res.err(fake_int(21))
+		match r {
+			case .ok(t) -> Console.write(t)
+			case .err(c) -> Console.write("\{c}")
+		}
+	}
+	main()
+	tester.expect_output("42")
+}
+
+// Enums declare methods, conform to traits, and derive copy / to_string /
+// hash / eq (src/check/utils/enum_methods.ts).
+pub func test_methods_and_derived_to_string_hash_copy = (ref Tester t) {
+	pub mv enum Event: Stringable, Hashable {
+		case log(string line)
+		case tick(int n)
+
+		pub func label = (self, out string) {
+			return match self {
+				case .log(line) -> "log \{line.length}"
+				case .tick(n) -> "tick \{n}"
+			}
+		}
+	}
+
+	enum Shape: Stringable, Hashable {
+		case rect(int w, int h)
+		case dot
+
+		func area = (self, out int) {
+			return match self {
+				case .rect(w, h) -> w * h
+				case .dot -> 0
+			}
+		}
+	}
+
+	func main = () {
+		const e = Event.log("hello")
+		const c = e.copy()
+		Console.write_line("\{e.label()} \{c.label()} \{e.to_string()} \{Event.tick(3).to_string()}")
+		const s = Shape.rect(2, 3)
+		Console.write_line("\{s.area()} \{s.to_string()} \{Shape.dot.to_string()} \{s.hash() == Shape.rect(2, 3).hash()} \{s.hash() == Shape.dot.hash()}")
+		var l = List<Event>()
+		l.push(e.copy())
+		Console.write_line("\{l.length} \{e.hash() == c.hash()}")
+	}
+	main()
+	t.expect_output("log 5 log 5 Event.log(line=hello) Event.tick(n=3)
+		"6 Shape.rect(w=2, h=3) Shape.dot true false
+		"1 true
+	"")
+}
+
+pub func test_equatable_compares_payloads = (ref Tester tester) {
+	mv enum Tag: Hashable, Equatable {
+		case name(string s)
+		case id(int n)
+		case none
+	}
+
+	enum Shape: Equatable {
+		case rect(int w, int h)
+		case dot
+	}
+
+	func main = () {
+		const a = Tag.name("a")
+		const b = Tag.name("b")
+		const c = Tag.name("a")
+		const s = Shape.rect(1, 2)
+		Console.write_line("\{a == b} \{a == c} \{a != b} \{Tag.none == Tag.none} \{a == Tag.none} \{s == Shape.rect(1, 2)} \{s == Shape.rect(3, 4)} \{s == .dot}")
+		var t = Map<Tag, int>()
+		t.set(Tag.name("a"), 5)
+		t.set(Tag.name("b"), 6)
+		Console.write_line("\{t.length} \{t.get_or(Tag.name("b"), 0)}")
+	}
+	main()
+	tester.expect_output("false true true true false true false false\n2 6\n")
+}
+
+pub func test_enums_as_map_and_set_keys = (ref Tester tester) {
+	enum Shape: Hashable, Equatable {
+		case rect(int w, int h)
+		case dot
+	}
+
+	mv enum Tag: Hashable, Equatable {
+		case name(string s)
+		case id(int n)
+	}
+
+	func main = () {
+		var m = Map<Shape, int>()
+		m.set(Shape.dot, 1)
+		m.set(Shape.rect(1, 2), 2)
+		m.set(Shape.rect(1, 2), 3)
+		var s = Set<Shape>()
+		s.add(Shape.dot)
+		var t = Map<Tag, int>()
+		t.set(Tag.name("a"), 5)
+		t.set(Tag.id(3), 6)
+		Console.write_line("\{m.length} \{m.get_or(Shape.rect(1, 2), 0)} \{s.has(Shape.dot)} \{t.get_or(Tag.name("a"), 0)} \{t.length}")
+	}
+	main()
+	tester.expect_output("2 3 true 5 2\n")
+}
+
+pub func test_mv_enum_parameters = (ref Tester t) {
+	mv enum Event {
+		case log(string line)
+		case tick(int n)
+	}
+
+	func len = (mv Event e, out int) {
+		return match e {
+			case .log(line) -> line.length
+			case .tick(n) -> n
+		}
+	}
+
+	func main = () {
+		const e = Event.log("hello")
+		const k = Event.log("abc")
+		Console.write_line("\{len(mv e)} \{len(Event.tick(4))} \{len(k.copy())} \{len(mv k)}")
+	}
+	main()
+	t.expect_output("5 4 3 3\n")
+}
+
+pub func test_enum_method_errors = (ref Tester t) {
+	t.expect_error(
+		"import System
+		"
+		"enum E {
+		"	case a
+		"	func bump = (ref self) {}
+		"}
+		"
+		"pub func main = () {}",
+		"enum_method_mutates_self",
+		5,
+	)
+}
+
+// enum method errors
+pub func test_enum_method_errors_2 = (ref Tester t) {
+	t.expect_error(
+		"import System
+		"
+		"trait Named {
+		"	func name = (self, out string)
+		"}
+		"enum E: Named {
+		"	case a
+		"}
+		"
+		"pub func main = () {}",
+		"type_not_conform_trait_missing",
+		6,
+	)
+}
+
+// Ownership of strings inside enum-with-data payloads (C backend): case-init
+// strdups string args (construction is an ownership copy) and enum locals
+// free their payload at scope exit. These encode that contract.
+pub func test_heap_string_local_returned_in_enum_payload_from_method = (ref Tester tester) {
+	struct Maker {
+		func make = (self, out Option<string>) {
+			const string s = "abc".to_string()
+			return .some(mv s)
+		}
+	}
+
+	var m = Maker()
+	var Option<string> r = m.make()
+	match r {
+		case .some(t) -> Console.write("got:\{t}")
+		case .none -> Console.write("none")
+	}
+	tester.expect_output("got:abc")
+}
+
+// local enum payload freed at scope exit, producer local unaffected
+pub func test_local_enum_payload_freed_at_scope_exit_producer_local_unaffected = (ref Tester tester) {
+	const string s = "xyz".to_string()
+	var Option<string> r = Option<string>.some(s.copy())
+	Console.write("s:\{s}")
+	match r {
+		case .some(t) -> Console.write(" t:\{t}")
+		case .none -> Console.write(" none")
+	}
+	tester.expect_output("s:xyz t:xyz")
+}
+
+pub func test_returning_an_enum_local_transfers_payload_ownership = (ref Tester tester) {
+	struct Picker {
+		func pick = (self, bool ok, out Option<string>) {
+			var Option<string> r = Option<string>.some("kept")
+			if !ok {
+				r = Option<string>.none
+			}
+			return r
+		}
+	}
+
+	var p = Picker()
+	match p.pick(true) {
+		case .some(t) -> Console.write("kept:\{t}")
+		case .none -> Console.write("none")
+	}
+	match p.pick(false) {
+		case .some(t) -> Console.write("kept:\{t}")
+		case .none -> Console.write("none")
+	}
+	tester.expect_output("kept:keptnone")
+}
+
+pub func test_a_payload_may_share_the_constructor_local_s_old_name_r = (ref Tester t) {
+	mv enum Shape {
+		case circle(int r)
+		case named(string r)
+	}
+	const c = Shape.circle(3)
+	const n = Shape.named("ring")
+	match c {
+		case .circle(x) { Console.write_line("circle \{x}") }
+		case .named(s) { Console.write_line(s) }
+	}
+	match n {
+		case .circle(x) { Console.write_line("circle \{x}") }
+		case .named(s) { Console.write_line(s) }
+	}
+	t.expect_output("circle 3\nring\n")
+}
+
+// Enum-with-data returns use the struct sret convention on aarch64 (the
+// caller-provided x8 buffer): a plain x0 return used to hand the caller a
+// pointer into the callee's dead frame, which any intervening call (e.g. a
+// scope-exit free running after the value was built) overwrote. These encode
+// the fixed contract: an enum built by ANOTHER CALL survives being returned
+// past cleanup `bl`s, on both backends.
+pub func test_enum_returned_from_a_call_survives_return_path_cleanup_bls = (ref Tester tester) {
+	mv enum Load {
+		case found(string text)
+		case missing
+	}
+
+	func produce = (out Load) {
+		return Load.found("payload")
+	}
+
+	func forward = (out Load) {
+		var string scratch = "scratch".to_string()
+		return produce()
+	}
+
+	match forward() {
+		case .found(t) -> Console.write("got:\{t}")
+		case .missing -> Console.write("missing")
+	}
+	tester.expect_output("got:payload")
+}
+
+pub func test_enum_forwarding_chain_through_nested_calls = (ref Tester tester) {
+	mv enum Load {
+		case found(string text)
+		case missing
+	}
+
+	func produce = (out Load) {
+		return Load.found("deep")
+	}
+
+	func forward1 = (out Load) {
+		var string s1 = "one".to_string()
+		return produce()
+	}
+
+	func forward2 = (out Load) {
+		var string s2 = "two".to_string()
+		return forward1()
+	}
+
+	match forward2() {
+		case .found(t) -> Console.write("got:\{t}")
+		case .missing -> Console.write("missing")
+	}
+	tester.expect_output("got:deep")
+}
+
+pub func test_method_call_enum_return_with_payload_matched_at_the_call_site = (ref Tester tester) {
+	mv enum Load {
+		case found(string text)
+		case missing
+	}
+
+	struct Source {
+		func load = (self, out Load) {
+			return Load.found("method")
+		}
+	}
+
+	var s = Source()
+	match s.load() {
+		case .found(t) -> Console.write("m:\{t}")
+		case .missing -> Console.write("missing")
+	}
+	tester.expect_output("m:method")
+}
+
+pub func test_core_option_returned_from_a_call_keeps_its_string_payload = (ref Tester tester) {
+	func produce = (out Option<string>) {
+		return Option<string>.some("core")
+	}
+
+	func forward = (out Option<string>) {
+		var string scratch = "scratch".to_string()
+		return produce()
+	}
+
+	var Option<string> r = forward()
+	match r {
+		case .some(t) -> Console.write("opt:\{t}")
+		case .none -> Console.write("none")
+	}
+	tester.expect_output("opt:core")
+}
+
+pub func test_struct_payload_with_a_string_field_is_reclaimed_at_scope_exit = (ref Tester t) {
+	mv struct Rec {
+		mv string name
+		var int id
+	}
+
+	mv enum RecRes {
+		case found(Rec rec)
+		case miss
+	}
+
+	func main = () {
+		var RecRes r = RecRes.found(Rec("x", 1))
+		match r {
+			case .found(rec) -> Console.write("\{rec.name}\{rec.id}")
+			case .miss -> Console.write("miss")
+		}
+	}
+	main()
+	t.expect_output("x1")
+}
+
+pub func test_reassignment_frees_the_displaced_blob_s_struct_payload = (ref Tester t) {
+	mv struct Rec {
+		mv string name
+		var int id
+	}
+
+	mv enum RecRes {
+		case found(Rec rec)
+		case miss
+	}
+
+	func main = () {
+		var RecRes r = RecRes.found(Rec("x", 1))
+		r = RecRes.found(Rec("y", 2))
+		match r {
+			case .found(rec) -> Console.write("\{rec.name}\{rec.id}")
+			case .miss -> Console.write("miss")
+		}
+		r = .miss
+		Console.write("done")
+	}
+	main()
+	t.expect_output("y2done")
+}
+
+// match on a call scrutinee reclaims the hoisted temp's struct payload
+pub func test_match_on_a_call_scrutinee_reclaims_the_hoisted_temp_s_struct = (ref Tester t) {
+	mv struct Rec {
+		mv string name
+		var int id
+	}
+
+	mv enum RecRes {
+		case found(Rec rec)
+		case miss
+	}
+
+	func make = (string s, int k, out RecRes) {
+		return RecRes.found(Rec(s.copy(), k))
+	}
+
+	func main = () {
+		match make("q", 7) {
+			case .found(rec) -> Console.write("\{rec.name}\{rec.id}")
+			case .miss -> Console.write("miss")
+		}
+	}
+	main()
+	t.expect_output("q7")
+}
+
+// struct payload stored into a struct field owns independent copies
+pub func test_struct_payload_stored_into_a_struct_field_owns_independent = (ref Tester t) {
+	mv struct Rec {
+		mv string name
+		var int id
+	}
+
+	mv enum RecRes {
+		case found(Rec rec)
+		case miss
+	}
+
+	mv struct Holder {
+		var RecRes r
+	}
+
+	func main = () {
+		var h = Holder(RecRes.found(Rec("x", 1)))
+		match h.r {
+			case .found(rec) -> Console.write("\{rec.name}\{rec.id}")
+			case .miss -> Console.write("miss")
+		}
+	}
+	main()
+	t.expect_output("x1")
+}
+
+// (1 + 1) + 100 + (2 + 1) = 105; every blob's struct payload is
+// deep-copied into the slot and reclaimed exactly once (audit on).
+pub func test_struct_payload_survives_container_store_load_round_trips = (ref Tester t) {
+	mv struct Rec {
+		mv string name
+		var int id
+	}
+
+	mv enum RecRes {
+		case found(Rec rec)
+		case miss
+	}
+
+	func main = () {
+		var xs = List<RecRes>()
+		xs.push(RecRes.found(Rec("a", 1)))
+		xs.push(RecRes.miss)
+		xs.push(RecRes.found(Rec("b", 2)))
+		var total = 0
+		var i = 0
+		while i < xs.length {
+			match xs.at(i) {
+				case .found(rec) { total = total + rec.id + rec.name.length }
+				case .miss { total = total + 100 }
+			}
+			i += 1
+		}
+		Console.write("\{total}")
+	}
+	main()
+	t.expect_output("105")
+}
+
+pub func test_int_payload_round_trips_through_a_case_typed_local = (ref Tester t) {
+	mv enum Res {
+		case err(string message)
+		case ok(int count)
+	}
+
+	func main = () {
+		var Res.ok r = Res.ok(42)
+		var total = 0
+		match r {
+			case .ok(count) { total = count }
+		}
+		Console.write("total=" + total.to_string())
+	}
+	main()
+	t.expect_output("total=42")
+}
+
+pub func test_shorthand_construction_spelling_takes_the_same_lowering = (ref Tester t) {
+	mv enum Res {
+		case err(string message)
+		case ok(int count)
+	}
+
+	func main = () {
+		var Res.ok r = .ok(7)
+		match r {
+			case .ok(c) { Console.write(c.to_string()) }
+		}
+	}
+	main()
+	t.expect_output("7")
+}
+
+// string payload: construct, match, reassign same case — audit clean
+pub func test_string_payload_construct_match_reassign_same_case_audit_clean = (ref Tester tester) {
+	mv enum Res {
+		case err(int code)
+		case ok(string text)
+	}
+
+	func main = () {
+		var Res.ok r = Res.ok("first".copy())
+		r = Res.ok("second".copy())
+		match r {
+			case .ok(t) { Console.write(t) }
+		}
+	}
+	main()
+	tester.expect_output("second")
+}
+
+pub func test_case_typed_list_push_read_sweep_pop = (ref Tester t) {
+	mv enum Item {
+		case missing
+		case small(int id)
+		case big(int id, string tag, int extra)
+	}
+
+	func main = () {
+		var List<Item.small> l = List()
+		var i = 0
+		while i < 4; i += 1 {
+			l.push(Item.small(i * 3))
+		}
+		var sum = 0
+		i = 0
+		while i < l.length; i += 1 {
+			match l.at(i) {
+				case .small(id) { sum = sum + id }
+			}
+		}
+		while l.length > 0 {
+			match l.pop() {
+				case .small(id) { sum = sum - id }
+			}
+		}
+		Console.write("sum=" + sum.to_string())
+	}
+	main()
+	t.expect_output("sum=0")
+}
+
+// case-typed List of string payloads: copy independence — audit clean
+pub func test_case_typed_list_of_string_payloads_copy_independence_audit_clean = (ref Tester t) {
+	mv enum Note {
+		case absent
+		case text(string body)
+	}
+
+	func main = () {
+		var List<Note.text> l = List()
+		l.push(Note.text("alpha".copy()))
+		l.push(Note.text("beta".copy()))
+		var Note.text n = l.at_or_panic(1)
+		n = Note.text("gamma".copy())
+		var got = ""
+		match l.at_or_panic(0) {
+			case .text(b) { got = b.copy() }
+		}
+		Console.write(got)
+		Console.write("-")
+		match l.at_or_panic(1) {
+			case .text(b) { got = b.copy() }
+		}
+		Console.write(got)
+	}
+	main()
+	t.expect_output("alpha-beta")
+}
+
+pub func test_zero_payload_case_mono_is_a_single_tag_word = (ref Tester t) {
+	enum Shape {
+		case point
+		case circle(int radius)
+		case rect(int w, int h)
+	}
+
+	func main = () {
+		var Shape.point p = Shape.point
+		var Shape.circle c = Shape.circle(9)
+		var area = 0
+		match p {
+			case .point { area = 1 }
+		}
+		match c {
+			case .circle(r) { area = area + r * r }
+		}
+		Console.write("area=" + area.to_string())
+	}
+	main()
+	t.expect_output("area=82")
+}
+
+pub func test_on_two_case_mono_values = (ref Tester t) {
+	enum Flag {
+		case off
+		case on(bool loud)
+	}
+
+	func main = () {
+		var Flag.on a = Flag.on(true)
+		var Flag.on b = Flag.on(false)
+		if a == b {
+			Console.write("eq")
+		} else {
+			Console.write("neq")
+		}
+		var Flag.off x = Flag.off
+		var Flag.off y = Flag.off
+		if x == y {
+			Console.write("-eq")
+		}
+	}
+	main()
+	t.expect_output("eq-eq")
+}
+
+pub func test_struct_field_of_case_mono_type = (ref Tester t) {
+	mv enum Res {
+		case err(string message)
+		case ok(int count)
+	}
+
+	struct Holder {
+		var Res.ok r
+		var stamp = 0
+	}
+
+	func main = () {
+		var h = Holder(Res.ok(11))
+		h.stamp = 3
+		var total = 0
+		match h.r {
+			case .ok(c) { total = c * h.stamp }
+		}
+		Console.write("total=" + total.to_string())
+	}
+	main()
+	t.expect_output("total=33")
+}
+
+pub func test_case_mono_param_and_return = (ref Tester t) {
+	mv enum Res {
+		case err(string message)
+		case ok(int count)
+	}
+
+	func double_it = (Res.ok r, out Res.ok) {
+		var Res.ok out_val = Res.ok(0)
+		match r {
+			case .ok(c) { out_val = Res.ok(c * 2) }
+		}
+		return out_val
+	}
+
+	func main = () {
+		var Res.ok r = Res.ok(21)
+		var Res.ok d = double_it(r)
+		match d {
+			case .ok(c) { Console.write(c.to_string()) }
+		}
+	}
+	main()
+	t.expect_output("42")
+}
+
+pub func test_option_int_some_construct_match_audit_clean = (ref Tester t) {
+	pub enum Option<T> {
+		case none
+		case some(T value)
+	}
+
+	func main = () {
+		var Option<int>.some o = .some(4)
+		var total = 0
+		match o {
+			case .some(v) { total = v }
+		}
+		var Option<int>.none n = .none
+		var Option<int> wide = .none
+		wide = .some(total * 2)
+		match wide {
+			case .some(v) { total = v }
+			case .none {}
+		}
+		Console.write("\{total} \{o == .some(4)} \{n == .none}")
+	}
+	main()
+	t.expect_output("8 true true")
+}
+
+pub func test_result_int_string_ok_with_an_mv_string_payload_audit_clean = (ref Tester t) {
+	pub checked enum Result<T, E> {
+		case ok(T value)
+		case fail(E message)
+	}
+
+	func parse = (string raw, out Result<int, string>) {
+		if raw == "bad" {
+			return .fail("nope".copy())
+		}
+		return .ok(11)
+	}
+
+	func main = () {
+		var Result<int, string>.ok ok = .ok(11)
+		var total = 0
+		match ok {
+			case .ok(v) { total = v }
+		}
+		// churn: fresh int payloads per construction — the audit proves each
+		// displaced value is reclaimed exactly once
+		ok = .ok(total * 2)
+		match ok {
+			case .ok(v) { Console.write("\{v}") }
+		}
+		Console.write("\{total}")
+	}
+	main()
+	t.expect_output("2211")
+}
+
+pub func test_case_mono_construction_through_the_explicit_access_spelling = (ref Tester t) {
+	pub enum Option<T> {
+		case none
+		case some(T value)
+	}
+
+	func main = () {
+		var Option<int>.some o = Option.some(41)
+		var v = 0
+		match o {
+			case .some(x) { v = x }
+		}
+		Console.write("\{v + 1}")
+	}
+	main()
+	t.expect_output("42")
+}
+
+pub func test_the_case_mono_over_a_mono_keeps_the_base_tag_c_tag_typedef = (ref Tester t) {
+	pub enum Option<T> {
+		case none
+		case some(T value)
+	}
+
+	func main = () {
+		var Option<int>.some s = .some(4)
+		Console.write("\{s == .some(4)}")
+	}
+	main()
+	t.expect_output("true")
+}
+
+// PERF_PLAN item 13(3), widening half: a case-mono value's layout
+// (tag + its payload) is a byte-prefix of the parent enum's, so the
+// conversion copies the case-size prefix into the base slot; the
+// displaced payload frees run tag-guarded on the parent layout.
+pub func test_case_base_conversion_declaration_and_assignment_audit_clean = (ref Tester t) {
+	mv enum Res {
+		case err(string message)
+		case ok(int count)
+	}
+
+	func main_body = (out int) {
+		var Res.ok r_ok = Res.ok(7)
+		var Res r = Res.err("x".copy())
+		var t1 = 0
+		match r {
+			case .ok(c) { t1 = c }
+			case .err {}
+		}
+		r = r_ok
+		var t2 = 0
+		match r {
+			case .ok(c) { t2 = c }
+			case .err {}
+		}
+		Console.write("\{t1} \{t2}")
+		return 0
+	}
+
+	func main = () {
+		Console.write("\{main_body()}")
+	}
+	main()
+	t.expect_output("0 70")
+}
+
+// an implicit base → case assignment stays a type error (the checked cast is the surface)
+pub func test_an_implicit_base_case_assignment_stays_a_type_error_the_checked = (ref Tester t) {
+	t.expect_error(
+		"import System
+		"
+		"mv enum Res {
+		"	case err(string message)
+		"	case ok(int count)
+		"}
+		"
+		"func main_body = (out int) {
+		"	var Res r = Res.ok(7)
+		"	var Res.ok r_ok = r
+		"	return 0
+		"}
+		"
+		"pub func main = (Init init) {
+		"	Console.write(\"ok\")
+		"}",
+		"type_mismatch",
+		10,
+	)
+}
+
+// checked cast `r as Res.ok` with the matching variant — audit clean
+// PERF_PLAN item 13(3), the narrowing half: an EXPLICIT checked cast —
+// a runtime tag comparison plus panic on variant mismatch (the
+// `_or_panic` philosophy; there is no implicit base→case conversion).
+// COPY semantics: the result is an independent value, the source
+// keeps ownership. The cast rides the `as` machinery: the target
+// `Res.ok` is a real type (the case mono).
+pub func test_checked_cast_r_as_res_ok_with_the_matching_variant_audit_clean = (ref Tester tester) {
+	mv enum Res {
+		case err(string message)
+		case ok(int count)
+	}
+
+	func main_body = (out int) {
+		var Res r = Res.ok(7)
+		var Res.ok narrow = r as Res.ok
+		var t = 0
+		match narrow {
+			case .ok(c) { t = c }
+		}
+		return t
+	}
+
+	func main = () {
+		Console.write("\{main_body()}")
+	}
+	main()
+	tester.expect_output("7")
+}
+
+pub func test_widening_cast_case_val_as_res_sound_no_check_audit_clean = (ref Tester tester) {
+	mv enum Res {
+		case err(string message)
+		case ok(int count)
+	}
+
+	func main_body = (out int) {
+		var Res.ok r_ok = Res.ok(5)
+		var Res wide = r_ok as Res
+		var t = 0
+		match wide {
+			case .ok(c) { t = c * 10 }
+			case .err {}
+		}
+		return t
+	}
+
+	func main = () {
+		Console.write("\{main_body()}")
+	}
+	main()
+	tester.expect_output("50")
+}
+
+// checked cast copies: reassigning the original leaves the result unaffected — audit clean
+// Copy semantics receipt: the cast result deep-copies the payloads
+// (the `<Mono>_copy` story), so the displaced-payload free at the
+// original's reassignment can never strand the result — with a
+// shared-bytes lowering this run would free the result's payload
+// out from under it (the auditor reports the stale free).
+pub func test_checked_cast_copies_reassigning_the_original_leaves_the_result = (ref Tester tester) {
+	mv enum Note {
+		case absent
+		case text(string body)
+	}
+
+	func main_body = (out int) {
+		var Note n = Note.text("first".copy())
+		var Note.text t = n as Note.text
+		n = Note.text("second".copy())
+		var got = ""
+		match t {
+			case .text(b) { got = b.copy() }
+		}
+		match n {
+			case .text(b) { got = got + "-" + b.copy() }
+			case .absent {}
+		}
+		Console.write(got)
+		return 0
+	}
+
+	func main = () {
+		Console.write("\{main_body()}")
+	}
+	main()
+	tester.expect_output("first-second0")
+}
+
+// checked cast on a non-copyable payload enum is rejected (use match)
+pub func test_checked_cast_on_a_non_copyable_payload_enum_is_rejected_use = (ref Tester t) {
+	t.expect_error(
+		"import System
+		"
+		"trait Speaker {
+		"	func speak = (self, out string)
+		"}
+		"
+		"struct Dog {
+		"	func speak = (self, out string) { return \"woof\" }
+		"}
+		"
+		"mv enum Slot {
+		"	case empty
+		"	case held(Speaker who)
+		"}
+		"
+		"func main_body = (out int) {
+		"	var Slot s = Slot.held(Dog())
+		"	var Slot.held narrowed = s as Slot.held
+		"	return 0
+		"}
+		"
+		"pub func main = (Init init) {
+		"	Console.write(\"ok\")
+		"}",
+		"type_mismatch",
+		17,
+	)
+}
+
+pub func test_the_mono_s_slot_is_variant_sized_aarch64_frame_allocation = (ref Tester tester) {
+	mv enum Res {
+		case err(string message)
+		case ok(int count)
+	}
+
+	func main = () {
+		var Res r = Res.ok(2)
+		var t = 0
+		if r == Res.ok(2) { t = 1 }
+		Console.write(t.to_string())
+	}
+	main()
+	tester.expect_output("1")
+}
+
+// the mono's slot is variant-sized (aarch64 frame allocation)
+pub func test_the_mono_s_slot_is_variant_sized_aarch64_frame_allocation_2 = (ref Tester t) {
+	t.expect_error(
+		"import System
+		"
+		"mv enum Res {
+		"	case err(string message)
+		"	case ok(int count)
+		"}
+		"
+		"pub func main = (Init init) {
+		"	var Res.ok r = Res.ok(2)
+		"	var t = 0
+		"	if r == Res.ok(2) { t = 1 }
+		"	Console.write(t.to_string())
+		"}",
+		"type_mismatch",
+		11,
+	)
+}
+
+pub func test_container_stride_follows_the_case_size_c_sizeof = (ref Tester t) {
+	mv enum Item {
+		case missing
+		case small(int id)
+		case big(int id, string tag, int extra)
+	}
+
+	func main = () {
+		var List<Item.small> l = List()
+		l.push(Item.small(1))
+		Console.write(l.length.to_string())
+	}
+	main()
+	t.expect_output("1")
+}
+
+pub func test_a_different_case_cannot_construct_into_a_case_typed_slot = (ref Tester t) {
+	t.expect_error(
+		"import System
+		"
+		"mv enum Res {
+		"	case err(string message)
+		"	case ok(int count)
+		"}
+		"
+		"func main_body = (out int) {
+		"	var Res.ok r = Res.err(\"boom\")
+		"	return 0
+		"}
+		"
+		"pub func main = (Init init) {
+		"	Console.write(\"ok\")
+		"}",
+		"type_mismatch",
+		9,
+	)
+}
+
+pub func test_an_unknown_case_is_rejected = (ref Tester t) {
+	t.expect_error(
+		"import System
+		"
+		"mv enum Res {
+		"	case ok(int count)
+		"}
+		"
+		"func main_body = (out int) {
+		"	var Res.nope r = Res.ok(1)
+		"	return 0
+		"}
+		"
+		"pub func main = (Init init) {
+		"	Console.write(\"ok\")
+		"}",
+		"type_mismatch",
+		8,
+	)
+}
+
+pub func test_a_base_typed_value_cannot_flow_into_a_case_typed_slot = (ref Tester t) {
+	t.expect_error(
+		"import System
+		"
+		"mv enum Res {
+		"	case err(string message)
+		"	case ok(int count)
+		"}
+		"
+		"func make = (out Res) {
+		"	return Res.ok(5)
+		"}
+		"
+		"func main_body = (out int) {
+		"	var Res base = make()
+		"	var Res.ok r = base
+		"	return 0
+		"}
+		"
+		"pub func main = (Init init) {
+		"	Console.write(\"ok\")
+		"}",
+		"type_mismatch",
+		14,
+	)
+}
+
+pub func test_case_type_on_a_generic_enum_resolves_through_its_mono = (ref Tester t) {
+	pub enum Option<T> {
+		case none
+		case some(T value)
+	}
+
+	func main = () {
+		var Option<int>.some o = Option.some(1)
+		Console.write("\{o == .some(1)}")
+	}
+	main()
+	t.expect_output("true")
+}

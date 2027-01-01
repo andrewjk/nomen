@@ -1,0 +1,43 @@
+import System
+import System::Test
+
+// behavioral: a loop whose break path hosts a live inner loop keeps its induction exact
+// Region brackets around a loop with a BREAK path: the inner loop sits
+// outside the natural body yet executes inside the bracket, so the
+// region set must include it for the pin/borrow decisions. The
+// exhaust-shape regression this closure feeds rides test/containers.test.ts
+// (the find/sh-loop receipt); this holds the break-path shape exact on
+// both backends.
+pub func test_behavioral_a_loop_whose_break_path_hosts_a_live_inner_loop = (ref Tester t) {
+	t.expect_error(
+		"var order = Buffer<int>()
+		"order.alloc_int(8)
+		"var order_len = 0
+		"var i = 0
+		"while i < 8; i += 1 {
+		"	order.store_int(i, i * 2)
+		"}
+		"order_len = 8
+		"var found = -1
+		"var n0 = 10
+		"var f = 0
+		"while f < order_len {
+		"	if f >= 0 && f < order.cap && order.load_int(f) == n0 {
+		"		var sh = f
+		"		while sh < order_len - 1 {
+		"			if sh >= 0 && sh < order.cap && sh + 1 < order.cap {
+		"				order.store_int(sh, order.load_int(sh + 1))
+		"			}
+		"			sh = sh + 1
+		"		}
+		"		order_len = order_len - 1
+		"		found = sh
+		"		break
+		"	}
+		"	f = f + 1
+		"}
+		"Console.write(\"\\{found} \\{order_len} \\{order.load_int(2)}\")",
+		"cannot_access_function",
+		2,
+	)
+}

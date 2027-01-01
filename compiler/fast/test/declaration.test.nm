@@ -1,0 +1,82 @@
+import System
+import System::Test
+
+pub func test_const_int_declaration = (ref Tester t) {
+	const x = 5
+	Console.write("\{x}")
+	t.expect_output("5")
+}
+
+pub func test_const_with_explicit_type = (ref Tester t) {
+	const x = 42
+	Console.write("\{x}")
+	t.expect_output("42")
+}
+
+pub func test_var_with_value = (ref Tester t) {
+	var x = 10
+	Console.write("\{x}")
+	t.expect_output("10")
+}
+
+pub func test_var_reassigned = (ref Tester t) {
+	var x = 10
+	x = 20
+	Console.write("\{x}")
+	t.expect_output("20")
+}
+
+pub func test_var_with_type_and_assignment = (ref Tester t) {
+	var int x
+	x = 99
+	Console.write("\{x}")
+	t.expect_output("99")
+}
+
+pub func test_const_string_declaration = (ref Tester t) {
+	const name = "world"
+	Console.write("\{name}")
+	t.expect_output("world")
+}
+
+pub func test_const_bool_declaration = (ref Tester t) {
+	const flag = true
+	Console.write("\{flag}")
+	t.expect_output("true")
+}
+
+pub func test_multiple_declarations = (ref Tester t) {
+	const a = 10
+	const b = 20
+	Console.write("\{a + b}")
+	t.expect_output("30")
+}
+
+pub func test_const_with_expression_value = (ref Tester t) {
+	const x = 3 + 4
+	Console.write("\{x}")
+	t.expect_output("7")
+}
+
+pub func test_const_set_in_both_branches = (ref Tester t) {
+	const int x
+	if true {
+		x = 1
+	} else {
+		x = 2
+	}
+	Console.write("\{x}")
+	t.expect_output("1")
+}
+
+pub func test_declaration_with_negative_value = (ref Tester t) {
+	const x = -5
+	Console.write("\{x}")
+	t.expect_output("-5")
+}
+
+pub func test_const_with_array_type_and_value = (ref Tester t) {
+	const x = Array(10, 20, 30)
+	Console.write("\{x.at(1)}")
+	t.expect_output("20")
+}

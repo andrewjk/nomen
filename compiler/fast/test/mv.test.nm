@@ -1,0 +1,803 @@
+import System
+import System::Test
+
+pub func test_returning_branch_not_moved_path_frees_the_default = (ref Tester t) {
+	pub mv struct D {
+		pub mv markup = ""
+	}
+
+	func take = (mv D d, out bool) {
+		return d.markup.length == 0
+	}
+
+	func probe = (bool b, out bool) {
+		var d = D()
+		if b {
+			return take(mv d)
+		}
+		return false
+	}
+
+	const bool b = (Time.now_ms() % 2) == 3
+	var r = probe(b)
+	Console.write_line("r=\{r}")
+	t.expect_output("r=false\n")
+}
+
+pub func test_fall_through_branch_not_moved_path_frees_the_default = (ref Tester t) {
+	pub mv struct D {
+		pub mv markup = ""
+	}
+
+	func take = (mv D d, out bool) {
+		return d.markup.length == 0
+	}
+
+	func probe = (bool b, out bool) {
+		var d = D()
+		if b {
+			take(mv d)
+		}
+		return !b
+	}
+
+	const bool b = (Time.now_ms() % 2) == 3
+	var r = probe(b)
+	Console.write_line("r=\{r}")
+	t.expect_output("r=true\n")
+}
+
+pub func test_taken_branch_no_double_free_when_the_move_happens = (ref Tester t) {
+	pub mv struct D {
+		pub mv markup = ""
+	}
+
+	func take = (mv D d, out bool) {
+		return d.markup.length == 0
+	}
+
+	func probe = (bool b, out bool) {
+		var d = D()
+		if b {
+			return take(mv d)
+		}
+		return false
+	}
+
+	const bool b = (Time.now_ms() % 2) != 3
+	var r = probe(b)
+	Console.write_line("r=\{r}")
+	t.expect_output("r=true\n")
+}
+
+pub func test_unconditional_move_still_frees_exactly_once = (ref Tester t) {
+	pub mv struct D {
+		pub mv markup = ""
+	}
+
+	func take = (mv D d, out bool) {
+		return d.markup.length == 0
+	}
+
+	func probe = (out bool) {
+		var d = D()
+		return take(mv d)
+	}
+
+	var r = probe()
+	Console.write_line("r=\{r}")
+	t.expect_output("r=true\n")
+}
+
+pub func test_no_move_default_freed_at_scope_exit = (ref Tester t) {
+	pub mv struct D {
+		pub mv markup = ""
+	}
+
+	func take = (mv D d, out bool) {
+		return d.markup.length == 0
+	}
+
+	func probe = (out bool) {
+		var d = D()
+		return d.markup.length == 0
+	}
+
+	var r = probe()
+	Console.write_line("r=\{r}")
+	t.expect_output("r=true\n")
+}
+
+pub func test_binding_an_array_element_copy = (ref Tester t) {
+	mv struct S {
+		mv Map<string, int> m
+	}
+
+	func main = () {
+		var m = Map<string, int>()
+		m.set("a", 1)
+		const a = [S(m.copy()), S(m.copy())]
+		var s = a.at(0).copy()
+		s.m.set("b", 2)
+		Console.write_line("\{s.m.get_or("b", 0)} \{a.at(0).m.get_or("b", 0)} \{a.at(1).m.get_or("a", 0)}")
+	}
+	main()
+	t.expect_output("2 0 1\n")
+}
+
+pub func test_binding_a_heap_array_element_copy = (ref Tester t) {
+	mv struct S {
+		mv Map<string, int> m
+	}
+
+	func main = () {
+		var m = Map<string, int>()
+		m.set("a", 1)
+		var b = Array<S>.with(S(m.copy()), 2)
+		const s = b.at(1).copy()
+		Console.write_line("\{s.m.get_or("a", 0)} \{b.at(0).m.get_or("a", 0)}")
+	}
+	main()
+	t.expect_output("1 1\n")
+}
+
+pub func test_binding_a_list_element_copy_before_a_later_push = (ref Tester t) {
+	mv struct S {
+		mv Map<string, int> m
+	}
+
+	func main = () {
+		var m = Map<string, int>()
+		m.set("a", 1)
+		var l = List<S>()
+		l.push(S(m.copy()))
+		const s = l.at(0).copy()
+		l.push(S(m.copy()))
+		Console.write_line("\{s.m.get_or("a", 0)} \{l.length}")
+	}
+	main()
+	t.expect_output("1 2\n")
+}
+
+pub func test_assigning_an_array_element_copy = (ref Tester t) {
+	mv struct S {
+		mv Map<string, int> m
+	}
+
+	func main = () {
+		var m = Map<string, int>()
+		m.set("a", 1)
+		const a = [S(m.copy()), S(m.copy())]
+		var s = S(Map<string, int>())
+		s = a.at(1).copy()
+		Console.write_line("\{s.m.get_or("a", 0)}")
+	}
+	main()
+	t.expect_output("1\n")
+}
+
+pub func test_returning_an_array_element_copy = (ref Tester t) {
+	mv struct S {
+		mv Map<string, int> m
+	}
+
+	func pick = (S[] xs: xs.length == 2, mv out S) {
+		return xs.at(0).copy()
+	}
+
+	func main = () {
+		var m = Map<string, int>()
+		m.set("a", 1)
+		const a = [S(m.copy()), S(m.copy())]
+		const s = pick(a)
+		Console.write_line("\{s.m.get_or("a", 0)}")
+	}
+	main()
+	t.expect_output("1\n")
+}
+
+pub func test_list_and_map_element_copy_reads_on_every_target = (ref Tester t) {
+	t.expect_error(
+		"import System
+		"
+		"mv struct S {
+		"	mv Map<string, int> m
+		"	var int n
+		"}
+		"
+		"pub func main = () {
+		"	var m = Map<string, int>()
+		"	m.set(\"a\", 1)
+		"	var l = List<S>()
+		"	l.push(S(m.copy(), 1))
+		"	var s = l.at(0).copy()
+		"	s.m.set(\"b\", 2)
+		"	s.n = 5
+		"	var t = l.at_or(0, S(Map<string, int>(), 0))
+		"	t.n = 7
+		"	var mm = Map<string, S>()
+		"	mm.set(\"k\", S(m.copy(), 1))
+		"	var u = mm.get_or_panic(\"k\").copy()
+		"	u.n = 9
+		"	Console.write_line(\"\\{s.m.get_or(\"b\", 0)} \\{l.at(0).m.get_or(\"b\", 0)} \\{l.at(0).n} \\{mm.get_or_panic(\"k\").n}\")
+		"}",
+		"cannot_mutate_through",
+		17,
+	)
+}
+
+// binding, assigning or returning an array element without .copy() is an error
+pub func test_binding_assigning_or_returning_an_array_element_without_copy_is = (ref Tester t) {
+	t.expect_error(
+		"import System
+		"
+		"mv struct S {
+		"	mv Map<string, int> m
+		"}
+		"
+		"pub func main = () {
+		"	const a = [S(Map<string, int>()), S(Map<string, int>())]
+		"	var s = S(Map<string, int>())
+		"	s = a.at(1)
+		"}",
+		"cannot_copy_owning_value",
+		10,
+	)
+}
+
+// binding, assigning or returning an array element without .copy() is an error
+pub func test_binding_assigning_or_returning_an_array_element_without_copy_is_2 = (ref Tester t) {
+	t.expect_error(
+		"import System
+		"
+		"mv struct S {
+		"	mv Map<string, int> m
+		"}
+		"
+		"func pick = (S[] xs: xs.length == 2, mv out S) {
+		"	return xs.at(0)
+		"}",
+		"cannot_copy_owning_value",
+		8,
+	)
+}
+
+// binding, assigning or returning a List or Map element without .copy() is an error
+pub func test_binding_assigning_or_returning_a_list_or_map_element_without = (ref Tester t) {
+	t.expect_error(
+		"import System
+		"
+		"mv struct S {
+		"	mv Map<string, int> m
+		"}
+		"
+		"pub func main = () {
+		"	var l = List<S>()
+		"	l.push(S(Map<string, int>()))
+		"	var mm = Map<string, S>()
+		"	var s = S(Map<string, int>())
+		"	s = l.at(0)
+		"}",
+		"cannot_copy_owning_value",
+		12,
+	)
+}
+
+// binding, assigning or returning a List or Map element without .copy() is an error
+pub func test_binding_assigning_or_returning_a_list_or_map_element_without_2 = (ref Tester t) {
+	t.expect_compiles(
+		"import System
+		"
+		"mv struct S {
+		"	mv Map<string, int> m
+		"}
+		"
+		"pub func main = () {
+		"	var l = List<S>()
+		"	l.push(S(Map<string, int>()))
+		"	var mm = Map<string, S>()
+		"	const s = l.at(0).copy()
+		"	ref r = l.at(0)
+		"}",
+	)
+}
+
+// A chained read through an element borrows the slot: `a.at(0).m.copy()`
+// copies only the Map, `a.at(0).m.get_or(...)` copies nothing, and a write
+// through the chain lands in the array.
+pub func test_chained_reads_through_an_array_element_borrow_it = (ref Tester t) {
+	mv struct S {
+		mv Map<string, int> m
+		var int n
+	}
+
+	func sum = (S[] xs: xs.length == 2, out int) {
+		return xs.at(0).m.get_or("a", 0) + xs.at(1).m.copy().length
+	}
+
+	func main = () {
+		var m = Map<string, int>()
+		m.set("a", 1)
+		var a = [S(m.copy(), 1), S(m.copy(), 2)]
+		const x = a.at(0).m.get_or("a", 0)
+		const c = a.at(1).m.copy()
+		a.at(0).m.set("b", 2)
+		Console.write_line("\{x} \{c.get_or("a", 0)} \{a.at(0).m.get_or("b", 0)} \{a.at(1).n} \{sum(a)}")
+		const h = Array<S>.with(S(m.copy(), 3), 2)
+		Console.write_line("\{h.at(1).m.get_or("a", 0)} \{h.at(1).m.copy().length} \{h.at(0).copy().n}")
+	}
+	main()
+	t.expect_output("1 1 2 2 2\n1 1 3\n")
+}
+
+// An `Array<S>` FIELD read (`h.items` passed as an argument):
+// aarch64 took the field's ADDRESS as if it were an embedded `S` (the
+// array type is named by its element), so the callee read garbage. C and
+// JS were right; a local `Array<S>` always worked.
+pub func test_an_array_s_field_passed_as_an_argument = (ref Tester t) {
+	mv struct S {
+		mv Map<string, int> m
+		var int n
+	}
+
+	mv struct Holder {
+		mv Array<S> items
+	}
+
+	func whole = (Array<S> xs: xs.length == 2, out int) {
+		return xs.at(1).n
+	}
+
+	func count = (Array<S> xs, out int) {
+		return xs.length
+	}
+
+	func through = (Holder h, out int) {
+		return count(h.items)
+	}
+
+	func through_ref = (ref Holder h, out int) {
+		return count(h.items)
+	}
+
+	func main = () {
+		var h = Holder(Array<S>.with(S(Map<string, int>(), 3), 2))
+		Console.write_line("\{whole(h.items)} \{through(h)} \{through_ref(ref h)}")
+	}
+	main()
+	t.expect_output("3 2 2\n")
+}
+
+pub func test_field_requirement_var_rewrites_to_mv = (ref Tester t) {
+	t.expect_error(
+		"mv struct Holder {
+		"	var string name
+		"}",
+		"owning_field_needs_mv",
+		2,
+	)
+}
+
+// field requirement: `var` rewrites to `mv`
+pub func test_field_requirement_var_rewrites_to_mv_2 = (ref Tester t) {
+	t.expect_compiles(
+		"mv struct Holder {
+		"	mv string name
+		"}",
+	)
+}
+
+pub func test_field_requirement_behind_a_visibility_prefix = (ref Tester t) {
+	t.expect_error(
+		"mv struct Holder {
+		"	pub var string name
+		"}",
+		"owning_field_needs_mv",
+		2,
+	)
+}
+
+// field requirement behind a visibility prefix
+pub func test_field_requirement_behind_a_visibility_prefix_2 = (ref Tester t) {
+	t.expect_compiles(
+		"mv struct Holder {
+		"	pub mv string name
+		"}",
+	)
+}
+
+pub func test_store_requirement_mv_inserted_before_the_donor = (ref Tester t) {
+	t.expect_error(
+		"import System
+		"mv struct Holder {
+		"	mv string name
+		"}
+		"var h = Holder(\"x\")
+		"var n = \"alice\"
+		"h.name = n",
+		"expected_declaration",
+		7,
+	)
+}
+
+// store requirement: `mv ` inserted before the donor
+pub func test_store_requirement_mv_inserted_before_the_donor_2 = (ref Tester t) {
+	t.expect_compiles(
+		"mv struct Holder {
+		"	mv string name
+		"}
+		"var h = Holder(\"x\")
+		"var n = \"alice\"
+		"h.name = mv n",
+	)
+}
+
+pub func test_fresh_initializer_mv_rewrites_to_var = (ref Tester t) {
+	t.expect_compiles(
+		"var n = \"bob\"",
+	)
+}
+
+// `f(mv s)` into a `mv string` parameter hands the buffer to the callee:
+// the callee owns and frees the pair at its exit, a consuming
+// `field = mv p` store takes it raw (no strdup), and the donor is
+// invalidated. The set_text shape below is the motivating consumer: the
+// pool takes the caller's buffer with no copy anywhere. Audit on, both
+// backends — every shape must stay exactly-once balanced.
+pub func test_set_text_installs_the_transferred_buffer_the_pool_frees_it_once = (ref Tester t) {
+	t.expect_error(
+		"var JsonTree tree = JsonTree()
+		"var int n = tree.alloc_node()
+		"tree.set_kind(n, 3)
+		"var string s = \"transferred\"
+		"tree.set_text(n, mv s)
+		"Console.write(tree.get_text(n))
+		"Console.write(\"|\")
+		"Console.write(Json.stringify(ref tree, n))
+		"Console.write(\"\\n\")",
+		"unknown_type",
+		1,
+	)
+}
+
+// a literal argument is materialized — the callee frees its copy, not rodata
+pub func test_a_literal_argument_is_materialized_the_callee_frees_its_copy = (ref Tester t) {
+	t.expect_error(
+		"var JsonTree tree = JsonTree()
+		"var int n = tree.alloc_node()
+		"tree.set_kind(n, 3)
+		"tree.set_text(n, \"fresh literal\")
+		"Console.write(tree.get_text(n))
+		"Console.write(\"|\")
+		"tree.set_text(n, \"second\")
+		"Console.write(tree.get_text(n))
+		"Console.write(\"\\n\")",
+		"unknown_type",
+		1,
+	)
+}
+
+pub func test_an_unconsumed_mv_string_param_is_freed_at_the_callee_s_exit = (ref Tester t) {
+	func consume_len = (mv string s, out int) {
+		return s.length
+	}
+	func main = () {
+		var s = "fleeting"
+		var int n = consume_len(mv s)
+		Console.write(n.to_string())
+		Console.write("|")
+		var int m = consume_len(mv "again")
+		Console.write(m.to_string())
+		Console.write("\n")
+	}
+	main()
+	t.expect_output("8|5\n")
+}
+
+// a conditional transfer keeps the not-taken path's free (the owns-flag)
+pub func test_a_conditional_transfer_keeps_the_not_taken_path_s_free_the_owns = (ref Tester t) {
+	t.expect_error(
+		"import System
+		"
+		"pub func main = (Init init) {
+		"	var JsonTree tree = JsonTree()
+		"	var int a = tree.alloc_node()
+		"	tree.set_kind(a, 3)
+		"	var int b = tree.alloc_node()
+		"	tree.set_kind(b, 3)
+		"	var string s = \"maybe\"
+		"	if init.argc > 99 {
+		"		tree.set_text(a, mv s)
+		"	}
+		"	tree.set_text(b, \"fallback\")
+		"	Console.write(tree.get_text(a))
+		"	Console.write(\"|\")
+		"	Console.write(tree.get_text(b))
+		"	Console.write(\"\\n\")
+		"}",
+		"unknown_type",
+		4,
+	)
+}
+
+pub func test_forwarding_a_mv_string_param_through_another_mv_string_param = (ref Tester t) {
+	func inner = (mv string s, out int) {
+		return s.length
+	}
+	func outer = (mv string s, out int) {
+		return inner(mv s)
+	}
+	func main = () {
+		var s = "forwarded"
+		Console.write(outer(mv s).to_string())
+		Console.write("\n")
+	}
+	main()
+	t.expect_output("9\n")
+}
+
+pub func test_plain_reads_of_a_mv_string_param_keep_the_copy_semantics = (ref Tester t) {
+	t.expect_error(
+		"import System
+		"
+		"func store_twice = (ref JsonTree t, mv string s, out int) {
+		"	var int a = t.alloc_node()
+		"	t.set_kind(a, 3)
+		"	t.set_text(a, s.copy())
+		"	var int b = t.alloc_node()
+		"	t.set_kind(b, 3)
+		"	t.set_text(b, s.copy())
+		"	return a + b
+		"}
+		"pub func main = (Init init) {
+		"	var JsonTree tree = JsonTree()
+		"	var string s = \"twice\"
+		"	var int total = store_twice(ref tree, mv s)
+		"	Console.write(tree.get_text(0))
+		"	Console.write(\"|\")
+		"	Console.write(tree.get_text(1))
+		"	Console.write(\"|\")
+		"	Console.write(total.to_string())
+		"	Console.write(\"\\n\")
+		"}",
+		"unknown_type",
+		13,
+	)
+}
+
+// the keep-the-original spelling still works: set_text(n, s.copy())
+pub func test_the_keep_the_original_spelling_still_works_set_text_n_s_copy = (ref Tester t) {
+	t.expect_error(
+		"var JsonTree tree = JsonTree()
+		"var int n = tree.alloc_node()
+		"tree.set_kind(n, 3)
+		"var string s = \"kept\"
+		"tree.set_text(n, s.copy())
+		"Console.write(tree.get_text(n))
+		"Console.write(\"|\")
+		"Console.write(s)
+		"Console.write(\"\\n\")",
+		"unknown_type",
+		1,
+	)
+}
+
+pub func test_the_donor_is_invalidated_reading_after_mv_is_a_check_error = (ref Tester t) {
+	t.expect_error(
+		"func consume = (mv string s, out int) {
+		"	return s.length
+		"}
+		"pub func main = (Init init) {
+		"	var string s = \"gone\"
+		"	var int n = consume(mv s)
+		"	Console.write(s)
+		"	Console.write(n.to_string())
+		"}",
+		"use_after_mv",
+		7,
+	)
+}
+
+pub func test_a_second_mv_of_the_same_donor_is_a_check_error = (ref Tester t) {
+	t.expect_error(
+		"func consume = (mv string s, out int) {
+		"	return s.length
+		"}
+		"pub func main = (Init init) {
+		"	var string s = \"gone\"
+		"	var int a = consume(mv s)
+		"	var int b = consume(mv s)
+		"	Console.write(a + b)
+		"}",
+		"type_mismatch",
+		8,
+	)
+}
+
+// a bare string parameter cannot be transferred out (it is a borrow)
+// A bare string parameter is a borrow: there is nothing to transfer, so
+// the copy must be spelled (`s.copy()`).
+pub func test_a_bare_string_parameter_cannot_be_transferred_out_it_is_a_borrow = (ref Tester t) {
+	t.expect_error(
+		"func inner = (mv string s, out int) {
+		"	return s.length
+		"}
+		"func outer = (string s, out int) {
+		"	return inner(mv s)
+		"}
+		"pub func main = (Init init) {
+		"	var string s = \"borrowed\"
+		"	Console.write(outer(s).to_string())
+		"}",
+		"borrowed_parameter_transfer",
+		5,
+	)
+}
+
+// a bare owned-string argument to a mv string param demands the keyword
+pub func test_a_bare_owned_string_argument_to_a_mv_string_param_demands_the = (ref Tester t) {
+	t.expect_error(
+		"func consume = (mv string s, out int) {
+		"	return s.length
+		"}
+		"pub func main = (Init init) {
+		"	var string s = \"silent\"
+		"	var int n = consume(s)
+		"	Console.write(n.to_string())
+		"}",
+		"missing_mv_keyword",
+		6,
+	)
+}
+
+// the transferred store takes the buffer raw: no dup in JsonTree_set_text
+pub func test_the_transferred_store_takes_the_buffer_raw_no_dup_in_jsontree = (ref Tester t) {
+	t.expect_error(
+		"import System
+		"pub func main = (Init init) {
+		"	var JsonTree tree = JsonTree()
+		"	var int n = tree.alloc_node()
+		"	var string s = \"x\"
+		"	tree.set_text(n, mv s)
+		"}",
+		"unknown_type",
+		3,
+	)
+}
+
+pub func test_the_transferred_and_taken_stores_compose = (ref Tester t) {
+	t.expect_error(
+		"var JsonTree tree = JsonTree()
+		"var int n = tree.alloc_node()
+		"tree.set_kind(n, 3)
+		"var sb = StringBuilder()
+		"sb.append_string(\"builder\")
+		"var string s = \"variable\"
+		"tree.set_text(n, mv s)
+		"Console.write(tree.get_text(n))
+		"Console.write(\"|\")
+		"tree.take_text(n, ref sb)
+		"Console.write(tree.get_text(n))
+		"Console.write(\"\\n\")",
+		"unknown_type",
+		1,
+	)
+}
+
+pub func test_a_bare_string_parameter_cannot_move_into_an_array_literal = (ref Tester t) {
+	t.expect_error(
+		"func arr = (string command, out int) {
+		"	const a = [\"-c\", mv command]
+		"	return a.length
+		"}",
+		"borrowed_parameter_transfer",
+		2,
+	)
+}
+
+// `const s = mv c` owns the transferred pair just like `mv s = c`: the
+// donor is spliced out of its scope, so the binding must be freed at its
+// own scope exit (C skipped it — a leak).
+pub func test_const_s_mv_c_frees_s_at_scope_exit = (ref Tester t) {
+	func pick = (int i, out string?) {
+		if i > 0 {
+			return "v\{i}"
+		}
+		return null
+	}
+
+	func first = (int x, out string) {
+		const c = pick(x)
+		if c == null {
+			return "none"
+		}
+		const s = mv c
+		return s + "!"
+	}
+
+	func main = () {
+		var c = "a" + "b"
+		const s = mv c
+		Console.write_line(s + first(1) + first(0))
+	}
+	main()
+	t.expect_output("abv1!none\n")
+}
+
+pub func test_is_an_error_for_a_type_that_owns_memory = (ref Tester t) {
+	t.expect_error(
+		"mv struct Bag {
+		"	mv List<int> items = List<int>()
+		"}
+		"func add<T> = (ref List<T> xs, T a) { xs.push(a) }
+		"func f = () {
+		"	var xs = List<Bag>()
+		"var b = Bag()
+		"add(ref xs, b)
+		"}",
+		"cannot_copy_owning_value",
+		4,
+	)
+}
+
+// is an error for a type that owns memory
+pub func test_is_an_error_for_a_type_that_owns_memory_2 = (ref Tester t) {
+	t.expect_compiles(
+		"mv struct Bag {
+		"	mv List<int> items = List<int>()
+		"}
+		"func add<T> = (ref List<T> xs, mv T a) { xs.push(mv a) }
+		"func f = () {
+		"	var xs = List<Bag>()
+		"var b = Bag()
+		"add(ref xs, mv b)
+		"}",
+	)
+}
+
+pub func test_is_fine_for_one_that_is_copied = (ref Tester t) {
+	t.expect_compiles(
+		"mv struct Bag {
+		"	mv List<int> items = List<int>()
+		"}
+		"func add<T> = (ref List<T> xs, T a) { xs.push(a) }
+		"func f = () {
+		"	var xs = List<int>()
+		"add(ref xs, 3)
+		"}",
+	)
+}
+
+// is fine for one that is copied
+pub func test_is_fine_for_one_that_is_copied_2 = (ref Tester t) {
+	t.expect_compiles(
+		"mv struct Bag {
+		"	mv List<int> items = List<int>()
+		"}
+		"func add<T> = (ref List<T> xs, T a) { xs.push(a) }
+		"func f = () {
+		"	var xs = List<string>()
+		"add(ref xs, \"a\")
+		"}",
+	)
+}
+
+pub func test_is_an_error_in_a_generic_struct_s_method = (ref Tester t) {
+	t.expect_error(
+		"mv struct Bag {
+		"	mv List<int> items = List<int>()
+		"}
+		"
+		"mv struct Holder<T> {
+		"	mv List<T> xs = List<T>()
+		"	func put = (ref self, T a) { self.xs.push(a) }
+		"}
+		"func f = () {
+		"	var h = Holder<Bag>()
+		"var b = Bag()
+		"h.put(b)
+		"}",
+		"cannot_copy_owning_value",
+		7,
+	)
+}

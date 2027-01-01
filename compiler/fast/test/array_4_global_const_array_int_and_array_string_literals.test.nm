@@ -1,0 +1,30 @@
+import System
+import System::Test
+
+const Array<int> TABLE = [3, 1, 4, 1, 5, 9]
+pub const Array<string> NAMES = ["ab", "cde"]
+
+func total = (Array<int> xs, out int) {
+	var s = 0
+	for v of xs {
+		s += v
+	}
+	return s
+}
+
+func widths = (out int) {
+	var w = 0
+	for n of NAMES {
+		w += n.length
+	}
+	return w * 100 + NAMES.length + TABLE.at_or(2, 0) * 1000
+}
+
+func program = () {
+	Console.write_line("\{total(TABLE)} \{widths()} \{NAMES.at_or(1, "")}")
+}
+
+pub func test_global_const_array_int_and_array_string_literals = (ref Tester t) {
+	t.expect_output("23 4502 cde\n")
+	program()
+}

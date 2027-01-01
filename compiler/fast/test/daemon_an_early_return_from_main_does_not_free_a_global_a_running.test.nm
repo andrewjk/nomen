@@ -1,0 +1,28 @@
+import System
+import System::Test
+
+func hammer = (Channel<uint64> ch) {
+	while true {
+		ch.send(1)
+		const _ = ch.receive()
+	}
+}
+
+var sink = Channel<uint64>()
+
+func program = () {
+	Thread(hammer(sink)).detach()
+	Time.sleep_ms(5)
+	const n = 1
+	if n == 1 {
+		Console.write_line("main done")
+		return
+	}
+	Console.write_line("not reached")
+}
+
+// an early return from main does not free a global a running daemon uses
+pub func test_an_early_return_from_main_does_not_free_a_global_a_running = (ref Tester t) {
+	t.expect_output("main done\n")
+	program()
+}

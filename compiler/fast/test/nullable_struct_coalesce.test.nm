@@ -1,0 +1,420 @@
+import System
+import System::Test
+
+// `??` on a nullable struct, and copies of one. Run under --audit.
+pub func test_a_plain_struct = (ref Tester t) {
+	struct Pt {
+		var int x
+		var int y
+	}
+	mv struct Ow {
+		mv string s
+	}
+	func pt = (int n, out Pt?) {
+		if n > 0 {
+			return Pt(n, n)
+		}
+		return null
+	}
+	func f = (int n) {
+		const a = pt(n)
+		const p = a ?? Pt(9, 9)
+		Console.write_line("\{p.y}")
+	}
+	f(1)
+	f(0)
+	t.expect_output("1\n9\n")
+}
+
+pub func test_an_owning_struct_moves = (ref Tester t) {
+	struct Pt {
+		var int x
+		var int y
+	}
+	mv struct Ow {
+		mv string s
+	}
+	func ow = (int n, out Ow?) {
+		if n > 0 {
+			return Ow("o\{n}")
+		}
+		return null
+	}
+	func f = (int n) {
+		const a = ow(n)
+		const p = mv a ?? Ow("d\{n}")
+		Console.write_line("\{p.s}")
+	}
+	f(1)
+	f(0)
+	t.expect_output("o1\nd0\n")
+}
+
+pub func test_a_fallback_that_moves = (ref Tester t) {
+	struct Pt {
+		var int x
+		var int y
+	}
+	mv struct Ow {
+		mv string s
+	}
+	func ow = (int n, out Ow?) {
+		if n > 0 {
+			return Ow("o\{n}")
+		}
+		return null
+	}
+	func f = (int n) {
+		const d = Ow("d\{n}")
+		const p = ow(n) ?? mv d
+		Console.write_line("\{p.s}")
+	}
+	f(1)
+	f(0)
+	t.expect_output("o1\nd0\n")
+}
+
+pub func test_both_sides_move = (ref Tester t) {
+	struct Pt {
+		var int x
+		var int y
+	}
+	mv struct Ow {
+		mv string s
+	}
+	func ow = (int n, out Ow?) {
+		if n > 0 {
+			return Ow("o\{n}")
+		}
+		return null
+	}
+	func f = (int n) {
+		const d = Ow("d\{n}")
+		const a = ow(n)
+		const p = mv a ?? mv d
+		Console.write_line("\{p.s}")
+	}
+	f(1)
+	f(0)
+	t.expect_output("o1\nd0\n")
+}
+
+pub func test_an_if_on_the_left = (ref Tester t) {
+	struct Pt {
+		var int x
+		var int y
+	}
+	mv struct Ow {
+		mv string s
+	}
+	func pt = (int n, out Pt?) {
+		if n > 0 {
+			return Pt(n, n)
+		}
+		return null
+	}
+	func ow = (int n, out Ow?) {
+		if n > 0 {
+			return Ow("o\{n}")
+		}
+		return null
+	}
+	func f = (int n) {
+		const p = (if n > 0 -> ow(1) else -> ow(0)) ?? Ow("d\{n}")
+		Console.write_line("\{p.s}")
+		const q = (if n > 0 -> Ow("q\{n}") else -> null) ?? Ow("e\{n}")
+		Console.write_line("\{q.s}")
+		const r = (if n > 0 -> pt(n) else -> null) ?? Pt(7, 8)
+		Console.write_line("\{r.y}")
+	}
+	f(1)
+	f(0)
+	t.expect_output("o1\nq1\n1\nd0\ne0\n8\n")
+}
+
+pub func test_an_if_compared_with_null = (ref Tester t) {
+	struct Pt {
+		var int x
+		var int y
+	}
+	mv struct Ow {
+		mv string s
+	}
+	func pt = (int n, out Pt?) {
+		if n > 0 {
+			return Pt(n, n)
+		}
+		return null
+	}
+	func f = (int n) {
+		Console.write_line("\{(if n > 0 -> pt(1) else -> pt(0)) == null} \{(if n > 0 -> Pt(1, 2) else -> null) != null}")
+	}
+	f(1)
+	f(0)
+	t.expect_output("false true\ntrue false\n")
+}
+
+pub func test_plain_structs_in_variables = (ref Tester t) {
+	struct Pt {
+		var int x
+		var int y
+	}
+	mv struct Ow {
+		mv string s
+	}
+	func pt = (int n, out Pt?) {
+		if n > 0 {
+			return Pt(n, n)
+		}
+		return null
+	}
+	func f = (int n) {
+		const a = pt(n)
+		const d = Pt(3, 4)
+		const b = a ?? d
+		const c = pt(n) ?? d
+		var e = d
+		e = a ?? d
+		Console.write_line("\{b.y} \{c.y} \{e.y} \{(a ?? d).y}")
+	}
+	f(1)
+	f(0)
+	t.expect_output("1 1 1 1\n4 4 4 4\n")
+}
+
+pub func test_a_borrowed_argument = (ref Tester t) {
+	struct Pt {
+		var int x
+		var int y
+	}
+	mv struct Ow {
+		mv string s
+	}
+	func ow = (int n, out Ow?) {
+		if n > 0 {
+			return Ow("o\{n}")
+		}
+		return null
+	}
+	func len = (Ow a, out int) => a.s.length
+	func f = (int n) {
+		const a = ow(n)
+		const d = Ow("ddd")
+		Console.write_line("\{len(a ?? d)}")
+	}
+	f(1)
+	f(0)
+	t.expect_output("2\n3\n")
+}
+
+pub func test_a_null_test_and_mv = (ref Tester t) {
+	struct Pt {
+		var int x
+		var int y
+	}
+	mv struct Ow {
+		mv string s
+	}
+	func ow = (int n, out Ow?) {
+		if n > 0 {
+			return Ow("o\{n}")
+		}
+		return null
+	}
+
+	func f = (int n) {
+		const a = ow(n)
+		const p = if a != null -> mv a else -> Ow("z\{n}")
+		Console.write_line("\{p.s}")
+	}
+	f(1)
+	f(0)
+	t.expect_output("o1\nz0\n")
+}
+
+pub func test_a_returned_mv = (ref Tester t) {
+	struct Pt {
+		var int x
+		var int y
+	}
+	mv struct Ow {
+		mv string s
+	}
+	func ow = (int n, out Ow?) {
+		if n > 0 {
+			return Ow("o\{n}")
+		}
+		return null
+	}
+	func pick = (mv Ow? a, mv out Ow) => if a != null -> mv a else -> Ow("k")
+	func f = (int n) {
+		const p = pick(ow(n))
+		Console.write_line("\{p.s}")
+	}
+	f(1)
+	f(0)
+	t.expect_output("o1\nk\n")
+}
+
+pub func test_fields = (ref Tester t) {
+	struct Pt {
+		var int x
+		var int y
+	}
+	mv struct Ow {
+		mv string s
+	}
+	func pt = (int n, out Pt?) {
+		if n > 0 {
+			return Pt(n, n)
+		}
+		return null
+	}
+	func ow = (int n, out Ow?) {
+		if n > 0 {
+			return Ow("o\{n}")
+		}
+		return null
+	}
+	func len = (Ow a, out int) => a.s.length
+	mv struct Hold {
+		mv Ow? o
+		var Pt? p
+		func get = (self, out int) {
+			const q = self.p ?? Pt(5, 6)
+			return q.y
+		}
+		func l = (self, out int) {
+			const d = Ow("ddd")
+			return len(self.o ?? d)
+		}
+	}
+	func f = (int n) {
+		var h = Hold(ow(n), pt(n))
+		Console.write_line("\{h.get()} \{h.l()}")
+	}
+	f(1)
+	f(0)
+	t.expect_output("1 2\n6 3\n")
+}
+
+pub func test_a_chain = (ref Tester t) {
+	struct Pt {
+		var int x
+		var int y
+	}
+	mv struct Ow {
+		mv string s
+	}
+	func ow = (int n, out Ow?) {
+		if n > 0 {
+			return Ow("o\{n}")
+		}
+		return null
+	}
+	func len = (Ow a, out int) => a.s.length
+	func f = (int n) {
+		const a = ow(n)
+		const b = ow(0)
+		const p = mv a ?? mv b ?? Ow("z")
+		Console.write_line("\{p.s}")
+		const d = Ow("ddd")
+		const c = ow(n)
+		Console.write_line("\{len(c ?? d)} \{(c ?? d).s}")
+	}
+	f(1)
+	f(0)
+	t.expect_output("o1\n2 o1\nz\n3 ddd\n")
+}
+
+pub func test_a_mv_argument = (ref Tester t) {
+	struct Pt {
+		var int x
+		var int y
+	}
+	mv struct Ow {
+		mv string s
+	}
+	func ow = (int n, out Ow?) {
+		if n > 0 {
+			return Ow("o\{n}")
+		}
+		return null
+	}
+	func f = (int n) {
+		const a = ow(n)
+		var l = List<Ow>()
+		l.push(mv a ?? Ow("l\{n}"))
+		Console.write_line("\{l.at(0).s}")
+	}
+	f(1)
+	f(0)
+	t.expect_output("o1\nl0\n")
+}
+
+pub func test_copies_of_null_variables = (ref Tester t) {
+	struct Pt {
+		var int x
+		var int y
+	}
+	mv struct Ow {
+		mv string s
+	}
+	func pt = (int n, out Pt?) {
+		if n > 0 {
+			return Pt(n, n)
+		}
+		return null
+	}
+	func io = (int n, out int?) {
+		if n > 0 {
+			return 0
+		}
+		return null
+	}
+	func par = (int? a, Pt? c) {
+		const b = a
+		const d = c
+		Console.write_line("\{b == null} \{d == null}")
+	}
+	func f = (int n) {
+		const a = io(n)
+		const b = a
+		const c = pt(n)
+		const d = c
+		const Pt? e = c
+		const int? g = a
+		Console.write_line("\{b == null} \{d == null} \{e == null} \{g == null}")
+		par(a, c)
+	}
+	f(1)
+	f(0)
+	t.expect_output("false false false false
+		"false false
+		"true true true true
+		"true true
+	"")
+}
+
+pub func test_an_owning_struct_needs_mv = (ref Tester t) {
+	t.expect_error(
+		"mv struct Ow {
+		"	mv string s
+		"}
+		"func ow = (int n, out Ow?) {
+		"	if n > 0 {
+		"		return Ow(\"o\\{n}\")
+		"	}
+		"	return null
+		"}
+		"func len = (Ow a, out int) => a.s.length
+		"const a = ow(1)
+		"const b = Ow(\"b\")
+		"const c = a ?? Ow(\"c\")
+		"const d = ow(0) ?? b
+		"const e = len(a ?? Ow(\"e\"))
+		"const f = if a != null -> a else -> Ow(\"f\")",
+		"cannot_copy_owning_value",
+		14,
+	)
+}

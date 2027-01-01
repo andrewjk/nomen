@@ -1,0 +1,27 @@
+import System
+import System::Test
+
+var counter = 0
+func f = (int n, out int) {
+	counter = counter + 1
+	if n == 0 {
+		return 0
+	}
+	return f(n - 1) + counter
+}
+var bump = 0
+func h = (int n, out int) {
+	bump = bump + 1
+	if n <= 0 {
+		return 1
+	}
+	return h(n - 1) + h(n - 2 - bump)
+}
+func program = () {
+	Console.write_line("\{f(3)} \{h(12)} \{bump}")
+}
+
+pub func test_accumulator_tre_globals_keep_the_recursion_s_results = (ref Tester t) {
+	t.expect_output("12 13 25\n")
+	program()
+}

@@ -1,0 +1,49 @@
+import System
+import System::Test
+
+pub func test_top_level_const_definition_precedes_the_functions_that_read_it = (ref Tester t) {
+	const solar_mass = 39.47841760435743447534
+
+	func half = (float v, out float) {
+		return v / solar_mass
+	}
+
+	func main = () {
+		Console.write("\{half(10.0)}")
+	}
+	main()
+	t.expect_output("0.25330295910584444")
+}
+
+// top-level const declared after its reader in source still precedes it in the C output
+pub func test_top_level_const_declared_after_its_reader_in_source_still = (ref Tester t) {
+	func scale = (int v, out int) {
+		return v * factor
+	}
+
+	const factor = 3
+
+	func main = () {
+		Console.write("\{scale(14)}")
+	}
+	main()
+	t.expect_output("42")
+}
+
+// global const read by a function produces the same output on both backends
+// The const is declared AFTER its reader in source (the merged-source
+// shape every library const lands in) — the exact shape that emitted the
+// definition after the reading functions before the hoist.
+pub func test_global_const_read_by_a_function_produces_the_same_output_on = (ref Tester t) {
+	func triple = (int v, out int) {
+		return v * step
+	}
+
+	const step = 3
+
+	func main = () {
+		Console.write("\{triple(12)}")
+	}
+	main()
+	t.expect_output("36")
+}

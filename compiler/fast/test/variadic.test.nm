@@ -1,0 +1,185 @@
+import System
+import System::Test
+
+pub func test_variadic_int_params_sum = (ref Tester t) {
+	func sum = (...int nums, out int) {
+		var total = 0
+		var i = 0
+		while i < nums.length {
+			total = total + nums.at(i)
+			i = i + 1
+		}
+		return total
+	}
+	Console.write("\{sum(1, 2, 3)}")
+	t.expect_output("6")
+}
+
+pub func test_variadic_with_zero_args = (ref Tester t) {
+	func count = (...int nums, out int) => nums.length
+	Console.write("\{count()}")
+	t.expect_output("0")
+}
+
+pub func test_variadic_with_single_arg = (ref Tester t) {
+	func first = (...int nums, out int) {
+		if nums.length > 0 {
+			return nums.first()
+		}
+		return 0
+	}
+	Console.write("\{first(42)}")
+	t.expect_output("42")
+}
+
+pub func test_variadic_mixed_with_fixed_params = (ref Tester t) {
+	func add_to = (int base, ...int nums, out int) {
+		var total = base
+		var i = 0
+		while i < nums.length {
+			total = total + nums.at(i)
+			i = i + 1
+		}
+		return total
+	}
+	Console.write("\{add_to(10, 1, 2, 3)}")
+	t.expect_output("16")
+}
+
+pub func test_variadic_string_params = (ref Tester t) {
+	func count_strings = (...string items, out int) => items.length
+	var n = count_strings("a", "b", "c")
+	Console.write("\{n}")
+	t.expect_output("3")
+}
+
+pub func test_string_arguments_stay_the_caller_s = (ref Tester t) {
+	func join = (...string parts, out string) {
+		var r = ""
+		for p of parts { r += p + "/" }
+		return r
+	}
+	func at = (string dir, out string) {
+		const name = "n".to_string() + "m"
+		const x = join(dir, name)
+		return x + name + join(name, "lit", dir.to_string())
+	}
+	func main = () {
+		const d = "d".to_string() + "e"
+		Console.write(at(d))
+		Console.write(join(d, d))
+		Console.write(join())
+	}
+	main()
+	t.expect_output("de/nm/nmnm/lit/de/de/de/")
+}
+
+pub func test_of_a_pack_or_an_array_literal = (ref Tester tester) {
+	func total = (...int items, out int) {
+		var sum = 0
+		for item of items {
+			sum += item
+		}
+		return sum
+	}
+
+	func joined = (...string items, out string) {
+		var made = ""
+		for item of items {
+			made += item + ","
+		}
+		return made
+	}
+
+	func level = (int n, out int) => n * 10
+
+	mv struct Named {
+		mv string name
+	}
+
+	func names = (...Named items, out string) {
+		var made = ""
+		for item of items {
+			made += item.name + ";"
+		}
+		return made
+	}
+
+	func more = (int n) {
+		const text = "own \{n}"
+		const flags = [n > 2, if n > 5 -> true else -> false]
+		Console.write_line("\{flags.at(0)} \{flags.at(1)}")
+		const words = [if n > 2 -> "w\{n}" else -> text, "x"]
+		Console.write_line("\{words.at(0)} \{words.at(1)}")
+		const picked = if n > 2 -> [1, if n > 2 -> 2 else -> 3] else -> [4, 5]
+		Console.write_line("\{picked.at(1)}")
+		while total(if n > 5 -> 1 else -> 0, n) == 0 {
+			break
+		}
+		if total(n, if n > 5 -> 1 else -> 0) == 3 {
+			Console.write_line("three")
+		}
+	}
+
+	const n = 3
+	const text = "t\{n}"
+	Console.write_line("\{total(if n > 2 -> 1 else -> 0)}")
+	Console.write_line("\{total(5, (if n > 5 -> 1 else -> level(n)), 7)}")
+	Console.write_line(joined("a", if n > 2 -> "b\{n}" else -> text, text))
+	const m = [if n > 2 -> 4 else -> 5, 6]
+	Console.write_line("\{m.at(0)} \{m.at(1)}")
+	const k = match n {
+		case 3 -> 1
+		case _ -> 2
+	}
+	Console.write_line("\{total(k, match n {
+	case 3 -> 30
+	case _ -> 0
+	})}")
+	more(n)
+	Console.write_line(names(Named("p"), if n > 2 -> Named("q\{n}") else -> Named("r")))
+	tester.expect_output("1
+		"42
+		"a,b3,t3,
+		"4 6
+		"31
+		"true false
+		"w3 x
+		"2
+		"three
+		"p;q3;
+	"")
+}
+
+pub func test_that_make_structs_borrowed_or_handed_over = (ref Tester tester) {
+	mv struct Named {
+		mv string name
+	}
+	struct Spot {
+		var int x
+		var int y
+	}
+	func names = (...Named items, out string) {
+		var made = ""
+		for item of items {
+			made += item.name + ";"
+		}
+		return made
+	}
+	func kept = (mv ...Named items, out int) => items.length
+	func far = (...Spot items, out int) {
+		var sum = 0
+		for item of items {
+			sum += item.x * item.y
+		}
+		return sum
+	}
+
+	const n = 3
+	Console.write_line(names(Named("t\{n}")))
+	Console.write_line(names(Named("p"), if n > 2 -> Named("q\{n}") else -> Named("r")))
+	Console.write_line(names(if n > 5 -> Named("q\{n}") else -> Named("r"), Named("s\{n}")))
+	Console.write_line("\{far(Spot(1, 2), if n > 2 -> Spot(3, 4) else -> Spot(5, 6))}")
+	Console.write_line("\{kept(Named("p"), if n > 2 -> Named("q\{n}") else -> Named("r"))}")
+	tester.expect_output("t3;\np;q3;\nr;s3;\n14\n2\n")
+}

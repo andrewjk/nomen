@@ -1,0 +1,1471 @@
+import System
+import System::Test
+
+pub func test_a_field = (ref Tester t) {
+	t.expect_compiles(
+		"import System
+		"
+		"mv struct N {
+		"	mv tag = \"x\"
+		"	mv string? info = null
+		"	mv xs = List<string>()
+		"}
+		"
+		"mv struct O {
+		"	mv n = N()
+		"}
+		"
+		"func f = (N n) {
+		"	view t = n.tag
+		"	Console.write_line(t)
+		"}
+		"
+		"pub func main = () {
+		"}",
+	)
+}
+
+pub func test_with_its_type = (ref Tester t) {
+	t.expect_compiles(
+		"import System
+		"
+		"mv struct N {
+		"	mv tag = \"x\"
+		"	mv string? info = null
+		"	mv xs = List<string>()
+		"}
+		"
+		"mv struct O {
+		"	mv n = N()
+		"}
+		"
+		"func f = (N n) {
+		"	view string t = n.tag
+		"	Console.write_line(t)
+		"}
+		"
+		"pub func main = () {
+		"}",
+	)
+}
+
+pub func test_a_field_of_a_field = (ref Tester t) {
+	t.expect_compiles(
+		"import System
+		"
+		"mv struct N {
+		"	mv tag = \"x\"
+		"	mv string? info = null
+		"	mv xs = List<string>()
+		"}
+		"
+		"mv struct O {
+		"	mv n = N()
+		"}
+		"
+		"func f = (O o) {
+		"	view t = o.n.tag
+		"	Console.write_line(t)
+		"}
+		"
+		"pub func main = () {
+		"}",
+	)
+}
+
+pub func test_a_field_of_self = (ref Tester t) {
+	t.expect_compiles(
+		"import System
+		"
+		"mv struct N {
+		"	mv tag = \"x\"
+		"	mv string? info = null
+		"	mv xs = List<string>()
+		"}
+		"
+		"mv struct O {
+		"	mv n = N()
+		"}
+		"
+		"mv struct Q {
+		"	mv name = \"q\"
+		"	func show = (self) {
+		"		view t = self.name
+		"		Console.write_line(t)
+		"	}
+		"}
+		"
+		"pub func main = () {
+		"}",
+	)
+}
+
+pub func test_a_nullable_field = (ref Tester t) {
+	t.expect_compiles(
+		"import System
+		"
+		"mv struct N {
+		"	mv tag = \"x\"
+		"	mv string? info = null
+		"	mv xs = List<string>()
+		"}
+		"
+		"mv struct O {
+		"	mv n = N()
+		"}
+		"
+		"func f = (N n) {
+		"	view i = n.info
+		"	if i != null {
+		"		Console.write_line(i)
+		"	}
+		"}
+		"
+		"pub func main = () {
+		"}",
+	)
+}
+
+pub func test_a_nullable_field_with_its_type = (ref Tester t) {
+	t.expect_compiles(
+		"import System
+		"
+		"mv struct N {
+		"	mv tag = \"x\"
+		"	mv string? info = null
+		"	mv xs = List<string>()
+		"}
+		"
+		"mv struct O {
+		"	mv n = N()
+		"}
+		"
+		"func f = (N n) {
+		"	view string? i = n.info
+		"	if i != null {
+		"		Console.write_line(i)
+		"	}
+		"}
+		"
+		"pub func main = () {
+		"}",
+	)
+}
+
+pub func test_a_nullable_field_known_to_be_set = (ref Tester t) {
+	t.expect_compiles(
+		"import System
+		"
+		"mv struct N {
+		"	mv tag = \"x\"
+		"	mv string? info = null
+		"	mv xs = List<string>()
+		"}
+		"
+		"mv struct O {
+		"	mv n = N()
+		"}
+		"
+		"func f = (N n) {
+		"	if n.info != null {
+		"		view i = n.info
+		"		Console.write_line(i)
+		"	}
+		"}
+		"
+		"pub func main = () {
+		"}",
+	)
+}
+
+pub func test_a_variable = (ref Tester t) {
+	t.expect_compiles(
+		"import System
+		"
+		"mv struct N {
+		"	mv tag = \"x\"
+		"	mv string? info = null
+		"	mv xs = List<string>()
+		"}
+		"
+		"mv struct O {
+		"	mv n = N()
+		"}
+		"
+		"func f = () {
+		"	const s = \"a\" + \"b\".copy()
+		"	view t = s
+		"	Console.write_line(t + s)
+		"}
+		"
+		"pub func main = () {
+		"}",
+	)
+}
+
+pub func test_a_parameter = (ref Tester t) {
+	t.expect_compiles(
+		"import System
+		"
+		"mv struct N {
+		"	mv tag = \"x\"
+		"	mv string? info = null
+		"	mv xs = List<string>()
+		"}
+		"
+		"mv struct O {
+		"	mv n = N()
+		"}
+		"
+		"func f = (string s) {
+		"	view t = s
+		"	Console.write_line(t)
+		"}
+		"
+		"pub func main = () {
+		"}",
+	)
+}
+
+pub func test_passed_to_functions_and_methods = (ref Tester t) {
+	t.expect_compiles(
+		"import System
+		"
+		"mv struct N {
+		"	mv tag = \"x\"
+		"	mv string? info = null
+		"	mv xs = List<string>()
+		"}
+		"
+		"mv struct O {
+		"	mv n = N()
+		"}
+		"
+		"func a = (string s, int n) { Console.write_line(\"\\{s.length + n}\") }
+		"func b = (view string s) { Console.write_line(\"\\{s.length}\") }
+		"func f = (N n, Map<string, int> m) {
+		"	view t = n.tag
+		"	a(t, 1)
+		"	b(t)
+		"	Console.write_line(\"\\{m.get_or(t, -1)} \\{t}!\" + t + t.trim() + t.to_uppercase())
+		"}
+		"
+		"pub func main = () {
+		"}",
+	)
+}
+
+pub func test_an_element_s_field = (ref Tester t) {
+	t.expect_compiles(
+		"import System
+		"
+		"mv struct N {
+		"	mv tag = \"x\"
+		"	mv string? info = null
+		"	mv xs = List<string>()
+		"}
+		"
+		"mv struct O {
+		"	mv n = N()
+		"}
+		"
+		"func f = (List<N> ns: ns.length > 0) {
+		"	view t = ns.at(0).tag
+		"	Console.write_line(t)
+		"}
+		"
+		"pub func main = () {
+		"}",
+	)
+}
+
+pub func test_an_element = (ref Tester t) {
+	t.expect_compiles(
+		"import System
+		"
+		"mv struct N {
+		"	mv tag = \"x\"
+		"	mv string? info = null
+		"	mv xs = List<string>()
+		"}
+		"
+		"mv struct O {
+		"	mv n = N()
+		"}
+		"
+		"func f = (List<string> xs: xs.length > 0) {
+		"	view t = xs.at(0)
+		"	Console.write_line(t)
+		"}
+		"
+		"pub func main = () {
+		"}",
+	)
+}
+
+pub func test_in_a_loop = (ref Tester t) {
+	t.expect_compiles(
+		"import System
+		"
+		"mv struct N {
+		"	mv tag = \"x\"
+		"	mv string? info = null
+		"	mv xs = List<string>()
+		"}
+		"
+		"mv struct O {
+		"	mv n = N()
+		"}
+		"
+		"func f = (List<N> ns) {
+		"	for n of ns {
+		"		view t = n.tag
+		"		Console.write_line(t)
+		"	}
+		"}
+		"
+		"pub func main = () {
+		"}",
+	)
+}
+
+pub func test_through_a_ref = (ref Tester t) {
+	t.expect_compiles(
+		"import System
+		"
+		"mv struct N {
+		"	mv tag = \"x\"
+		"	mv string? info = null
+		"	mv xs = List<string>()
+		"}
+		"
+		"mv struct O {
+		"	mv n = N()
+		"}
+		"
+		"func f = (ref List<N> ns: ns.length > 0) {
+		"	ref n = ns.at(0)
+		"	view t = n.tag
+		"	Console.write_line(t)
+		"}
+		"
+		"pub func main = () {
+		"}",
+	)
+}
+
+pub func test_of_a_global = (ref Tester t) {
+	t.expect_compiles(
+		"import System
+		"
+		"mv struct N {
+		"	mv tag = \"x\"
+		"	mv string? info = null
+		"	mv xs = List<string>()
+		"}
+		"
+		"mv struct O {
+		"	mv n = N()
+		"}
+		"
+		"var g = N()
+		"func f = () {
+		"	view t = g.tag
+		"	Console.write_line(t)
+		"}
+		"
+		"pub func main = () {
+		"}",
+	)
+}
+
+pub func test_of_a_tuple = (ref Tester t) {
+	t.expect_compiles(
+		"import System
+		"
+		"mv struct N {
+		"	mv tag = \"x\"
+		"	mv string? info = null
+		"	mv xs = List<string>()
+		"}
+		"
+		"mv struct O {
+		"	mv n = N()
+		"}
+		"
+		"func f = ([string, int] p) {
+		"	view t = p._0
+		"	Console.write_line(t)
+		"}
+		"
+		"pub func main = () {
+		"}",
+	)
+}
+
+pub func test_another_field_changes = (ref Tester t) {
+	t.expect_compiles(
+		"import System
+		"
+		"mv struct N {
+		"	mv tag = \"x\"
+		"	mv string? info = null
+		"	mv xs = List<string>()
+		"}
+		"
+		"mv struct O {
+		"	mv n = N()
+		"}
+		"
+		"func f = (ref N n) {
+		"	view t = n.tag
+		"	n.info = \"new\"
+		"	Console.write_line(t)
+		"}
+		"
+		"pub func main = () {
+		"}",
+	)
+}
+
+pub func test_another_element_changes = (ref Tester t) {
+	t.expect_error(
+		"import System
+		"
+		"mv struct N {
+		"	mv tag = \"x\"
+		"	mv string? info = null
+		"	mv xs = List<string>()
+		"}
+		"
+		"mv struct O {
+		"	mv n = N()
+		"}
+		"
+		"func f = (ref List<N> ns: ns.length > 1) {
+		"	view t = ns.at(0).tag
+		"	ns.set(1, N())
+		"	Console.write_line(t)
+		"}
+		"
+		"pub func main = () {
+		"}",
+		"borrow_invalidated_mutation",
+		16,
+	)
+}
+
+pub func test_another_list_changes = (ref Tester t) {
+	t.expect_compiles(
+		"import System
+		"
+		"mv struct N {
+		"	mv tag = \"x\"
+		"	mv string? info = null
+		"	mv xs = List<string>()
+		"}
+		"
+		"mv struct O {
+		"	mv n = N()
+		"}
+		"
+		"mv struct R {
+		"	mv items = List<N>()
+		"	mv more = List<N>()
+		"}
+		"func f = (ref R r: r.items.length > 0) {
+		"	view t = r.items.at(0).tag
+		"	r.more.push(N())
+		"	Console.write_line(t)
+		"}
+		"
+		"pub func main = () {
+		"}",
+	)
+}
+
+pub func test_returned_as_a_copy = (ref Tester t) {
+	t.expect_compiles(
+		"import System
+		"
+		"mv struct N {
+		"	mv tag = \"x\"
+		"	mv string? info = null
+		"	mv xs = List<string>()
+		"}
+		"
+		"mv struct O {
+		"	mv n = N()
+		"}
+		"
+		"func f = (N n, out string) {
+		"	view t = n.tag
+		"	return t
+		"}
+		"
+		"pub func main = () {
+		"}",
+	)
+}
+
+pub func test_returned_as_ref_out = (ref Tester t) {
+	t.expect_compiles(
+		"import System
+		"
+		"mv struct N {
+		"	mv tag = \"x\"
+		"	mv string? info = null
+		"	mv xs = List<string>()
+		"}
+		"
+		"mv struct O {
+		"	mv n = N()
+		"}
+		"
+		"mv struct Q {
+		"	mv name = \"q\"
+		"	func label = (self, ref out string) {
+		"		view t = self.name
+		"		return t
+		"	}
+		"}
+		"
+		"pub func main = () {
+		"}",
+	)
+}
+
+pub func test_in_a_generic_struct = (ref Tester t) {
+	t.expect_compiles(
+		"import System
+		"
+		"mv struct N {
+		"	mv tag = \"x\"
+		"	mv string? info = null
+		"	mv xs = List<string>()
+		"}
+		"
+		"mv struct O {
+		"	mv n = N()
+		"}
+		"
+		"mv struct G<T> {
+		"	mv name = \"g\"
+		"	var T item
+		"	pub func size = (self, out int) {
+		"		view t = self.name
+		"		return t.length
+		"	}
+		"}
+		"func f = () {
+		"	const g = G<int>(1)
+		"	const h = G<bool>(true)
+		"	Console.write_line(\"\\{g.size() + h.size()}\")
+		"}
+		"
+		"pub func main = () {
+		"}",
+	)
+}
+
+pub func test_in_a_generic_function = (ref Tester t) {
+	t.expect_compiles(
+		"import System
+		"
+		"mv struct N {
+		"	mv tag = \"x\"
+		"	mv string? info = null
+		"	mv xs = List<string>()
+		"}
+		"
+		"mv struct O {
+		"	mv n = N()
+		"}
+		"
+		"func size<T> = (N n, T x, out int) {
+		"	view t = n.tag
+		"	return t.length
+		"}
+		"func f = (N n) {
+		"	Console.write_line(\"\\{size(n, 1) + size(n, true)}\")
+		"}
+		"
+		"pub func main = () {
+		"}",
+	)
+}
+
+pub func test_in_a_default_method_of_a_trait = (ref Tester t) {
+	t.expect_compiles(
+		"import System
+		"
+		"mv struct N {
+		"	mv tag = \"x\"
+		"	mv string? info = null
+		"	mv xs = List<string>()
+		"}
+		"
+		"mv struct O {
+		"	mv n = N()
+		"}
+		"
+		"trait Named {
+		"	func label = (self, ref out string)
+		"	func size = (self, out int) {
+		"		view t = self.label()
+		"		return t.length
+		"	}
+		"}
+		"mv struct A : Named {
+		"	mv name = \"a\"
+		"	func label = (self, ref out string) => self.name
+		"}
+		"func f = (A a) { Console.write_line(\"\\{a.size()}\") }
+		"
+		"pub func main = () {
+		"}",
+	)
+}
+
+pub func test_the_field_is_set = (ref Tester t) {
+	t.expect_error(
+		"import System
+		"
+		"mv struct N {
+		"	mv tag = \"x\"
+		"	mv string? info = null
+		"	mv xs = List<string>()
+		"}
+		"
+		"mv struct O {
+		"	mv n = N()
+		"}
+		"
+		"func f = (ref N n) {
+		"	view t = n.tag
+		"	n.tag = \"new\"
+		"	Console.write_line(t)
+		"}
+		"
+		"pub func main = () {
+		"}",
+		"borrow_invalidated_mutation",
+		16,
+	)
+}
+
+pub func test_what_holds_it_is_set = (ref Tester t) {
+	t.expect_error(
+		"import System
+		"
+		"mv struct N {
+		"	mv tag = \"x\"
+		"	mv string? info = null
+		"	mv xs = List<string>()
+		"}
+		"
+		"mv struct O {
+		"	mv n = N()
+		"}
+		"
+		"func f = (ref O o) {
+		"	view t = o.n.tag
+		"	o.n = N()
+		"	Console.write_line(t)
+		"}
+		"
+		"pub func main = () {
+		"}",
+		"borrow_invalidated_mutation",
+		16,
+	)
+}
+
+pub func test_its_owner_is_passed_by_ref = (ref Tester t) {
+	t.expect_error(
+		"import System
+		"
+		"mv struct N {
+		"	mv tag = \"x\"
+		"	mv string? info = null
+		"	mv xs = List<string>()
+		"}
+		"
+		"mv struct O {
+		"	mv n = N()
+		"}
+		"
+		"func change = (ref N n) { n.tag = \"z\" }
+		"func f = (ref N n) {
+		"	view t = n.tag
+		"	change(ref n)
+		"	Console.write_line(t)
+		"}
+		"
+		"pub func main = () {
+		"}",
+		"borrow_invalidated_mutation",
+		17,
+	)
+}
+
+pub func test_its_owner_is_moved = (ref Tester t) {
+	t.expect_error(
+		"import System
+		"
+		"mv struct N {
+		"	mv tag = \"x\"
+		"	mv string? info = null
+		"	mv xs = List<string>()
+		"}
+		"
+		"mv struct O {
+		"	mv n = N()
+		"}
+		"
+		"func eat = (mv N n) { Console.write_line(n.tag) }
+		"func f = () {
+		"	var n = N()
+		"	view t = n.tag
+		"	eat(mv n)
+		"	Console.write_line(t)
+		"}
+		"
+		"pub func main = () {
+		"}",
+		"borrow_invalidated_mutation",
+		18,
+	)
+}
+
+pub func test_the_variable_is_moved = (ref Tester t) {
+	t.expect_error(
+		"import System
+		"
+		"mv struct N {
+		"	mv tag = \"x\"
+		"	mv string? info = null
+		"	mv xs = List<string>()
+		"}
+		"
+		"mv struct O {
+		"	mv n = N()
+		"}
+		"
+		"func eat = (mv string n) { Console.write_line(n) }
+		"func f = () {
+		"	const s = \"a\" + \"b\".copy()
+		"	view t = s
+		"	eat(mv s)
+		"	Console.write_line(t)
+		"}
+		"
+		"pub func main = () {
+		"}",
+		"borrow_invalidated_mutation",
+		18,
+	)
+}
+
+pub func test_the_variable_is_set = (ref Tester t) {
+	t.expect_error(
+		"import System
+		"
+		"mv struct N {
+		"	mv tag = \"x\"
+		"	mv string? info = null
+		"	mv xs = List<string>()
+		"}
+		"
+		"mv struct O {
+		"	mv n = N()
+		"}
+		"
+		"func f = () {
+		"	var s = \"a\" + \"b\".copy()
+		"	view t = s
+		"	s = \"c\"
+		"	Console.write_line(t)
+		"}
+		"
+		"pub func main = () {
+		"}",
+		"borrow_invalidated_mutation",
+		17,
+	)
+}
+
+pub func test_the_list_grows = (ref Tester t) {
+	t.expect_error(
+		"import System
+		"
+		"mv struct N {
+		"	mv tag = \"x\"
+		"	mv string? info = null
+		"	mv xs = List<string>()
+		"}
+		"
+		"mv struct O {
+		"	mv n = N()
+		"}
+		"
+		"func f = (ref List<N> ns: ns.length > 0) {
+		"	view t = ns.at(0).tag
+		"	ns.push(N())
+		"	Console.write_line(t)
+		"}
+		"
+		"pub func main = () {
+		"}",
+		"borrow_invalidated_mutation",
+		16,
+	)
+}
+
+pub func test_the_element_is_replaced = (ref Tester t) {
+	t.expect_error(
+		"import System
+		"
+		"mv struct N {
+		"	mv tag = \"x\"
+		"	mv string? info = null
+		"	mv xs = List<string>()
+		"}
+		"
+		"mv struct O {
+		"	mv n = N()
+		"}
+		"
+		"func f = (ref List<N> ns: ns.length > 1) {
+		"	view t = ns.at(0).tag
+		"	ns.set(0, N())
+		"	Console.write_line(t)
+		"}
+		"
+		"pub func main = () {
+		"}",
+		"borrow_invalidated_mutation",
+		16,
+	)
+}
+
+pub func test_the_index_may_name_another_element = (ref Tester t) {
+	t.expect_error(
+		"import System
+		"
+		"mv struct N {
+		"	mv tag = \"x\"
+		"	mv string? info = null
+		"	mv xs = List<string>()
+		"}
+		"
+		"mv struct O {
+		"	mv n = N()
+		"}
+		"
+		"func f = (ref List<N> ns, int k: k >= 0 && k < ns.length) {
+		"	var i = k
+		"	view t = ns.at_or_panic(i).tag
+		"	i = 0
+		"	ns.set_or_panic(0, N())
+		"	Console.write_line(t)
+		"}
+		"
+		"pub func main = () {
+		"}",
+		"borrow_invalidated_mutation",
+		18,
+	)
+}
+
+pub func test_the_list_in_a_field_grows = (ref Tester t) {
+	t.expect_error(
+		"import System
+		"
+		"mv struct N {
+		"	mv tag = \"x\"
+		"	mv string? info = null
+		"	mv xs = List<string>()
+		"}
+		"
+		"mv struct O {
+		"	mv n = N()
+		"}
+		"
+		"mv struct R {
+		"	mv items = List<N>()
+		"}
+		"func f = (ref R r: r.items.length > 0) {
+		"	view t = r.items.at(0).tag
+		"	r.items.push(N())
+		"	Console.write_line(t)
+		"}
+		"
+		"pub func main = () {
+		"}",
+		"borrow_invalidated_mutation",
+		19,
+	)
+}
+
+pub func test_the_map_changes = (ref Tester t) {
+	t.expect_error(
+		"import System
+		"
+		"mv struct N {
+		"	mv tag = \"x\"
+		"	mv string? info = null
+		"	mv xs = List<string>()
+		"}
+		"
+		"mv struct O {
+		"	mv n = N()
+		"}
+		"
+		"func f = (ref Map<string, N> m) {
+		"	view t = m.get_or_panic(\"a\").tag
+		"	m.set(\"a\", N())
+		"	Console.write_line(t)
+		"}
+		"
+		"pub func main = () {
+		"}",
+		"borrow_invalidated_mutation",
+		16,
+	)
+}
+
+pub func test_a_call_changes_the_global = (ref Tester t) {
+	t.expect_error(
+		"import System
+		"
+		"mv struct N {
+		"	mv tag = \"x\"
+		"	mv string? info = null
+		"	mv xs = List<string>()
+		"}
+		"
+		"mv struct O {
+		"	mv n = N()
+		"}
+		"
+		"var g = N()
+		"func change = () { g.tag = \"z\" }
+		"func f = () {
+		"	view t = g.tag
+		"	change()
+		"	Console.write_line(t)
+		"}
+		"
+		"pub func main = () {
+		"}",
+		"borrow_invalidated_mutation",
+		18,
+	)
+}
+
+pub func test_a_method_changes_self = (ref Tester t) {
+	t.expect_error(
+		"import System
+		"
+		"mv struct N {
+		"	mv tag = \"x\"
+		"	mv string? info = null
+		"	mv xs = List<string>()
+		"}
+		"
+		"mv struct O {
+		"	mv n = N()
+		"}
+		"
+		"mv struct Q {
+		"	mv name = \"q\"
+		"	func reset = (ref self) { self.name = \"r\" }
+		"	func show = (ref self) {
+		"		view t = self.name
+		"		self.reset()
+		"		Console.write_line(t)
+		"	}
+		"}
+		"
+		"pub func main = () {
+		"}",
+		"borrow_invalidated_mutation",
+		19,
+	)
+}
+
+pub func test_one_branch_sets_the_field = (ref Tester t) {
+	t.expect_error(
+		"import System
+		"
+		"mv struct N {
+		"	mv tag = \"x\"
+		"	mv string? info = null
+		"	mv xs = List<string>()
+		"}
+		"
+		"mv struct O {
+		"	mv n = N()
+		"}
+		"
+		"func f = (ref N n, int k) {
+		"	view t = n.tag
+		"	if k > 0 {
+		"		n.tag = \"z\"
+		"	}
+		"	Console.write_line(t)
+		"}
+		"
+		"pub func main = () {
+		"}",
+		"borrow_invalidated_mutation",
+		18,
+	)
+}
+
+pub func test_a_slice_of_it_is_read_later = (ref Tester t) {
+	t.expect_error(
+		"import System
+		"
+		"mv struct N {
+		"	mv tag = \"x\"
+		"	mv string? info = null
+		"	mv xs = List<string>()
+		"}
+		"
+		"mv struct O {
+		"	mv n = N()
+		"}
+		"
+		"func f = (ref N n) {
+		"	view t = n.tag
+		"	view u = t.slice(0, 0)
+		"	n.tag = \"z\"
+		"	Console.write_line(\"\\{u.length}\")
+		"}
+		"
+		"pub func main = () {
+		"}",
+		"borrow_invalidated_mutation",
+		17,
+	)
+}
+
+pub func test_the_field_is_taken_with_swap = (ref Tester t) {
+	t.expect_error(
+		"import System
+		"
+		"mv struct N {
+		"	mv tag = \"x\"
+		"	mv string? info = null
+		"	mv xs = List<string>()
+		"}
+		"
+		"mv struct O {
+		"	mv n = N()
+		"}
+		"
+		"func f = (ref N n) {
+		"	view t = n.tag
+		"	var o = mv n.tag swap \"z\"
+		"	Console.write_line(t + o)
+		"}
+		"
+		"pub func main = () {
+		"}",
+		"borrow_invalidated_mutation",
+		16,
+	)
+}
+
+pub func test_a_later_pass_of_the_loop_sets_it = (ref Tester t) {
+	t.expect_error(
+		"import System
+		"
+		"mv struct N {
+		"	mv tag = \"x\"
+		"	mv string? info = null
+		"	mv xs = List<string>()
+		"}
+		"
+		"mv struct O {
+		"	mv n = N()
+		"}
+		"
+		"func f = (ref N n) {
+		"	view t = n.tag
+		"	for i of 0..3 {
+		"		Console.write_line(t)
+		"		n.tag = \"\\{i}\"
+		"	}
+		"}
+		"
+		"pub func main = () {
+		"}",
+		"borrow_invalidated_mutation",
+		16,
+	)
+}
+
+pub func test_moved = (ref Tester t) {
+	t.expect_error(
+		"import System
+		"
+		"mv struct N {
+		"	mv tag = \"x\"
+		"	mv string? info = null
+		"	mv xs = List<string>()
+		"}
+		"
+		"mv struct O {
+		"	mv n = N()
+		"}
+		"
+		"func f = (N n) {
+		"	view t = n.tag
+		"	mv u = t
+		"	Console.write_line(u)
+		"}
+		"
+		"pub func main = () {
+		"}",
+		"cannot_pass_view",
+		16,
+	)
+}
+
+pub func test_passed_with_mv = (ref Tester t) {
+	t.expect_error(
+		"import System
+		"
+		"mv struct N {
+		"	mv tag = \"x\"
+		"	mv string? info = null
+		"	mv xs = List<string>()
+		"}
+		"
+		"mv struct O {
+		"	mv n = N()
+		"}
+		"
+		"func f = (N n, ref List<string> xs) {
+		"	view t = n.tag
+		"	xs.push(mv t)
+		"}
+		"
+		"pub func main = () {
+		"}",
+		"cannot_pass_view",
+		15,
+	)
+}
+
+pub func test_copied_without_copy = (ref Tester t) {
+	t.expect_error(
+		"import System
+		"
+		"mv struct N {
+		"	mv tag = \"x\"
+		"	mv string? info = null
+		"	mv xs = List<string>()
+		"}
+		"
+		"mv struct O {
+		"	mv n = N()
+		"}
+		"
+		"func f = (N n) {
+		"	view t = n.tag
+		"	const u = t
+		"	Console.write_line(u)
+		"}
+		"
+		"pub func main = () {
+		"}",
+		"cannot_pass_view",
+		16,
+	)
+}
+
+pub func test_stored_in_a_field = (ref Tester t) {
+	t.expect_error(
+		"import System
+		"
+		"mv struct N {
+		"	mv tag = \"x\"
+		"	mv string? info = null
+		"	mv xs = List<string>()
+		"}
+		"
+		"mv struct O {
+		"	mv n = N()
+		"}
+		"
+		"func f = (N n, ref N m) {
+		"	view t = n.tag
+		"	m.tag = t
+		"}
+		"
+		"pub func main = () {
+		"}",
+		"cannot_copy_string",
+		15,
+	)
+}
+
+pub func test_set_again = (ref Tester t) {
+	t.expect_error(
+		"import System
+		"
+		"mv struct N {
+		"	mv tag = \"x\"
+		"	mv string? info = null
+		"	mv xs = List<string>()
+		"}
+		"
+		"mv struct O {
+		"	mv n = N()
+		"}
+		"
+		"func f = (N n) {
+		"	view t = n.tag
+		"	t = \"b\"
+		"}
+		"
+		"pub func main = () {
+		"}",
+		"assign_to_const",
+		15,
+	)
+}
+
+pub func test_of_a_new_string = (ref Tester t) {
+	t.expect_error(
+		"import System
+		"
+		"mv struct N {
+		"	mv tag = \"x\"
+		"	mv string? info = null
+		"	mv xs = List<string>()
+		"}
+		"
+		"mv struct O {
+		"	mv n = N()
+		"}
+		"
+		"func f = (string a) {
+		"	view t = a + \"b\"
+		"	Console.write_line(t)
+		"}
+		"
+		"pub func main = () {
+		"}",
+		"view_binding_requires",
+		14,
+	)
+}
+
+pub func test_of_a_literal = (ref Tester t) {
+	t.expect_error(
+		"import System
+		"
+		"mv struct N {
+		"	mv tag = \"x\"
+		"	mv string? info = null
+		"	mv xs = List<string>()
+		"}
+		"
+		"mv struct O {
+		"	mv n = N()
+		"}
+		"
+		"func f = () {
+		"	view t = \"lit\"
+		"	Console.write_line(t)
+		"}
+		"
+		"pub func main = () {
+		"}",
+		"view_binding_requires",
+		14,
+	)
+}
+
+pub func test_nothing_is_copied_freed_twice_or_leaked = (ref Tester t) {
+	t.expect_error(
+		"import System
+		"
+		"mv struct N {
+		"	mv tag = \"x\"
+		"	mv string? info = null
+		"
+		"	func name = (self, ref out string) {
+		"		view t = self.tag
+		"		return t
+		"	}
+		"}
+		"
+		"mv struct O {
+		"	mv n = N()
+		"}
+		"
+		"mv struct Q {
+		"	mv o = O()
+		"}
+		"
+		"func make = (string tag, out N) {
+		"	var n = N()
+		"	n.tag = tag + \"!\"
+		"	n.info = tag + \"?\"
+		"	return n
+		"}
+		"
+		"func size = (string s, out int) => s.length
+		"func vsize = (view string s, out int) => s.length
+		"
+		"func maybe = (N n, out string?) {
+		"	view i = n.info
+		"	return i
+		"}
+		"
+		"func early = (N n, int k, out string) {
+		"	view t = n.tag
+		"	if k > 0 {
+		"		return t
+		"	}
+		"	return \"\\{t}\\{k}\"
+		"}
+		"
+		"func fields = (N n, Map<string, int> m) {
+		"	view t = n.tag
+		"	view i = n.info
+		"	Console.write_line(t)
+		"	if i != null {
+		"		Console.write_line(\"\\{i} \\{size(i)}\")
+		"	}
+		"	Console.write_line(\"\\{size(t)} \\{vsize(t)} \\{m.get_or(t, -1)} \" + t + t.trim() + t.to_uppercase())
+		"	if t == \"a!\" {
+		"		Console.write_line(\"same\")
+		"	}
+		"	view part = t.slice(0, 1)
+		"	Console.write_line(\"\\{part.length} \\{part.to_string()}\")
+		"}
+		"
+		"func deep = (Q q) {
+		"	view t = q.o.n.tag
+		"	Console.write_line(t)
+		"}
+		"
+		"func copied = (N n, out string) {
+		"	view t = n.tag
+		"	return t
+		"}
+		"
+		"func element = (ref List<N> ns: ns.length > 0) {
+		"	view t = ns.at(0).tag
+		"	Console.write_line(t)
+		"	for i of 0..20 {
+		"		ns.push(make(\"p\\{i}\"))
+		"	}
+		"}
+		"
+		"func loop = (List<N> ns) {
+		"	var total = 0
+		"	for n of ns {
+		"		view t = n.tag
+		"		total += t.length
+		"	}
+		"	Console.write_line(\"\\{total}\")
+		"}
+		"
+		"func run = (func (out int) h) {
+		"	Console.write_line(\"\\{h()}\")
+		"}
+		"
+		"func capture = (N n) {
+		"	view t = n.tag
+		"	const own = t.copy()
+		"	run(() => own.length)
+		"	Console.write_line(t)
+		"}
+		"
+		"func locals = (string p, int k) {
+		"	const s = p + \"z\"
+		"	view a = s
+		"	view b = p
+		"	Console.write_line(a + b + s)
+		"	if k > 0 {
+		"		view c = s
+		"		Console.write_line(c)
+		"	}
+		"}
+		"
+		"func stored = (N n, ref List<string> xs) {
+		"	view t = n.tag
+		"	xs.push(t.copy())
+		"	const [string, int] pair = [t.copy(), 1]
+		"	view first = pair._0
+		"	Console.write_line(first)
+		"}
+		"
+		"func work = (string s, ref List<string> into) {
+		"	into.push(s + \"t\")
+		"}
+		"
+		"func task = (N n) {
+		"	view t = n.tag
+		"	var got = List<string>()
+		"	async {
+		"		Thread(work(t, ref got)).start()
+		"	}
+		"	Console.write_line(got.at_or(0, \"none\"))
+		"}
+		"
+		"func pause = (N n, out int) {
+		"	view t = n.tag
+		"	var _ = Task.sleep_ms(1)
+		"	return t.length
+		"}
+		"
+		"func change = (ref N n) {
+		"	view t = n.tag
+		"	Console.write_line(t)
+		"	n.tag = \"changed\" + \".\"
+		"	view u = n.tag
+		"	Console.write_line(u)
+		"}
+		"
+		"pub func main = () {
+		"	var m = Map<string, int>()
+		"	m.set(\"a!\", 7)
+		"	var n = make(\"a\")
+		"	fields(n, m)
+		"	var q = Q()
+		"	q.o.n.tag = \"deep\" + \"er\"
+		"	deep(q)
+		"	Console.write_line((maybe(n) ?? \"none\") + early(n, 0) + early(n, 1))
+		"	Console.write_line(copied(n) + n.name())
+		"	var ns = List<N>()
+		"	ns.push(make(\"one\"))
+		"	ns.push(make(\"two\"))
+		"	if ns.length > 0 {
+		"		element(ref ns)
+		"	}
+		"	loop(ns)
+		"	capture(n)
+		"	locals(\"p\", 1)
+		"	var xs = List<string>()
+		"	stored(n, ref xs)
+		"	Console.write_line(xs.at_or(0, \"\"))
+		"	task(n)
+		"	async {
+		"		var c = Coroutine(pause(n)).start()
+		"		Console.write_line(\"\\{c.result() !! 0}\")
+		"	}
+		"	change(ref n)
+		"}",
+		"parameter_constraint_not_verified",
+		55,
+	)
+}

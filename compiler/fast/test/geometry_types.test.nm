@@ -1,0 +1,58 @@
+import System
+import System::Test
+
+pub func test_boxconstraints_clamp_bound_checks = (ref Tester t) {
+	t.expect_error(
+		"var BoxConstraints c = BoxConstraints()
+		"c = c.tighten_width(100, 300)
+		"c = c.tighten_height(50, 200)
+		"var int w = c.clamp_width(250)
+		"var int h = c.clamp_height(999)
+		"var bool wb = c.is_width_bounded()
+		"var bool hb = c.is_height_bounded()
+		"var int lo = c.clamp_width(10)
+		"var int hi = c.clamp_width(400)
+		"Console.write(\"\\{w} \\{h} \\{wb} \\{hb} \\{lo} \\{hi}\")",
+		"unknown_type",
+		1,
+	)
+}
+
+pub func test_layoutparams_default_literal_resolves_enum_values = (ref Tester t) {
+	t.expect_error(
+		"var LayoutParams p = DEFAULT_PARAMS
+		"var int gw = p.grow
+		"var int sh = p.shrink
+		"Console.write(\"\\{gw} \\{sh}\")",
+		"unknown_type",
+		1,
+	)
+}
+
+pub func test_named_field_layoutparams_with_enum_shorthand_values = (ref Tester t) {
+	t.expect_error(
+		"var LayoutParams p = [ .. LayoutParams(), width = .fixed(120), height = .percent(50), align_self = .center, grow = 2 ]
+		"match p.width {
+		"	case .auto -> Console.write(\"auto \")
+		"	case .fixed(n) -> Console.write(\"fixed \\{n} \")
+		"	case .percent(n) -> Console.write(\"percent \\{n} \")
+		"	case .fill -> Console.write(\"fill \")
+		"}
+		"match p.height {
+		"	case .percent(n) -> Console.write(\"percent \\{n} \")
+		"	case .fill -> Console.write(\"fill \")
+		"	case .auto -> Console.write(\"auto \")
+		"	case .fixed(n) -> Console.write(\"fixed \\{n} \")
+		"}
+		"var int a = 0
+		"match p.align_self {
+		"	case .start -> a = 1
+		"	case .center -> a = 2
+		"	case .end -> a = 3
+		"	case .stretch -> a = 4
+		"}
+		"Console.write(\"\\{a} \\{p.grow}\")",
+		"unknown_type",
+		1,
+	)
+}

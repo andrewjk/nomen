@@ -1,0 +1,26 @@
+import System
+import System::Test
+
+enum Color {
+	case red
+	case green
+}
+mv enum Pick {
+	case word(string s)
+	case none
+}
+func color = (int n, out Color) { return if n > 1 -> Color.green else -> Color.red }
+func pick = (int n, mv out Pick) { return Pick.word("w\{n}") }
+var Color c = color(2)
+const Color c2 = color(1)
+func show = () { Console.write("\{c == Color.green} \{c2 == Color.green} ") }
+func program = () {
+	show()
+	c = Color.red
+	show()
+}
+
+pub func test_enums_from_calls = (ref Tester t) {
+	t.expect_output("true false false false ")
+	program()
+}

@@ -1,0 +1,71 @@
+import System
+import System::Test
+
+pub func test_empty_collections_as_field_defaults = (ref Tester t) {
+	// Fields whose defaults are empty collections, built in place in the struct.
+	mv struct Shelf {
+		mv names = List<string>()
+		mv counts = Map<string, int>()
+		mv ids = Set<int>()
+		var size = 3
+		pub func put = (ref self, string name, int id) {
+			self.names.push(name.copy())
+			self.counts.set(name.copy(), id)
+			self.ids.add(id)
+		}
+	}
+
+	mv struct Room {
+		mv shelf = Shelf()
+		mv marks = List<int>()
+		var int number
+		func #init = (ref self, int number) {
+			self.number = number
+			self.marks.push(number)
+		}
+	}
+
+	func fill = (int count, out int) {
+		var shelf = Shelf()
+		for i of 0..count {
+			shelf.put("item \{i}", i)
+		}
+		var wrong = 0
+		for i of 0..count {
+			if shelf.counts.get_or("item \{i}", -1) != i { wrong += 1 }
+			if !shelf.ids.has(i) { wrong += 1 }
+		}
+		if shelf.names.length != count || shelf.size != 3 { wrong += 1 }
+		return wrong
+	}
+
+	func grow = (int count, out int) {
+		var words = Map<int, string>()
+		var small = Set<string>()
+		for i of 0..count {
+			words.set(i, "word \{i}")
+			small.add("s \{i % 40}")
+		}
+		var wrong = 0
+		for i of 0..count {
+			if words.get_or(i, "") != "word \{i}" { wrong += 1 }
+		}
+		for i of 0..(count / 2) {
+			words.remove(i)
+		}
+		if words.length != count - count / 2 { wrong += 1 }
+		return wrong
+	}
+
+	func main = () {
+		const empty = Shelf()
+		var room = Room(7)
+		const spare = Room(8)
+		room.shelf.put("lamp", 1)
+		var wrong = fill(0) + fill(1) + fill(7) + fill(200)
+		wrong += grow(0) + grow(6) + grow(7) + grow(300)
+		Console.write_line("\{wrong} \{empty.names.length} \{empty.size} \{room.marks.length} \{room.shelf.counts.length} \{spare.number}")
+	}
+	main()
+	t.expect_output("0 0 3 1 1 8\n")
+}

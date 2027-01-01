@@ -1,0 +1,96 @@
+import System
+import System::Test
+
+pub func test_nullable_mv_struct_local_null_then_a_moved_value = (ref Tester t) {
+	mv struct Config {
+		mv string name
+	}
+	func probe = () {
+		var Config? c = null
+		Console.write_line("null ok")
+		c = Config("x")
+		Console.write_line(c.name)
+	}
+	probe()
+	Console.write_line("done")
+	t.expect_output("null ok\nx\ndone\n")
+}
+
+pub func test_nullable_mv_struct_field_stored_read_replaced = (ref Tester t) {
+	mv struct Config {
+		mv string name
+	}
+	mv struct Wrapper {
+		mv Config? c
+	}
+	func probe = () {
+		var w = Wrapper(Config("a"))
+		Console.write_line(w.c.name)
+		w.c = Config("b")
+		Console.write_line(w.c.name)
+	}
+	probe()
+	Console.write_line("done")
+	t.expect_output("a\nb\ndone\n")
+}
+
+pub func test_function_returning_a_nullable_mv_struct_both_paths = (ref Tester t) {
+	mv struct Config {
+		mv string name
+	}
+	func find = (int flag, out Config?) {
+		if flag == 1 {
+			return Config("hit")
+		}
+		return null
+	}
+	func probe = () {
+		var Config? a = find(1)
+		if a != null {
+			Console.write_line(a.name)
+		}
+		var Config? b = find(0)
+		if b == null {
+			Console.write_line("miss")
+		}
+	}
+	probe()
+	Console.write_line("done")
+	t.expect_output("hit\nmiss\ndone\n")
+}
+
+pub func test_null_box_local_round_trips_and_takes_a_value = (ref Tester t) {
+	mv struct Item {
+		var int value
+	}
+	func probe = () {
+		var Box<Item>? b = null
+		Console.write_line("null ok")
+		var n = Item(7)
+		b = Box<Item>(mv n)
+		Console.write_line(b.value.to_string())
+	}
+	probe()
+	Console.write_line("done")
+	t.expect_output("null ok\n7\ndone\n")
+}
+
+pub func test_box_t_field_on_a_mv_struct_the_cycle_shape = (ref Tester t) {
+	mv struct Item {
+		var int value
+		mv Box<Item>? next
+	}
+	func probe = () {
+		var tail = Item(2, null)
+		var tail_box = Box<Item>(mv tail)
+		var head = Item(1, mv tail_box)
+		var head_box = Box<Item>(mv head)
+		var Box<Item>? middle = head_box.next
+		if middle != null {
+			Console.write_line(middle.value.to_string())
+		}
+	}
+	probe()
+	Console.write_line("done")
+	t.expect_output("2\ndone\n")
+}

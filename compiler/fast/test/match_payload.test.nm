@@ -1,0 +1,1002 @@
+import System
+import System::Test
+
+// through a method, a field, a nested collection and a ref argument
+pub func test_through_a_method_a_field_a_nested_collection_and_a_ref_argument = (ref Tester t) {
+	mv struct Node {
+		var n = 0
+		mv kids = List<int>()
+		mv name = ""
+		pub func grow = (ref self, int by) {
+			self.n += by
+			self.kids.push(by)
+			self.name = "n\{self.n}"
+		}
+	}
+
+	mv enum Pick {
+		case some(Node node)
+		case pair(int id, Node node)
+		case none
+	}
+
+	func show = (Pick p) {
+		match p {
+			case .some(b) -> Console.write("\{b.n}/\{b.kids.length}/\{b.name} ")
+			case .pair(id, b) -> Console.write("\{id}:\{b.n}/\{b.kids.length}/\{b.name} ")
+			case .none -> Console.write("none ")
+		}
+	}
+
+	func set_node = (ref Node node) {
+		node.n = 40
+		node.kids.push(4)
+	}
+
+	var p = Pick.some(Node())
+	match p {
+		case .some(b) {
+			b.grow(1)
+			b.grow(2)
+		}
+		case _ -> Console.write("")
+	}
+	show(p)
+	match p {
+		case .some(b) {
+			b.n += 7
+			b.name = "field"
+		}
+		case _ -> Console.write("")
+	}
+	show(p)
+	match p {
+		case .some(b) -> b.kids.push(9)
+		case _ -> Console.write("")
+	}
+	show(p)
+	match p {
+		case .some(b) {
+			set_node(ref b)
+		}
+		case _ -> Console.write("")
+	}
+	show(p)
+	t.expect_output("3/2/n3 10/2/field 10/3/field 40/4/field ")
+}
+
+pub func test_a_payload_after_a_scalar_one_in_a_loop = (ref Tester t) {
+	mv struct Node {
+		var n = 0
+		mv kids = List<int>()
+		mv name = ""
+		pub func grow = (ref self, int by) {
+			self.n += by
+			self.kids.push(by)
+			self.name = "n\{self.n}"
+		}
+	}
+
+	mv enum Pick {
+		case some(Node node)
+		case pair(int id, Node node)
+		case none
+	}
+
+	func show = (Pick p) {
+		match p {
+			case .some(b) -> Console.write("\{b.n}/\{b.kids.length}/\{b.name} ")
+			case .pair(id, b) -> Console.write("\{id}:\{b.n}/\{b.kids.length}/\{b.name} ")
+			case .none -> Console.write("none ")
+		}
+	}
+
+	func set_node = (ref Node node) {
+		node.n = 40
+		node.kids.push(4)
+	}
+
+	var p = Pick.pair(7, Node())
+	for i of 0..5 {
+		match p {
+			case .pair(id, b) -> b.grow(id + i)
+			case _ -> Console.write("")
+		}
+	}
+	show(p)
+	t.expect_output("7:45/5/n45 ")
+}
+
+pub func test_cases_named_in_full = (ref Tester t) {
+	mv struct Node {
+		var n = 0
+		mv kids = List<int>()
+		mv name = ""
+		pub func grow = (ref self, int by) {
+			self.n += by
+			self.kids.push(by)
+			self.name = "n\{self.n}"
+		}
+	}
+
+	mv enum Pick {
+		case some(Node node)
+		case pair(int id, Node node)
+		case none
+	}
+
+	func show = (Pick p) {
+		match p {
+			case .some(b) -> Console.write("\{b.n}/\{b.kids.length}/\{b.name} ")
+			case .pair(id, b) -> Console.write("\{id}:\{b.n}/\{b.kids.length}/\{b.name} ")
+			case .none -> Console.write("none ")
+		}
+	}
+
+	func set_node = (ref Node node) {
+		node.n = 40
+		node.kids.push(4)
+	}
+
+	func kind = (Pick p, out int) {
+		return match p {
+			case Pick.none -> 1
+			case Pick.pair(id, b) -> id + b.n
+			case Pick.some(b) -> b.n + 100
+		}
+	}
+	const some = Pick.some(Node())
+	const pair = Pick.pair(7, Node())
+	const none = Pick.none
+	Console.write("\{kind(some)} \{kind(pair)} \{kind(none)}")
+	t.expect_output("100 7 1")
+}
+
+pub func test_replacing_the_payload_whole = (ref Tester t) {
+	mv struct Node {
+		var n = 0
+		mv kids = List<int>()
+		mv name = ""
+		pub func grow = (ref self, int by) {
+			self.n += by
+			self.kids.push(by)
+			self.name = "n\{self.n}"
+		}
+	}
+
+	mv enum Pick {
+		case some(Node node)
+		case pair(int id, Node node)
+		case none
+	}
+
+	func show = (Pick p) {
+		match p {
+			case .some(b) -> Console.write("\{b.n}/\{b.kids.length}/\{b.name} ")
+			case .pair(id, b) -> Console.write("\{id}:\{b.n}/\{b.kids.length}/\{b.name} ")
+			case .none -> Console.write("none ")
+		}
+	}
+
+	func set_node = (ref Node node) {
+		node.n = 40
+		node.kids.push(4)
+	}
+
+	var p = Pick.some(Node())
+	match p {
+		case .some(b) {
+			b.grow(1)
+			b = Node()
+			b.grow(5)
+		}
+		case _ -> Console.write("")
+	}
+	show(p)
+	t.expect_output("5/1/n5 ")
+}
+
+pub func test_of_a_field_a_ref_parameter_and_ref_self = (ref Tester t) {
+	mv struct Node {
+		var n = 0
+		mv kids = List<int>()
+		mv name = ""
+		pub func grow = (ref self, int by) {
+			self.n += by
+			self.kids.push(by)
+			self.name = "n\{self.n}"
+		}
+	}
+
+	mv enum Pick {
+		case some(Node node)
+		case pair(int id, Node node)
+		case none
+	}
+
+	func show = (Pick p) {
+		match p {
+			case .some(b) -> Console.write("\{b.n}/\{b.kids.length}/\{b.name} ")
+			case .pair(id, b) -> Console.write("\{id}:\{b.n}/\{b.kids.length}/\{b.name} ")
+			case .none -> Console.write("none ")
+		}
+	}
+
+	func set_node = (ref Node node) {
+		node.n = 40
+		node.kids.push(4)
+	}
+
+	mv struct State {
+		mv pick = Pick.none
+		func touch = (ref self) {
+			match self.pick {
+				case .some(b) -> b.grow(1)
+				case _ -> Console.write("")
+			}
+		}
+	}
+	func touch_state = (ref State state) {
+		match state.pick {
+			case .some(b) -> b.grow(10)
+			case _ -> Console.write("")
+		}
+	}
+	func touch_pick = (ref Pick pick) {
+		match pick {
+			case .some(b) -> b.grow(100)
+			case _ -> Console.write("")
+		}
+	}
+	var s = State()
+	s.pick = Pick.some(Node())
+	s.touch()
+	touch_state(ref s)
+	touch_pick(ref s.pick)
+	match s.pick {
+		case .some(b) -> Console.write("\{b.n}/\{b.kids.length}/\{b.name}")
+		case _ -> Console.write("none")
+	}
+	t.expect_output("111/3/n111")
+}
+
+pub func test_of_a_call_s_result_and_returning_out_of_the_arm = (ref Tester t) {
+	mv struct Node {
+		var n = 0
+		mv kids = List<int>()
+		mv name = ""
+		pub func grow = (ref self, int by) {
+			self.n += by
+			self.kids.push(by)
+			self.name = "n\{self.n}"
+		}
+	}
+
+	mv enum Pick {
+		case some(Node node)
+		case pair(int id, Node node)
+		case none
+	}
+
+	func show = (Pick p) {
+		match p {
+			case .some(b) -> Console.write("\{b.n}/\{b.kids.length}/\{b.name} ")
+			case .pair(id, b) -> Console.write("\{id}:\{b.n}/\{b.kids.length}/\{b.name} ")
+			case .none -> Console.write("none ")
+		}
+	}
+
+	func set_node = (ref Node node) {
+		node.n = 40
+		node.kids.push(4)
+	}
+
+	func make = (mv out Pick) {
+		return Pick.some(Node())
+	}
+	func total = (out int) {
+		match make() {
+			case .some(b) {
+				b.grow(3)
+				b.grow(4)
+				return b.n * 10 + b.kids.length
+			}
+			case _ {
+				return -1
+			}
+		}
+	}
+	Console.write("\{total()}")
+	t.expect_output("72")
+}
+
+pub func test_of_a_payload_that_is_an_enum_itself = (ref Tester t) {
+	mv struct Node {
+		var n = 0
+		mv kids = List<int>()
+		mv name = ""
+		pub func grow = (ref self, int by) {
+			self.n += by
+			self.kids.push(by)
+			self.name = "n\{self.n}"
+		}
+	}
+
+	mv enum Pick {
+		case some(Node node)
+		case pair(int id, Node node)
+		case none
+	}
+
+	func show = (Pick p) {
+		match p {
+			case .some(b) -> Console.write("\{b.n}/\{b.kids.length}/\{b.name} ")
+			case .pair(id, b) -> Console.write("\{id}:\{b.n}/\{b.kids.length}/\{b.name} ")
+			case .none -> Console.write("none ")
+		}
+	}
+
+	func set_node = (ref Node node) {
+		node.n = 40
+		node.kids.push(4)
+	}
+
+	mv enum Outer {
+		case inner(Pick pick)
+		case empty
+	}
+	var o = Outer.inner(Pick.some(Node()))
+	match o {
+		case .inner(p) {
+			match p {
+				case .some(b) -> b.grow(6)
+				case _ -> Console.write("")
+			}
+		}
+		case .empty -> Console.write("")
+	}
+	match o {
+		case .inner(p) -> show(p)
+		case .empty -> Console.write("empty")
+	}
+	t.expect_output("6/1/n6 ")
+}
+
+pub func test_of_a_list_element = (ref Tester t) {
+	mv struct Node {
+		var n = 0
+		mv kids = List<int>()
+		mv name = ""
+		pub func grow = (ref self, int by) {
+			self.n += by
+			self.kids.push(by)
+			self.name = "n\{self.n}"
+		}
+	}
+
+	mv enum Pick {
+		case some(Node node)
+		case pair(int id, Node node)
+		case none
+	}
+
+	func show = (Pick p) {
+		match p {
+			case .some(b) -> Console.write("\{b.n}/\{b.kids.length}/\{b.name} ")
+			case .pair(id, b) -> Console.write("\{id}:\{b.n}/\{b.kids.length}/\{b.name} ")
+			case .none -> Console.write("none ")
+		}
+	}
+
+	func set_node = (ref Node node) {
+		node.n = 40
+		node.kids.push(4)
+	}
+
+	var ps = List<Pick>()
+	ps.push(Pick.some(Node()))
+	if ps.length > 0 {
+		ref pick = ps.at(0)
+		match pick {
+			case .some(b) -> b.grow(8)
+			case _ -> Console.write("")
+		}
+		show(ps.at(0))
+	}
+	t.expect_output("8/1/n8 ")
+}
+
+pub func test_the_same_name_binds_a_copy_in_the_next_arm = (ref Tester t) {
+	mv struct Node {
+		var n = 0
+		mv kids = List<int>()
+		mv name = ""
+		pub func grow = (ref self, int by) {
+			self.n += by
+			self.kids.push(by)
+			self.name = "n\{self.n}"
+		}
+	}
+
+	mv enum Pick {
+		case some(Node node)
+		case pair(int id, Node node)
+		case none
+	}
+
+	func show = (Pick p) {
+		match p {
+			case .some(b) -> Console.write("\{b.n}/\{b.kids.length}/\{b.name} ")
+			case .pair(id, b) -> Console.write("\{id}:\{b.n}/\{b.kids.length}/\{b.name} ")
+			case .none -> Console.write("none ")
+		}
+	}
+
+	func set_node = (ref Node node) {
+		node.n = 40
+		node.kids.push(4)
+	}
+
+	mv enum Mixed {
+		case node(Node v)
+		case num(int v)
+	}
+	func step = (ref Mixed m, out int) {
+		match m {
+			case .node(v) {
+				v.grow(2)
+				return v.n
+			}
+			case .num(v) {
+				v += 1
+				return v
+			}
+		}
+	}
+	var a = Mixed.node(Node())
+	var b = Mixed.num(4)
+	Console.write("\{step(ref a)} \{step(ref a)} \{step(ref b)} \{step(ref b)}")
+	t.expect_output("2 4 5 5")
+}
+
+pub func test_a_changed_payload_makes_the_matched_variable_changed_too = (ref Tester t) {
+	t.expect_compiles(
+		"import System
+		"
+		"mv struct Node {
+		"	var int n = 0
+		"	mv kids = List<int>()
+		"	mv name = \"\"
+		"	pub func grow = (ref self, int by) {
+		"		self.n += by
+		"		self.kids.push(by)
+		"		self.name = \"n\\{self.n}\"
+		"	}
+		"}
+		"
+		"mv enum Pick {
+		"	case some(Node node)
+		"	case pair(int id, Node node)
+		"	case none
+		"}
+		"
+		"func show = (Pick p) {
+		"	match p {
+		"		case .some(b) -> Console.write(\"\\{b.n}/\\{b.kids.length}/\\{b.name} \")
+		"		case .pair(id, b) -> Console.write(\"\\{id}:\\{b.n}/\\{b.kids.length}/\\{b.name} \")
+		"		case .none -> Console.write(\"none \")
+		"	}
+		"}
+		"
+		"func set_node = (ref Node node) {
+		"	node.n = 40
+		"	node.kids.push(4)
+		"}
+		"
+		"func main = () {
+		"	var p = Pick.some(Node())
+		"	match p {
+		"		case .some(b) -> b.grow(1)
+		"		case _ -> Console.write(\"\")
+		"	}
+		"}",
+	)
+}
+
+pub func test_matching_an_element_read_copies_the_element_so_it_can_t_change = (ref Tester t) {
+	t.expect_error(
+		"import System
+		"
+		"mv struct Node {
+		"	var int n = 0
+		"	mv kids = List<int>()
+		"	mv name = \"\"
+		"	pub func grow = (ref self, int by) {
+		"		self.n += by
+		"		self.kids.push(by)
+		"		self.name = \"n\\{self.n}\"
+		"	}
+		"}
+		"
+		"mv enum Pick {
+		"	case some(Node node)
+		"	case pair(int id, Node node)
+		"	case none
+		"}
+		"
+		"func show = (Pick p) {
+		"	match p {
+		"		case .some(b) -> Console.write(\"\\{b.n}/\\{b.kids.length}/\\{b.name} \")
+		"		case .pair(id, b) -> Console.write(\"\\{id}:\\{b.n}/\\{b.kids.length}/\\{b.name} \")
+		"		case .none -> Console.write(\"none \")
+		"	}
+		"}
+		"
+		"func set_node = (ref Node node) {
+		"	node.n = 40
+		"	node.kids.push(4)
+		"}
+		"
+		"func main = () {
+		"	var ps = [Pick.some(Node()), Pick.none]
+		"	match ps.at_or_panic(0) {
+		"		case .some(b) -> b.grow(1)
+		"		case _ -> Console.write(\"\")
+		"	}
+		"}",
+		"update_const",
+		36,
+	)
+}
+
+// matching an element read copies the element, so it can't change
+pub func test_matching_an_element_read_copies_the_element_so_it_can_t_change_2 = (ref Tester t) {
+	t.expect_error(
+		"import System
+		"
+		"mv struct Node {
+		"	var int n = 0
+		"	mv kids = List<int>()
+		"	mv name = \"\"
+		"	pub func grow = (ref self, int by) {
+		"		self.n += by
+		"		self.kids.push(by)
+		"		self.name = \"n\\{self.n}\"
+		"	}
+		"}
+		"
+		"mv enum Pick {
+		"	case some(Node node)
+		"	case pair(int id, Node node)
+		"	case none
+		"}
+		"
+		"func show = (Pick p) {
+		"	match p {
+		"		case .some(b) -> Console.write(\"\\{b.n}/\\{b.kids.length}/\\{b.name} \")
+		"		case .pair(id, b) -> Console.write(\"\\{id}:\\{b.n}/\\{b.kids.length}/\\{b.name} \")
+		"		case .none -> Console.write(\"none \")
+		"	}
+		"}
+		"
+		"func set_node = (ref Node node) {
+		"	node.n = 40
+		"	node.kids.push(4)
+		"}
+		"
+		"func main = () {
+		"	var ps = List<Pick>()
+		"	ps.push(Pick.some(Node()))
+		"	match ps.at_or_panic(0) {
+		"		case .some(b) -> b.grow(1)
+		"		case _ -> Console.write(\"\")
+		"	}
+		"}",
+		"update_const",
+		37,
+	)
+}
+
+// the matched variable can be replaced once the payload is done with
+pub func test_the_matched_variable_can_be_replaced_once_the_payload_is_done = (ref Tester t) {
+	mv struct Node {
+		mv string name
+		mv List<int> kids
+		func rename = (ref self, string s) { self.name = s.to_string() }
+	}
+	struct Pt {
+		var int x
+		var int y
+	}
+	mv enum Pick {
+		case some(Node node)
+		case two(Node a, Node b)
+		case pt(Pt pt)
+		case none
+	}
+	mv struct Hold {
+		mv Pick pick
+		mv Pick other
+	}
+	func node = (string s, mv out Node) { return Node(s + "!", List<int>()) }
+	func main = () {
+		var p = Pick.some(node("a"))
+		match p {
+			case .some(b) {
+				b.kids.push(1)
+				b.rename("zz")
+				b.kids.push(2)
+				b.name = b.name + "k"
+				Console.write("\{b.kids.length} \{b.name} ")
+				p = Pick.pt(Pt(1, 2))
+			}
+			case _ -> Console.write("-")
+		}
+		match p {
+			case .pt(w) {
+				p = Pick.none
+				Console.write("\{w.x} ")
+			}
+			case _ -> Console.write("-")
+		}
+		var q = Pick.two(node("a"), node("b"))
+		match q {
+			case .two(a, b) {
+				a.kids.push(3)
+				b.rename("bb")
+				b.kids.push(3)
+				a.rename("aa")
+				Console.write("\{a.name}\{b.name} \{a.kids.length} ")
+			}
+			case _ -> Console.write("-")
+		}
+		var h = Hold(Pick.some(node("h")), Pick.none)
+		match h.pick {
+			case .some(b) {
+				b.kids.push(1)
+				h.other = Pick.some(node("o"))
+				b.rename("hh")
+				Console.write("\{b.kids.length} \{b.name} ")
+			}
+			case _ -> Console.write("-")
+		}
+		var i = 0
+		while i < 3 {
+			i += 1
+			match p {
+				case .some(b) {
+					b.rename("loop\{i}")
+					Console.write(b.name + " ")
+					p = Pick.none
+				}
+				case _ { p = Pick.some(node("n")) }
+			}
+		}
+	}
+	main()
+	t.expect_output("2 zzk 1 aabb 1 1 hh loop2 ")
+}
+
+pub func test_a_payload_can_t_be_used_after_its_matched_variable_is_replaced = (ref Tester t) {
+	t.expect_error(
+		"import System
+		"
+		"mv struct Node {
+		"	var int n = 0
+		"	mv kids = List<int>()
+		"	mv name = \"\"
+		"	pub func grow = (ref self, int by) {
+		"		self.n += by
+		"		self.kids.push(by)
+		"		self.name = \"n\\{self.n}\"
+		"	}
+		"}
+		"
+		"mv enum Pick {
+		"	case some(Node node)
+		"	case pair(int id, Node node)
+		"	case none
+		"}
+		"
+		"func show = (Pick p) {
+		"	match p {
+		"		case .some(b) -> Console.write(\"\\{b.n}/\\{b.kids.length}/\\{b.name} \")
+		"		case .pair(id, b) -> Console.write(\"\\{id}:\\{b.n}/\\{b.kids.length}/\\{b.name} \")
+		"		case .none -> Console.write(\"none \")
+		"	}
+		"}
+		"
+		"func set_node = (ref Node node) {
+		"	node.n = 40
+		"	node.kids.push(4)
+		"}
+		"
+		"func clear = (ref Pick p) { p = Pick.none }
+		"
+		"func main = () {
+		"	var p = Pick.some(Node())
+		"	match p {
+		"		case .some(b) {
+		"			p = Pick.none
+		"			b.grow(1)
+		"		}
+		"		case _ -> Console.write(\"\")
+		"	}
+		"}",
+		"borrow_invalidated_mutation",
+		40,
+	)
+}
+
+// a payload can't be used after its matched variable is replaced
+pub func test_a_payload_can_t_be_used_after_its_matched_variable_is_replaced_2 = (ref Tester t) {
+	t.expect_error(
+		"import System
+		"
+		"mv struct Node {
+		"	var int n = 0
+		"	mv kids = List<int>()
+		"	mv name = \"\"
+		"	pub func grow = (ref self, int by) {
+		"		self.n += by
+		"		self.kids.push(by)
+		"		self.name = \"n\\{self.n}\"
+		"	}
+		"}
+		"
+		"mv enum Pick {
+		"	case some(Node node)
+		"	case pair(int id, Node node)
+		"	case none
+		"}
+		"
+		"func show = (Pick p) {
+		"	match p {
+		"		case .some(b) -> Console.write(\"\\{b.n}/\\{b.kids.length}/\\{b.name} \")
+		"		case .pair(id, b) -> Console.write(\"\\{id}:\\{b.n}/\\{b.kids.length}/\\{b.name} \")
+		"		case .none -> Console.write(\"none \")
+		"	}
+		"}
+		"
+		"func set_node = (ref Node node) {
+		"	node.n = 40
+		"	node.kids.push(4)
+		"}
+		"
+		"func clear = (ref Pick p) { p = Pick.none }
+		"
+		"func main = () {
+		"	var p = Pick.some(Node())
+		"	match p {
+		"		case .some(b) {
+		"			p = Pick.none
+		"			Console.write(b.name)
+		"		}
+		"		case _ -> Console.write(\"\")
+		"	}
+		"}",
+		"borrow_invalidated_mutation",
+		40,
+	)
+}
+
+// a payload can't be used after its matched variable is replaced
+pub func test_a_payload_can_t_be_used_after_its_matched_variable_is_replaced_3 = (ref Tester t) {
+	t.expect_error(
+		"import System
+		"
+		"mv struct Node {
+		"	var int n = 0
+		"	mv kids = List<int>()
+		"	mv name = \"\"
+		"	pub func grow = (ref self, int by) {
+		"		self.n += by
+		"		self.kids.push(by)
+		"		self.name = \"n\\{self.n}\"
+		"	}
+		"}
+		"
+		"mv enum Pick {
+		"	case some(Node node)
+		"	case pair(int id, Node node)
+		"	case none
+		"}
+		"
+		"func show = (Pick p) {
+		"	match p {
+		"		case .some(b) -> Console.write(\"\\{b.n}/\\{b.kids.length}/\\{b.name} \")
+		"		case .pair(id, b) -> Console.write(\"\\{id}:\\{b.n}/\\{b.kids.length}/\\{b.name} \")
+		"		case .none -> Console.write(\"none \")
+		"	}
+		"}
+		"
+		"func set_node = (ref Node node) {
+		"	node.n = 40
+		"	node.kids.push(4)
+		"}
+		"
+		"func clear = (ref Pick p) { p = Pick.none }
+		"
+		"func main = () {
+		"	var p = Pick.some(Node())
+		"	match p {
+		"		case .some(b) {
+		"			clear(ref p)
+		"			b.grow(1)
+		"		}
+		"		case _ -> Console.write(\"\")
+		"	}
+		"}",
+		"borrow_invalidated_mutation",
+		40,
+	)
+}
+
+// a payload can't be used after its matched variable is replaced
+pub func test_a_payload_can_t_be_used_after_its_matched_variable_is_replaced_4 = (ref Tester t) {
+	t.expect_compiles(
+		"import System
+		"
+		"mv struct Node {
+		"	var int n = 0
+		"	mv kids = List<int>()
+		"	mv name = \"\"
+		"	pub func grow = (ref self, int by) {
+		"		self.n += by
+		"		self.kids.push(by)
+		"		self.name = \"n\\{self.n}\"
+		"	}
+		"}
+		"
+		"mv enum Pick {
+		"	case some(Node node)
+		"	case pair(int id, Node node)
+		"	case none
+		"}
+		"
+		"func show = (Pick p) {
+		"	match p {
+		"		case .some(b) -> Console.write(\"\\{b.n}/\\{b.kids.length}/\\{b.name} \")
+		"		case .pair(id, b) -> Console.write(\"\\{id}:\\{b.n}/\\{b.kids.length}/\\{b.name} \")
+		"		case .none -> Console.write(\"none \")
+		"	}
+		"}
+		"
+		"func set_node = (ref Node node) {
+		"	node.n = 40
+		"	node.kids.push(4)
+		"}
+		"
+		"func clear = (ref Pick p) { p = Pick.none }
+		"
+		"func main = () {
+		"	var p = Pick.some(Node())
+		"	match p {
+		"		case .some(b) {
+		"			b.grow(1)
+		"			p = Pick.none
+		"		}
+		"		case _ -> Console.write(\"\")
+		"	}
+		"}",
+	)
+}
+
+// a payload can't be used after its matched variable is replaced
+pub func test_a_payload_can_t_be_used_after_its_matched_variable_is_replaced_5 = (ref Tester t) {
+	t.expect_error(
+		"import System
+		"
+		"mv struct Node {
+		"	var int n = 0
+		"	mv kids = List<int>()
+		"	mv name = \"\"
+		"	pub func grow = (ref self, int by) {
+		"		self.n += by
+		"		self.kids.push(by)
+		"		self.name = \"n\\{self.n}\"
+		"	}
+		"}
+		"
+		"mv enum Pick {
+		"	case some(Node node)
+		"	case pair(int id, Node node)
+		"	case none
+		"}
+		"
+		"func show = (Pick p) {
+		"	match p {
+		"		case .some(b) -> Console.write(\"\\{b.n}/\\{b.kids.length}/\\{b.name} \")
+		"		case .pair(id, b) -> Console.write(\"\\{id}:\\{b.n}/\\{b.kids.length}/\\{b.name} \")
+		"		case .none -> Console.write(\"none \")
+		"	}
+		"}
+		"
+		"func set_node = (ref Node node) {
+		"	node.n = 40
+		"	node.kids.push(4)
+		"}
+		"
+		"func clear = (ref Pick p) { p = Pick.none }
+		"
+		"func main = () {
+		"	var p = Pick.some(Node())
+		"	match p {
+		"		case .some(b) {
+		"			while b.n < 3 {
+		"				b.grow(1)
+		"				p = Pick.none
+		"			}
+		"		}
+		"		case _ -> Console.write(\"\")
+		"	}
+		"}",
+		"borrow_invalidated_mutation",
+		39,
+	)
+}
+
+pub func test_a_mv_enum_can_t_be_used_after_it_is_passed_with_mv = (ref Tester t) {
+	t.expect_error(
+		"import System
+		"mv enum Pick {
+		"	case word(string s)
+		"	case none
+		"}
+		"func take = (mv Pick p) {}
+		"func main = () {
+		"	var p = Pick.word(\"a\")
+		"	take(mv p)
+		"	take(mv p)
+		"}",
+		"use_after_mv",
+		10,
+	)
+}
+
+// a mv enum can't be used after it is passed with mv
+pub func test_a_mv_enum_can_t_be_used_after_it_is_passed_with_mv_2 = (ref Tester t) {
+	t.expect_compiles(
+		"import System
+		"mv enum Pick {
+		"	case word(string s)
+		"	case none
+		"}
+		"func take = (mv Pick p) {}
+		"func main = () {
+		"	var p = Pick.word(\"a\")
+		"	take(p.copy())
+		"	take(mv p)
+		"}",
+	)
+}
+
+// a mv enum can't be used after it is passed with mv
+pub func test_a_mv_enum_can_t_be_used_after_it_is_passed_with_mv_3 = (ref Tester t) {
+	t.expect_compiles(
+		"import System
+		"mv enum Pick {
+		"	case word(string s)
+		"	case none
+		"}
+		"func take = (mv Pick p) {}
+		"func main = () {
+		"	var p = Pick.word(\"a\")
+		"	take(mv p)
+		"	p = Pick.none
+		"	take(mv p)
+		"}",
+	)
+}
+
+pub func test_a_payload_case_on_something_else_says_so_once = (ref Tester t) {
+	t.expect_error(
+		"const n = 3
+		"match n {
+		"	case .some(b) -> Console.write_line(\"some\")
+		"	case _ -> Console.write_line(\"other\")
+		"}",
+		"enum_no_case",
+		3,
+	)
+}

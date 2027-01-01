@@ -1,0 +1,142 @@
+import System
+import System::Test
+
+pub func test_left_alone_a_loop_at_file_scope_its_variables_are_globals = (ref Tester t) {
+	t.expect_error(
+		"import System
+		"
+		"var total = 0
+		"var i = 0
+		"var s = 3
+		"while i < 4; i += 1 {
+		"	const t1 = total + s + 1
+		"	total = t1 + s + 2
+		"}
+		"
+		"pub func main = () {
+		"	Console.write(\"\\{total}\\n\")
+		"}",
+		"expected_declaration",
+		6,
+	)
+}
+
+pub func test_behavioral_re_rooted_chains_compute_the_same_values = (ref Tester tester) {
+	// Spectral-norm's shape: the carried `t` advances through three consts.
+	func chain = (int n, int i, out int) {
+		var t = i * 7
+		var acc = 0
+		var j = 0
+		while j < n; j += 1 {
+			const s = i + j
+			const t1 = t + s + 1
+			const t2 = t1 + s + 2
+			const t3 = t2 + s + 3
+			acc = acc + t1 * 3 + t2 * 5 + t3 * 7
+			t = t3 + s + 4
+		}
+		return acc + t
+	}
+
+	// Minus and grouping: signs distribute through the regrouped prefix sums.
+	func signs = (int n, int x, int y, out int) {
+		var v = 100
+		var k = 0
+		while k < n; k += 1 {
+			const a1 = v - x + 3
+			const a2 = a1 - (y - k) + 2
+			v = a2 + x - 1
+		}
+		return v
+	}
+
+	// Wrapping: the regrouped prefix sums overflow where the source's did not;
+	// the results must still be the wrapped values.
+	func wrap = (int n, int big, out int) {
+		var v = 0 - big
+		var k = 0
+		while k < n; k += 1 {
+			const b1 = v + big + 5
+			const b2 = b1 + big - 3
+			v = b2 - big - big
+		}
+		return v
+	}
+
+	// `continue` inside the window skips the update, as before.
+	func skips = (int n, out int) {
+		var v = 0
+		var k = 0
+		while k < n; k += 1 {
+			const c1 = v + k + 1
+			if k % 3 == 0 {
+				continue
+			}
+			v = c1 + k + 2
+		}
+		return v
+	}
+
+	// Unsigned chains regroup too.
+	func unsigned = (uint n, out uint) {
+		var uint v = 7
+		var uint k = 0
+		while k < n; k += 1 {
+			const d1 = v + k + 1
+			v = d1 + k + 9
+		}
+		return v
+	}
+
+	// Left alone: a call in the window writes `v` through a `ref` parameter.
+	func bump = (ref int x) {
+		x = x + 1000
+	}
+
+	func by_ref = (int n, out int) {
+		var v = 1
+		var k = 0
+		while k < n; k += 1 {
+			const e1 = v + k + 1
+			bump(ref v)
+			v = e1 + k + 2
+		}
+		return v
+	}
+
+	// Left alone: an off-chain term depends on the carried variable.
+	func tainted = (int n, out int) {
+		var v = 3
+		var k = 0
+		while k < n; k += 1 {
+			const w = v * 2
+			const f1 = v + k + 1
+			v = f1 + w + 2
+		}
+		return v
+	}
+
+	// Left alone: `v` is written in the window.
+	func rewritten = (int n, out int) {
+		var v = 5
+		var k = 0
+		while k < n; k += 1 {
+			const g1 = v + k + 1
+			v = v * 2
+			v = g1 + k + 2
+		}
+		return v
+	}
+
+	Console.write("\{chain(1000, 3)} \{chain(5, 0)} \{chain(0, 9)}\n")
+	Console.write("\{signs(10, 4, 9)} \{signs(1, -50, 20)}\n")
+	Console.write("\{wrap(3, 4611686018427387904)} \{wrap(4, 9223372036854775807)}\n")
+	Console.write("\{skips(10)} \{unsigned(20)}\n")
+	Console.write("\{by_ref(4)} \{tainted(5)} \{rewritten(4)}\n")
+	tester.expect_output("10154335021 2830 63
+		"95 84
+		"-4611686018427387898 -9223372036854775799
+		"72 587
+		"25 1150 29
+	"")
+}

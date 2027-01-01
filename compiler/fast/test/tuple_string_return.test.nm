@@ -1,0 +1,210 @@
+import System
+import System::Test
+
+pub func test_string_local_transferred_through_a_tuple_return_stays_valid = (ref Tester t) {
+	func make = (out [string, int]) {
+		var s = "hello world, a string long enough to be heap"
+		return [s, 42]
+	}
+
+	func main = () {
+		var [a, n] = make()
+		Console.write_line("\{a} \{n}")
+	}
+	main()
+	t.expect_output("hello world, a string long enough to be heap 42\n")
+}
+
+pub func test_string_local_read_after_the_literal_is_rejected = (ref Tester t) {
+	func make = (out [string, int]) {
+		var s = "hello"
+		return [s, 42]
+	}
+	func main = () {
+		var pair = make()
+		Console.write_line("unreachable")
+	}
+	main()
+	t.expect_output("unreachable\n")
+}
+
+pub func test_heap_local_element_call_rhs_is_owned_by_the_binding = (ref Tester t) {
+	func make = (mv out [string, int]) {
+		var s = "hello world, a string long enough to be heap"
+		return [s, 42]
+	}
+
+	func main = () {
+		var [a, n] = make()
+		Console.write_line("\{a} \{n}")
+	}
+	main()
+	t.expect_output("hello world, a string long enough to be heap 42\n")
+}
+
+pub func test_fresh_call_result_element_is_owned_by_the_binding = (ref Tester t) {
+	func make = (int x, mv out [string, int]) {
+		return [x.to_string(), 42]
+	}
+
+	func main = () {
+		var [a, n] = make(7)
+		Console.write_line("\{a} \{n}")
+	}
+	main()
+	t.expect_output("7 42\n")
+}
+
+pub func test_borrow_element_is_copied_on_the_return_boundary = (ref Tester t) {
+	func make = (List<string> src, mv out [string, int]) {
+		return [src.at_or_panic(0), 42]
+	}
+
+	func main = () {
+		var src = List<string>()
+		src.push("borrowed")
+		var [a, n] = make(src)
+		Console.write_line("\{a} \{n}")
+	}
+	main()
+	t.expect_output("borrowed 42\n")
+}
+
+pub func test_literal_element_is_copied_on_the_return_boundary = (ref Tester t) {
+	func make = (mv out [string, int]) {
+		return ["literal title", 42]
+	}
+
+	func main = () {
+		var [a, n] = make()
+		Console.write_line("\{a} \{n}")
+	}
+	main()
+	t.expect_output("literal title 42\n")
+}
+
+pub func test_a_named_tuple_variable_owns_its_normalized_fields = (ref Tester t) {
+	func make = (mv out [string, int]) {
+		var s = "hello world, a string long enough to be heap"
+		return [s, 42]
+	}
+
+	func main = () {
+		var pair = make()
+		Console.write_line("\{pair._0} \{pair._1}")
+	}
+	main()
+	t.expect_output("hello world, a string long enough to be heap 42\n")
+}
+
+pub func test_a_named_tuple_literal_variable_frees_only_owned_elements = (ref Tester t) {
+	func main = () {
+		var s = "hello world, a string long enough to be heap"
+		var pair = [mv s, 5]
+		Console.write_line("\{pair._0} \{pair._1}")
+		var lit = ["literal element", 5]
+		Console.write_line("\{lit._0} \{lit._1}")
+	}
+	main()
+	t.expect_output("hello world, a string long enough to be heap 5
+		"literal element 5
+	"")
+}
+
+// A `const` binding owns the returned fields exactly like `var` — it
+// used to skip the ownership record on aarch64 and leak the string.
+pub func test_a_const_tuple_variable_owns_its_returned_string_field = (ref Tester t) {
+	func pair = (out [int, string]) {
+		return [7, "seven".to_string()]
+	}
+
+	func main = () {
+		const p = pair()
+		Console.write_line("\{p._0} \{p._1}")
+	}
+	main()
+	t.expect_output("7 seven\n")
+}
+
+pub func test_a_const_destructure_owns_its_returned_string_field = (ref Tester t) {
+	func pair = (out [int, string]) {
+		return [7, "seven".to_string()]
+	}
+
+	func main = () {
+		const [n, s] = pair()
+		Console.write_line("\{n} \{s}")
+	}
+	main()
+	t.expect_output("7 seven\n")
+}
+
+pub func test_a_string_built_before_a_later_element_isn_t_copied_again = (ref Tester t) {
+	struct P {
+		pub var x = 0
+	}
+	func word = (string s, out string) {
+		return s + "!"
+	}
+	func mk = (int n, out P) {
+		var p = P()
+		p.x = n
+		return p
+	}
+	func pair = (string s, out [string, P]) {
+		return [word(s), mk(3)]
+	}
+
+	func main = () {
+		const [s, p] = pair("a")
+		Console.write_line("\{s} \{p.x}")
+	}
+	main()
+	t.expect_output("a! 3\n")
+}
+
+// The tuple belongs to the caller after a method call too, and a binding that's
+// reassigned later takes its string rather than a copy of it.
+pub func test_strings_destructured_from_a_method_s_tuple_are_freed = (ref Tester t) {
+	error Bad {
+		case zero
+	}
+	struct Q {
+		var int n
+		func pair = (self, string v, string w, out [string, [string, int]]) {
+			return [v.copy(), [w + "!", self.n]]
+		}
+		func opt = (self, int k, out [string, int] ! Bad) {
+			if k > 0 {
+				return ["ok\{k}", k]
+			}
+			return Bad.zero
+		}
+	}
+	func free_pair = (string v, int k, out [string, int]) {
+		return [v.copy(), k]
+	}
+	func three = (Q q, out string) {
+		const [a, r] = q.pair("x", "y")
+		return a
+	}
+	func main = () {
+		const q = Q(1)
+		var i = 0
+		while i < 3; i += 1 {
+			const [a, r] = q.pair("ab", "cd")
+			if i == 1 {
+				continue
+			}
+			var [c, d] = q.pair("ef", "gh")
+			c = "z\{i}"
+			Console.write_line("\{a}\{r._0}\{r._1} \{c}\{d._0}")
+		}
+		var [f, k] = free_pair("one", 1)
+		f = "f\{k}"
+		const [s, n] = q.opt(0) !! ["no".copy(), 7]
+		Console.write_line("\{f} \{s}\{n} \{three(q)}")
+	}
+	main()
+	t.expect_output("abcd!1 z0gh!\nabcd!1 z2gh!\nf1 no7 x\n")
+}

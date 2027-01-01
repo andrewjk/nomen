@@ -1,0 +1,15 @@
+import System
+import System::Test
+
+func f = (out int) { return 5 }
+
+pub const N = f()
+
+func program = () {
+	Console.write_line(N.to_string())
+}
+
+pub func test_a_runtime_only_initializer_is_left_alone_no_bogus_fold = (ref Tester t) {
+	t.expect_output("5\n")
+	program()
+}

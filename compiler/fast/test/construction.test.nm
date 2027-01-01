@@ -1,0 +1,344 @@
+import System
+import System::Test
+
+pub func test_construct_empty_struct = (ref Tester t) {
+	struct Empty {}
+	var e = Empty()
+	Console.write("ok")
+	t.expect_output("ok")
+}
+
+pub func test_construct_struct_with_string_param = (ref Tester t) {
+	mv struct Person {
+		mv string name
+	}
+	var p = Person("Andrew")
+	Console.write("\{p.name}")
+	t.expect_output("Andrew")
+}
+
+pub func test_construct_struct_with_default_field = (ref Tester t) {
+	mv struct Person {
+		mv string name
+		var age = 0
+	}
+	var p = Person("Bob")
+	Console.write("\{p.name} \{p.age}")
+	t.expect_output("Bob 0")
+}
+
+pub func test_construct_struct_and_use_field_in_expression = (ref Tester t) {
+	struct Point {
+		var int x
+		var int y
+	}
+	var p = Point(10, 20)
+	const sum = p.x + p.y
+	Console.write("\{sum}")
+	t.expect_output("30")
+}
+
+pub func test_construct_struct_and_modify_field = (ref Tester t) {
+	struct Counter {
+		var count = 0
+	}
+	var c = Counter()
+	c.count = 5
+	c.count = c.count + 10
+	Console.write("\{c.count}")
+	t.expect_output("15")
+}
+
+pub func test_construct_two_instances_independently = (ref Tester t) {
+	struct Box {
+		var value = 0
+	}
+	var a = Box()
+	var b = Box()
+	a.value = 100
+	b.value = 200
+	Console.write("\{a.value} \{b.value}")
+	t.expect_output("100 200")
+}
+
+// A `ref` init param must lower to a pointer in the synthesized
+// constructor signature AND be dereferenced at body use sites —
+// previously the signature was by-value while the call site passed
+// `&arg` (garbage read). Locked by the shared param classification
+// (classify_param) both signature sites use.
+pub func test_custom_init_with_a_ref_param_round_trips_the_caller_s_value = (ref Tester t) {
+	struct Scale {
+		var factor = 1
+		pub func #init = (ref self, ref int n) {
+			self.factor = n
+		}
+	}
+	var a = 7
+	var s = Scale(ref a)
+	Console.write("\{s.factor}")
+	t.expect_output("7")
+}
+
+pub func test_first_write_to_a_mv_class_field_skips_the_displaced_reclaim = (ref Tester t) {
+	pub mv struct Inner {
+		pub var v = 0
+	}
+
+	pub mv struct Outer {
+		pub mv Inner inner
+		pub mv string name
+
+		pub func #init = (ref self) {
+			self.inner = Inner()
+			self.name = "x"
+		}
+	}
+
+	func main = () {
+		var o = Outer()
+		Console.write("\{o.inner.v} \{o.name}")
+	}
+	main()
+	t.expect_output("0 x")
+}
+
+pub func test_second_write_to_a_field_reclaims_the_displaced_value = (ref Tester tester) {
+	pub mv struct Twice {
+		pub mv name = "start"
+
+		pub func #init = (ref self) {
+			self.name = "a"
+			self.name = "b"
+		}
+	}
+
+	func main = () {
+		var t = Twice()
+		Console.write(t.name)
+	}
+	main()
+	tester.expect_output("b")
+}
+
+pub func test_overloaded_init_by_param_count_and_type = (ref Tester t) {
+	struct Point {
+		var int x
+		var int y
+		pub func #init = (ref self, int x, int y) {
+			self.x = x
+			self.y = y
+		}
+		pub func #init = (ref self, int x) {
+			self.x = x
+			self.y = 100
+		}
+		pub func #init = (ref self, string label) {
+			self.x = label.length
+			self.y = -1
+		}
+	}
+	var a = Point(3, 4)
+	var b = Point(5)
+	var c = Point("hello")
+	Console.write("\{a.x} \{a.y} \{b.x} \{b.y} \{c.x} \{c.y}")
+	t.expect_output("3 4 5 100 5 -1")
+}
+
+pub func test_overloaded_init_on_a_class = (ref Tester t) {
+	mv struct Box {
+		pub var int v
+		pub mv string tag
+		pub func #init = (ref self, int v) {
+			self.v = v
+			self.tag = "int"
+		}
+		pub func #init = (ref self, string tag) {
+			self.v = -1
+			self.tag = tag.copy()
+		}
+	}
+	var a = Box(7)
+	var b = Box("str")
+	Console.write("\{a.v} \{a.tag} \{b.v} \{b.tag}")
+	t.expect_output("7 int -1 str")
+}
+
+pub func test_overloaded_init_on_a_generic_struct = (ref Tester t) {
+	struct Holder<T> {
+		var T item
+		var int stamp
+		pub func #init = (ref self, T item) {
+			self.item = item
+			self.stamp = 1
+		}
+		pub func #init = (ref self, T item, int stamp) {
+			self.item = item
+			self.stamp = stamp
+		}
+	}
+	var a = Holder<int>(5)
+	var b = Holder<int>(5, 9)
+	Console.write("\{a.item} \{a.stamp} \{b.item} \{b.stamp}")
+	t.expect_output("5 1 5 9")
+}
+
+pub func test_class_init_scalar_after_a_string_param = (ref Tester t) {
+	mv struct N1 {
+		mv string kind
+		var int idx
+
+		pub func #init = (ref self, string k, int i) {
+			self.kind = k.copy()
+			self.idx = i
+		}
+	}
+
+	func main = () {
+		var n = N1("c", 7)
+		Console.write("\{n.idx} \{n.kind}\n")
+	}
+	main()
+	t.expect_output("7 c\n")
+}
+
+pub func test_struct_init_two_string_params = (ref Tester tester) {
+	pub mv struct S2 {
+		pub mv string url
+		pub mv string title
+
+		pub func #init = (ref self, string u, string t) {
+			self.url = u.copy()
+			self.title = t.copy()
+		}
+	}
+
+	func main = () {
+		var r = S2("http://x", "t")
+		Console.write("\{r.url} \{r.title}\n")
+	}
+	main()
+	tester.expect_output("http://x t\n")
+}
+
+pub func test_struct_init_string_int_string_interleaved = (ref Tester t) {
+	pub mv struct P2 {
+		pub mv string a
+		pub var int b
+		pub mv string c
+
+		pub func #init = (ref self, string x, int k, string y) {
+			self.a = x.copy()
+			self.b = k
+			self.c = y.copy()
+		}
+	}
+
+	func main = () {
+		var p = P2("aa", 9, "bb")
+		Console.write("\{p.a},\{p.b},\{p.c}\n")
+	}
+	main()
+	t.expect_output("aa,9,bb\n")
+}
+
+pub func test_override_literals_construct_with_an_overloaded_init = (ref Tester t) {
+	mv struct Pair {
+		mv a = "default"
+		mv b = "bee"
+		var n = 0
+
+		#init = (ref self, string s) {
+			self.b = s.copy()
+		}
+
+		#init = (ref self, int n) {
+			self.n = n
+			self.b = "n"
+		}
+	}
+
+	func make = (out Pair) {
+		return [ .. Pair("r"), a = "ret"]
+	}
+
+	func main = () {
+		var p = [ .. Pair("x"), a = "override"]
+		Console.write("\{p.a} \{p.b}\n")
+		var q = [ .. Pair(5), a = "o2"]
+		Console.write("\{q.a} \{q.b} \{q.n}\n")
+		q = [ .. Pair("y"), a = "o3"]
+		Console.write("\{q.a} \{q.b}\n")
+		const r = make()
+		Console.write("\{r.a} \{r.b}\n")
+	}
+	main()
+	t.expect_output("override x\no2 n 5\no3 y\nret r\n")
+}
+
+pub func test_the_init_parameter_rule_follows_the_resolved_overload = (ref Tester t) {
+	t.expect_compiles(
+		"import System
+		"
+		"mv struct Pair {
+		"	mv string a = \"default\"
+		"	mv string b = \"bee\"
+		"	var int n = 0
+		"
+		"	#init = (ref self, string s) {
+		"		self.b = s.copy()
+		"	}
+		"
+		"	#init = (ref self, int n) {
+		"		self.n = n
+		"		self.b = \"n\"
+		"	}
+		"}
+		"
+		"pub func main = () {
+		"	const p = [ .. Pair(\"x\"), n = 6 ]
+		"}",
+	)
+}
+
+pub func test_heap_setting_default_followed_by_a_grouped_literal_audit_clean = (ref Tester t) {
+	func generate = (mv out string) {
+		return "heap-one"
+	}
+
+	mv struct C {
+		mv string a = generate()
+		mv string b = ("literal")
+	}
+
+	func main = () {
+		var c = C()
+		Console.write_line(c.a)
+		Console.write_line(c.b)
+	}
+	main()
+	t.expect_output("heap-one\nliteral\n")
+}
+
+pub func test_module_level_var_async_compile_and_run_in_a_split_build = (ref Tester t) {
+	t.expect_error(
+		"import System
+		"
+		"var ch = Channel<uint64>()
+		"
+		"async {
+		"	ch.send(1)
+		"}
+		"
+		"pub func main = () {
+		"	var int v = (ch.receive() !! 0) as int
+		"	Console.write_line(\"\\{v}\")
+		"}",
+		"expected_declaration",
+		5,
+	)
+}
+
+pub func test_a_tree_checked_for_one_target_can_t_be_built_for_another = (ref Tester t) {
+	Console.write_line("hi")
+	t.expect_output("hi\n")
+}

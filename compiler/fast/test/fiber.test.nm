@@ -1,0 +1,109 @@
+import System
+import System::Test
+
+// The fiber calls result_uint64() on a Thread task: instead of
+// blocking its worker, the fiber parks on the future; when the thread
+// task completes, the fiber is scheduled again and finishes.
+// Phase R tranche 2: Task is a mv struct — the handle MOVES into
+// the fiber (the fiber owns the handle and destroys it when done).
+// Phase R tranche 3: Channel is a mv struct too, and this spawn
+// shares it — the nursery is the region proof: the block borrows ch
+// (the join bounds it) and does the receive inside.
+pub func test_a_fiber_parks_on_a_thread_task_s_result_and_wakes_on_completion = (ref Tester tester) {
+	func compute = (uint64 n) => n + 1
+
+	func waiter = (Channel<uint64> ch, mv Task<uint64> handle) {
+		var uint64 r = handle.result_uint64()
+		ch.send(r)
+	}
+
+	func main = () {
+		var ch = Channel<uint64>()
+		async {
+			var t = Thread(compute(41)).start()
+			var f = Coroutine(waiter(ch, mv t)).start()
+			// The fiber parks on the Thread task's result, wakes when it
+			// completes, and sends it through the channel.
+			var uint64 got = ch.receive() !! 0
+			f.wait()
+			if got == 42 {
+				Console.write_line("park ok")
+			}
+		}
+	}
+	main()
+	tester.expect_output("park ok\n")
+}
+
+pub func test_fibers_spawned_inside_a_nursery_are_joined_at_block_exit = (ref Tester t) {
+	func producer = (Channel<uint64> ch) {
+		ch.send(7)
+	}
+
+	func main = () {
+		var ch = Channel<uint64>()
+		async {
+			Coroutine(producer(ch)).start()
+			// block does not exit until the fiber's future completes
+		}
+		var uint64 v = ch.receive() !! 0
+		if v == 7 {
+			Console.write_line("nursery joined fiber")
+		}
+	}
+	main()
+	t.expect_output("nursery joined fiber\n")
+}
+
+pub func test_a_string_result_moves_out_of_a_fiber_task_intact = (ref Tester t) {
+	func greet = (uint64 n) => "hello " + "from fiber"
+
+	func main = () {
+		async {
+			var f = Coroutine(greet(0)).start()
+			var string s = f.result() !! ""
+			if s.length == 16 {
+				Console.write_line("len ok")
+			}
+			Console.write_line(s)
+		}
+	}
+	main()
+	t.expect_output("len ok\nhello from fiber\n")
+}
+
+pub func test_a_bare_mv_fiber_arg_outside_a_nursery_is_rejected_r1 = (ref Tester t) {
+	t.expect_error(
+		"import System
+		"
+		"pub mv struct Counter {
+		"	var int count = 0
+		"}
+		"
+		"pub func work = (Counter c) {
+		"}
+		"
+		"pub func main = () {
+		"	var Counter c = Counter()
+		"	Coroutine(work(c)).start()
+		"}",
+		"start_needs_async_block",
+		12,
+	)
+}
+
+pub func test_start_on_was_removed = (ref Tester t) {
+	t.expect_error(
+		"import System
+		"
+		"func work = (uint64 n) {
+		"}
+		"
+		"pub func main = () {
+		"	var uint64[2048] stack_buf
+		"	Coroutine(work(0)).start_on(stack_buf)
+		"}",
+		"function_not_found",
+		8,
+	)
+}

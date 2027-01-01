@@ -1,0 +1,47 @@
+import System
+import System::Test
+
+pub func test_regrouped_sums_wrap_carry_and_leave_the_loop_as_before = (ref Tester tester) {
+	func lanes = (ref Array<int> a, int n, int p, int q, out int) {
+		var t = p
+		var c = q
+		var last = 0
+		if n <= a.length {
+			var i = 0
+			while i < n; i += 1 {
+				const s = i + p
+				const u = t + s + 1
+				const v = u + s + 2 + q
+				a.set(i, a.at(i) + u + c + q)
+				last = v + c + q + q - i * 4
+				t = v + s + 3
+				c += q + q
+			}
+		}
+		return t * 31 + c * 7 + last
+	}
+	func swap = (ref Array<int> a, int n, int p, out int) {
+		var x = 1
+		var y = 2
+		if n <= a.length {
+			var i = 0
+			while i < n; i += 1 {
+				const old = x + p + p
+				x = y + p + i + i
+				y = old - i - i - p
+				a.set(i, x + y + p + 5000)
+			}
+		}
+		return x * 1000 + y
+	}
+	for n of 0..4 {
+		var a = Array.with(3, n + 1)
+		Console.write("\{lanes(ref a, n, 5, 9223372036854775800)} ")
+		Console.write("\{swap(ref a, n, n - 7)} \{a.at_or(0, 0)}\n")
+	}
+	tester.expect_output("-9223372036854775709 1002 3
+		"376 -4005 4985
+		"755 -7010 4988
+		"1230 -8013 4991
+	"")
+}

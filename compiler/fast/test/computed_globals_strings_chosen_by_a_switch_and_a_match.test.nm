@@ -1,0 +1,28 @@
+import System
+import System::Test
+
+enum Color {
+	case red
+	case green
+}
+func n = (int k, out int) { return k + 1 }
+var int a = if n(1) == 2 -> n(5) else -> 9
+var string bb = switch {
+	case n(1) == 1 -> "one"
+	case n(1) == 2 -> "two\{n(2)}"
+	case _ -> "more"
+}
+var Color c = Color.green
+var string d = match c {
+	case .red -> "red"
+	case .green -> "green\{n(2)}"
+}
+func show = () { Console.write("\{a} \{bb} \{d}") }
+func program = () {
+	show()
+}
+
+pub func test_strings_chosen_by_a_switch_and_a_match = (ref Tester t) {
+	t.expect_output("6 two3 green3")
+	program()
+}

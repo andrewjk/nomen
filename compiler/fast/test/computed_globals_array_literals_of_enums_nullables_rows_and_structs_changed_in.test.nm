@@ -1,0 +1,47 @@
+import System
+import System::Test
+
+enum Color {
+	case red
+	case green
+}
+struct Pt { var int x }
+var grid = [[1, 2], [3]]
+var cs = [Color.red, Color.green]
+var int?[] ns = [1, null, 3]
+var only = [1, 2, 3]
+var seen = [4, 5, 6]
+var pts = [Pt(1), Pt(2)]
+var flags = [true, false]
+var first = seen.at(0) + 1
+struct Use {
+	func total = (self, out int) {
+		var t = 0
+		for i of 0..seen.length { t += seen.at(i) }
+		return t
+	}
+}
+func apply = (func(int x, out int) f, out int) { return f(1) }
+func fill = (ref int[3] a) { a.set(0, 40) }
+func show = () {
+	Console.write("\{grid.at(0).at_or(1, 0)} \{cs.at(1) == Color.green} \{ns.at(1) ?? -1} \{flags.at(0)} ")
+	for ref p of pts { p.x += 1 }
+	const seen = 2
+	Console.write("\{pts.at(1).x} \{seen} \{first} ")
+}
+func program = () {
+	show()
+	only.set(0, 5)
+	fill(ref seen)
+	const got = apply((x) => x + seen.at(1))
+	cs.set(1, Color.red)
+	flags.set(0, false)
+	show()
+	Console.write("\{only.at(0)} \{Use().total()} \{got}")
+}
+
+// array literals of enums, nullables, rows and structs, changed in place
+pub func test_array_literals_of_enums_nullables_rows_and_structs_changed_in = (ref Tester tester) {
+	tester.expect_output("2 true -1 true 3 2 5 2 false -1 false 4 2 5 5 51 6")
+	program()
+}

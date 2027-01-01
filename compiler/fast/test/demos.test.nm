@@ -1,0 +1,1218 @@
+import System
+import System::Test
+
+pub func test_async = (ref Tester t) {
+	t.expect_compiles(
+		"import System
+		"import System::Controls
+		"
+		"// One spawned task: sleep a random 1-10 s, then report its letter by sending
+		"// it down the channel. Sends arrive in the order the tasks finish, so the
+		"// channel carries the results in completion order.
+		"func fetch_one = (Channel<string> done, mv string letter) {
+		"	var rng = Random()
+		"	Time.sleep_ms(rng.range(1000, 2000))
+		"	done.send(mv letter)
+		"}
+		"
+		"// The coordinator: spawns the five tasks into a nursery, waits for them to
+		"// rejoin, then drains the channel. Owns the channel (the caller moves it
+		"// in — the coroutine's frame outlives the tasks). Sends arrive in finish order,
+		"// so `letters` ends up ordered by completion, e.g. \"B E D A C\". Runs on a
+		"// coroutine — it parks (and frees its worker) while the nursery joins.
+		"func run_fetch = (mv Channel<string> done, out string) {
+		"	var letters = \"\"
+		"	async {
+		"		Thread(fetch_one(done, \"A\")).start()
+		"		Thread(fetch_one(done, \"B\")).start()
+		"		Thread(fetch_one(done, \"C\")).start()
+		"		Thread(fetch_one(done, \"D\")).start()
+		"		Thread(fetch_one(done, \"E\")).start()
+		"	}
+		"	// The nursery has rejoined: all five tasks have finished, so the channel
+		"	// holds five messages in the order the tasks finished.
+		"	var i = 0
+		"	while i < 5 {
+		"		letters = letters + (done.receive() !! \"?\") + \" \"
+		"		i += 1
+		"	}
+		"	return letters
+		"}
+		"
+		"pub func main = () {
+		"	const win = Window(\"Nomen Async\", 380, 150)
+		"	Window.apply_default_icon()
+		"
+		"	const status = Text(win)
+		"	status.set_text(\"Press Fetch to run 5 tasks\")
+		"
+		"	const fetch_btn = Button(win, \"Fetch\")
+		"
+		"	// A single-column grid: the status label, then the button.
+		"	var Container grid = Grid(1, 2)
+		"	grid.padding = 16
+		"	grid.add(status.handle, 0, 30, 1)
+		"	grid.add(fetch_btn.handle, 0, 32, 1)
+		"	grid.layout(win)
+		"	grid.set_resize_callback(win)
+		"
+		"	win.show()
+		"
+		"	// The result channel: moved into the coordinator coroutine per fetch (the
+		"	// coroutine's nursery join bounds the tasks' borrows, and `fetch.is_done()`
+		"	// guarantees main never races the drain); a fresh channel replaces it
+		"	// for the next fetch.
+		"	var done = Channel<string>()
+		"	var fetching = false
+		"
+		"	// The block a fetch belongs to: closing the window mid-fetch waits for it.
+		"	async {
+		"		// The coordinator's handle. Main never blocks on it: the event loop
+		"		// polls is_done() each frame, so the window stays responsive while the
+		"		// five tasks sleep.
+		"		var fetch = Task<string>()
+		"
+		"		while win.is_visible() {
+		"			// Close interception: the window delegate refuses the native close
+		"			// and sets a pending flag — a manual loop consults and forces it
+		"			// itself (the App-trait run loop does this automatically).
+		"			if win.close_pending() {
+		"				win.close()
+		"			}
+		"			// The app menu's Quit item (⌘Q) sets the app-quit flag — a manual
+		"			// loop consults it the same way.
+		"			if win.quit_requested() {
+		"				win.close()
+		"			}
+		"
+		"			const int had_click = Window.process_events()
+		"			if had_click == 1 {
+		"				const int cx = win.click_x()
+		"				const int cy = win.click_y()
+		"				if grid.contains(fetch_btn.handle, cx, cy) && !fetching {
+		"					fetching = true
+		"					status.set_text(\"Fetching...\")
+		"					// The channel moves into the coroutine (its frame outlives the
+		"					// tasks — the nursery joins before the coroutine finishes); a
+		"					// fresh channel is bound for the next fetch.
+		"					fetch = Coroutine(run_fetch(mv done)).start()
+		"					done = Channel<string>()
+		"				}
+		"			}
+		"
+		"			// The coordinator coroutine parks on the channel (then on its nursery
+		"			// join); when it is done, collect its result — on the main thread,
+		"			// the only thread that touches controls.
+		"			if fetching && fetch.is_done() {
+		"				fetching = false
+		"				status.set_text(\"Done! \" + (fetch.result() !! \"\"))
+		"			}
+		"		}
+		"	}
+		"
+		"	// macOS convention: the app stays alive after the last window closes —
+		"	// hand control to the keep-alive pump (Dock Quit ends it; apps that
+		"	// want the reverse call `win.quit()` instead of `win.close()`).
+		"	Window.keep_alive()
+		"}",
+	)
+}
+
+pub func test_button = (ref Tester t) {
+	t.expect_compiles(
+		"import System
+		"import System::Controls
+		"
+		"const WIN_W = 320
+		"const WIN_H = 200
+		"
+		"// A tiny App: one button in the middle of the window.
+		"pub func main = () {
+		"	var win = Window(\"Button\", WIN_W, WIN_H)
+		"	var app = ButtonApp(win)
+		"	win.run(mv app)
+		"}
+		"
+		"mv struct ButtonApp: App {
+		"	mv Button btn
+		"	mv Container grid
+		"
+		"	// Create controls in the constructor
+		"	pub func #init = (ref self, Window window) {
+		"		const btn = Button(window, \"Click me\")
+		"		btn.on_click(self.clicked)
+		"		var Container grid = VStack(0)
+		"		grid.add_spacer_to(grid.root_index(), 1, 1)
+		"		grid.add_to_kind(
+		"			grid.root_index(),
+		"			btn.handle,
+		"			LEN_INTRINSIC,
+		"			0,
+		"			LEN_INTRINSIC,
+		"			0,
+		"			1,
+		"			0,
+		"			ALIGN_CENTER,
+		"			0,
+		"		)
+		"		grid.add_spacer_to(grid.root_index(), 1, 1)
+		"		self.btn = mv btn
+		"		self.grid = mv grid
+		"	}
+		"
+		"	pub func start = (ref self, ref Window win) {
+		"		win.set_content(ref self.grid)
+		"	}
+		"
+		"	// The button's click handler, registered in #init
+		"	func clicked = (ref self, ref Window win) {
+		"		self.btn.set_title(\"Thank you\")
+		"	}
+		"}",
+	)
+}
+
+pub func test_controls = (ref Tester t) {
+	t.expect_compiles(
+		"import System
+		"import System::Controls
+		"
+		"// The controls gallery as an App (the Window.run contract): #init builds
+		"// every control against the page Scrollable's document view, `start`
+		"// registers the layout roots and the event handlers, and `frame` carries
+		"// only the genuinely per-frame work — the slider mirror and the polled
+		"// status line. The framework (Window.run) owns the pump, the autorelease
+		"// pool, resize detection, the root/Scrollable relayouts, the pane
+		"// relayouts (registered pane roots — Container.set_pane), and the event
+		"// dispatch (on_click / on_resize-adjacent relayouts / on_item_select /
+		"// composite up-calls — docs/HANDLERS.md).
+		"//
+		"// #init builds CONTROLS AS LOCALS and moves them into fields at the end:
+		"// wiring a composite takes `num.add_to(ref grid, …)`, and two `ref` borrows
+		"// under one owner (self) trip the aliasing rule — locals have disjoint
+		"// owners, fields don't. (See GUI.md, \"The App run loop\".)
+		"pub func main = () {
+		"	var win = Window(\"Nomen Controls\", 440, 900)
+		"	var app = GalleryApp(win)
+		"	win.run(mv app)
+		"}
+		"
+		"mv struct GalleryApp: App {
+		"	// ── Page scaffold ──
+		"	mv Scrollable page
+		"	mv Container outer
+		"	mv Container page_grid
+		"
+		"	// ── Inputs ──
+		"	mv Text header
+		"	mv Text title
+		"	mv TextBox name
+		"	mv SecureField secret
+		"	mv SearchField search
+		"	mv TextView notes
+		"
+		"	// ── Choices ──
+		"	mv Text choice_title
+		"	mv CheckBox agree
+		"	mv Radio radio_a
+		"	mv Radio radio_b
+		"	mv Switch flip
+		"	mv Toggle stamp
+		"	mv Segmented views
+		"	mv Select pick
+		"	mv Stepper step
+		"	mv Slider slide
+		"
+		"	// ── Display (each row pairs the control with a caption label) ──
+		"	mv Text display_title
+		"	mv Progress bar
+		"	mv Spinner spin
+		"	mv LevelIndicator stars
+		"	mv ImageView icon
+		"	mv DatePicker when
+		"	mv ColorPicker color
+		"	mv Text prog_caption
+		"	mv Text spin_caption
+		"	mv Text stars_caption
+		"	mv Text icon_caption
+		"	mv Text when_caption
+		"	mv Text color_caption
+		"
+		"	// ── Actions ──
+		"	mv Text action_title
+		"	mv Button hover_btn
+		"	mv Button alert_btn
+		"	mv Button sheet_btn
+		"	mv Button pop_btn
+		"
+		"	// ── Grouping ──
+		"	mv Text group_title
+		"	mv Separator rule
+		"	mv GroupBox form
+		"
+		"	// ── Scrolling (a viewport nested in the page) ──
+		"	mv Text scroll_title
+		"	mv Scrollable scroll
+		"	mv Container scroll_grid
+		"
+		"	// ── Tabs (each page is its own layout root) ──
+		"	mv Text tabs_title
+		"	mv Tabs tabs
+		"	mv Container tabs_grid_0
+		"	mv Container tabs_grid_1
+		"	mv Window tabs_page_0
+		"	mv Window tabs_page_1
+		"
+		"	// ── List / combo ──
+		"	mv Text list_title
+		"	mv ListView list
+		"	mv Text combo_title
+		"	mv ComboBox combo
+		"
+		"	// ── Context menu ──
+		"	mv Menu menu
+		"	mv Button menu_btn
+		"
+		"	// ── Split view (NSSplitView owns the pane geometry) ──
+		"	mv Text split_title
+		"	mv SplitView split
+		"	mv Container split_grid_0
+		"	mv Container split_grid_1
+		"	mv Window split_left
+		"	mv Window split_right
+		"
+		"	// ── Outline / table ──
+		"	mv Text outline_title
+		"	mv OutlineView outline
+		"	mv Text table_title
+		"	mv Table table
+		"
+		"	// ── Composites (pure Nomen over the controls above) ──
+		"	mv Text comp_title
+		"	mv NumberInput num
+		"	mv OtpInput otp
+		"	mv Pagination pag
+		"	mv Form signin
+		"	mv TextBox form_name
+		"	mv CheckBox form_ok
+		"
+		"	// ── Chrome + modals + state ──
+		"	mv Toolbar toolbar
+		"	mv Alert alert
+		"	mv Sheet sheet
+		"	mv Container sheet_grid
+		"	mv Button sheet_close_btn
+		"	mv Popover pop
+		"	mv Text status
+		"	mv prev_status = \"\"
+		"
+		"	pub func #init = (ref self, Window window) {
+		"		// The whole gallery scrolls: the page lives on a Scrollable's
+		"		// document view. The window is a viewport on a page much taller
+		"		// than it, so every section stays reachable by scrolling.
+		"		const page = Scrollable(window)
+		"		// The document view hosts every page control. The +1 from
+		"		// content_window releases when this constructor's local dies — the
+		"		// Scrollable holds its own reference.
+		"		const Window content = page.content_window()
+		"
+		"		// ── Controls (built against the document view) ──
+		"		const header = Text(content)
+		"		header.set_text(\"Controls Gallery\")
+		"		header.set_bold(true)
+		"
+		"		const title = Text(content)
+		"		title.set_text(\"Inputs\")
+		"		title.set_bold(true)
+		"		const name = TextBox(content)
+		"		name.set_placeholder(\"Text box\")
+		"		const secret = SecureField(content)
+		"		secret.set_placeholder(\"Password\")
+		"		const search = SearchField(content)
+		"		search.set_placeholder(\"Search\")
+		"		const notes = TextView(content)
+		"		notes.set_placeholder(\"Multiline notes…\")
+		"
+		"		const choice_title = Text(content)
+		"		choice_title.set_text(\"Choices\")
+		"		choice_title.set_bold(true)
+		"		const agree = CheckBox(content)
+		"		agree.set_title(\"Check me\")
+		"		const radio_a = Radio(content, \"One\")
+		"		const radio_b = Radio(content, \"Two\")
+		"		radio_a.set_checked(true)
+		"		const flip = Switch(content)
+		"		flip.set_checked(true)
+		"		const stamp = Toggle(content, \"Toggle\")
+		"		const views = Segmented(content, 3)
+		"		views.set_label(0, \"Day\")
+		"		views.set_label(1, \"Week\")
+		"		views.set_label(2, \"Month\")
+		"		views.set_selected(1)
+		"		const pick = Select(content)
+		"		pick.add_item(\"Red\")
+		"		pick.add_item(\"Green\")
+		"		pick.add_item(\"Blue\")
+		"		const step = Stepper(content)
+		"		step.set_min(0.0)
+		"		step.set_max(10.0)
+		"		step.set_increment(1.0)
+		"		step.set_value(3.0)
+		"		const slide = Slider(content, 0.0, 100.0)
+		"		slide.set_value(40.0)
+		"
+		"		const display_title = Text(content)
+		"		display_title.set_text(\"Display\")
+		"		display_title.set_bold(true)
+		"		const bar = Progress(content)
+		"		bar.set_value(0.4)
+		"		var spin = Spinner(content)
+		"		spin.start()
+		"		const stars = LevelIndicator(content)
+		"		stars.set_max(5.0)
+		"		stars.set_value(3.0)
+		"		const icon = ImageView(content)
+		"		icon.set_symbol(\"gearshape\")
+		"		const when = DatePicker(content)
+		"		when.set_time(1760000000)
+		"		const color = ColorPicker(content)
+		"		color.set_rgb(52, 149, 235)
+		"		// The display controls show no title of their own, so each row pairs
+		"		// the control with a caption label (the caption sizes to its text;
+		"		// the control fills the rest of the row).
+		"		const prog_caption = Text(content)
+		"		prog_caption.set_text(\"Progress\")
+		"		const spin_caption = Text(content)
+		"		spin_caption.set_text(\"Spinner\")
+		"		const stars_caption = Text(content)
+		"		stars_caption.set_text(\"Level indicator\")
+		"		const icon_caption = Text(content)
+		"		icon_caption.set_text(\"Image view\")
+		"		const when_caption = Text(content)
+		"		when_caption.set_text(\"Date picker\")
+		"		const color_caption = Text(content)
+		"		color_caption.set_text(\"Color picker\")
+		"
+		"		const action_title = Text(content)
+		"		action_title.set_text(\"Actions\")
+		"		action_title.set_bold(true)
+		"		const hover_btn = Button(content, \"Hover me\")
+		"		set_tooltip(hover_btn.handle, \"Tooltips attach to any control by handle\")
+		"		const alert_btn = Button(content, \"Show alert\")
+		"		const sheet_btn = Button(content, \"Show sheet\")
+		"		const pop_btn = Button(content, \"Show popover\")
+		"
+		"		const group_title = Text(content)
+		"		group_title.set_text(\"Grouping\")
+		"		group_title.set_bold(true)
+		"		const rule = Separator(content)
+		"		const form = GroupBox(content, \"Group box\")
+		"
+		"		const scroll_title = Text(content)
+		"		scroll_title.set_text(\"Scrolling\")
+		"		scroll_title.set_bold(true)
+		"		const scroll = Scrollable(content) // nested: the Scrolling section's viewport
+		"		var Container scroll_grid = Grid(1, 6)
+		"		scroll_grid.padding = 8
+		"		const Window scroll_content = scroll.content_window()
+		"		const row_1 = Text(scroll_content)
+		"		row_1.set_text(\"Row 1 — scroll me\")
+		"		const row_2 = Text(scroll_content)
+		"		row_2.set_text(\"Row 2\")
+		"		const row_3 = Text(scroll_content)
+		"		row_3.set_text(\"Row 3\")
+		"		const row_4 = Text(scroll_content)
+		"		row_4.set_text(\"Row 4\")
+		"		const row_5 = Text(scroll_content)
+		"		row_5.set_text(\"Row 5\")
+		"		const row_6 = Text(scroll_content)
+		"		row_6.set_text(\"Row 6 — the end\")
+		"		scroll_grid.add(row_1.handle, 0, 24, 1)
+		"		scroll_grid.add(row_2.handle, 0, 24, 1)
+		"		scroll_grid.add(row_3.handle, 0, 24, 1)
+		"		scroll_grid.add(row_4.handle, 0, 24, 1)
+		"		scroll_grid.add(row_5.handle, 0, 24, 1)
+		"		scroll_grid.add(row_6.handle, 0, 24, 1)
+		"
+		"		const tabs_title = Text(content)
+		"		tabs_title.set_text(\"Tabs\")
+		"		tabs_title.set_bold(true)
+		"		const tabs = Tabs(content, 2)
+		"		tabs.set_label(0, \"One\")
+		"		tabs.set_label(1, \"Two\")
+		"		// Each page is its own layout root (content_window(index)); the
+		"		// laid-out frames stay valid when the user switches pages natively.
+		"		const Window tabs_page_0 = tabs.content_window(0)
+		"		const Window tabs_page_1 = tabs.content_window(1)
+		"		var Container tabs_grid_0 = Grid(1, 6)
+		"		tabs_grid_0.padding = 12
+		"		const tabs_label_0 = Text(tabs_page_0)
+		"		tabs_label_0.set_text(\"Page one content\")
+		"		tabs_grid_0.add(tabs_label_0.handle, 0, 24, 1)
+		"		var Container tabs_grid_1 = Grid(1, 6)
+		"		tabs_grid_1.padding = 12
+		"		const tabs_label_1 = Text(tabs_page_1)
+		"		tabs_label_1.set_text(\"Page two content\")
+		"		tabs_grid_1.add(tabs_label_1.handle, 0, 24, 1)
+		"
+		"		const list_title = Text(content)
+		"		list_title.set_text(\"List\")
+		"		list_title.set_bold(true)
+		"		const list = ListView(content)
+		"		list.add_row(\"alpha\")
+		"		list.add_row(\"beta\")
+		"		list.add_row(\"gamma\")
+		"		list.add_row(\"delta\")
+		"		list.select_row(1)
+		"
+		"		const combo_title = Text(content)
+		"		combo_title.set_text(\"Combo box\")
+		"		combo_title.set_bold(true)
+		"		const combo = ComboBox(content)
+		"		combo.add_item(\"Red\")
+		"		combo.add_item(\"Green\")
+		"		combo.add_item(\"Blue\")
+		"		combo.set_selected(1)
+		"
+		"		const menu_btn = Button(content, \"Right-click me\")
+		"		const menu = Menu()
+		"		menu.add_item(\"Cut\")
+		"		menu.add_item(\"Copy\")
+		"		menu.add_separator()
+		"		menu.add_item(\"Paste\")
+		"		menu.attach(menu_btn.handle)
+		"
+		"		const split_title = Text(content)
+		"		split_title.set_text(\"Split view\")
+		"		split_title.set_bold(true)
+		"		const split = SplitView(content, 2, true)
+		"		// Each pane is its own layout root (content_window(index)); the pane
+		"		// layouts re-run after the split is re-framed (see layout_panes).
+		"		const Window split_left = split.content_window(0)
+		"		const Window split_right = split.content_window(1)
+		"		var Container split_grid_0 = Grid(1, 6)
+		"		split_grid_0.padding = 8
+		"		const split_label_0 = Text(split_left)
+		"		split_label_0.set_text(\"Left pane\")
+		"		split_grid_0.add(split_label_0.handle, 0, 24, 1)
+		"		var Container split_grid_1 = Grid(1, 6)
+		"		split_grid_1.padding = 8
+		"		const split_label_1 = Text(split_right)
+		"		split_label_1.set_text(\"Right pane\")
+		"		split_grid_1.add(split_label_1.handle, 0, 24, 1)
+		"
+		"		const outline_title = Text(content)
+		"		outline_title.set_text(\"Outline\")
+		"		outline_title.set_bold(true)
+		"		const outline = OutlineView(content)
+		"		outline.add_item(\"Sources\", -1)
+		"		outline.add_item(\"main.nm\", 0)
+		"		outline.add_item(\"Window.nm\", 0)
+		"		outline.add_item(\"Demos\", -1)
+		"		outline.add_item(\"todo\", 3)
+		"		outline.add_item(\"controls\", 3)
+		"		outline.set_expanded(0, true)
+		"
+		"		const table_title = Text(content)
+		"		table_title.set_text(\"Table\")
+		"		table_title.set_bold(true)
+		"		const table = Table(content, 3)
+		"		table.set_header(0, \"Item\")
+		"		table.set_header(1, \"Qty\")
+		"		table.set_header(2, \"Price\")
+		"		table.add_row()
+		"		table.add_row()
+		"		table.add_row()
+		"		table.set_cell(0, 0, \"apples\")
+		"		table.set_cell(0, 1, \"12\")
+		"		table.set_cell(0, 2, \"0.40\")
+		"		table.set_cell(1, 0, \"pears\")
+		"		table.set_cell(1, 1, \"7\")
+		"		table.set_cell(1, 2, \"0.55\")
+		"		table.set_cell(2, 0, \"plums\")
+		"		table.set_cell(2, 1, \"20\")
+		"		table.set_cell(2, 2, \"0.30\")
+		"		table.select_row(1)
+		"
+		"		const comp_title = Text(content)
+		"		comp_title.set_text(\"Composites\")
+		"		comp_title.set_bold(true)
+		"		var num = NumberInput(content)
+		"		num.set_range(0.0, 10.0, 0.5)
+		"		num.set_value(2.5)
+		"		var otp = OtpInput(content)
+		"		var pag = Pagination(content, 3)
+		"		var signin = Form(content, \"Sign in\")
+		"		const form_name = TextBox(content)
+		"		form_name.set_placeholder(\"user\")
+		"		const form_ok = CheckBox(content)
+		"		form_ok.set_title(\"Remember me\")
+		"
+		"		const status = Text(content)
+		"		status.set_text(\"\")
+		"
+		"		// Window chrome: the toolbar shrinks the contentView (AppKit owns
+		"		// the layout rect), so it must exist BEFORE the first grid layout.
+		"		// Its three labeled buttons report picks as on_item_select events.
+		"		const toolbar = Toolbar(window, 3)
+		"		toolbar.set_label(0, \"One\")
+		"		toolbar.set_label(1, \"Two\")
+		"		toolbar.set_label(2, \"Three\")
+		"
+		"		// ── Modal companions (driven from frame) ──
+		"		const alert = Alert()
+		"		alert.set_title(\"Delete todo?\")
+		"		alert.set_message(\"This cannot be undone.\")
+		"		alert.add_button(\"Delete\")
+		"		alert.add_button(\"Cancel\")
+		"
+		"		const sheet = Sheet(window, 260, 150)
+		"		sheet.set_title(\"Settings\")
+		"		const Window sheet_content = sheet.content_window()
+		"		var Container sheet_grid = Grid(1, 8)
+		"		sheet_grid.padding = 12
+		"		const sheet_label = Text(sheet_content)
+		"		sheet_label.set_text(\"Sheet content\")
+		"		const sheet_close_btn = Button(sheet_content, \"Close\")
+		"		sheet_grid.add(sheet_label.handle, 0, 24, 1)
+		"		sheet_grid.add(sheet_close_btn.handle, 0, 32, 1)
+		"		sheet_grid.layout(sheet_content)
+		"
+		"		const pop = Popover(window)
+		"
+		"		// ── Layout: the window stacks the page scroll (which fills it); the
+		"		// page itself is a 2-column grid, bold section headings spanning
+		"		// both columns ──
+		"		var Container outer = VStack(0)
+		"		outer.add(page.handle, 0, 0, 1, 1)
+		"		var Container page_grid = Grid(2, 6)
+		"		page_grid.padding = 16
+		"		page_grid.add(header.handle, 0, 28, 2)
+		"
+		"		page_grid.add(title.handle, 0, 22, 2)
+		"		page_grid.add(name.handle, 0, 24, 1)
+		"		page_grid.add(secret.handle, 0, 24, 1)
+		"		page_grid.add(search.handle, 0, 24, 1)
+		"		page_grid.add(notes.handle, 0, 80, 2)
+		"
+		"		page_grid.add(choice_title.handle, 0, 22, 2)
+		"		page_grid.add(agree.handle, 0, 24, 1)
+		"		// The radios take their intrinsic width: an auto-sized leaf in an
+		"		// unbounded hstack measures 0 wide, so both radios would draw from
+		"		// the same spot and the click hit-test (which reads the laid-out
+		"		// frame) would never match either of them.
+		"		const int radio_row = page_grid.add_hstack(page_grid.root_index(), 12, 1)
+		"		page_grid.add_to_kind(radio_row, radio_a.handle, LEN_INTRINSIC, 0, LEN_FIXED, 24, 1)
+		"		page_grid.add_to_kind(radio_row, radio_b.handle, LEN_INTRINSIC, 0, LEN_FIXED, 24, 1)
+		"		page_grid.add(flip.handle, 0, 24, 1)
+		"		page_grid.add(stamp.handle, 0, 32, 1)
+		"		page_grid.add(views.handle, 0, 24, 1)
+		"		page_grid.add(pick.handle, 0, 26, 1)
+		"		page_grid.add(step.handle, 0, 26, 1)
+		"		page_grid.add(slide.handle, 0, 24, 1)
+		"
+		"		page_grid.add(display_title.handle, 0, 22, 2)
+		"		const int prog_row = page_grid.add_hstack(page_grid.root_index(), 8, 2)
+		"		page_grid.add_to_intrinsic(prog_row, prog_caption.handle, 1)
+		"		page_grid.add_to(prog_row, bar.handle, 0, 20, 1, 1)
+		"		const int spin_row = page_grid.add_hstack(page_grid.root_index(), 8, 2)
+		"		page_grid.add_to_intrinsic(spin_row, spin_caption.handle, 1)
+		"		page_grid.add_to(spin_row, spin.handle, 0, 22, 1, 1)
+		"		const int stars_row = page_grid.add_hstack(page_grid.root_index(), 8, 2)
+		"		page_grid.add_to_intrinsic(stars_row, stars_caption.handle, 1)
+		"		page_grid.add_to(stars_row, stars.handle, 0, 24, 1, 1)
+		"		const int icon_row = page_grid.add_hstack(page_grid.root_index(), 8, 2)
+		"		page_grid.add_to_intrinsic(icon_row, icon_caption.handle, 1)
+		"		page_grid.add_to(icon_row, icon.handle, 0, 32, 1, 1)
+		"		// The date picker has no useful fixed size — it takes its intrinsic
+		"		// one.
+		"		const int when_row = page_grid.add_hstack(page_grid.root_index(), 8, 2)
+		"		page_grid.add_to_intrinsic(when_row, when_caption.handle, 1)
+		"		page_grid.add_to_intrinsic(when_row, when.handle, 1)
+		"		const int color_row = page_grid.add_hstack(page_grid.root_index(), 8, 2)
+		"		page_grid.add_to_intrinsic(color_row, color_caption.handle, 1)
+		"		page_grid.add_to(color_row, color.handle, 0, 28, 1, 1)
+		"
+		"		page_grid.add(action_title.handle, 0, 22, 2)
+		"		page_grid.add(hover_btn.handle, 0, 32, 1)
+		"		page_grid.add(alert_btn.handle, 0, 32, 1)
+		"		page_grid.add(sheet_btn.handle, 0, 32, 1)
+		"		page_grid.add(pop_btn.handle, 0, 32, 1)
+		"
+		"		page_grid.add(group_title.handle, 0, 22, 2)
+		"		page_grid.add(rule.handle, 0, 4, 2)
+		"		page_grid.add(form.handle, 0, 72, 2)
+		"		page_grid.add(scroll_title.handle, 0, 22, 2)
+		"		page_grid.add(scroll.handle, 0, 120, 2)
+		"		page_grid.add(tabs_title.handle, 0, 22, 2)
+		"		page_grid.add(tabs.handle, 0, 120, 2)
+		"		page_grid.add(list_title.handle, 0, 22, 2)
+		"		page_grid.add(list.handle, 0, 88, 2)
+		"		page_grid.add(combo_title.handle, 0, 22, 2)
+		"		page_grid.add(combo.handle, 0, 26, 2)
+		"		page_grid.add(menu_btn.handle, 0, 32, 2)
+		"		page_grid.add(split_title.handle, 0, 22, 2)
+		"		page_grid.add(split.handle, 0, 100, 2)
+		"		page_grid.add(outline_title.handle, 0, 22, 2)
+		"		page_grid.add(outline.handle, 0, 110, 2)
+		"		page_grid.add(table_title.handle, 0, 22, 2)
+		"		page_grid.add(table.handle, 0, 110, 2)
+		"		page_grid.add(comp_title.handle, 0, 22, 2)
+		"		num.add_to(ref page_grid, page_grid.root_index(), 2)
+		"		otp.add_to(ref page_grid, page_grid.root_index(), 2)
+		"		pag.add_to(ref page_grid, page_grid.root_index(), 2)
+		"		signin.add_to(ref page_grid, page_grid.root_index(), 2)
+		"		signin.add_row(ref page_grid, \"Name\", form_name.handle, 24)
+		"		signin.add_row(ref page_grid, \"Keep me in\", form_ok.handle, 24)
+		"		page_grid.add(status.handle, 0, 40, 2)
+		"
+		"		// ── Move everything into the app's fields ──
+		"		self.page = mv page
+		"		self.outer = mv outer
+		"		self.page_grid = mv page_grid
+		"		self.header = mv header
+		"		self.title = mv title
+		"		self.name = mv name
+		"		self.secret = mv secret
+		"		self.search = mv search
+		"		self.notes = mv notes
+		"		self.choice_title = mv choice_title
+		"		self.agree = mv agree
+		"		self.radio_a = mv radio_a
+		"		self.radio_b = mv radio_b
+		"		self.flip = mv flip
+		"		self.stamp = mv stamp
+		"		self.views = mv views
+		"		self.pick = mv pick
+		"		self.step = mv step
+		"		self.slide = mv slide
+		"		self.display_title = mv display_title
+		"		self.bar = mv bar
+		"		self.spin = mv spin
+		"		self.stars = mv stars
+		"		self.icon = mv icon
+		"		self.when = mv when
+		"		self.color = mv color
+		"		self.prog_caption = mv prog_caption
+		"		self.spin_caption = mv spin_caption
+		"		self.stars_caption = mv stars_caption
+		"		self.icon_caption = mv icon_caption
+		"		self.when_caption = mv when_caption
+		"		self.color_caption = mv color_caption
+		"		self.action_title = mv action_title
+		"		self.hover_btn = mv hover_btn
+		"		self.alert_btn = mv alert_btn
+		"		self.sheet_btn = mv sheet_btn
+		"		self.pop_btn = mv pop_btn
+		"		self.group_title = mv group_title
+		"		self.rule = mv rule
+		"		self.form = mv form
+		"		self.scroll_title = mv scroll_title
+		"		self.scroll = mv scroll
+		"		self.scroll_grid = mv scroll_grid
+		"		self.tabs_title = mv tabs_title
+		"		self.tabs = mv tabs
+		"		self.tabs_grid_0 = mv tabs_grid_0
+		"		self.tabs_grid_1 = mv tabs_grid_1
+		"		self.tabs_page_0 = mv tabs_page_0
+		"		self.tabs_page_1 = mv tabs_page_1
+		"		self.list_title = mv list_title
+		"		self.list = mv list
+		"		self.combo_title = mv combo_title
+		"		self.combo = mv combo
+		"		self.menu = mv menu
+		"		self.menu_btn = mv menu_btn
+		"		self.split_title = mv split_title
+		"		self.split = mv split
+		"		self.split_grid_0 = mv split_grid_0
+		"		self.split_grid_1 = mv split_grid_1
+		"		self.split_left = mv split_left
+		"		self.split_right = mv split_right
+		"		self.outline_title = mv outline_title
+		"		self.outline = mv outline
+		"		self.table_title = mv table_title
+		"		self.table = mv table
+		"		self.comp_title = mv comp_title
+		"		self.num = mv num
+		"		self.otp = mv otp
+		"		self.pag = mv pag
+		"		self.signin = mv signin
+		"		self.form_name = mv form_name
+		"		self.form_ok = mv form_ok
+		"		self.toolbar = mv toolbar
+		"		self.alert = mv alert
+		"		self.sheet = mv sheet
+		"		self.sheet_grid = mv sheet_grid
+		"		self.sheet_close_btn = mv sheet_close_btn
+		"		self.pop = mv pop
+		"		self.status = mv status
+		"		// The polled status line — rewritten only when the string actually
+		"		// changes (\"\" forces the next poll to refresh after a transient
+		"		// message like the alert result).
+		"		self.prev_status = \"\"
+		"	}
+		"
+		"	// App.start: register the layout roots. The framework lays the ROOT out
+		"	// on start/show/resize and re-runs each Scrollable's document dance
+		"	// (measure unbounded → set_content_size → layout, plus the one-time
+		"	// scroll_to_top on the first post-show pass). The registrations go
+		"	// grid-side with scalar handles — one borrow of self per call (two
+		"	// `ref` borrows under one owner would trip the aliasing rule).
+		"	pub func start = (ref self, ref Window win) {
+		"		win.set_content(ref self.outer)
+		"		self.page_grid.set_document(self.page.handle, self.page.doc_handle())
+		"		self.scroll_grid.set_document(self.scroll.handle, self.scroll.doc_handle())
+		"
+		"		// Pane roots: NSTabView/NSSplitView re-frame their panes on their own
+		"		// schedule (when the pass that frames the host view lands), so the
+		"		// pane grids are registered with the run loop — re-laid after every
+		"		// relayout pass that could have re-framed them (first post-show +
+		"		// every resize). Scalar handles — one borrow of self per call.
+		"		self.tabs_grid_0.set_pane(self.tabs_page_0.handle)
+		"		self.tabs_grid_1.set_pane(self.tabs_page_1.handle)
+		"		self.split_grid_0.set_pane(self.split_left.handle)
+		"		self.split_grid_1.set_pane(self.split_right.handle)
+		"		// The split's delegate holds the divider across re-frames, so this
+		"		// one pin is the whole position story.
+		"		self.split.set_position(200.0, 0)
+		"
+		"		// Registered click handlers for the radio pair: the closures are
+		"		// hoisted into hidden methods on GalleryApp and dispatched with
+		"		// `ref self` by the run loop (docs/HANDLERS.md) — no twins, no
+		"		// captures; the body reads the app's own fields. The native click
+		"		// checks the clicked button itself; unchecking the rest of the group
+		"		// is the caller's job (Radio.nm).
+		"		self.radio_a.on_click(func() {
+		"				self.radio_a.set_checked(true)
+		"				self.radio_b.set_checked(false)
+		"			})
+		"		self.radio_b.on_click(func() {
+		"				self.radio_b.set_checked(true)
+		"				self.radio_a.set_checked(false)
+		"			})
+		"
+		"		// The pagination's page changes come UP as events (docs/HANDLERS.md
+		"		// Stage 3): enrolling stores the dispatch id in the composite; each
+		"		// frame's `tick` forwards the app down and the callback lands here —
+		"		// one handler, no per-frame polling of the page.
+		"		self.pag.on_page_change(func() {
+		"				self.status.set_text(\"page \\{self.pag.page()}\")
+		"			})
+		"
+		"		// Menu and toolbar selections are events too (docs/HANDLERS.md): the
+		"		// drain consumes the selection and the body reads the item through
+		"		// the control's payload getter (menu.selected_item()) — no per-frame
+		"		// polls.
+		"		self.menu.on_item_select(func() {
+		"				self.status.set_text(\"menu: entry \\{self.menu.selected_item()}\")
+		"				self.prev_status = \"\"
+		"			})
+		"		self.toolbar.on_item_select(func() {
+		"				self.status.set_text(\"toolbar: item \\{self.toolbar.selected_item()}\")
+		"				self.prev_status = \"\"
+		"			})
+		"
+		"		// The dialog/drawer buttons register here too (once — before the run
+		"		// loop). Each body runs with `ref self`, so app state — the Alert,
+		"		// the Sheet, the Popover — is direct field access, no captures. The
+		"		// arms drain in registration order; a record consumed by an arm
+		"		// never reaches a poll.
+		"		self.alert_btn.on_click(func() {
+		"				// Blocks in NSAlert's own modal loop until dismissed.
+		"				const int choice = self.alert.run()
+		"				self.status.set_text(\"alert: button \\{choice}\")
+		"				self.prev_status = \"\"
+		"			})
+		"		self.sheet_btn.on_click(func() {
+		"				self.sheet.present()
+		"			})
+		"		self.sheet_close_btn.on_click(func() {
+		"				self.sheet.dismiss()
+		"				self.status.set_text(\"sheet: closed\")
+		"				self.prev_status = \"\"
+		"			})
+		"		self.pop_btn.on_click(func() {
+		"				if self.pop.is_shown() {
+		"					self.pop.dismiss()
+		"				} else {
+		"					self.pop.show(self.pop_btn.handle)
+		"				}
+		"			})
+		"	}
+		"
+		"	// The polled status line: the continuous controls' current values, as
+		"	// one string (read every frame — no change callbacks in v1).
+		"	func poll_status = (self, out string) {
+		"		const int sv = self.slide.value() as int
+		"		const int nv = self.step.value() as int
+		"		var Rgb c = self.color.rgb()
+		"		const int64 secs = self.when.time()
+		"		return \"slider \\{sv}  stepper \\{nv}  rgb \\{c.red},\\{c.green},\\{c.blue}  date \\{secs}\"
+		"	}
+		"
+		"	// App.frame — the genuinely per-frame work. Everything else moved onto
+		"	// the framework: the pane grids re-flow with the run loop's relayout
+		"	// (registered pane roots), and the menu/toolbar picks and the
+		"	// pagination's page changes arrive as registered handlers.
+		"	pub func frame = (ref self, ref Window _win, FrameEvents _ev) {
+		"		// Progress mirrors the slider; the status line reports the polled
+		"		// values (slider / stepper / color / date).
+		"		self.bar.set_value(self.slide.value() / 100.0)
+		"		const string polled = self.poll_status()
+		"		if polled != self.prev_status {
+		"			self.status.set_text(polled)
+		"			// A conditional `mv` out of `polled` would statically suppress
+		"			// its scope-exit free (the not-taken branch then leaks one string
+		"			// per frame), so copy instead.
+		"			self.prev_status = polled.copy()
+		"		}
+		"	}
+		"}",
+	)
+}
+
+pub func test_process = (ref Tester t) {
+	// Process demo: run programs, capture their output, pipe text through a
+	// child, change its directory and environment, and stop one that runs too
+	// long. Run it with `nomen run` from this folder.
+
+	// Run a program and wait for it, capturing what it prints.
+	func show_system = () {
+		match Process.run("uname", ["-sm"]) {
+			case .ok(res) -> Console.write("system: \{res.stdout}")
+			case .fail(e) -> Console.write_line("system: uname is not available")
+		}
+	}
+
+	// Arguments are passed as a list, not through a shell: the quotes and the
+	// `;` below reach `echo` as ordinary characters.
+	func show_arguments = () {
+		match Process.run("echo", ["it's", "safe; rm -rf /"]) {
+			case .ok(res) -> Console.write("arguments: \{res.stdout}")
+			case .fail(e) -> Console.write_line("arguments: echo failed")
+		}
+	}
+
+	// Feed lines to `sort` through its stdin and read back the result.
+	func sort_words = () {
+		match Process("sort", []).spawn() {
+			case .ok(started) {
+				var child = mv started
+				for word of ["pear", "apple", "fig", "cherry"] {
+					var _ = child.write(word + "\n")
+				}
+				match child.wait_output() {
+					case .ok(res) -> Console.write("sorted: \{res.stdout.trim().replace_all("\n", ", ")}\n")
+					case .fail(e) -> Console.write_line("sorted: sort failed")
+				}
+			}
+			case .fail(e) -> Console.write_line("sorted: could not start sort")
+		}
+	}
+
+	// Start the child in another directory with an extra environment variable.
+	func show_options = () {
+		var p = Process("/bin/sh", ["-c", "echo \"$GREETING from $(pwd)\""])
+		p.cwd = "/"
+		p.set_env("GREETING", "hello")
+		match p.output() {
+			case .ok(res) -> Console.write("options: \{res.stdout}")
+			case .fail(e) -> Console.write_line("options: sh failed")
+		}
+	}
+
+	// A missing program is an error you can match on, not a crash.
+	func show_missing = () {
+		match Process.run("no-such-program", []) {
+			case .ok(res) -> Console.write_line("missing: it ran?")
+			case .fail(e) {
+				match e {
+					case .not_found -> Console.write_line("missing: not found on PATH")
+					case _ -> Console.write_line("missing: some other error")
+				}
+			}
+		}
+	}
+
+	// Stop a child that would run for a minute; a killed child's exit code is
+	// 128 + 9 (SIGKILL).
+	func stop_sleeper = () {
+		match Process("sleep", ["60"]).spawn() {
+			case .ok(started) {
+				var child = mv started
+				Console.write_line("sleeper: running=\{child.is_running()}")
+				var _ = child.kill()
+				const code = child.wait() !! -1
+				Console.write_line("sleeper: stopped with exit code \{code}")
+			}
+			case .fail(e) -> Console.write_line("sleeper: could not start sleep")
+		}
+	}
+
+	func main = () {
+		show_system()
+		show_arguments()
+		sort_words()
+		show_options()
+		show_missing()
+		stop_sleeper()
+	}
+	main()
+	t.expect_output("system: Darwin arm64
+		"arguments: it's safe; rm -rf /
+		"sorted: apple, cherry, fig, pear
+		"options: hello from /
+		"missing: not found on PATH
+		"sleeper: running=true
+		"sleeper: stopped with exit code 137
+	"")
+}
+
+pub func test_terminal = (ref Tester t) {
+	t.expect_compiles(
+		"import System
+		"import System::Controls
+		"
+		"// A terminal window running your login shell.
+		"//
+		"// The shell runs on a pseudo-terminal (Process.spawn_pty); a TerminalView shows
+		"// what it writes and sends it what you type. The loop sleeps until something
+		"// happens: a key or mouse event, output on the pty (watch_fd), or the cursor's
+		"// next blink (next_frame_ms).
+		"pub func main = () {
+		"	var win = Window(\"Terminal\", 740, 460)
+		"	Window.apply_default_icon()
+		"	var term = TerminalView(win)
+		"	term.set_option_as_meta(true)
+		"	term.set_cursor_blink(true)
+		"
+		"	var p = Process(\"/bin/sh\", [\"-c\", \"exec \\\"${SHELL:-/bin/zsh}\\\" -l\"])
+		"	p.set_env(\"TERM\", \"xterm-256color\")
+		"	var shell = p.spawn_pty(80, 24) !! return
+		"	win.watch_fd(shell.master_fd())
+		"	win.wait_for_events()
+		"	win.show()
+		"	term.focus()
+		"
+		"	var width = 0
+		"	var height = 0
+		"	var running = true
+		"	while running && win.is_visible() {
+		"		var _ = Window.process_events()
+		"		// Fill the window: the view works out the rows and columns, and
+		"		// run_pty passes them on to the shell.
+		"		if win.content_width() != width || win.content_height() != height {
+		"			width = win.content_width()
+		"			height = win.content_height()
+		"			term.set_frame(0, 0, width, height)
+		"		}
+		"		running = term.run_pty(ref shell)
+		"		if term.take_title_changed() {
+		"			win.set_title(term.title())
+		"		}
+		"		win.wait_for_events(term.next_frame_ms())
+		"	}
+		"
+		"	win.unwatch_fd(shell.master_fd())
+		"	if running {
+		"		var _ = shell.kill()
+		"	}
+		"	var _ = shell.wait()
+		"	win.quit()
+		"}",
+	)
+}
+
+pub func test_todo = (ref Tester t) {
+	t.expect_compiles(
+		"import System
+		"import System::Controls
+		"
+		"const WIN_W = 400
+		"const WIN_H = 500
+		"
+		"// Creates a checkbox for `text`, lays it out as a full-width row in the todo
+		"// stack (so it lands ABOVE the input row), and moves the control into
+		"// `todos` (its grid handle into `handles`). Used for the starter todos in
+		"// the app's #init — where everything is still a local (see GUI.md, \"The App
+		"// run loop\": composite `ref` wiring on fields would alias `self`).
+		"func add_todo = (
+		"	ref Container todos,
+		"	Window content,
+		"	ref List<CheckBox> owned,
+		"	ref List<uint64> handles,
+		"	string text
+		") {
+		"	// Created against the DOCUMENT VIEW (`content`), not the window: the
+		"	// checkboxes must live inside the scroll view, and the todo stack lays
+		"	// them out in document coordinates.
+		"	const cb = CheckBox(content)
+		"	cb.set_title(text)
+		"	todos.add(cb.handle, 0, 24, 1)
+		"	handles.push(cb.handle)
+		"	owned.push(mv cb)
+		"}
+		"
+		"// A todo app as an App (the Window.run contract): the framework owns the
+		"// pump, the pool, resize detection, and the relayout of the registered root
+		"// (the window grid) and document (the todo stack). The app handles clicks
+		"// and re-dances the stack when a todo is added or removed.
+		"mv struct TodoApp: App {
+		"	mv Text title
+		"	mv Scrollable scroll
+		"	mv Window doc
+		"	mv Container todos
+		"	mv List<CheckBox> owned
+		"	mv List<uint64> handles
+		"	mv TextBox input
+		"	mv Button add_btn
+		"	mv Container grid
+		"
+		"	pub func #init = (ref self, Window window) {
+		"		const title = Text(window)
+		"		title.set_text(\"Todo List\")
+		"
+		"		// The todo list lives on a Scrollable's document view: however many
+		"		// todos are added, the input row below stays reachable, and the list
+		"		// scrolls.
+		"		const scroll = Scrollable(window)
+		"		const Window content = scroll.content_window()
+		"		var Container todos = VStack(8)
+		"		// Owned checkboxes, index-aligned with `handles` (the grid handles
+		"		// for hit-testing). Reading a CheckBox out of the list would
+		"		// materialize an owning copy whose scope-exit destroy releases the
+		"		// live view — so hit-tests go through these plain ints, and the
+		"		// checkboxes themselves are only ever touched by ownership transfer
+		"		// (push / remove).
+		"		var owned = List<CheckBox>()
+		"		var handles = List<uint64>()
+		"
+		"		const input = TextBox(window)
+		"		input.set_placeholder(\"Type a new todo...\")
+		"		const add_btn = Button(window, \"Add\")
+		"
+		"		// A vertical root: title, the scrollable list (which GROWS to fill
+		"		// the leftover height), then the input row pinned at the bottom.
+		"		var Container grid = VStack(8)
+		"		grid.padding = 16
+		"		grid.add(title.handle, 0, 30, 1)
+		"		grid.add(scroll.handle, 0, 0, 1, 1)
+		"		const int input_row = grid.add_hstack(grid.root_index(), 8, 1)
+		"		grid.add_to(input_row, input.handle, 0, 24, 1, 1)
+		"		grid.add_to_intrinsic(input_row, add_btn.handle, 1)
+		"
+		"		add_todo(ref todos, content, ref owned, ref handles, \"Learn Nomen\")
+		"		add_todo(ref todos, content, ref owned, ref handles, \"Build a GUI app\")
+		"		add_todo(ref todos, content, ref owned, ref handles, \"Ship it\")
+		"
+		"		// Event handlers are methods of the app (docs/HANDLERS.md): the run
+		"		// loop calls them with `ref self`, so they reach the input, the list
+		"		// and the scroll with no captures.
+		"		add_btn.on_click(self.add_clicked)
+		"		todos.on_right_click(self.todo_right_clicked)
+		"
+		"		// Move everything into the app's fields.
+		"		self.title = mv title
+		"		self.scroll = mv scroll
+		"		self.doc = mv content
+		"		self.todos = mv todos
+		"		self.owned = mv owned
+		"		self.handles = mv handles
+		"		self.input = mv input
+		"		self.add_btn = mv add_btn
+		"		self.grid = mv grid
+		"	}
+		"
+		"	// App.start: register the layout roots. The framework lays the root out
+		"	// on start/show/resize and re-runs the todo stack's document dance
+		"	// (measure unbounded → set_content_size → layout), with the one-time
+		"	// scroll_to_top on the first post-show pass. The registration goes
+		"	// grid-side with scalar handles — one borrow of self per call (two
+		"	// `ref` borrows under one owner would trip the aliasing rule).
+		"	pub func start = (ref self, ref Window win) {
+		"		win.set_content(ref self.grid)
+		"		self.todos.set_document(self.scroll.handle, self.scroll.doc_handle())
+		"	}
+		"
+		"	// The Add button's click handler.
+		"	func add_clicked = (ref self, ref Window win) {
+		"		const string new_text = self.input.get_text()
+		"		if new_text != \"\" {
+		"			self.add_item(new_text)
+		"			self.input.set_text(\"\")
+		"			self.redance(ref win)
+		"			self.scroll.scroll_to_bottom()
+		"		}
+		"	}
+		"
+		"	// Right-click deletes a todo: the todos stack is the drain receiver, but
+		"	// the record is WINDOW-level — one edge per frame — so the handler reads
+		"	// the click through the dispatch window, translates into document
+		"	// coordinates (the rows live in the scrollable's content view), and
+		"	// hit-tests.
+		"	func todo_right_clicked = (ref self, ref Window win) {
+		"		const [tx, ty] = content_click(self.scroll, win.click_x(), win.click_y())
+		"		if self.remove_todo_at(tx, ty) {
+		"			self.redance(ref win)
+		"		}
+		"	}
+		"
+		"	// Add a todo at runtime (fields — every statement borrows `self` once).
+		"	func add_item = (ref self, string text) {
+		"		const cb = CheckBox(self.doc)
+		"		cb.set_title(text)
+		"		self.todos.add(cb.handle, 0, 24, 1)
+		"		self.handles.push(cb.handle)
+		"		self.owned.push(mv cb)
+		"	}
+		"
+		"	// Re-run the document dance: the framework dances on RESIZE only; an
+		"	// add or delete changes the stack height right now. One `ref` borrow
+		"	// (the todos grid) + scalar handles, so no aliasing.
+		"	func redance = (ref self, ref Window win) {
+		"		nomen_scroll_thunk(ref self.todos, self.scroll.handle, self.scroll.doc_handle(), ref win, 0)
+		"	}
+		"
+		"	// Hit-test the todo rows against a DOCUMENT-space click and remove the
+		"	// hit row. Returns whether anything was removed (the caller re-dances
+		"	// only then). The grid node is removed first — a freed handle left in
+		"	// the tree would still be measured and re-framed — then the control
+		"	// itself is moved out of the list and discarded: its #destroy runs right
+		"	// there, removing the view and releasing it.
+		"	func remove_todo_at = (ref self, int tx, int ty, out bool) {
+		"		var found = -1
+		"		var uint64 found_handle = 0
+		"		var i = 0
+		"		while i < self.handles.length; i += 1 {
+		"			const uint64 h = self.handles.at(i)
+		"			// ±4px vertical slop: rows are 24px tall with 8px gaps, so a
+		"			// click landing in a gap still resolves to the nearest row.
+		"			// The expanded bands tile the stack exactly (row i claims up
+		"			// to its bottom + 4, the next row claims from its top - 4),
+		"			// so no point matches two rows.
+		"			if self.todos.contains(
+		"				h,
+		"				tx,
+		"				ty,
+		"			) || self.todos.contains(h, tx, ty - 4) || self.todos.contains(h, tx, ty + 4) {
+		"				found = i
+		"				found_handle = h
+		"			}
+		"		}
+		"		if found != -1 {
+		"			self.todos.remove_leaf(found_handle)
+		"			_ = self.owned.remove_at_or_panic(found)
+		"			_ = self.handles.remove_at_or_panic(found)
+		"			return true
+		"		}
+		"		return false
+		"	}
+		"}
+		"
+		"pub func main = () {
+		"	var win = Window(\"Nomen Todo\", WIN_W, WIN_H)
+		"	var app = TodoApp(win)
+		"	win.run(mv app)
+		"}",
+	)
+}

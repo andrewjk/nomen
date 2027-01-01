@@ -1,0 +1,2741 @@
+import System
+import System::Test
+
+pub func test_null_assigned_to_non_nullable_type = (ref Tester t) {
+	t.expect_error(
+		"struct Foo {
+		"    var int x
+		"}
+		"
+		"const f = Foo(null)
+		"Console.write(\"ok\")",
+		"type_mismatch",
+		5,
+	)
+}
+
+pub func test_using_null_variable_errors = (ref Tester t) {
+	t.expect_error(
+		"struct Foo {
+		"    var int x
+		"}
+		"
+		"var int? a = null
+		"const b = a + 1
+		"Console.write(\"\\{b}\")",
+		"variable_may_be_null",
+		6,
+	)
+}
+
+pub func test_using_null_variable_in_function_call_errors = (ref Tester t) {
+	t.expect_error(
+		"var int? x = null
+		"Console.write(\"\\{x}\")",
+		"variable_may_be_null",
+		2,
+	)
+}
+
+pub func test_nullable_variable_with_non_null_value_works = (ref Tester t) {
+	var int? x = 5
+	Console.write("\{x}")
+	t.expect_output("5")
+}
+
+pub func test_nullable_variable_declared_without_value = (ref Tester t) {
+	var int? x = null
+	Console.write("ok")
+	t.expect_output("ok")
+}
+
+pub func test_nullable_null_comparison = (ref Tester t) {
+	var int? x = null
+	if x == null {
+		Console.write("is null")
+	}
+	t.expect_output("is null")
+}
+
+pub func test_null_nullable_comparison = (ref Tester t) {
+	var int? x = null
+	if null == x {
+		Console.write("is null")
+	}
+	t.expect_output("is null")
+}
+
+// null != nullable comparison
+pub func test_null_nullable_comparison_2 = (ref Tester t) {
+	var int? x = 5
+	if null != x {
+		Console.write("\{x}")
+	}
+	t.expect_output("5")
+}
+
+pub func test_nullable_variable_usable_after_null_check = (ref Tester t) {
+	var int? x = 5
+	if x != null {
+		Console.write("\{x}")
+	}
+	t.expect_output("5")
+}
+
+pub func test_nullable_variable_usable_in_else_after_null_check = (ref Tester t) {
+	var int? x = 5
+	if x == null {
+		Console.write("null")
+	} else {
+		Console.write("\{x}")
+	}
+	t.expect_output("5")
+}
+
+pub func test_null_valued_variable_usable_after_null_check = (ref Tester t) {
+	func getVal = (out int?) {
+		return 10
+	}
+	var int? x = getVal()
+	if x != null {
+		Console.write("\{x}")
+	}
+	t.expect_output("10")
+}
+
+pub func test_with_null_value_returns_default = (ref Tester t) {
+	var int? x = null
+	var int y = x ?? 42
+	Console.write("\{y}")
+	t.expect_output("42")
+}
+
+pub func test_with_non_null_value_returns_value = (ref Tester t) {
+	var int? x = 5
+	var int y = x ?? 42
+	Console.write("\{y}")
+	t.expect_output("5")
+}
+
+pub func test_with_function_returning_null = (ref Tester t) {
+	func deepThought = (out int?) {
+		return null
+	}
+	var int answer = deepThought() ?? 42
+	Console.write("\{answer}")
+	t.expect_output("42")
+}
+
+pub func test_with_function_returning_value = (ref Tester t) {
+	func deepThought = (out int?) {
+		return 7
+	}
+	var int answer = deepThought() ?? 42
+	Console.write("\{answer}")
+	t.expect_output("7")
+}
+
+pub func test_result_is_non_nullable = (ref Tester t) {
+	var int? x = null
+	var int y = x ?? 10
+	Console.write("\{y + 1}")
+	t.expect_output("11")
+}
+
+pub func test_field_access_on_nullable_param_errors = (ref Tester t) {
+	t.expect_error(
+		"mv struct Thing {
+		"    var int value
+		"}
+		"func null_check = (Thing? thing) {
+		"    const x = thing.value
+		"    Console.write(\"\\{x}\")
+		"}",
+		"variable_may_be_null",
+		5,
+	)
+}
+
+pub func test_nullable_param_with_null_check_is_fine = (ref Tester t) {
+	t.expect_compiles(
+		"mv struct Thing {
+		"    var int value
+		"}
+		"func null_check = (Thing? thing) {
+		"    if thing != null {
+		"        const x = thing.value
+		"        Console.write(\"\\{x}\")
+		"    }
+		"}",
+	)
+}
+
+pub func test_nullable_param_with_guard_clause_return_is_fine = (ref Tester t) {
+	t.expect_compiles(
+		"mv struct Thing {
+		"    var int value
+		"}
+		"func null_check = (Thing? thing) {
+		"    if thing == null {
+		"        return
+		"    }
+		"    const x = thing.value
+		"    Console.write(\"\\{x}\")
+		"}",
+	)
+}
+
+pub func test_non_nullable_param_field_access_is_fine = (ref Tester t) {
+	t.expect_compiles(
+		"mv struct Thing {
+		"    var int value
+		"}
+		"func use_thing = (Thing thing) {
+		"    const x = thing.value
+		"    Console.write(\"\\{x}\")
+		"}",
+	)
+}
+
+pub func test_assignment_to_nullable_var_clears_is_null = (ref Tester t) {
+	t.expect_compiles(
+		"mv struct Thing {
+		"    var int value
+		"}
+		"func test = (Thing? thing) {
+		"    var Thing? t = null
+		"    t = Thing(5)
+		"    const x = t.value
+		"    Console.write(\"\\{x}\")
+		"}",
+	)
+}
+
+pub func test_assignment_of_null_re_sets_is_null = (ref Tester t) {
+	t.expect_error(
+		"mv struct Thing {
+		"    var int value
+		"}
+		"func test = () {
+		"    var Thing? t = Thing(5)
+		"    t = null
+		"    const x = t.value
+		"    Console.write(\"\\{x}\")
+		"}",
+		"variable_may_be_null",
+		7,
+	)
+}
+
+pub func test_break_as_guard_clause_in_while_loop = (ref Tester t) {
+	t.expect_compiles(
+		"mv struct Thing {
+		"    var int value
+		"}
+		"func test = (Thing? thing) {
+		"    while true {
+		"        if thing == null {
+		"            break
+		"        }
+		"        const x = thing.value
+		"        Console.write(\"\\{x}\")
+		"    }
+		"}",
+	)
+}
+
+pub func test_short_circuit_null_narrowing_in_if_condition = (ref Tester t) {
+	t.expect_compiles(
+		"mv struct Thing {
+		"    var int value
+		"}
+		"func test = (Thing? thing) {
+		"    if thing != null && thing.value > 0 {
+		"        Console.write(\"\\{thing.value}\")
+		"    }
+		"}",
+	)
+}
+
+pub func test_short_circuit_null_narrowing_in_if_body = (ref Tester t) {
+	t.expect_compiles(
+		"mv struct Thing {
+		"    var int value
+		"}
+		"func test = (Thing? thing) {
+		"    if thing != null && thing.value > 0 {
+		"        const x = thing.value
+		"        Console.write(\"\\{x}\")
+		"    }
+		"}",
+	)
+}
+
+pub func test_while_loop_condition_narrows_null_in_body = (ref Tester t) {
+	t.expect_compiles(
+		"mv struct Thing {
+		"    var int value
+		"}
+		"func test = (Thing? thing) {
+		"    while thing != null {
+		"        const x = thing.value
+		"        Console.write(\"\\{x}\")
+		"    }
+		"}",
+	)
+}
+
+pub func test_var_string_s_null_does_not_emit_a_bare_0_initializer = (ref Tester t) {
+	var string? s = null
+	if s != null {
+		Console.write("non")
+	} else {
+		Console.write("null")
+	}
+	t.expect_output("null")
+}
+
+pub func test_var_string_s_null_then_branch_on_nullness = (ref Tester t) {
+	func test = () {
+		var string? s = null
+		if s != null {
+			Console.write_line("non")
+		} else {
+			Console.write_line("null")
+		}
+	}
+	test()
+	t.expect_output("null\n")
+}
+
+pub func test_reassign_nullable_string_to_null_zeroes_the_pair = (ref Tester t) {
+	func test = () {
+		var string? s = "x"
+		Console.write_line(s)
+		s = null
+		if s == null {
+			Console.write_line("cleared")
+		}
+	}
+	test()
+	t.expect_output("x\ncleared\n")
+}
+
+pub func test_null_value_null_cycle_reclaims_cleanly_audit = (ref Tester t) {
+	func test = () {
+		var string? s = null
+		s = "x"
+		Console.write_line(s)
+		s = null
+		if s == null {
+			Console.write_line("cleared")
+		}
+	}
+	test()
+	t.expect_output("x\ncleared\n")
+}
+
+pub func test_nullable_string_field_default_store_emits_the_zero_pair_on_c = (ref Tester t) {
+	t.expect_compiles(
+		"mv struct Holder {
+		"	mv string? tag = null
+		"}
+		"mv struct S {
+		"	mv string? tag = null
+		"}
+		"func test = () {
+		"	var Holder h = Holder()
+		"	h.tag = null
+		"	var S s = S()
+		"	s.tag = null
+		"}
+		"test()",
+	)
+}
+
+pub func test_null_into_string_ctor_param_required_field = (ref Tester t) {
+	mv struct Holder {
+		mv string? tag
+	}
+	func test = () {
+		var h = Holder(null)
+		if h.tag == null {
+			Console.write_line("null")
+		} else {
+			Console.write_line("non")
+		}
+	}
+	test()
+	t.expect_output("null\n")
+}
+
+pub func test_null_into_string_plain_function_param = (ref Tester t) {
+	func use = (string? s) {
+		if s == null {
+			Console.write_line("none")
+		} else {
+			Console.write_line(s)
+		}
+	}
+	use(null)
+	t.expect_output("none\n")
+}
+
+pub func test_null_into_string_method_param = (ref Tester t) {
+	mv struct Box {
+		var int v
+		func touch = (ref self, string? s) {
+			if s == null {
+				self.v = 7
+			}
+		}
+	}
+	func test = () {
+		var b = Box(1)
+		b.touch(null)
+		Console.write_line("\{b.v}")
+	}
+	test()
+	t.expect_output("7\n")
+}
+
+pub func test_null_into_string_param_alongside_other_args = (ref Tester t) {
+	func use = (int n, string? s, int m) {
+		if s == null {
+			Console.write_line("\{n + m}")
+		}
+	}
+	use(3, null, 4)
+	t.expect_output("7\n")
+}
+
+pub func test_null_into_value_struct_string_ctor_param = (ref Tester t) {
+	mv struct S {
+		mv string? tag
+	}
+	func test = () {
+		var s = S(null)
+		if s.tag == null {
+			Console.write_line("snull")
+		}
+	}
+	test()
+	t.expect_output("snull\n")
+}
+
+pub func test_null_arg_freed_without_leak_audit = (ref Tester t) {
+	func use = (string? s) {
+		if s == null {
+			Console.write_line("none")
+		}
+	}
+	func test = () {
+		use(null)
+	}
+	test()
+	Console.write_line("done")
+	t.expect_output("none\ndone\n")
+}
+
+// defaulted nullable string field zeroes the pair (class + value struct)
+pub func test_defaulted_nullable_string_field_zeroes_the_pair_class_value = (ref Tester t) {
+	mv struct Holder {
+		mv string? tag = null
+	}
+	mv struct S {
+		mv string? tag = null
+	}
+	func test = () {
+		var h = Holder()
+		if h.tag == null {
+			Console.write_line("null")
+		}
+		h.tag = "x"
+		Console.write_line(h.tag)
+		h.tag = null
+		if h.tag == null {
+			Console.write_line("cleared")
+		}
+		var s = S()
+		if s.tag == null {
+			Console.write_line("snull")
+		}
+	}
+	test()
+	Console.write_line("done")
+	t.expect_output("null\nx\ncleared\nsnull\ndone\n")
+}
+
+pub func test_var_box_a_null_does_not_emit_adr_x0_null = (ref Tester t) {
+	mv struct Box {
+		var int v
+	}
+	var Box? a = null
+	Console.write("ok")
+	t.expect_output("ok")
+}
+
+pub func test_var_box_a_null_then_if_a_null_else_branch = (ref Tester t) {
+	mv struct Box {
+		var int v
+	}
+	var Box? a = null
+	if a != null {
+		Console.write("non")
+	} else {
+		Console.write("null")
+	}
+	t.expect_output("null")
+}
+
+pub func test_var_box_a_box_5_then_if_a_null_branch = (ref Tester t) {
+	mv struct Box {
+		var int v
+	}
+	var Box? a = Box(5)
+	if a != null {
+		Console.write("non")
+	} else {
+		Console.write("null")
+	}
+	t.expect_output("non")
+}
+
+// Destroy must be skipped on null — no crash, no "destroyed" output.
+pub func test_nullable_class_with_destroy_reading_self_freed_when_null = (ref Tester t) {
+	mv struct Box {
+		var int v
+		func #destroy = (ref self) {
+			Console.write_line("\{self.v}")
+		}
+	}
+	func test = () {
+		var Box? a = null
+	}
+	test()
+	Console.write("done")
+	t.expect_output("done")
+}
+
+// Destroy must run exactly once when non-null.
+pub func test_nullable_class_with_destroy_reading_self_freed_when_non_null = (ref Tester t) {
+	mv struct Box {
+		var int v
+		func #destroy = (ref self) {
+			Console.write_line("\{self.v}")
+		}
+	}
+	func test = () {
+		var Box? a = Box(5)
+	}
+	test()
+	Console.write("done")
+	t.expect_output("5\ndone")
+}
+
+pub func test_nullable_class_mv_a_class_field_reclaimed_at_scope_exit = (ref Tester t) {
+	mv struct Box {
+		var int v
+	}
+	mv struct Holder {
+		mv Box c
+	}
+	func test = () {
+		var Holder? h = Holder(Box(7))
+	}
+	test()
+	Console.write("done")
+	t.expect_output("done")
+}
+
+pub func test_reassign_nullable_var_h_box_then_h_null = (ref Tester t) {
+	mv struct Box {
+		var int v
+	}
+	func test = () {
+		var Box? h = Box(1)
+		h = null
+	}
+	test()
+	Console.write("done")
+	t.expect_output("done")
+}
+
+pub func test_pass_nullable_var_to_nullable_non_mv_param = (ref Tester t) {
+	mv struct Box {
+		var int v
+	}
+	func take = (Box? x) {
+		if x != null {
+			Console.write("non")
+		} else {
+			Console.write("null")
+		}
+	}
+	var Box? a = null
+	take(a)
+	t.expect_output("null")
+}
+
+pub func test_pass_nullable_var_to_nullable_mv_param = (ref Tester t) {
+	mv struct Box {
+		var int v
+	}
+	func take = (mv Box? x) {
+		if x != null {
+			Console.write("non")
+		} else {
+			Console.write("null")
+		}
+	}
+	var Box? a = null
+	take(mv a)
+	t.expect_output("null")
+}
+
+pub func test_pass_null_literal_to_nullable_non_mv_param = (ref Tester t) {
+	mv struct Box {
+		var int v
+	}
+	func take = (Box? x) {
+		if x == null {
+			Console.write("null")
+		}
+	}
+	take(null)
+	t.expect_output("null")
+}
+
+pub func test_reassign_nullable_var_with_non_null_value_frees_old_instance = (ref Tester t) {
+	mv struct Box {
+		var int v
+	}
+	func test = () {
+		var Box? a = Box(1)
+		a = Box(2)
+		a = Box(3)
+	}
+	test()
+	Console.write("done")
+	t.expect_output("done")
+}
+
+pub func test_nullable_var_null_then_assign_then_null_then_assign = (ref Tester t) {
+	mv struct Box {
+		var int v
+	}
+	func test = () {
+		var Box? a = null
+		a = Box(1)
+		a = null
+		a = Box(2)
+		if a != null {
+			Console.write("\{a.v}")
+		}
+	}
+	test()
+	t.expect_output("2")
+}
+
+pub func test_return_nullable_class_from_function_caller_frees = (ref Tester t) {
+	mv struct Box {
+		var int v
+	}
+	func make = (out Box?) {
+		return Box(5)
+	}
+	func test = () {
+		var Box? a = make()
+	}
+	test()
+	Console.write("done")
+	t.expect_output("done")
+}
+
+pub func test_nullable_class_in_a_loop_each_iteration_frees = (ref Tester t) {
+	mv struct Box {
+		var int v
+	}
+	func test = () {
+		var Box? a = null
+		var i = 0
+		while i < 5 {
+			a = Box(i)
+			i = i + 1
+		}
+	}
+	test()
+	Console.write("done")
+	t.expect_output("done")
+}
+
+pub func test_nullable_class_mv_class_field_reassigned_to_null_frees_field = (ref Tester t) {
+	mv struct Box {
+		var int v
+	}
+	mv struct Holder {
+		mv Box c
+	}
+	func test = () {
+		var Holder? h = Holder(mv Box(7))
+		h = null
+		h = Holder(mv Box(8))
+		h = null
+	}
+	test()
+	Console.write("done")
+	t.expect_output("done")
+}
+
+pub func test_pass_non_null_nullable_var_to_mv_param_freed_exactly_once = (ref Tester t) {
+	mv struct Box {
+		var int v
+	}
+	func take = (mv Box? x) {
+		if x != null {
+			Console.write_line("\{x.v}")
+		}
+	}
+	func test = () {
+		var Box? a = Box(5)
+		take(mv a)
+	}
+	test()
+	Console.write("done")
+	t.expect_output("5\ndone")
+}
+
+pub func test_pass_null_nullable_var_to_mv_param_no_free_no_crash = (ref Tester t) {
+	mv struct Box {
+		var int v
+	}
+	func take = (mv Box? x) {
+		if x == null {
+			Console.write_line("null")
+		}
+	}
+	func test = () {
+		var Box? a = null
+		take(mv a)
+	}
+	test()
+	Console.write("done")
+	t.expect_output("null\ndone")
+}
+
+// SKIP: the nullable-fn capture path drops a nested value-struct destroy
+// (capture_destroys discards its recursion's return); fixing it broadly
+// double-frees the nullable-container case (nullable_struct_members).
+// See FOLLOWUP.md "capture_destroys nested recursion".
+pub func test_nullable_class_with_destroy_mv_class_field_freed_when_non_null = (ref Tester t) {
+	mv struct Box {
+		var int v
+		func #destroy = (ref self) {
+			Console.write_line("box \{self.v}")
+		}
+	}
+	mv struct Holder {
+		mv Box c
+	}
+	func test = () {
+		var Holder? h = Holder(mv Box(7))
+	}
+	test()
+	Console.write("done")
+	t.expect_output("box 7\ndone")
+}
+
+pub func test_nullable_class_returned_from_function_and_reassigned = (ref Tester t) {
+	mv struct Box {
+		var int v
+	}
+	func make = (int n, out Box?) {
+		return Box(n)
+	}
+	func test = () {
+		var Box? a = make(1)
+		a = make(2)
+		a = null
+	}
+	test()
+	Console.write("done")
+	t.expect_output("done")
+}
+
+pub func test_mv_nullable_var_then_reassign_null_no_double_free = (ref Tester t) {
+	mv struct Box {
+		var int v
+	}
+	func take = (mv Box? x) {
+	}
+	func test = () {
+		var Box? a = Box(1)
+		take(mv a)
+		a = null
+	}
+	test()
+	Console.write("done")
+	t.expect_output("done")
+}
+
+pub func test_mv_nullable_var_then_reassign_new_value_no_double_free = (ref Tester t) {
+	mv struct Box {
+		var int v
+	}
+	func take = (mv Box? x) {
+	}
+	func test = () {
+		var Box? a = Box(1)
+		take(mv a)
+		a = Box(2)
+	}
+	test()
+	Console.write("done")
+	t.expect_output("done")
+}
+
+pub func test_nullable_class_field_mv_freed_at_scope_exit_when_null = (ref Tester t) {
+	mv struct Box {
+		var int v
+		func #destroy = (ref self) {
+			Console.write_line("box \{self.v}")
+		}
+	}
+	mv struct Holder {
+		mv Box? maybe
+	}
+	func test = () {
+		var h = Holder(null)
+	}
+	test()
+	Console.write("done")
+	t.expect_output("done")
+}
+
+// SKIP (aarch64): the scope-exit cleanup for a mv struct with a
+// nullable mv field double-fires the field's destroy (an unguarded
+// call against the construction temp plus the flag-guarded one). Latent
+// pre-existing gap — the old `mv`-keyword check error masked it. See
+// FOLLOWUP.md "aarch64 nullable-field mv-struct destroy double-fire".
+pub func test_nullable_class_field_mv_freed_at_scope_exit_when_non_null = (ref Tester t) {
+	mv struct Box {
+		var int v
+		func #destroy = (ref self) {
+			Console.write_line("box \{self.v}")
+		}
+	}
+	mv struct Holder {
+		mv Box? maybe
+	}
+	func test = () {
+		var h = Holder(Box(7))
+	}
+	test()
+	Console.write("done")
+	t.expect_output("box 7\ndone")
+}
+
+// nullable class with destroy in a loop — destroy runs each iteration
+pub func test_nullable_class_with_destroy_in_a_loop_destroy_runs_each = (ref Tester t) {
+	mv struct Box {
+		var int v
+		func #destroy = (ref self) {
+			Console.write_line("d\{self.v}")
+		}
+	}
+	func test = () {
+		var Box? a = null
+		var i = 0
+		while i < 3 {
+			a = Box(i)
+			i = i + 1
+		}
+	}
+	test()
+	Console.write("done")
+	t.expect_output("d0\nd1\nd2\ndone")
+}
+
+pub func test_coalescing_on_nullable_class_returns_fallback_when_null = (ref Tester t) {
+	mv struct Box {
+		var int v
+	}
+	func make = (Box? x, out Box) {
+		return x ?? Box(99)
+	}
+	func test = () {
+		var Box a = make(null)
+		Console.write_line("\{a.v}")
+	}
+	test()
+	t.expect_output("99\n")
+}
+
+pub func test_nullable_field_assigned_null_value_destroy_runs_at_scope_exit = (ref Tester t) {
+	mv struct Box {
+		var int v
+		func #destroy = (ref self) {
+			Console.write_line("\{self.v}")
+		}
+	}
+	mv struct Holder {
+		mv Box? maybe
+	}
+	func test = () {
+		var h = Holder(null)
+		h.maybe = Box(5)
+	}
+	test()
+	Console.write("done")
+	t.expect_output("5\ndone")
+}
+
+pub func test_nullable_field_assigned_value_null_old_instance_destroyed = (ref Tester t) {
+	mv struct Box {
+		var int v
+		func #destroy = (ref self) {
+			Console.write_line("\{self.v}")
+		}
+	}
+	mv struct Holder {
+		mv Box? maybe
+	}
+	func test = () {
+		var h = Holder(Box(5))
+		h.maybe = null
+	}
+	test()
+	Console.write("done")
+	t.expect_output("5\ndone")
+}
+
+pub func test_member_access_through_a_null_initialized_nullable_field_errors = (ref Tester t) {
+	t.expect_error(
+		"mv struct Inner { var int value }
+		"mv struct Outer { mv Inner? inner }
+		"var Outer o = Outer(null)
+		"Console.write_line(o.inner.value.to_string())",
+		"variable_may_be_null",
+		4,
+	)
+}
+
+// member access through a non-null-initialized nullable field is allowed
+pub func test_member_access_through_a_non_null_initialized_nullable_field_is = (ref Tester t) {
+	mv struct Inner { var int value }
+	mv struct Outer { mv Inner? inner }
+	var o = Outer(Inner(5))
+	Console.write_line(o.inner.value.to_string())
+	t.expect_output("5\n")
+}
+
+pub func test_a_null_guard_narrows_a_nullable_field_base = (ref Tester t) {
+	mv struct Inner { var int value }
+	mv struct Outer { mv Inner? inner }
+	var o = Outer(null)
+	if o.inner != null {
+		Console.write_line(o.inner.value.to_string())
+	}
+	Console.write_line("done")
+	t.expect_output("done\n")
+}
+
+pub func test_an_null_guard_clause_narrows_a_nullable_field_base = (ref Tester t) {
+	mv struct Inner { var int value }
+	mv struct Outer { mv Inner? inner }
+	func probe = () {
+		var o = Outer(null)
+		if o.inner == null { return }
+		Console.write_line(o.inner.value.to_string())
+	}
+	probe()
+	Console.write_line("done")
+	t.expect_output("done\n")
+}
+
+pub func test_member_access_through_a_null_box_field_errors = (ref Tester t) {
+	t.expect_error(
+		"mv struct Node {
+		"	var int value
+		"	mv Box<Node>? next
+		"}
+		"var Node n = Node(1, null)
+		"Console.write_line(n.next.value.to_string())",
+		"variable_may_be_null",
+		6,
+	)
+}
+
+pub func test_a_null_guard_narrows_a_nullable_box_field_base = (ref Tester t) {
+	mv struct Node {
+		var int value
+		mv Box<Node>? next
+	}
+	var n = Node(1, null)
+	if n.next != null {
+		Console.write_line(n.next.value.to_string())
+	}
+	Console.write_line("done")
+	t.expect_output("done\n")
+}
+
+// C: a zero-argument static method returning a nullable struct forwarded its
+// hidden `_ret_has` flag after a stray comma (`T_make(, &flag)`).
+pub func test_zero_argument_static_method_returning_a_nullable_struct = (ref Tester t) {
+	struct Pair {
+		var int a
+		var int b
+
+		pub func make = (out Pair?) {
+			return Pair(3, 4)
+		}
+
+		pub func none = (out Pair?) {
+			return null
+		}
+	}
+
+	const p = Pair.make()
+	const q = Pair.none()
+	if p != null {
+		Console.write("\{p.a} \{p.b} \{q == null}")
+	}
+	t.expect_output("3 4 true")
+}
+
+pub func test_writes_to_a_fresh_default_struct_skip_the_displaced_reclaim = (ref Tester t) {
+	mv struct Node {
+		mv Box<Node>? left = null
+		mv Box<Node>? right = null
+	}
+	func count = (ref Box<Node>? n, out int) {
+		if n == null {
+			return 0
+		}
+		var c = 1
+		if n.left != null {
+			c = c + count(ref n.left)
+		}
+		if n.right != null {
+			c = c + count(ref n.right)
+		}
+		return c
+	}
+	func peek = (ref Node n, out int) {
+		if n.left == null {
+			return 0
+		}
+		return 1
+	}
+
+	func fresh = (out Node) {
+		var n = Node()
+		n.left = Box<Node>(Node())
+		n.right = Box<Node>(Node())
+		return n
+	}
+	func twice = (out Node) {
+		var n = Node()
+		n.left = Box<Node>(Node())
+		n.left = Box<Node>(Node())
+		return n
+	}
+	func named = (out Node) {
+		var n = Node()
+		const p = peek(ref n)
+		n.left = Box<Node>(Node())
+		return n
+	}
+	func main = () {
+		var a = Box<Node>(fresh())
+		var b = Box<Node>(twice())
+		var c = Box<Node>(named())
+		Console.write_line("\{count(ref a)} \{count(ref b)} \{count(ref c)}")
+	}
+	main()
+	t.expect_output("3 2 2\n")
+}
+
+// fresh: root + 2 children = 3. twice: root + inner + inner's child = 3
+// (the rewrite reclaimed the first left box).
+pub func test_behavioral_fresh_and_rewritten_nodes_both_backends = (ref Tester t) {
+	mv struct Node {
+		mv Box<Node>? left = null
+		mv Box<Node>? right = null
+	}
+	func count = (ref Box<Node>? n, out int) {
+		if n == null {
+			return 0
+		}
+		var c = 1
+		if n.left != null {
+			c = c + count(ref n.left)
+		}
+		if n.right != null {
+			c = c + count(ref n.right)
+		}
+		return c
+	}
+	func peek = (ref Node n, out int) {
+		if n.left == null {
+			return 0
+		}
+		return 1
+	}
+
+	func fresh = (out Node) {
+		var n = Node()
+		n.left = Box<Node>(Node())
+		n.right = Box<Node>(Node())
+		return n
+	}
+	func twice = (out Node) {
+		var n = Node()
+		n.left = Box<Node>(Node())
+		var inner = Node()
+		inner.left = Box<Node>(Node())
+		n.left = Box<Node>(mv inner)
+		return n
+	}
+	func main = () {
+		var a = Box<Node>(fresh())
+		var b = Box<Node>(twice())
+		Console.write_line("\{count(ref a)} \{count(ref b)}")
+	}
+	main()
+	t.expect_output("3 3\n")
+}
+
+pub func test_declare_store_compare_and_narrow = (ref Tester t) {
+	var Array<int>? a = null
+	var Array<string>? s = null
+	var o = "\{a == null}"
+	s = ["x", "yy"]
+	if s != null {
+		o = o + " " + s.at_or(1, "-")
+	}
+	s = null
+	if s == null {
+		o = o + " null"
+	}
+	s = ["p", "q", "r"]
+	if s != null {
+		o = o + " \{s.length}"
+	}
+	a = [1, 2, 3]
+	if a != null {
+		o = o + " \{a.at_or(2, 0)}"
+	}
+	Console.write_line(o)
+	t.expect_output("true yy null 3 3\n")
+}
+
+pub func test_borrows_the_live_array = (ref Tester t) {
+	var Array<int>? a = null
+	const Array<int> fb = [7, 8]
+	const t1 = a ?? fb
+	const n0 = (a ?? [4, 5, 6, 7]).length
+	a = [1, 2, 3]
+	const t2 = a ?? fb
+	Console.write_line("\{t1.length} \{n0} \{(a ?? fb).length} \{t2.at_or(2, 0)}")
+	t.expect_output("2 4 3 3\n")
+}
+
+// The binding borrows the fallback: aarch64's return-path cleanup
+// freed it (SIGTRAP), and the fallback's own free then ran twice.
+pub func test_a_result_isn_t_freed_when_its_function_returns = (ref Tester tester) {
+	func pick_length = (Array<int>? a, out int) {
+		const Array<int> t = [5, 6, 7]
+		const pick = a ?? t
+		return pick.length
+	}
+	func main = () {
+		Console.write_line("\{pick_length(null)} \{pick_length([1])}")
+	}
+	main()
+	tester.expect_output("3 1\n")
+}
+
+pub func test_parameters_and_returns = (ref Tester t) {
+	func count = (Array<int>? xs, out int) {
+		if xs == null {
+			return -1
+		}
+		return xs.length
+	}
+	func make = (int n, out Array<string>?) {
+		if n <= 0 {
+			return null
+		}
+		return Array<string>.with("ab", n)
+	}
+	func main = () {
+		const Array<int> a = [1, 2]
+		const m = make(3)
+		const z = make(0)
+		var o = "\{count(a)} \{count(null)}"
+		if m != null {
+			o = o + " \{m.length}" + m.at_or(0, "-")
+		}
+		if z == null {
+			o = o + " none"
+		}
+		Console.write_line(o)
+	}
+	main()
+	t.expect_output("2 -1 3ab none\n")
+}
+
+pub func test_struct_fields = (ref Tester t) {
+	mv struct Bag {
+		var Array<string>? items
+	}
+	func main = () {
+		var b = Bag(null)
+		var o = "\{b.items == null}"
+		b.items = ["a", "bb"]
+		if b.items != null {
+			o = o + " \{b.items.length}"
+		}
+		b.items = null
+		o = o + " \{b.items == null}"
+		b.items = ["c"]
+		var c = Bag(["x", "y", "z"])
+		if c.items != null {
+			o = o + " \{c.items.length}"
+		}
+		Console.write_line(o)
+	}
+	main()
+	t.expect_output("true 2 true 3\n")
+}
+
+pub func test_nested_nullable_arrays = (ref Tester t) {
+	var Array<Array<string>>? g = null
+	var Array<Array<int>>? never = null
+	var o = "\{g == null} \{never == null}"
+	g = [["a", "b"], ["c"]]
+	if g != null {
+		o = o + " \{g.length}"
+	}
+	g = [["d"]]
+	const Array<Array<string>> fb = [["q"]]
+	const h = g ?? fb
+	o = o + " \{h.length}"
+	Console.write_line(o)
+	t.expect_output("true true 2 1\n")
+}
+
+pub func test_at_or_null_on_a_nested_array_returns_a_nullable_row = (ref Tester t) {
+	mv struct Rec {
+		mv string name
+	}
+	func main = () {
+		const r = [[1, 2], [3]]
+		const s = [["a", "b"], ["c"]]
+		const q = [[Rec("x")], [Rec("y"), Rec("z")]]
+		var o = ""
+		const x = r.at_or_null(1)
+		if x != null {
+			o = o + "\{x.length}"
+		}
+		if r.at_or_null(5) == null {
+			o = o + " none"
+		}
+		const sx = s.at_or_null(0)
+		if sx != null {
+			o = o + " " + sx.at_or(1, "-")
+		}
+		const qx = q.at_or_null(1)
+		if qx != null {
+			o = o + " \{qx.length}"
+		}
+		const z = r.at_or_null(0) ?? [9]
+		const w = r.at_or_null(7) ?? [9, 9, 9]
+		const qy = q.at_or_null(9) ?? [Rec("f")]
+		Console.write_line(o + " \{z.length} \{w.length} \{qy.length}")
+	}
+	main()
+	t.expect_output("1 none b 2 2 3 1\n")
+}
+
+pub func test_a_null_array_may_not_be_read = (ref Tester t) {
+	t.expect_error(
+		"var Array<int>? a = null
+		"const n = a.length",
+		"variable_may_be_null",
+		2,
+	)
+}
+
+pub func test_the_fallback_must_be_the_same_array_type = (ref Tester t) {
+	t.expect_error(
+		"var Array<int>? a = null
+		"const Array<string> s = [\"a\"]
+		"const t = a ?? s",
+		"type_mismatch",
+		3,
+	)
+}
+
+pub func test_reads_a_member_of_a_nullable_array = (ref Tester t) {
+	mv struct Bag {
+		var Array<string>? names
+	}
+
+	func size = (Array<int>? xs, out int) {
+		return xs ?. length ?? -1
+	}
+
+	func main = () {
+		var Array<int>? a = null
+		var o = "\{a?.length ?? -1} \{a?.at_or(1, 0) ?? -1} \{a?.length == null}"
+		a = [4, 5, 6]
+		o = o + " \{a?.length ?? -1} \{a?.at_or(1, 0) ?? -1} \{a?.length == null}"
+		const n = a ?. length
+		o = o + " \{n ?? 0} \{size(null)} \{size([1, 2])}"
+		var b = Bag(null)
+		o = o + " \{b.names?.length ?? 0}"
+		b.names = ["x", "y"]
+		o = o + " \{b.names?.at_or(1, "-") ?? "none"}"
+		Console.write_line(o)
+	}
+	main()
+	t.expect_output("-1 -1 true 3 5 false 3 -1 2 0 y\n")
+}
+
+pub func test_through_a_nullable_struct_to_its_nullable_array_field = (ref Tester t) {
+	mv struct Bag {
+		var Array<int>? xs
+	}
+	func find = (int id, out Bag?) {
+		if id == 1 {
+			return Bag([1, 2, 3])
+		}
+		return null
+	}
+	func main = () {
+		var p = find(1)
+		var q = find(2)
+		var r = find(1)
+		if r != null {
+			r.xs = null
+		}
+		Console.write_line("\{p?.xs?.length ?? -1} \{q?.xs?.length ?? -1} \{r?.xs?.length ?? -1} \{p?.xs?.at_or(1, 0) ?? -1}")
+	}
+	main()
+	t.expect_output("3 -1 -1 2\n")
+}
+
+pub func test_yields_owned_and_borrowed_arrays = (ref Tester tester) {
+	mv struct Bag {
+		var Array<int>? xs
+	}
+	func find = (int id, out Bag?) {
+		if id == 1 {
+			return Bag([1, 2, 3])
+		}
+		return null
+	}
+	func total = (Array<int>? xs, out int) {
+		if xs == null {
+			return -1
+		}
+		var t = 0
+		for x of xs {
+			t = t + x
+		}
+		return t
+	}
+	func main = () {
+		var Array<int>? a = null
+		const c0 = a ?. copy()
+		a = [4, 5]
+		const c1 = a ?. copy()
+		var p = find(1)
+		var q = find(2)
+		const px = p ?. xs
+		const qx = q ?. xs
+		var Array<Array<int>>? g = null
+		const r0 = g ?. at(0)
+		g = [[1, 2], [3, 4, 5]]
+		const r1 = g ?. at(1)
+		Console.write_line("\{c0 == null} \{total(c1)} \{total(px)} \{qx == null} \{r0 == null} \{total(r1)} \{total(a?.copy())} \{total(p?.xs)}")
+	}
+	main()
+	tester.expect_output("true 9 6 true true 12 9 6\n")
+}
+
+pub func test_an_owned_array_can_be_stored = (ref Tester t) {
+	var Array<int>? a = [1, 2]
+	var Array<int>? y = null
+	y = a ?. copy()
+	Console.write_line("\{y?.length ?? -1}")
+	t.expect_output("2\n")
+}
+
+pub func test_a_borrowed_array_must_be_const = (ref Tester t) {
+	t.expect_error(
+		"mv struct Bag {
+		"	var Array<int>? xs
+		"}
+		"var Bag? p = null
+		"var px = p?.xs",
+		"cannot_copy_owning_value",
+		5,
+	)
+}
+
+pub func test_copies_with_and_literals_replace_the_buffer = (ref Tester t) {
+	mv struct Rec {
+		mv string name
+	}
+	func main = () {
+		var Array<int> x = [9]
+		const Array<int> y = [1, 2, 3]
+		var o = "\{x.length} "
+		x = y.copy()
+		o = o + "\{x.length} "
+		x = Array<int>.with(0, 2)
+		o = o + "\{x.length} "
+		x = [4, 5, 6, 7]
+		var Array<Rec> r = [Rec("a")]
+		r = [Rec("b"), Rec("c")]
+		Console.write_line(o + "\{x.length} \{x.at_or(3, 0)} \{r.length}")
+	}
+	main()
+	t.expect_output("1 3 2 4 7 2\n")
+}
+
+pub func test_mv_transfers_a_buffer_into_a_local = (ref Tester t) {
+	var Array<string> x = ["a"]
+	var Array<string> y = ["b", "c"]
+	x = mv y
+	var Array<string>? n = null
+	var Array<string> z = ["d", "e", "f"]
+	n = mv z
+	var o = "\{x.length}"
+	if n != null {
+		o = o + " \{n.length}"
+	}
+	Console.write_line(o)
+	t.expect_output("2 3\n")
+}
+
+pub func test_storing_another_array_s_buffer_is_rejected = (ref Tester t) {
+	t.expect_error(
+		"var Array<int> x = [1]
+		"const Array<int> y = [2]
+		"x = y",
+		"cannot_copy_owning_value",
+		3,
+	)
+}
+
+pub func test_scalars_literals_set_reads_and_for_of = (ref Tester t) {
+	var int?[] a = [1, null, 0]
+	var o = ""
+	for x of a {
+		o = o + "\{x ?? -1} "
+	}
+	a.set(1, 7)
+	a.set(0, null)
+	o = o + "| \{a.at_or(0, 5) ?? -2} \{a.at(1) ?? -3} \{a.at(2) == 0} \{a.length}"
+	Console.write_line(o)
+	var bool?[] bs = [false, null, true]
+	Console.write_line("\{bs.at(0) == false} \{bs.at(1) == null} \{bs.at_or_null(9) == null}")
+	const inferred = [3, null]
+	const words = ["w", null]
+	Console.write_line("\{inferred.first() ?? -1} \{inferred.at_end() ?? -1} \{words.at(0) ?? "-"}")
+	t.expect_output("1 -1 0 | -2 7 true 3\ntrue true true\n3 -1 w\n")
+}
+
+pub func test_fixed_length_arrays_start_null_and_raw_params_iterate = (ref Tester tester) {
+	func total = (int?[] xs, out int) {
+		var t = 0
+		for x of xs {
+			t = t + (x ?? 100)
+		}
+		return t
+	}
+
+	func main = () {
+		var int?[4] slots
+		slots.set(2, 0)
+		var o = ""
+		for s of slots {
+			o = o + "\{s ?? -1} "
+		}
+		const int?[3] fixed = [1, null, 2]
+		Console.write_line(o + "| \{fixed.at(1) ?? -1} \{total(fixed)}")
+	}
+	main()
+	tester.expect_output("-1 -1 0 -1 | -1 103\n")
+}
+
+pub func test_strings_own_their_slots = (ref Tester tester) {
+	func first_or = (Array<string?> xs, string d, out string) {
+		return xs.at_or(0, null) ?? d
+	}
+
+	func main = () {
+		const name = "n" + "1"
+		var other = "o" + "2"
+		var Array<string?> s = [name, null, mv other]
+		const v = s.at_or(0, null)
+		s.set(1, name)
+		s.set(0, null)
+		var w = s.at_or(1, null)
+		w = "k"
+		Console.write_line("\{v ?? "-"} \{w ?? "-"} \{s.at_or(1, null) ?? "-"} \{s.at_or(2, null) ?? "-"} \{first_or(s, "d")}")
+		var Array<string?> t = Array.with(null, 2)
+		t.set(0, "q")
+		const u = t.copy()
+		t.set(0, null)
+		for x of u {
+			Console.write_line(x ?? "null")
+		}
+	}
+	main()
+	tester.expect_output("n1 k n1 o2 d\nq\nnull\n")
+}
+
+pub func test_enums_bitsets_and_structs = (ref Tester t) {
+	enum Color {
+		case red
+		case green
+	}
+
+	bitset Perm {
+		case read
+		case write
+	}
+
+	struct P {
+		var int n
+	}
+
+	func make = (out Array<Color?>) {
+		return [Color.green, null]
+	}
+
+	func main = () {
+		const cs = make()
+		var Color?[] ds = [null, Color.red]
+		Console.write_line("\{cs.at_or(0, null) == Color.green} \{cs.at_or(1, Color.red) == null} \{ds.at(1) == Color.red} \{ds.at(0) == null}")
+		var Perm?[] ps = [Perm.read | Perm.write, null]
+		Console.write_line("\{ps.at(0) == null} \{ps.at(1) == null} \{(ps.at(0) ?? Perm.read) == Perm.read | Perm.write}")
+		var P?[] qs = [P(1), null]
+		qs.set(1, P(5))
+		const q1 = qs.at(1)
+		if q1 != null {
+			Console.write_line("q1 \{q1.n}")
+		}
+		const copied = qs.copy()
+		qs.set(1, null)
+		Console.write_line("\{copied.at(1)?.n ?? -1} \{qs.at(1) == null}")
+	}
+	main()
+	t.expect_output("true true true true\nfalse true true\nq1 5\n5 true\n")
+}
+
+pub func test_with_constructors_operators_fields_and_destructuring = (ref Tester t) {
+	mv struct Holder {
+		var Array<int?> xs
+		var Array<string?> names
+	}
+
+	func main = () {
+		const w = Array<int?>.with(null, 3)
+		const ct = Array<int?>(1, null)
+		const e = [1, null] + [3, null]
+		const f = Array<int?>.with(4, 2) * 2
+		Console.write_line("\{w.length} \{w.at_or(0, 9) ?? -1} \{ct.at_or(1, 4) ?? -1} \{e.length} \{f.at_or(3, null) ?? -1}")
+		var h = Holder([3, null], ["x", null])
+		h.xs.set(1, 4)
+		Console.write_line("\{h.xs.at_or(1, null) ?? -1} \{h.names.at_or(1, "d") ?? "-"}")
+		const int?[] pair = [null, 2]
+		const [p, q] = pair
+		Console.write_line("\{p ?? -1} \{q ?? -1}")
+	}
+	main()
+	t.expect_output("3 -1 -1 4 4\n4 -\n-1 2\n")
+}
+
+pub func test_nested_arrays_with_nullable_elements_or_rows = (ref Tester t) {
+	const int?[][] g = [[1, null], [null]]
+	var o = "\{g.length} "
+	for row of g {
+		for v of row {
+			o = o + "\{v ?? -1},"
+		}
+		o = o + ";"
+	}
+	const g2 = g.copy()
+	Console.write_line(o + " \{g2.at_or(0, [5]).at_or(1, 9) ?? -1}")
+	var Array<Array<int>?> rows = [[1, 2], null]
+	rows.set(1, [7])
+	rows.set(0, null)
+	const r1 = rows.at_or(1, null)
+	Console.write_line("\{rows.at_or(0, null) == null} \{r1?.length ?? -1}")
+	const rc = rows.copy()
+	for r of rc {
+		Console.write_line("\{r?.at_or(0, 0) ?? -1}")
+	}
+	t.expect_output("2 1,-1,;-1,; -1\ntrue 1\n-1\n7\n")
+}
+
+pub func test_list_to_array_keeps_nullable_elements = (ref Tester tester) {
+	enum Color {
+		case red
+		case green
+	}
+
+	func main = () {
+		var l = List<int?>()
+		l.push(null)
+		l.push(0)
+		const arr = l.to_array()
+		var ls = List<string?>()
+		ls.push("s")
+		ls.push(null)
+		const sarr = ls.to_array()
+		ls.set(0, "t")
+		var lc = List<Color?>()
+		lc.push(Color.green)
+		lc.push(null)
+		const carr = lc.to_array()
+		var lb = List<bool?>()
+		lb.push(false)
+		Console.write_line("\{arr.length} \{arr.at_or(0, 1) ?? -1} \{arr.at_or(1, null) ?? -1} \{sarr.at_or(0, null) ?? "-"} \{sarr.at_or(1, "q") ?? "-"}")
+		Console.write_line("\{carr.at_or(0, null) == Color.green} \{carr.at_or(1, Color.red) == null} \{lb.to_array().at_or(0, null) == false}")
+	}
+	main()
+	tester.expect_output("2 -1 0 s -\ntrue true true\n")
+}
+
+pub func test_nullable_structs_that_own_heap_memory = (ref Tester t) {
+	mv struct Named {
+		mv string name
+	}
+	func main = () {
+		var Named?[] ns = [Named("a" + "b"), null, Named("cd")]
+		for n of ns {
+			Console.write("\{n?.name ?? "-"} ")
+		}
+		const first = ns.at_or(0, null)
+		Console.write("\{first?.name ?? "-"} | ")
+		ns.set(1, Named("gh"))
+		ns.set(0, null)
+		Console.write("\{ns.at_or(0, null)?.name ?? "-"} \{ns.at_or(1, null)?.name ?? "-"} | ")
+		var l = List<Named?>()
+		l.push(Named("ef"))
+		l.push(null)
+		const a = l.at_or(0, null)
+		const b = l.at_or(1, null)
+		const c = l.at_or_null(0)
+		Console.write("\{a?.name ?? "-"} \{b?.name ?? "-"} \{c?.name ?? "-"} | ")
+		const arr = l.to_array()
+		const dup = l.copy()
+		Console.write("\{arr.length} \{arr.at_or(0, null)?.name ?? "-"} \{dup.at_or(0, null)?.name ?? "-"}")
+	}
+	main()
+	t.expect_output("ab - cd ab | - gh | ef - ef | 2 ef ef")
+}
+
+pub func test_a_literal_of_only_null_needs_a_declared_element_type = (ref Tester t) {
+	t.expect_error(
+		"const a = [null, null]",
+		"null_needs_type",
+		1,
+	)
+}
+
+pub func test_types_render_with_the_element_s = (ref Tester t) {
+	t.expect_error(
+		"const int?[] a = [1, null]
+		"const string s = a",
+		"type_mismatch",
+		2,
+	)
+}
+
+pub func test_literal_and_local_returns = (ref Tester t) {
+	struct Q {
+		var int n
+	}
+
+	func lit = (out Array<Q>) {
+		return [Q(4), Q(5)]
+	}
+
+	func local = (out Array<Q>) {
+		var Array<Q> r = [Q(6), Q(7)]
+		return r
+	}
+
+	func main = () {
+		const a = lit()
+		const b = local()
+		Console.write_line("\{a.at_or(0, Q(0)).n} \{a.at_or(1, Q(0)).n} \{b.at_or(0, Q(0)).n} \{b.at_or(1, Q(0)).n}")
+	}
+	main()
+	t.expect_output("4 5 6 7\n")
+}
+
+pub func test_null_default_guard_then_assign_and_call = (ref Tester t) {
+	func five = (out int) {
+		return 5
+	}
+
+	var func?(out int) f = null
+	if f != null {
+		Console.write("bad")
+	}
+	f = five
+	if f != null {
+		Console.write(f().to_string())
+	}
+	t.expect_output("5")
+}
+
+pub func test_a_nullable_func_return_spelling_with_a_nullable_func_return = (ref Tester t) {
+	func make = (out func?(out int)) {
+		return null
+	}
+	var func?(out int) f = make()
+	if f == null {
+		Console.write("null")
+	} else {
+		Console.write("value")
+	}
+	t.expect_output("null")
+}
+
+pub func test_assignment_of_null_clears_a_previously_set_func = (ref Tester t) {
+	func five = (out int) {
+		return 5
+	}
+
+	var func?(out int) f = five
+	if f == null {
+		Console.write("bad")
+	}
+	f = null
+	if f == null {
+		Console.write("cleared")
+	}
+	t.expect_output("cleared")
+}
+
+pub func test_a_real_func_and_null_both_pass_guarded_call_inside = (ref Tester t) {
+	func five = (out int) {
+		return 5
+	}
+
+	func run = (func?(out int) f) {
+		if f != null {
+			Console.write(f().to_string())
+		} else {
+			Console.write("none")
+		}
+	}
+
+	run(five)
+	run(null)
+	t.expect_output("5none")
+}
+
+pub func test_a_nullable_void_result_func_parameter_with_a_lambda_argument = (ref Tester t) {
+	func run = (func?(int) f) {
+		if f != null {
+			f(7)
+		} else {
+			Console.write("none")
+		}
+	}
+
+	run(func(int x) { Console.write(x.to_string()) })
+	run(null)
+	t.expect_output("7none")
+}
+
+pub func test_nested_inside_another_signature = (ref Tester t) {
+	func five = (out int) {
+		return 5
+	}
+
+	func run = (func(func?(out int)) g) {
+		g(five)
+		g(null)
+	}
+
+	func callit = (func?(out int) f) {
+		if f != null {
+			Console.write(f().to_string())
+		}
+	}
+
+	run(callit)
+	t.expect_output("5")
+}
+
+pub func test_class_field_with_a_null_default_guarded_call = (ref Tester t) {
+	mv struct Box {
+		var func?(out int) cb = null
+	}
+
+	func five = (out int) {
+		return 5
+	}
+
+	var b = Box()
+	if b.cb != null {
+		Console.write("bad")
+	}
+	b.cb = five
+	if b.cb != null {
+		Console.write(b.cb().to_string())
+	}
+	t.expect_output("5")
+}
+
+pub func test_value_struct_field_with_a_null_default = (ref Tester t) {
+	struct S {
+		var func?(out int) cb = null
+	}
+
+	func five = (out int) {
+		return 5
+	}
+
+	var s = S()
+	if s.cb != null {
+		Console.write("bad")
+	}
+	s.cb = five
+	Console.write(s.cb().to_string())
+	t.expect_output("5")
+}
+
+pub func test_method_side_optional_callback_the_ts_closenode_shape = (ref Tester t) {
+	mv struct Renderer {
+		var func?(int) close_node = null
+		var closed = 0
+
+		pub func close = (ref self, int node) {
+			if self.close_node != null {
+				self.close_node(node)
+			}
+			self.closed = 1
+		}
+	}
+
+	var r = Renderer()
+	r.close(3)
+	Console.write(r.closed.to_string())
+	t.expect_output("1")
+}
+
+pub func test_calling_a_null_tracked_func_errors = (ref Tester t) {
+	t.expect_error(
+		"var func? (out int) f = null
+		"f()",
+		"variable_may_be_null",
+		2,
+	)
+}
+
+pub func test_null_to_a_non_nullable_func_parameter_errors = (ref Tester t) {
+	t.expect_error(
+		"func run = (func (out int) f) {
+		"	f()
+		"}
+		"run(null)",
+		"type_mismatch",
+		4,
+	)
+}
+
+pub func test_null_to_a_non_nullable_func_local_errors = (ref Tester t) {
+	t.expect_error(
+		"var func (out int) f = null",
+		"type_mismatch",
+		1,
+	)
+}
+
+// Originally used `ref Node?` fields (now disallowed for soundness). Rewritten
+// to use the arena LinkedList: a flat buffer of value+next-index slots with a
+// single owner, so there is no dangling borrow. -1 plays the role of "null".
+pub func test_arena_linked_list_basic = (ref Tester t) {
+	var list = LinkedList<int>()
+	list.add(1)
+	list.add(2)
+	if list.count > 0 {
+		var int a = list.at(0)
+		Console.write("a.value=\{a} ")
+	}
+	if list.count > 1 {
+		var int b = list.at(1)
+		Console.write("b.value=\{b}\n")
+	}
+	t.expect_output("a.value=1 b.value=2\n")
+}
+
+pub func test_arena_linked_list_empty_next_is_1 = (ref Tester t) {
+	var list = LinkedList<int>()
+	list.add(1)
+	if list.next_at(0) == -1 {
+		Console.write("next is null\n")
+	}
+	t.expect_output("next is null\n")
+}
+
+pub func test_ref_struct_param_field_access = (ref Tester t) {
+	struct Point {
+		var int x
+		var int y
+	}
+
+	func printX = (ref Point p) {
+		Console.write("\{p.x}")
+	}
+
+	func main = () {
+		var pt = Point(5, 10)
+		printX(ref pt)
+	}
+	main()
+	t.expect_output("5")
+}
+
+pub func test_ref_struct_param_field_assignment = (ref Tester t) {
+	struct Point {
+		var int x
+		var int y
+	}
+
+	func setX = (ref Point p, int val) {
+		p.x = val
+	}
+
+	func main = () {
+		var pt = Point(0, 0)
+		setX(ref pt, 42)
+		Console.write("\{pt.x}")
+	}
+	main()
+	t.expect_output("42")
+}
+
+pub func test_ref_struct_param_bool_field_in_while = (ref Tester t) {
+	struct Item {
+		var int value
+		var done = false
+	}
+
+	func process = (ref Item i) {
+		while !i.done {
+			Console.write("\{i.value}")
+			i.done = true
+		}
+	}
+
+	func main = () {
+		var x = Item(7)
+		process(ref x)
+	}
+	main()
+	t.expect_output("7")
+}
+
+pub func test_bool_int_fields_distinguish_false_0_from_null = (ref Tester t) {
+	mv struct Config {
+		pub var bool? flag = null
+		pub var int? count = null
+	}
+
+	struct Pair {
+		var bool? on
+		var int? n
+	}
+
+	var c = Config()
+	if c.flag != null { Console.write("FLAG BUG\n") }
+	c.flag = false
+	if c.flag == null { Console.write("FLAG NULL BUG\n") } else { Console.write("flag false\n") }
+	c.count = 0
+	if c.count == null { Console.write("COUNT NULL BUG\n") } else { Console.write("count zero\n") }
+	c.count = null
+	if c.count == null { Console.write("count cleared\n") } else { Console.write("COUNT CLEAR BUG\n") }
+
+	var p = Pair(true, 7)
+	Console.write("p=\{p.on} \{p.n}\n")
+
+	var bool? local = false
+	if local == null { Console.write("LOCAL BUG\n") } else { Console.write("local false\n") }
+	local = null
+	if local == null { Console.write("local cleared\n") }
+	t.expect_output("flag false
+		"count zero
+		"count cleared
+		"p=true 7
+		"local false
+		"local cleared
+	"")
+}
+
+pub func test_nullable_scalar_params_and_returns_round_trip_null = (ref Tester t) {
+	func pass = (int? x, out int?) {
+		return x
+	}
+
+	func is_set = (int? x, out bool) {
+		return x != null
+	}
+
+	func find = (out int?) {
+		return null
+	}
+
+	func or_default = (int? x, out int) {
+		return x ?? 42
+	}
+
+	var a = pass(5)
+	if a == null { Console.write("A BUG\n") } else { Console.write("a=5\n") }
+	var b = pass(null)
+	if b == null { Console.write("b null\n") } else { Console.write("B BUG\n") }
+	Console.write("is_set(5)=\{is_set(5)} is_set(null)=\{is_set(null)}\n")
+	var n = find()
+	if n == null { Console.write("find null\n") } else { Console.write("N BUG\n") }
+	Console.write("or_default(null)=\{or_default(null)}\n")
+	t.expect_output("a=5
+		"b null
+		"is_set(5)=true is_set(null)=false
+		"find null
+		"or_default(null)=42
+	"")
+}
+
+pub func test_nullable_scalar_method_params_and_returns = (ref Tester t) {
+	mv struct Store {
+		pub var int? cached = null
+
+		pub func set = (ref self, int? v) {
+			self.cached = v
+		}
+
+		pub func get = (ref self, out int?) {
+			return self.cached
+		}
+	}
+
+	var s = Store()
+	s.set(9)
+	var got = s.get()
+	if got == null { Console.write("GET BUG\n") } else { Console.write("got=9\n") }
+	s.set(null)
+	var cleared = s.get()
+	if cleared == null { Console.write("cleared\n") } else { Console.write("CLEAR BUG\n") }
+	t.expect_output("got=9\ncleared\n")
+}
+
+pub func test_non_null_literal_initializers_read_back_non_null = (ref Tester t) {
+	var int? g = 5
+	var bool? b = true
+	var int8? s8 = -3
+	var int? n = null
+
+	if g == null { Console.write("G NULL BUG\n") } else { Console.write("g set\n") }
+	if g == 5 { Console.write("g=5\n") } else { Console.write("G VAL BUG\n") }
+	if b == null { Console.write("B NULL BUG\n") } else { Console.write("b set\n") }
+	if b == true { Console.write("b true\n") } else { Console.write("B VAL BUG\n") }
+	if s8 == -3 { Console.write("s8=-3\n") } else { Console.write("S8 BUG\n") }
+	if n == null { Console.write("n null\n") } else { Console.write("N BUG\n") }
+
+	g = 7
+	if g == 7 { Console.write("g=7\n") } else { Console.write("G7 BUG\n") }
+	g = null
+	if g == null { Console.write("g cleared\n") } else { Console.write("GC BUG\n") }
+	b = false
+	if b == null { Console.write("BF NULL BUG\n") } else { Console.write("b false\n") }
+	t.expect_output("g set
+		"g=5
+		"b set
+		"b true
+		"s8=-3
+		"n null
+		"g=7
+		"g cleared
+		"b false
+	"")
+}
+
+pub func test_no_initializer_and_null_globals_stay_null = (ref Tester t) {
+	var int? a
+	var int? z = null
+
+	if a == null { Console.write("a null\n") } else { Console.write("A BUG\n") }
+	if z == null { Console.write("z null\n") } else { Console.write("Z BUG\n") }
+	a = 1
+	if a == 1 { Console.write("a=1\n") } else { Console.write("A1 BUG\n") }
+	t.expect_output("a null\nz null\na=1\n")
+}
+
+pub func test_simple_enum_null_non_null_round_trip = (ref Tester t) {
+	enum Color {
+		case red
+		case green
+		case blue
+	}
+
+	struct Cell {
+		var Color? ink
+	}
+
+	func pick = (out Color?) {
+		return null
+	}
+
+	func first = (out Color?) {
+		return .red
+	}
+
+	func paint = (Color? c, out bool) {
+		return c != null
+	}
+
+	var c = first()
+	if c == null { Console.write("C NULL BUG\n") } else { Console.write("c red\n") }
+	if c == .red { Console.write("c is red\n") } else { Console.write("C VAL BUG\n") }
+	c = null
+	if c == null { Console.write("c cleared\n") } else { Console.write("C CLEAR BUG\n") }
+
+	var p = pick()
+	if p == null { Console.write("p null\n") } else { Console.write("P BUG\n") }
+
+	var cell = Cell(null)
+	if cell.ink == null { Console.write("ink null\n") } else { Console.write("INK BUG\n") }
+	cell.ink = .green
+	if cell.ink == null { Console.write("INK2 BUG\n") } else { Console.write("ink green\n") }
+	var borrowed = cell.ink
+	if borrowed == .green { Console.write("borrowed green\n") } else { Console.write("BORROW BUG\n") }
+
+	Console.write("paint(.blue)=\{paint(.blue)} paint(null)=\{paint(null)}\n")
+
+	var fallback = p ?? .blue
+	if fallback == .blue { Console.write("fallback blue\n") } else { Console.write("FB BUG\n") }
+	t.expect_output("c red
+		"c is red
+		"c cleared
+		"p null
+		"ink null
+		"ink green
+		"borrowed green
+		"paint(.blue)=true paint(null)=false
+		"fallback blue
+	"")
+}
+
+pub func test_bitset_null_non_null_round_trip = (ref Tester t) {
+	bitset Perms {
+		case read
+		case write
+	}
+
+	func grant = (out Perms?) {
+		return Perms.write
+	}
+
+	var g = grant()
+	if g == null { Console.write("G BUG\n") } else { Console.write("g write\n") }
+	if g == Perms.write { Console.write("g is write\n") } else { Console.write("G VAL BUG\n") }
+	g = null
+	if g == null { Console.write("g cleared\n") } else { Console.write("G CLEAR BUG\n") }
+
+	var Perms? checked = null
+	if checked == null { Console.write("checked null\n") } else { Console.write("CK BUG\n") }
+	checked = Perms.read
+	if checked == null { Console.write("CK2 BUG\n") } else { Console.write("checked read\n") }
+	t.expect_output("g write\ng is write\ng cleared\nchecked null\nchecked read\n")
+}
+
+pub func test_container_and_array_elements_distinguish_0_from_null = (ref Tester t) {
+	var l = List<int?>()
+	l.push(0)
+	l.push(null)
+	var Array<int?> a = [0, null]
+	var int?[4] slots
+	slots.set(0, 0)
+	Console.write("\{l.at_or(0, null) == 0} \{l.at_or(1, 5) == null} \{a.at(0) == 0} \{a.at(1) == null} \{slots.at(0) == 0} \{slots.at(1) == null}\n")
+	t.expect_output("true true true true true true\n")
+}
+
+// A nullable local declared in a loop body keeps its value and flag in the
+// slot pair (a call result writes both through the sret buffer), so the
+// per-loop register promotion must not cache the value half in a register.
+pub func test_a_reassigned_int_in_a_loop_body_reads_the_call_s_value = (ref Tester t) {
+	func num = (int i, out int?) {
+		if i > 0 {
+			return i * 10
+		}
+		return null
+	}
+
+	func main = () {
+		var total = 0
+		for i of 0..4 {
+			var c = num(i - 2)
+			if c == null {
+				c = num(i - 1)
+			}
+			if c != null {
+				total += c
+			}
+		}
+		Console.write_line("\{total}")
+	}
+	main()
+	t.expect_output("20\n")
+}
+
+pub func test_assign_from_owned_local_source_read_after_interpolation = (ref Tester t) {
+	func main = () {
+		var string own = "heap" + "!"
+		var string? owns = null
+		owns = own.copy()
+		Console.write("owns=\{owns}\n")
+		Console.write("own=\{own}\n")
+	}
+	main()
+	t.expect_output("owns=heap!\nown=heap!\n")
+}
+
+// NOTE: the direct mv spelling now works on both backends — see the
+// "true mv" tests below. This test pins the deep-copy spelling alongside
+// it (both are leak-free for this shape).
+pub func test_assign_from_owned_local_as_a_true_last_use = (ref Tester t) {
+	func main = () {
+		var string own = "heap" + "!"
+		var string? owns = null
+		// NOTE: the direct mv spelling now works on both backends — see the
+		// "true mv" tests below. This test pins the deep-copy spelling alongside
+		// it (both are leak-free for this shape).
+		owns = own.copy()
+		Console.write("owns=\{owns}\n")
+	}
+	main()
+	t.expect_output("owns=heap!\n")
+}
+
+pub func test_declare_from_owned_local_both_read_after = (ref Tester t) {
+	func main = () {
+		var string own = "heap" + "!"
+		var string? owns = own.copy()
+		Console.write("owns=\{owns}\n")
+		Console.write("own=\{own}\n")
+	}
+	main()
+	t.expect_output("owns=heap!\nown=heap!\n")
+}
+
+pub func test_plain_string_assign_from_folded_concat_local_reused_after = (ref Tester t) {
+	func main = () {
+		var string own = "heap" + "!"
+		var s2 = "x"
+		s2 = own.copy()
+		Console.write("s2=\{s2}\n")
+		Console.write("own=\{own}\n")
+	}
+	main()
+	t.expect_output("s2=heap!\nown=heap!\n")
+}
+
+pub func test_reassign_the_nullable_local_afterwards = (ref Tester t) {
+	func main = () {
+		var string own = "heap" + "!"
+		var string own2 = "second" + "!"
+		var string? owns = null
+		owns = own.copy()
+		owns = own2.copy()
+		Console.write("owns=\{owns}\n")
+		Console.write("own=\{own}\n")
+		Console.write("own2=\{own2}\n")
+	}
+	main()
+	t.expect_output("owns=second!\nown=heap!\nown2=second!\n")
+}
+
+// The NOTE above is stale: the direct mv spellings are leak-free on both
+// backends now. The C backend's declare path deferred the moved-donor
+// splice to the string branch, which transfers only when the donor owns
+// heap (a folded-concat local does NOT trip the transfer predicate — it
+// dups and the donor keeps its own scope-exit free).
+pub func test_declare_from_owned_local_as_a_true_mv = (ref Tester t) {
+	func main = () {
+		var string own = "heap" + "!"
+		var string? owns = mv own
+		Console.write("owns=\{owns}\n")
+	}
+	main()
+	t.expect_output("owns=heap!\n")
+}
+
+pub func test_assign_from_owned_local_as_a_true_mv = (ref Tester t) {
+	func main = () {
+		var string own = "heap" + "!"
+		var string? owns = null
+		owns = mv own
+		Console.write("owns=\{owns}\n")
+	}
+	main()
+	t.expect_output("owns=heap!\n")
+}
+
+pub func test_function_returning_nullable_struct_non_null_path = (ref Tester t) {
+	struct Point {
+		var int x
+		var int y
+	}
+
+	func make = (int x, out Point?) {
+		return Point(x, x * 2)
+	}
+
+	func test = () {
+		var Point? p = make(7)
+		if p != null {
+			Console.write_line("\{p.x}|\{p.y}")
+		}
+	}
+	test()
+	t.expect_output("7|14\n")
+}
+
+pub func test_function_returning_nullable_struct_null_path = (ref Tester t) {
+	struct Point {
+		var int x
+		var int y
+	}
+
+	func maybe = (int x, out Point?) {
+		if x > 0 {
+			return Point(x, x)
+		}
+		return null
+	}
+
+	func test = () {
+		var Point? p = maybe(0)
+		if p != null {
+			Console.write_line("\{p.x}")
+		} else {
+			Console.write_line("null")
+		}
+	}
+	test()
+	t.expect_output("null\n")
+}
+
+pub func test_function_returning_nullable_struct_both_paths_in_sequence = (ref Tester t) {
+	struct Anchor {
+		var int index
+		var bool found
+	}
+
+	func find_anchor = (int target, int max, out Anchor?) {
+		if target < max {
+			return Anchor(target, true)
+		}
+		return null
+	}
+
+	func test = () {
+		var Anchor? a = find_anchor(3, 10)
+		var Anchor? b = find_anchor(20, 10)
+		if a != null {
+			Console.write_line("a at \{a.index}")
+		} else {
+			Console.write_line("a missing")
+		}
+		if b != null {
+			Console.write_line("b at \{b.index}")
+		} else {
+			Console.write_line("b missing")
+		}
+	}
+	test()
+	t.expect_output("a at 3\nb missing\n")
+}
+
+pub func test_nullable_struct_param_null_fresh_value_and_variable_args = (ref Tester t) {
+	struct Point {
+		var int x
+		var int y
+	}
+
+	func use = (Point? p) {
+		if p != null {
+			Console.write_line("\{p.x}")
+		} else {
+			Console.write_line("null")
+		}
+	}
+
+	func test = () {
+		use(null)
+		use(Point(3, 4))
+		var Point? q = Point(9, 16)
+		use(q)
+	}
+	test()
+	t.expect_output("null\n3\n9\n")
+}
+
+pub func test_nullable_struct_param_forwarded_to_another_nullable_param = (ref Tester t) {
+	struct Point {
+		var int x
+		var int y
+	}
+
+	func inner = (Point? p, out int) {
+		if p != null {
+			return p.x
+		}
+		return -1
+	}
+
+	func outer = (Point? p, out int) {
+		return inner(p)
+	}
+
+	func test = () {
+		Console.write_line("\{outer(null)}")
+		Console.write_line("\{outer(Point(42, 0))}")
+	}
+	test()
+	t.expect_output("-1\n42\n")
+}
+
+pub func test_nullable_struct_param_field_access_on_the_param = (ref Tester t) {
+	struct Span {
+		var int start
+		var int len
+	}
+
+	func first = (Span? s, out int) {
+		if s == null {
+			return -1
+		}
+		return s.start
+	}
+
+	func second = (Span? s, out int) {
+		if s == null {
+			return -1
+		}
+		return s.len
+	}
+
+	func test = () {
+		Console.write_line("\{first(null)}")
+		Console.write_line("\{second(null)}")
+		Console.write_line("\{first(Span(5, 3))}")
+		Console.write_line("\{second(Span(5, 3))}")
+	}
+	test()
+	t.expect_output("-1\n-1\n5\n3\n")
+}
+
+pub func test_on_nullable_struct_call_result_non_null_and_null = (ref Tester t) {
+	struct Point {
+		var int x
+		var int y
+	}
+
+	func maybe = (int x, out Point?) {
+		if x > 0 {
+			return Point(x, x * 2)
+		}
+		return null
+	}
+
+	func test = () {
+		var Point a = maybe(5) ?? Point(0, 0)
+		var Point b = maybe(0) ?? Point(99, 99)
+		Console.write_line("\{a.x}|\{a.y}")
+		Console.write_line("\{b.x}|\{b.y}")
+	}
+	test()
+	t.expect_output("5|10\n99|99\n")
+}
+
+pub func test_on_nullable_struct_local_variable = (ref Tester t) {
+	struct Point {
+		var int x
+		var int y
+	}
+
+	func test = () {
+		var Point? p = null
+		var Point a = p ?? Point(7, 8)
+		Console.write_line("\{a.x}|\{a.y}")
+	}
+	test()
+	t.expect_output("7|8\n")
+}
+
+pub func test_null_check_on_nullable_struct_call_result = (ref Tester t) {
+	struct Point {
+		var int x
+		var int y
+	}
+
+	func maybe = (int x, out Point?) {
+		if x > 0 {
+			return Point(x, x)
+		}
+		return null
+	}
+
+	func test = () {
+		if maybe(5) != null {
+			Console.write_line("got one")
+		}
+		if maybe(0) == null {
+			Console.write_line("got none")
+		}
+	}
+	test()
+	t.expect_output("got one\ngot none\n")
+}
+
+// This case pre-dates the param/return fix (it's covered in
+// nullable.test.ts too) — included here as a regression check that
+// the new calling-convention changes didn't disturb field layout.
+pub func test_nullable_struct_field_read_write_through_outer_struct = (ref Tester t) {
+	struct Inner {
+		var int v
+	}
+	struct Outer {
+		var Inner? maybe
+	}
+
+	func test = () {
+		var o = Outer(null)
+		if o.maybe != null {
+			Console.write_line("\{o.maybe.v}")
+		} else {
+			Console.write_line("null")
+		}
+		o.maybe = Inner(42)
+		if o.maybe != null {
+			Console.write_line("\{o.maybe.v}")
+		}
+	}
+	test()
+	t.expect_output("null\n42\n")
+}
+
+// nullable class-field method writes: null-guarded free, owned returns
+pub func test_nullable_class_field_method_writes_null_guarded_free_owned = (ref Tester t) {
+	mv struct Box {
+		var int v
+		func to_string = (self, out string) {
+			return "\{self.v}"
+		}
+	}
+
+	mv struct Wall {
+		mv Box? art = null
+		func set_art = (ref self, mv Box b) {
+			self.art = mv b
+		}
+		func show = (self, out string) {
+			if self.art == null {
+				return "art=null"
+			}
+			return "art=\{self.art.v}"
+		}
+	}
+
+	func main = () {
+		var w = Wall()
+		Console.write("\{w.show()}\n")
+		w.set_art(mv Box(1))
+		Console.write("\{w.show()}\n")
+		w.set_art(mv Box(2))
+		Console.write("\{w.show()}\n")
+	}
+	main()
+	t.expect_output("art=null\nart=1\nart=2\n")
+}
+
+pub func test_fallback_branch_feeds_interpolation_let_and_return = (ref Tester t) {
+	func probe = (string? p, out string) {
+		var s = p ?? "none"
+		return s
+	}
+
+	func main = () {
+		var string? p = null
+		Console.write("a=\{p ?? "none"}\n")
+		Console.write("b=\{probe(null)}\n")
+		var string q = p ?? "fallback"
+		Console.write("c=\{q}\n")
+	}
+	main()
+	t.expect_output("a=none\nb=none\nc=fallback\n")
+}
+
+pub func test_non_null_branch_result_is_independently_owned = (ref Tester t) {
+	func main = () {
+		var string? lit = "lit"
+		var string s1 = lit ?? "none"
+		Console.write("s1=\{s1}\n")
+		Console.write("lit=\{lit ?? "unset"}\n")
+	}
+	main()
+	t.expect_output("s1=lit\nlit=lit\n")
+}
+
+pub func test_null_after_assigning_a_value_reports_not_null = (ref Tester t) {
+	struct Money {
+		var int cents
+	}
+	struct S {
+		var Money? g = null
+	}
+	var s = S()
+	s.g = Money(5)
+	if s.g == null {
+		Console.write("STILL NULL")
+	} else {
+		Console.write("SET OK")
+	}
+	t.expect_output("SET OK")
+}
+
+// nullable field set through ref parameter is visible after the call
+pub func test_nullable_field_set_through_ref_parameter_is_visible_after_the = (ref Tester t) {
+	struct Money {
+		var int cents
+		func to_string = (self, out string) {
+			return "\{self.cents}"
+		}
+	}
+	struct Budget {
+		var Money? goal = null
+	}
+	func set_goal = (ref Budget budget, Money target) {
+		budget.goal = target
+	}
+	func has_goal = (Budget budget, out int) {
+		if budget.goal == null {
+			return 0
+		}
+		return 1
+	}
+	var budget = Budget()
+	set_goal(ref budget, Money(200000))
+	Console.write("\{has_goal(budget)}")
+	t.expect_output("1")
+}
+
+pub func test_null_local_non_null_local_rvalue_receiver_plain_copy = (ref Tester t) {
+	func get = (out string?) {
+		return null
+	}
+	func real = (out string?) {
+		return "abc"
+	}
+	var string? maybe = get()
+	var string? copied = maybe.copy()
+	if copied == null {
+		Console.write("null")
+	} else {
+		Console.write("len:\{copied.length}")
+	}
+	var string? r = real()
+	var string? copied2 = r.copy()
+	if copied2 == null {
+		Console.write(" null")
+	} else {
+		Console.write(" len:\{copied2.length}")
+	}
+	var string? copied3 = real().copy()
+	if copied3 == null {
+		Console.write(" null")
+	} else {
+		Console.write(" len:\{copied3.length}")
+	}
+	var plain = "xy"
+	var string copied4 = plain.copy()
+	Console.write(" plain:\{copied4}")
+	t.expect_output("null len:3 len:3 plain:xy")
+}
+
+pub func test_nullable_container_member_round_trips_null_and_non_null = (ref Tester t) {
+	mv struct MaybeList {
+		mv List<int>? items = null
+	}
+
+	var e = MaybeList()
+	if e.items == null { Console.write("empty null\n") } else { Console.write("EMPTY FULL\n") }
+
+	var l = List<int>()
+	l.push(5)
+	l.push(6)
+	var m = MaybeList()
+	m.items = mv l
+	if m.items == null { Console.write("M NULL\n") } else { Console.write("direct=\{m.items.length}\n") }
+	t.expect_output("empty null\ndirect=2\n")
+}
+
+pub func test_nullable_container_member_through_a_list_of_structs = (ref Tester t) {
+	mv struct Box {
+		mv List<int>? items = null
+	}
+
+	var l = List<int>()
+	l.push(7)
+	var b = Box()
+	b.items = mv l
+
+	var boxes = List<Box>()
+	boxes.push(mv b)
+	var back = boxes.pop()
+	if back.items == null { Console.write("BACK NULL\n") } else { Console.write("back=\{back.items.length}\n") }
+
+	var empty_box = Box()
+	var boxes2 = List<Box>()
+	boxes2.push(mv empty_box)
+	var back2 = boxes2.pop()
+	if back2.items == null { Console.write("back2 null\n") } else { Console.write("BACK2 FULL\n") }
+	t.expect_output("back=1\nback2 null\n")
+}
+
+pub func test_null_and_non_null_nullable_string_members_round_trip = (ref Tester t) {
+	mv struct Rule {
+		mv name = ""
+		mv string? pattern = null
+	}
+
+	func make_rule = (mv string name, mv string? pattern, out Rule) {
+		var r = Rule()
+		r.name = mv name
+		r.pattern = mv pattern
+		return r
+	}
+
+	var r = make_rule("cite", null)
+	Console.write("name=\{r.name}\n")
+	if r.pattern == null { Console.write("pattern null\n") } else { Console.write("PATTERN BUG\n") }
+
+	var s = make_rule("href", "http")
+	Console.write("name=\{s.name}\n")
+	if s.pattern != null { Console.write("pattern=\{s.pattern}\n") }
+	t.expect_output("name=cite\npattern null\nname=href\npattern=http\n")
+}

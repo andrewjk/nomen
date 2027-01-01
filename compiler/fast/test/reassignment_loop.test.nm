@@ -1,0 +1,72 @@
+import System
+import System::Test
+
+pub func test_heap_returning_factory_function = (ref Tester t) {
+	mv struct Box { var int v }
+	mv struct Holder { mv Box c }
+	func mk = (int n, out Holder) {
+		return Holder(mv Box(n))
+	}
+	var h = Holder(mv Box(0))
+	var i = 1
+	while i <= 5 {
+		h = mk(i)
+		i = i + 1
+	}
+	Console.write("\{h.c.v}\n")
+	t.expect_output("5\n")
+}
+
+pub func test_ref_param_reassigned_by_a_function_called_in_a_loop = (ref Tester t) {
+	mv struct Box { var int v }
+	mv struct Holder { mv Box c }
+	func replace = (ref Holder h, int n) {
+		h = Holder(mv Box(n))
+	}
+	var h = Holder(mv Box(0))
+	var i = 1
+	while i <= 5 {
+		replace(ref h, i)
+		i = i + 1
+	}
+	Console.write("\{h.c.v}\n")
+	t.expect_output("5\n")
+}
+
+pub func test_ref_param_reassignment_outside_a_loop_reclaims_the_old_instance = (ref Tester t) {
+	mv struct Box { var int v }
+	mv struct Holder { mv Box c }
+	func replace = (ref Holder h, int n) {
+		h = Holder(mv Box(n))
+	}
+	var h = Holder(mv Box(0))
+	replace(ref h, 7)
+	Console.write("\{h.c.v}\n")
+	t.expect_output("7\n")
+}
+
+pub func test_string_reassignment_in_a_loop = (ref Tester t) {
+	var s = "start"
+	var i = 1
+	while i <= 3 {
+		s = "iter\{i}"
+		i = i + 1
+	}
+	Console.write("\{s}\n")
+	t.expect_output("iter3\n")
+}
+
+pub func test_constructor_reassignment_in_a_nested_if_inside_a_loop = (ref Tester t) {
+	mv struct Box { var int v }
+	mv struct Holder { mv Box c }
+	var h = Holder(mv Box(0))
+	var i = 1
+	while i <= 5 {
+		if i > 2 {
+			h = Holder(mv Box(i))
+		}
+		i = i + 1
+	}
+	Console.write("\{h.c.v}\n")
+	t.expect_output("5\n")
+}

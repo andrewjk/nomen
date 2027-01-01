@@ -1,0 +1,496 @@
+import System
+import System::Test
+
+pub func test_vector_loops_with_ifs_match_one_element_at_a_time = (ref Tester t) {
+	mv struct Cloud {
+		mv x = List<float>()
+		mv v = List<float>()
+	}
+	func bounce = (ref Cloud c, float dt) {
+		var i = 0
+		while i < c.x.length && i < c.v.length; i += 1 {
+			c.x.set(i, c.x.at(i) + c.v.at(i) * dt)
+			if c.x.at(i) < 0.0 || c.x.at(i) > 1.0 {
+				c.v.set(i, 0.0 - c.v.at(i))
+			}
+		}
+	}
+	func ordered = (ref List<float> a, ref List<float> b) {
+		var i = 0
+		while i < a.length && i < b.length; i += 1 {
+			var code = 0.0
+			if a.at(i) < b.at(i) {
+				code = 1.0
+			}
+			if a.at(i) <= b.at(i) {
+				code = code + 2.0
+			}
+			if a.at(i) == b.at(i) {
+				code = code + 4.0
+			}
+			if a.at(i) != b.at(i) {
+				code = code + 8.0
+			}
+			if !(a.at(i) > b.at(i)) {
+				code = code + 16.0
+			}
+			a.set(i, code)
+			b.set(i, b.at(i))
+		}
+	}
+	func masks = (ref List<int> a, List<int> b, int k) {
+		var i = 0
+		while i < a.length && i < b.length; i += 1 {
+			if b.at(i) > k && a.at(i) != 3 {
+				a.set(i, a.at(i) - b.at(i))
+			} else {
+				a.set(i, a.at(i) ^ k)
+			}
+		}
+	}
+	func scaled = (ref Array<float> a, float[] b, float k) {
+		var i = 0
+		while i < a.length && i < b.length; i += 1 {
+			a.set(i, a.at(i) * k + b.at(i))
+		}
+	}
+	func shifted = (ref List<int> a) {
+		var i = 0
+		while i + 1 < a.length; i += 1 {
+			a.set(i, a.at(i + 1) - a.at(i))
+		}
+	}
+	var zero = 0.0
+	for i of 0..3 {
+		zero = zero * 2.0
+	}
+	const nan = zero / zero
+	for n of 0..19 {
+		var u = Array.with(0.5, n)
+		const float[] w = [1.0, 2.0, 3.0, 4.0, 5.0, 6.0, 7.0, 8.0, 9.0, 10.0, 11.0]
+		scaled(ref u, w, 3.0)
+		var sum = 0.0
+		for i of 0..u.length {
+			sum = sum * 1.5 + u.at(i)
+		}
+		Console.write("\{sum} ")
+	}
+	Console.write_line("")
+	for n of 7..20 {
+		var c = Cloud()
+		var a = List<float>()
+		var b = List<float>()
+		var p = List<int>()
+		var q = List<int>()
+		for i of 0..n {
+			c.x.push((i as float) / 16.0)
+			c.v.push((i as float) - 8.0)
+			p.push(i % 5)
+			q.push(i * 3 - 20)
+		}
+		for i of 0..n {
+			b.push(1.0)
+			if i % 4 == 1 {
+				a.push(nan)
+			} else {
+				a.push((i % 3) as float)
+			}
+		}
+		bounce(ref c, 0.125)
+		ordered(ref a, ref b)
+		masks(ref p, q, 2)
+		shifted(ref p)
+		var sum = 0.0
+		for i of 0..c.x.length {
+			sum = sum * 1.5 + c.x.at(i)
+		}
+		for i of 0..c.v.length {
+			sum = sum * 1.5 + c.v.at(i)
+		}
+		var codes = 0.0
+		for i of 0..a.length {
+			codes = codes * 3.0 + a.at(i)
+		}
+		var hash = 0
+		for i of 0..p.length {
+			hash = hash * 7 + p.at(i)
+		}
+		Console.write_line("\{sum} \{codes} \{hash}")
+	}
+	t.expect_output("0.0 2.5 7.25 15.375 28.5625 49.34375 81.515625 130.7734375 205.66015625 318.990234375 489.9853515625 747.47802734375 1121.717041015625 1683.0755615234375 2525.1133422851562 3788.1700134277344 5682.755020141602 8524.632530212402 12787.448795318604 
+		"-185.3734893798828 27189.0 71158
+		"-562.3547554016113 81589.0 498064
+		"-1473.7366762161255 244775.0 3486456
+		"-3616.7530415058136 734349.0 24405154
+		"-8572.99433118105 2203069.0 170836040
+		"-19925.359788492322 6609215.0 1195852324
+		"-45747.00218157843 19827672.0 8370966324
+		"-104244.43215845991 59483040.0 58596764472
+		"-236433.13312695106 178449128.0 410177351146
+		"-534669.6330345946 535347411.0 2871241458074
+		"-1206856.8130912655 1606042255.0 20098690206652
+		"-2720916.932872982 4818126789.0 140690831446710
+		"-6129870.846999402 14454380394.0 984835820127384
+	"")
+}
+
+// Output tests build without `optimize`, which leaves most of these loops'
+// variables in slots, where nothing vectorises.
+pub func test_vectorize_a_release_build_of_those_loops_has_no_errors = (ref Tester t) {
+	mv struct Cloud {
+		mv x = List<float>()
+		mv v = List<float>()
+	}
+	func bounce = (ref Cloud c, float dt) {
+		var i = 0
+		while i < c.x.length && i < c.v.length; i += 1 {
+			c.x.set(i, c.x.at(i) + c.v.at(i) * dt)
+			if c.x.at(i) < 0.0 || c.x.at(i) > 1.0 {
+				c.v.set(i, 0.0 - c.v.at(i))
+			}
+		}
+	}
+	func ordered = (ref List<float> a, ref List<float> b) {
+		var i = 0
+		while i < a.length && i < b.length; i += 1 {
+			var code = 0.0
+			if a.at(i) < b.at(i) {
+				code = 1.0
+			}
+			if a.at(i) <= b.at(i) {
+				code = code + 2.0
+			}
+			if a.at(i) == b.at(i) {
+				code = code + 4.0
+			}
+			if a.at(i) != b.at(i) {
+				code = code + 8.0
+			}
+			if !(a.at(i) > b.at(i)) {
+				code = code + 16.0
+			}
+			a.set(i, code)
+			b.set(i, b.at(i))
+		}
+	}
+	func masks = (ref List<int> a, List<int> b, int k) {
+		var i = 0
+		while i < a.length && i < b.length; i += 1 {
+			if b.at(i) > k && a.at(i) != 3 {
+				a.set(i, a.at(i) - b.at(i))
+			} else {
+				a.set(i, a.at(i) ^ k)
+			}
+		}
+	}
+	func scaled = (ref Array<float> a, float[] b, float k) {
+		var i = 0
+		while i < a.length && i < b.length; i += 1 {
+			a.set(i, a.at(i) * k + b.at(i))
+		}
+	}
+	func shifted = (ref List<int> a) {
+		var i = 0
+		while i + 1 < a.length; i += 1 {
+			a.set(i, a.at(i + 1) - a.at(i))
+		}
+	}
+
+	func main = () {
+		var zero = 0.0
+		for i of 0..3 {
+			zero = zero * 2.0
+		}
+		const nan = zero / zero
+		for n of 0..19 {
+			var u = Array.with(0.5, n)
+			const float[] w = [1.0, 2.0, 3.0, 4.0, 5.0, 6.0, 7.0, 8.0, 9.0, 10.0, 11.0]
+			scaled(ref u, w, 3.0)
+			var sum = 0.0
+			for i of 0..u.length {
+				sum = sum * 1.5 + u.at(i)
+			}
+			Console.write("\{sum} ")
+		}
+		Console.write_line("")
+		for n of 7..20 {
+			var c = Cloud()
+			var a = List<float>()
+			var b = List<float>()
+			var p = List<int>()
+			var q = List<int>()
+			for i of 0..n {
+				c.x.push((i as float) / 16.0)
+				c.v.push((i as float) - 8.0)
+				p.push(i % 5)
+				q.push(i * 3 - 20)
+			}
+			for i of 0..n {
+				b.push(1.0)
+				if i % 4 == 1 {
+					a.push(nan)
+				} else {
+					a.push((i % 3) as float)
+				}
+			}
+			bounce(ref c, 0.125)
+			ordered(ref a, ref b)
+			masks(ref p, q, 2)
+			shifted(ref p)
+			var sum = 0.0
+			for i of 0..c.x.length {
+				sum = sum * 1.5 + c.x.at(i)
+			}
+			for i of 0..c.v.length {
+				sum = sum * 1.5 + c.v.at(i)
+			}
+			var codes = 0.0
+			for i of 0..a.length {
+				codes = codes * 3.0 + a.at(i)
+			}
+			var hash = 0
+			for i of 0..p.length {
+				hash = hash * 7 + p.at(i)
+			}
+			Console.write_line("\{sum} \{codes} \{hash}")
+		}
+	}
+	main()
+	t.expect_output("0.0 2.5 7.25 15.375 28.5625 49.34375 81.515625 130.7734375 205.66015625 318.990234375 489.9853515625 747.47802734375 1121.717041015625 1683.0755615234375 2525.1133422851562 3788.1700134277344 5682.755020141602 8524.632530212402 12787.448795318604 
+		"-185.3734893798828 27189.0 71158
+		"-562.3547554016113 81589.0 498064
+		"-1473.7366762161255 244775.0 3486456
+		"-3616.7530415058136 734349.0 24405154
+		"-8572.99433118105 2203069.0 170836040
+		"-19925.359788492322 6609215.0 1195852324
+		"-45747.00218157843 19827672.0 8370966324
+		"-104244.43215845991 59483040.0 58596764472
+		"-236433.13312695106 178449128.0 410177351146
+		"-534669.6330345946 535347411.0 2871241458074
+		"-1206856.8130912655 1606042255.0 20098690206652
+		"-2720916.932872982 4818126789.0 140690831446710
+		"-6129870.846999402 14454380394.0 984835820127384
+	"")
+}
+
+pub func test_totals_over_integers_match_one_element_at_a_time = (ref Tester t) {
+	func totals = (List<int> a, int k) {
+		var sum = k
+		var most = k
+		var least = k
+		var bits = 0
+		for x of a {
+			sum += x
+			if x > most {
+				most = x
+			}
+			if x < least {
+				least = x
+			}
+			bits = bits ^ x
+		}
+		Console.write("\{sum} \{most} \{least} \{bits} ")
+	}
+	func counts = (Array<int> a, Array<int> b, int k) {
+		var both = 0
+		var net = 0
+		var i = 0
+		while i < a.length && i < b.length; i += 1 {
+			const x = a.at(i)
+			const y = b.at(i)
+			if x > k && y != 3 {
+				both += 1
+			}
+			if x > k {
+				net += y
+			} else {
+				net -= x
+			}
+		}
+		Console.write("\{both} \{net} ")
+	}
+	func shift_sum = (ref Array<int> a, int k) {
+		var s = 0
+		for i of 0..a.length {
+			s += a.at(i)
+			a.set(i, a.at(i) + k)
+		}
+		Console.write_line("\{s} \{a.at_or(0, 0)}")
+	}
+	for n of 0..40 {
+		if n < 3 || n > 13 && n < 19 || n > 30 && n < 35 {
+			var a = List<int>()
+			var b = Array.with(0, n)
+			var c = Array.with(0, n)
+			for i of 0..n {
+				a.push((i * 37) % 23 - 11)
+				if i < b.length {
+					b.set(i, (i * 7) % 5)
+				}
+				if i < c.length {
+					c.set(i, (i * 41) % 29 - 9)
+				}
+			}
+			totals(a, 2)
+			counts(c, b, 3)
+			shift_sum(ref c, 5)
+		}
+	}
+	t.expect_output("2 2 2 0 0 0 0 0
+		"-9 2 -11 -11 0 9 -9 -4
+		"-6 3 -11 -10 0 6 -6 -4
+		"-5 10 -11 -1 5 40 67 -4
+		"-4 10 -11 -2 5 43 81 -4
+		"-12 10 -11 6 5 46 78 -4
+		"-6 10 -11 0 6 48 87 -4
+		"-9 10 -11 -3 6 56 79 -4
+		"-16 11 -11 6 11 85 139 -4
+		"-7 11 -11 15 12 87 154 -4
+		"-7 11 -11 15 12 89 152 -4
+		"-16 11 -11 -8 13 90 162 -4
+	"")
+}
+
+pub func test_vectorize_a_release_build_of_the_totals_has_no_errors = (ref Tester t) {
+	func totals = (List<int> a, int k) {
+		var sum = k
+		var most = k
+		var least = k
+		var bits = 0
+		for x of a {
+			sum += x
+			if x > most {
+				most = x
+			}
+			if x < least {
+				least = x
+			}
+			bits = bits ^ x
+		}
+		Console.write("\{sum} \{most} \{least} \{bits} ")
+	}
+	func counts = (Array<int> a, Array<int> b, int k) {
+		var both = 0
+		var net = 0
+		var i = 0
+		while i < a.length && i < b.length; i += 1 {
+			const x = a.at(i)
+			const y = b.at(i)
+			if x > k && y != 3 {
+				both += 1
+			}
+			if x > k {
+				net += y
+			} else {
+				net -= x
+			}
+		}
+		Console.write("\{both} \{net} ")
+	}
+	func shift_sum = (ref Array<int> a, int k) {
+		var s = 0
+		for i of 0..a.length {
+			s += a.at(i)
+			a.set(i, a.at(i) + k)
+		}
+		Console.write_line("\{s} \{a.at_or(0, 0)}")
+	}
+
+	func main = () {
+		for n of 0..40 {
+			if n < 3 || n > 13 && n < 19 || n > 30 && n < 35 {
+				var a = List<int>()
+				var b = Array.with(0, n)
+				var c = Array.with(0, n)
+				for i of 0..n {
+					a.push((i * 37) % 23 - 11)
+					if i < b.length {
+						b.set(i, (i * 7) % 5)
+					}
+					if i < c.length {
+						c.set(i, (i * 41) % 29 - 9)
+					}
+				}
+				totals(a, 2)
+				counts(c, b, 3)
+				shift_sum(ref c, 5)
+			}
+		}
+	}
+	main()
+	t.expect_output("2 2 2 0 0 0 0 0
+		"-9 2 -11 -11 0 9 -9 -4
+		"-6 3 -11 -10 0 6 -6 -4
+		"-5 10 -11 -1 5 40 67 -4
+		"-4 10 -11 -2 5 43 81 -4
+		"-12 10 -11 6 5 46 78 -4
+		"-6 10 -11 0 6 48 87 -4
+		"-9 10 -11 -3 6 56 79 -4
+		"-16 11 -11 6 11 85 139 -4
+		"-7 11 -11 15 12 87 154 -4
+		"-7 11 -11 15 12 89 152 -4
+		"-16 11 -11 -8 13 90 162 -4
+	"")
+}
+
+pub func test_a_total_of_1_x_adds_the_low_bits = (ref Tester t) {
+	func odd = (ref Array<uint> a, out uint) {
+		var total = 0 as uint
+		var i = 0
+		while i < a.length; i += 1 {
+			total += (1 as uint) & a.at(i)
+		}
+		return total
+	}
+	func fixed = (ref Array<uint> a, out uint) {
+		var total = 0 as uint
+		var i = 0
+		while i < a.length; i += 1 {
+			total += ((1 as uint) & (3 as uint)) + a.at(i)
+			a.set(i, a.at(i) + (1 as uint))
+		}
+		return total
+	}
+
+	for n of 15..19 {
+		var a = Array.with(0 as uint, n)
+		for i of 0..a.length {
+			a.set(i, i as uint)
+		}
+		Console.write("\{odd(ref a)} \{fixed(ref a)} ")
+	}
+	t.expect_output("7 120 8 136 8 153 9 171 ")
+}
+
+pub func test_vectorize_only_a_comparison_s_mask_is_taken_away_from_a_total = (ref Tester t) {
+	func odd = (ref Array<uint> a, out uint) {
+		var total = 0 as uint
+		var i = 0
+		while i < a.length; i += 1 {
+			total += (1 as uint) & a.at(i)
+		}
+		return total
+	}
+	func fixed = (ref Array<uint> a, out uint) {
+		var total = 0 as uint
+		var i = 0
+		while i < a.length; i += 1 {
+			total += ((1 as uint) & (3 as uint)) + a.at(i)
+			a.set(i, a.at(i) + (1 as uint))
+		}
+		return total
+	}
+
+	func main = () {
+
+		for n of 15..19 {
+			var a = Array.with(0 as uint, n)
+			for i of 0..a.length {
+				a.set(i, i as uint)
+			}
+			Console.write("\{odd(ref a)} \{fixed(ref a)} ")
+		}
+	}
+	main()
+	t.expect_output("7 120 8 136 8 153 9 171 ")
+}

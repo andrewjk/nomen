@@ -1,0 +1,86 @@
+import System
+import System::Test
+
+pub func test_same_named_nested_helpers_with_different_signatures = (ref Tester tester) {
+	func first = () {
+		func work = (uint64 arg) {
+			Console.write_line("first \{arg}")
+		}
+		async {
+			var t = Thread(work(1)).start()
+			t.wait()
+		}
+	}
+
+	func second = () {
+		func work = (Channel<uint64> ch, uint64 n) {
+			ch.send(n)
+		}
+		const ch = Channel<uint64>()
+		async {
+			Thread(work(ch, 3)).start()
+			Thread(work(ch, 4)).start()
+		}
+		const v = ch.receive() !! 0
+		const w = ch.receive() !! 0
+		Console.write_line("second \{v + w}")
+	}
+
+	func third = () {
+		func work = (string s, out string) {
+			return s + "!"
+		}
+		async {
+			var t = Thread(work("hi")).start()
+			Console.write_line("third " + (t.result() !! ""))
+		}
+	}
+
+	func main = () {
+		first()
+		second()
+		third()
+	}
+	main()
+	tester.expect_output("first 1\nsecond 7\nthird hi!\n")
+}
+
+pub func test_nested_helper_returning_a_value_through_a_coroutine = (ref Tester t) {
+	func work = (uint64 n, out uint64) {
+		return n * 2
+	}
+
+	async {
+		var f = Coroutine(work(21)).start()
+		Console.write_line("\{f.result_uint64()}")
+	}
+	t.expect_output("42\n")
+}
+
+pub func test_nested_producer_and_consumer_on_a_channel = (ref Tester t) {
+	func produce = (Channel<int> ch) {
+		ch.send(40)
+		ch.send(2)
+		ch.close()
+	}
+
+	func consume = (Channel<int> ch, out int) {
+		var total = 0
+		var open = true
+		while open {
+			match ch.receive() {
+				case .ok(v) -> total += v
+				case .fail(_) -> open = false
+			}
+		}
+		return total
+	}
+
+	var ch = Channel<int>()
+	async {
+		var c = Thread(consume(ch)).start()
+		Thread(produce(ch)).start()
+		Console.write_line("total: \{c.result() !! 0}")
+	}
+	t.expect_output("total: 42\n")
+}

@@ -1,0 +1,1289 @@
+import System
+import System::Test
+
+pub func test_read_a_field_through_a_ref_alias = (ref Tester t) {
+	mv struct Cell { var int v }
+	var p = Box<Cell>(Cell(1))
+	ref Box<Cell> q = p
+	Console.write("\{q.v}")
+	t.expect_output("1")
+}
+
+pub func test_mutate_through_a_ref_alias_is_visible_through_the_owner = (ref Tester t) {
+	mv struct Cell { var int v }
+	var p = Box<Cell>(Cell(1))
+	ref Box<Cell> q = p
+	q.v = 5
+	Console.write("\{q.v} \{p.v}")
+	t.expect_output("5 5")
+}
+
+pub func test_mutate_through_a_ref_alias_via_a_method_call = (ref Tester t) {
+	mv struct Cell {
+		var int v
+		func bump = (ref self) {
+			self.v = self.v + 1
+		}
+	}
+	var p = Box<Cell>(Cell(1))
+	ref Box<Cell> q = p
+	q.bump()
+	q.bump()
+	Console.write("\{p.v}")
+	t.expect_output("3")
+}
+
+pub func test_a_ref_alias_declared_in_a_nested_scope_mutates_the_owner = (ref Tester t) {
+	mv struct Cell { var int v }
+	var p = Box<Cell>(Cell(1))
+	if true {
+		ref Box<Cell> q = p
+		q.v = 7
+	}
+	Console.write("\{p.v}")
+	t.expect_output("7")
+}
+
+// a ref alias declared in a loop body mutates the owner each iteration
+pub func test_a_ref_alias_declared_in_a_loop_body_mutates_the_owner_each = (ref Tester t) {
+	mv struct Cell { var int v }
+	var p = Box<Cell>(Cell(0))
+	for i of 0..5 {
+		ref Box<Cell> q = p
+		q.v = q.v + 1
+	}
+	Console.write("\{p.v}")
+	t.expect_output("5")
+}
+
+pub func test_two_aliases_share_one_instance = (ref Tester t) {
+	mv struct Cell { var int v }
+	var p = Box<Cell>(Cell(1))
+	ref Box<Cell> q = p
+	ref Box<Cell> r = p
+	q.v = 4
+	r.v = r.v + 1
+	Console.write("\{p.v}")
+	t.expect_output("5")
+}
+
+pub func test_reassigning_the_owner_leaves_the_alias_on_the_old_instance = (ref Tester t) {
+	t.expect_error(
+		"mv struct Cell { var int v }
+		"	var Box<Cell> p = Box<Cell>(Cell(1))
+		"	ref Box<Cell> q = p
+		"	p = Box<Cell>(Cell(2))
+		"	Console.write(\"\\{q.v} \\{p.v}\")",
+		"borrow_invalidated_mutation",
+		5,
+	)
+}
+
+pub func test_a_ref_alias_may_alias_a_field_borrow = (ref Tester t) {
+	mv struct Cell { var int v }
+	mv struct Holder {
+		mv Box<Cell> c
+	}
+	var h = Holder(mv Box<Cell>(Cell(6)))
+	ref Box<Cell> q = h.c
+	q.v = q.v + 1
+	Console.write("\{h.c.v}")
+	t.expect_output("7")
+}
+
+pub func test_a_root_scope_ref_alias_is_readable_in_main_and_at_the_root = (ref Tester t) {
+	t.expect_error(
+		"import System
+		"mv struct Cell { var int v }
+		"var Box<Cell> p = Box<Cell>(Cell(1))
+		"ref Box<Cell> q = p
+		"Console.write(\"\\{q.v} \\{p.v}\\n\")
+		"pub func main = () {
+		"	Console.write(\"\\{q.v}\")
+		"}",
+		"expected_declaration",
+		5,
+	)
+}
+
+// mv transfer (prefix form) invalidates the source and destroys once
+pub func test_mv_transfer_prefix_form_invalidates_the_source_and_destroys_once = (ref Tester t) {
+	mv struct Cell {
+		var int v
+		func #destroy = (ref self) {
+			Console.write("D")
+		}
+	}
+	var p = Box<Cell>(Cell(1))
+	mv Box<Cell> r = p
+	Console.write("\{r.v}\n")
+	t.expect_output("1\nD")
+}
+
+pub func test_mv_transfer_of_a_mv_value_struct_prefix_form = (ref Tester t) {
+	mv struct H {
+		mv List<int> items
+	}
+	var p = H(List<int>())
+	p.items.push(42)
+	mv H q = p
+	const int v = q.items.pop()
+	Console.write("\{v}")
+	t.expect_output("42")
+}
+
+pub func test_a_ref_binding_is_destroyed_exactly_once_with_its_owner = (ref Tester t) {
+	mv struct Cell {
+		var int v
+		func #destroy = (ref self) {
+			Console.write("D")
+		}
+	}
+	var p = Box<Cell>(Cell(1))
+	ref Box<Cell> q = p
+	Console.write("x\n")
+	t.expect_output("x\nD")
+}
+
+pub func test_a_user_type_s_at_reads_its_own_result_as_a_receiver = (ref Tester t) {
+	struct Cell {
+		var v = 7
+	}
+	struct Shelf {
+		var base = 0
+		func at = (self, int i, out Cell) {
+			var c = Cell()
+			c.v = self.base + i + 7
+			return c
+		}
+		func slot_ptr = (self, int i, out int) {
+			return 42
+		}
+	}
+
+	func main = () {
+		const s = Shelf()
+		Console.write_line("\{s.at(1).v}")
+	}
+	main()
+	t.expect_output("8\n")
+}
+
+pub func test_mutation_through_a_ref_requires_a_var_source_a3_1 = (ref Tester t) {
+	t.expect_error(
+		"import System
+		"mv struct Cell { var int v }
+		"const Box<Cell> p = Box<Cell>(Cell(1))
+		"ref Box<Cell> q = p
+		"q.v = 5",
+		"expected_declaration",
+		5,
+	)
+}
+
+pub func test_re_pointing_a_ref_alias_adopts_the_assignment_into_its_own_slot = (ref Tester t) {
+	t.expect_compiles(
+		"mv struct Cell { var int v }
+		"var Box<Cell> p = Box<Cell>(Cell(1))
+		"ref Box<Cell> q = p
+		"q = Box<Cell>(Cell(3))",
+	)
+}
+
+pub func test_ref_over_a_copying_element_read_names_at_i = (ref Tester t) {
+	t.expect_error(
+		"import System
+		"
+		"mv struct Header {
+		"	mv name = \"\"
+		"}
+		"var hs = List<Header>()
+		"hs.push(Header())
+		"ref h = hs.at_or_panic(0)",
+		"expected_declaration",
+		7,
+	)
+}
+
+pub func test_adoption_diverges_the_alias_from_the_owner_no_leak = (ref Tester t) {
+	mv struct Cell { var int v }
+
+	var p = Box<Cell>(Cell(1))
+	ref Box<Cell> q = p
+	q = Box<Cell>(Cell(3))
+	q.v = 30
+	Console.write("\{p.v} \{q.v}")
+	t.expect_output("1 30")
+}
+
+pub func test_mutation_after_adoption_needs_no_var_source_own_instance = (ref Tester t) {
+	t.expect_error(
+		"mv struct Cell { var int v }
+		"
+		"const Box<Cell> p = Box<Cell>(Cell(1))
+		"ref Box<Cell> q = p
+		"q = Box<Cell>(Cell(3))
+		"q.v = 30
+		"Console.write(\"\\{p.v} \\{q.v}\")",
+		"cannot_mutate_field",
+		5,
+	)
+}
+
+pub func test_adopted_instances_are_reclaimed_across_loop_re_points = (ref Tester t) {
+	mv struct Cell { var int v }
+
+	var p = Box<Cell>(Cell(1))
+	ref Box<Cell> q = p
+	var i = 0
+	while i < 3; i += 1 {
+		q = Box<Cell>(Cell(10 + i))
+		Console.write("\{q.v}")
+	}
+	Console.write("\{p.v}")
+	t.expect_output("1011121")
+}
+
+pub func test_read_a_field_through_a_ref_class_param = (ref Tester t) {
+	mv struct Box { var int v }
+	func readv = (ref Box b, out int) {
+		return b.v
+	}
+	var a = Box(5)
+	var int r = readv(ref a)
+	Console.write("\{r}")
+	t.expect_output("5")
+}
+
+pub func test_write_a_field_through_a_ref_class_param = (ref Tester t) {
+	mv struct Box { var int v }
+	func setv = (ref Box b, int n) {
+		b.v = n
+	}
+	var a = Box(5)
+	setv(ref a, 9)
+	Console.write("\{a.v}")
+	t.expect_output("9")
+}
+
+pub func test_reassign_a_ref_class_param_then_read_a_field_of_the_new_instance = (ref Tester t) {
+	mv struct Box { var int v }
+	mv struct Holder { mv Box c }
+	func replace = (ref Holder h, int n) {
+		h = Holder(mv Box(n))
+	}
+	var h = Holder(mv Box(0))
+	replace(ref h, 7)
+	replace(ref h, 8)
+	Console.write("\{h.c.v}\n")
+	t.expect_output("8\n")
+}
+
+pub func test_ref_class_param_with_owned_field_reassigned_in_a_loop = (ref Tester t) {
+	mv struct Box { var int v }
+	mv struct Holder { mv Box c }
+	func replace = (ref Holder h, int n) {
+		h = Holder(mv Box(n))
+	}
+	var h = Holder(mv Box(0))
+	var i = 1
+	while i <= 4 {
+		replace(ref h, i)
+		i = i + 1
+	}
+	Console.write("\{h.c.v}\n")
+	t.expect_output("4\n")
+}
+
+pub func test_method_call_on_a_ref_class_param_persists_mutation = (ref Tester t) {
+	mv struct Counter {
+		var count = 0
+		pub func bump = (ref self) {
+			self.count = self.count + 1
+		}
+	}
+	func run = (ref Counter c) {
+		c.bump()
+		c.bump()
+		c.bump()
+	}
+	var counter = Counter()
+	run(ref counter)
+	Console.write("\{counter.count}\n")
+	t.expect_output("3\n")
+}
+
+pub func test_field_mutation_through_a_forwarded_ref_class_param = (ref Tester t) {
+	mv struct Box { var int v }
+	func inner = (ref Box b) {
+		b.v = 9
+	}
+	func outer = (ref Box b) {
+		inner(ref b)
+	}
+	var a = Box(5)
+	outer(ref a)
+	Console.write("\{a.v}\n")
+	t.expect_output("9\n")
+}
+
+pub func test_reassignment_through_a_forwarded_ref_class_param_propagates = (ref Tester t) {
+	mv struct Box { var int v }
+	func inner = (ref Box b) {
+		b = Box(9)
+	}
+	func outer = (ref Box b) {
+		inner(ref b)
+	}
+	var a = Box(5)
+	outer(ref a)
+	Console.write("\{a.v}\n")
+	t.expect_output("9\n")
+}
+
+pub func test_read_forwarded_ref_param_after_the_callee_reassigned_it = (ref Tester t) {
+	mv struct Box { var int v }
+	func inner = (ref Box b) {
+		b = Box(42)
+	}
+	func outer = (ref Box b) {
+		inner(ref b)
+		Console.write("\{b.v}\n")
+	}
+	var a = Box(5)
+	outer(ref a)
+	Console.write("\{a.v}\n")
+	t.expect_output("42\n42\n")
+}
+
+pub func test_field_mutation_through_a_forwarded_ref_class_param_to_a_method = (ref Tester t) {
+	mv struct Box { var int v }
+	mv struct Mutator {
+		func bump = (self, ref Box b) {
+			b.v = b.v + 1
+		}
+	}
+	func outer = (ref Box b) {
+		var m = Mutator()
+		m.bump(ref b)
+	}
+	var a = Box(5)
+	outer(ref a)
+	Console.write("\{a.v}\n")
+	t.expect_output("6\n")
+}
+
+// reassignment through a forwarded ref class param to a method propagates
+pub func test_reassignment_through_a_forwarded_ref_class_param_to_a_method = (ref Tester t) {
+	mv struct Box { var int v }
+	mv struct Mutator {
+		func replace = (self, ref Box b) {
+			b = Box(9)
+		}
+	}
+	func outer = (ref Box b) {
+		var m = Mutator()
+		m.replace(ref b)
+	}
+	var a = Box(5)
+	outer(ref a)
+	Console.write("\{a.v}\n")
+	t.expect_output("9\n")
+}
+
+pub func test_read_forwarded_ref_param_after_the_method_reassigned_it = (ref Tester t) {
+	mv struct Box { var int v }
+	mv struct Mutator {
+		func replace = (self, ref Box b) {
+			b = Box(42)
+		}
+	}
+	func outer = (ref Box b) {
+		var m = Mutator()
+		m.replace(ref b)
+		Console.write("\{b.v}\n")
+	}
+	var a = Box(5)
+	outer(ref a)
+	Console.write("\{a.v}\n")
+	t.expect_output("42\n42\n")
+}
+
+// mutation through the dispatched ref param lands in the caller's local
+pub func test_mutation_through_the_dispatched_ref_param_lands_in_the_caller_s = (ref Tester t) {
+	mv struct State {
+		var v = 0
+	}
+	trait Visitor {
+		func visit = (self, ref State s)
+	}
+	struct Inc: Visitor {
+		func visit = (self, ref State s) {
+			s.v += 1
+		}
+	}
+	var Visitor v = Inc()
+	var s = State()
+	v.visit(ref s)
+	Console.write("\{s.v}")
+	t.expect_output("1")
+}
+
+// mutation through the dispatched ref param lands in the caller's local
+pub func test_mutation_through_the_dispatched_ref_param_lands_in_the_caller_s_2 = (ref Tester t) {
+	mv struct State {
+		var v = 0
+	}
+	trait Visitor {
+		func visit = (self, ref State s)
+	}
+	struct Inc: Visitor {
+		func visit = (self, ref State s) {
+			s.v += 1
+		}
+	}
+	var Visitor v = Inc()
+	var s = State()
+	v.visit(ref s)
+	Console.write("\{s.v}")
+	t.expect_output("1")
+}
+
+pub func test_reassignment_through_the_dispatched_ref_param_propagates = (ref Tester t) {
+	mv struct State {
+		var int v
+	}
+	trait Visitor {
+		func visit = (self, ref State s)
+	}
+	struct New: Visitor {
+		func visit = (self, ref State s) {
+			s = State(9)
+		}
+	}
+	var Visitor v = New()
+	var s = State(1)
+	v.visit(ref s)
+	Console.write("\{s.v}")
+	t.expect_output("9")
+}
+
+pub func test_lending_an_element_of_self_checks_cleanly = (ref Tester t) {
+	t.expect_compiles(
+		"import System
+		"mv struct Shelf {
+		"	mv titles = List<string>()
+		"	func first = (self, ref out string) {
+		"		return self.titles.at_or(0, \"none\")
+		"	}
+		"}
+		"
+		"pub func main = () {
+		"
+		"}",
+	)
+}
+
+pub func test_returning_a_new_value_is_an_error_and_the_fix_drops_ref = (ref Tester t) {
+	t.expect_error(
+		"import System
+		"mv struct Shelf {
+		"	mv titles = List<string>()
+		"	func joined = (self, ref out string) {
+		"		return self.titles.at_or(0, \"\") + \"!\"
+		"	}
+		"}
+		"
+		"pub func main = () {
+		"
+		"}",
+		"ref_out_returns_unowned",
+		5,
+	)
+}
+
+// returning a new value is an error, and the fix drops ref
+pub func test_returning_a_new_value_is_an_error_and_the_fix_drops_ref_2 = (ref Tester t) {
+	t.expect_compiles(
+		"import System
+		"mv struct Shelf {
+		"	mv titles = List<string>()
+		"	func joined = (self, out string) {
+		"		return self.titles.at_or(0, \"\") + \"!\"
+		"	}
+		"}
+		"
+		"pub func main = () {
+		"
+		"}",
+	)
+}
+
+// forwarding a ref out call through plain out warns, and the fix adds ref
+pub func test_forwarding_a_ref_out_call_through_plain_out_warns_and_the_fix = (ref Tester t) {
+	t.expect_warning(
+		"import System
+		"mv struct Shelf {
+		"	mv titles = List<string>()
+		"	func first = (self, out string) {
+		"		return self.titles.at_or(0, \"none\")
+		"	}
+		"}
+		"
+		"pub func main = () {
+		"
+		"}",
+		"unused_function",
+		4,
+	)
+}
+
+pub func test_a_plain_out_that_builds_a_value_does_not_warn = (ref Tester t) {
+	t.expect_warning(
+		"import System
+		"mv struct Shelf {
+		"	mv titles = List<string>()
+		"	func shout = (self, out string) {
+		"		return self.titles.at_or(0, \"\") + \"!\"
+		"	}
+		"}
+		"
+		"pub func main = () {
+		"
+		"}",
+		"unused_function",
+		4,
+	)
+}
+
+pub func test_a_ref_out_result_held_past_a_mutation_of_its_owner_is_an_error = (ref Tester t) {
+	t.expect_error(
+		"import System
+		"mv struct Shelf {
+		"	mv titles = List<string>()
+		"	func first = (self, ref out string) {
+		"		return self.titles.at_or(0, \"none\")
+		"	}
+		"}
+		"
+		"pub func main = () {
+		"	var s = Shelf()
+		"	s.titles.push(\"a\")
+		"	const f = s.first()
+		"	s.titles.push(\"b\")
+		"	Console.write_line(f)
+		"}",
+		"borrow_invalidated_mutation",
+		14,
+	)
+}
+
+pub func test_lending_and_copying_both_run_without_leaks_or_double_frees = (ref Tester t) {
+	mv struct Shelf {
+		mv titles = List<string>()
+		func first = (self, ref out string) {
+			return self.titles.at_or(0, "none")
+		}
+
+		func label = (self, out string) {
+			return self.titles.at_or(0, "none")
+		}
+	}
+
+	func main = () {
+		var s = Shelf()
+		s.titles.push("a".copy())
+		const f = s.first()
+		const l = s.label()
+		Console.write_line("\{f} \{l} \{s.first()} \{s.label()}")
+	}
+	main()
+	t.expect_output("a a a a\n")
+}
+
+pub func test_an_owning_variable_assigned_in_an_inner_block_takes_a_copy = (ref Tester t) {
+	mv struct Holder {
+		mv name = "n".copy()
+	}
+
+	func main = () {
+		var xs = List<string>()
+		var s = "init".copy()
+		const a = "fall".copy()
+		if xs.length == 0 {
+			s = xs.at_or(5, a + "back")
+		}
+		const filler = "zzzzzzzz".copy() + "zzzzzzzz"
+		Console.write_line("\{s} \{filler.length}")
+	}
+	main()
+	t.expect_output("fallback 16\n")
+}
+
+// an owning variable assigned in a loop takes a copy each iteration
+pub func test_an_owning_variable_assigned_in_a_loop_takes_a_copy_each = (ref Tester t) {
+	mv struct Holder {
+		mv name = "n".copy()
+	}
+
+	func main = () {
+		var xs = List<string>()
+		var s = "init".copy()
+		for i of 0..3 {
+			s = xs.at_or(5, "v\{i}")
+		}
+		const filler = "zzzzzzzz".copy() + "zzzzzzzz"
+		Console.write_line("\{s} \{filler.length}")
+	}
+	main()
+	t.expect_output("v2 16\n")
+}
+
+pub func test_a_temporary_bound_in_its_own_scope_lives_as_long_as_the_binding = (ref Tester t) {
+	mv struct Holder {
+		mv name = "n".copy()
+	}
+
+	func main = () {
+		var xs = List<string>()
+		const a = "fall".copy()
+		const s = xs.at_or(5, a + "back")
+		const filler = "zzzzzzzz".copy() + "zzzzzzzz"
+		Console.write_line("\{s} \{filler.length}")
+	}
+	main()
+	t.expect_output("fallback 16\n")
+}
+
+pub func test_a_field_store_takes_a_copy = (ref Tester t) {
+	mv struct Holder {
+		mv name = "n".copy()
+	}
+
+	func main = () {
+		var xs = List<string>()
+		var h = Holder()
+		const a = "fall".copy()
+		if xs.length == 0 {
+			h.name = xs.at_or(5, a + "back")
+		}
+		const filler = "zzzzzzzz".copy() + "zzzzzzzz"
+		Console.write_line("\{h.name} \{filler.length}")
+	}
+	main()
+	t.expect_output("fallback 16\n")
+}
+
+// an element of a temporary receiver bound in its own scope runs cleanly
+pub func test_an_element_of_a_temporary_receiver_bound_in_its_own_scope_runs = (ref Tester t) {
+	func make_list = (mv out List<string>) {
+		var l = List<string>()
+		l.push("m0".copy())
+		return mv l
+	}
+
+	func main = () {
+		const s = make_list().at_or(0, "none")
+		const filler = "zzzzzzzz".copy() + "zzzzzzzz"
+		Console.write_line("\{s} \{filler.length}")
+	}
+	main()
+	t.expect_output("m0 16\n")
+}
+
+pub func test_the_borrowing_variable_s_copy_runs_cleanly = (ref Tester t) {
+	var xs = List<string>()
+	xs.push("x0".copy())
+	var s = xs.at_or(0, "none").copy()
+	const a = "fall".copy()
+	if xs.length == 1 {
+		s = xs.at_or(5, a + "back").copy()
+	}
+	const filler = "zzzzzzzz".copy() + "zzzzzzzz"
+	Console.write_line("\{s} \{filler.length}")
+	t.expect_output("fallback 16\n")
+}
+
+// a user ref out function lending a temporary in an inner block, into an owning variable
+pub func test_a_user_ref_out_function_lending_a_temporary_in_an_inner_block = (ref Tester t) {
+	func pick = (string a, string b, ref out string) {
+		if a.length > b.length {
+			return a
+		}
+		return b
+	}
+
+	func main = () {
+		var s = "init".copy()
+		const x = "ab".copy()
+		if x.length > 0 {
+			s = pick(x + "cd", "z")
+		}
+		const filler = "qqqqqqqq".copy() + "qqqqqqqq"
+		Console.write_line("\{s} \{filler.length}")
+	}
+	main()
+	t.expect_output("abcd 16\n")
+}
+
+pub func test_reading_ref_int_param_returns_correct_value = (ref Tester t) {
+	func read_ref = (ref int x, out int) {
+		return x
+	}
+
+	var num = 42
+	Console.write("\{read_ref(ref num)}")
+	t.expect_output("42")
+}
+
+pub func test_ref_int_param_used_in_comparison = (ref Tester t) {
+	func count_up = (ref int limit, out int) {
+		var count = 0
+		var i = 0
+		while i < limit {
+			count = count + 1
+			i = i + 1
+		}
+		return count
+	}
+
+	var n = 5
+	Console.write("\{count_up(ref n)}")
+	t.expect_output("5")
+}
+
+pub func test_ref_int_param_used_in_arithmetic = (ref Tester t) {
+	func add_one = (ref int x, out int) {
+		return x + 1
+	}
+
+	var num = 10
+	Console.write("\{add_one(ref num)}")
+	t.expect_output("11")
+}
+
+pub func test_writing_to_ref_int_param_modifies_caller_variable = (ref Tester t) {
+	func set_val = (ref int x) {
+		x = 99
+	}
+
+	var num = 1
+	set_val(ref num)
+	Console.write("\{num}")
+	t.expect_output("99")
+}
+
+pub func test_multiple_ref_params_read_correctly = (ref Tester t) {
+	func swap_check = (ref int a, ref int b, out int) {
+		var int tmp = a
+		a = b
+		return tmp + b
+	}
+
+	var x = 3
+	var y = 7
+	Console.write("\{swap_check(ref x, ref y)}")
+	t.expect_output("10")
+}
+
+// Compound / read-modify-write writes through a ref param. `n = n + 1`
+// reads `n` (re-deriving the caller's pointer from the slot) and writes the
+// sum back; the write path must not rely on a pointer parked across the RHS
+// build (it gets clobbered), and `+=` must combine the old value with the
+// RHS rather than just storing the RHS.
+pub func test_read_modify_write_to_ref_int_param_persists = (ref Tester t) {
+	func bump = (ref int x) {
+		x = x + 1
+	}
+
+	var num = 41
+	bump(ref num)
+	Console.write("\{num}")
+	t.expect_output("42")
+}
+
+pub func test_on_ref_int_param_persists = (ref Tester t) {
+	func incr = (ref int x) {
+		x += 5
+	}
+
+	var num = 10
+	incr(ref num)
+	Console.write("\{num}")
+	t.expect_output("15")
+}
+
+pub func test_read_modify_write_to_ref_int_in_a_loop_persists = (ref Tester t) {
+	func count = (ref int acc) {
+		var i = 0
+		while i < 5 {
+			acc = acc + 1
+			i = i + 1
+		}
+	}
+
+	var total = 0
+	count(ref total)
+	Console.write("\{total}")
+	t.expect_output("5")
+}
+
+pub func test_checker_accepts_ref_bool_directly_in_an_if_condition = (ref Tester t) {
+	t.expect_compiles(
+		"func put = (ref bool flag, out int) {
+		"  if flag {
+		"    return 1
+		"  }
+		"  return 0
+		"}",
+	)
+}
+
+pub func test_ref_bool_directly_in_an_if_condition_c_runtime = (ref Tester t) {
+	func put = (ref bool flag, out int) {
+		if flag {
+			return 1
+		}
+		return 0
+	}
+
+	var on = true
+	Console.write("\{put(ref on)}")
+	t.expect_output("1")
+}
+
+pub func test_checker_accepts_ref_bool_directly_in_a_while_condition = (ref Tester t) {
+	t.expect_compiles(
+		"func countdown = (ref bool keep_going, out int) {
+		"  var int n = 0
+		"  while keep_going {
+		"    n = n + 1
+		"    if n >= 3 {
+		"      keep_going = false
+		"    }
+		"  }
+		"  return n
+		"}",
+	)
+}
+
+pub func test_ref_bool_in_a_while_condition_c_runtime = (ref Tester t) {
+	func countdown = (ref bool keep_going, out int) {
+		var n = 0
+		while keep_going {
+			n = n + 1
+			if n >= 3 {
+				keep_going = false
+			}
+		}
+		return n
+	}
+
+	var go = true
+	Console.write("\{countdown(ref go)}")
+	t.expect_output("3")
+}
+
+pub func test_ref_bool_flipped_by_callee_is_observed_by_caller_c_runtime = (ref Tester t) {
+	func clear = (ref bool flag) {
+		flag = false
+	}
+
+	var on = true
+	clear(ref on)
+	var result = 0
+	if on {
+		result = 1
+	}
+	Console.write("\{result}")
+	t.expect_output("0")
+}
+
+pub func test_checker_accepts_ref_bool_in_a_switch_case_condition = (ref Tester t) {
+	t.expect_compiles(
+		"func classify = (ref bool flag, out int) {
+		"  var int result = 0
+		"  switch {
+		"    case flag {
+		"      result = 1
+		"    }
+		"  	case _ {
+		"      result = 0
+		"    }
+		"  }
+		"  return result
+		"}",
+	)
+}
+
+pub func test_checker_rejects_a_non_bool_ref_type_as_a_condition = (ref Tester t) {
+	t.expect_error(
+		"func bad = (ref int n, out int) {
+		"  if n {
+		"    return 1
+		"  }
+		"  return 0
+		"}",
+		"type_mismatch",
+		2,
+	)
+}
+
+pub func test_ref_uint8_zero_extends_on_read = (ref Tester t) {
+	func get = (ref uint8 n, out int) {
+		return n
+	}
+
+	var uint8 v = 250
+	Console.write("\{get(ref v)}")
+	t.expect_output("250")
+}
+
+pub func test_ref_int8_sign_extends_on_read = (ref Tester t) {
+	func get_neg = (ref int8 n, out int) {
+		return n
+	}
+
+	var int8 v = -5
+	Console.write("\{get_neg(ref v)}")
+	t.expect_output("-5")
+}
+
+// Small-type writes through a ref param must store with the pointee's width
+// (`strb` for bool/uint8), not an 8-byte `str` that clobbers adjacent
+// memory. Writing `true` (1) with `str x0` would splat zeros/ones across
+// neighbouring stack slots.
+pub func test_ref_bool_set_true_persists_without_corrupting_neighbours = (ref Tester t) {
+	func turn_on = (ref bool flag) {
+		flag = true
+	}
+
+	var on = false
+	turn_on(ref on)
+	var result = 0
+	if on {
+		result = 1
+	}
+	Console.write("\{result}")
+	t.expect_output("1")
+}
+
+pub func test_ref_uint8_read_modify_write_persists = (ref Tester t) {
+	func grow = (ref uint8 n) {
+		n = n + 5
+	}
+
+	var uint8 v = 3
+	grow(ref v)
+	Console.write("\{v}")
+	t.expect_output("8")
+}
+
+pub func test_on_ref_uint8_param_persists = (ref Tester t) {
+	func add = (ref uint8 n) {
+		n += 5
+	}
+
+	var uint8 v = 3
+	add(ref v)
+	Console.write("\{v}")
+	t.expect_output("8")
+}
+
+pub func test_ref_int16_write_persists_with_correct_width = (ref Tester t) {
+	func set = (ref int16 n) {
+		n = 32000
+	}
+
+	func fetch = (ref int16 n, out int) {
+		return n
+	}
+
+	var int16 v = 0
+	set(ref v)
+	Console.write("\{fetch(ref v)}")
+	t.expect_output("32000")
+}
+
+// A `ref` argument must be a mutable lvalue — caller storage the callee
+// can borrow. Literals and computed expressions have no storage: both
+// backends used to materialize an address for them anyway (aarch64
+// emitted `adr x0, 5` — caught by the asm validator; C emitted
+// `&(a * 2L)` / `&5L`, an rvalue address clang rejects).
+pub func test_literal_ref_arg_is_a_compile_error = (ref Tester t) {
+	t.expect_error(
+		"func incr = (ref int v) {
+		"	v = v + 1
+		"}
+		"incr(ref 5)",
+		"cannot_pass_value",
+		4,
+	)
+}
+
+pub func test_computed_ref_arg_is_a_compile_error = (ref Tester t) {
+	t.expect_error(
+		"func incr = (ref int v) {
+		"	v = v + 1
+		"}
+		"var a = 5
+		"var b = 3
+		"incr(ref a * b)",
+		"cannot_pass_value",
+		6,
+	)
+}
+
+pub func test_field_access_ref_arg_still_works = (ref Tester t) {
+	struct P {
+		var int f
+	}
+
+	func incr = (ref int v) {
+		v = v + 1
+	}
+
+	var p = P(7)
+	incr(ref p.f)
+	Console.write("\{p.f}")
+	t.expect_output("8")
+}
+
+pub func test_local_ref_var_field_access_and_assignment = (ref Tester t) {
+	struct Character {
+		var int gold
+		var health = 100
+		var experience = 0
+	}
+
+	func setGold = (ref Character c, int val) {
+		c.gold = val
+	}
+
+	func levelUp = (ref Character c, int xp) {
+		c.experience = c.experience + xp
+	}
+
+	func main = () {
+		var glorp = Character(30)
+
+		var Character glorp_access1 = glorp
+		glorp_access1.gold = 111
+		Console.write("1:\{glorp.gold == glorp_access1.gold}!. ")
+
+		var ref Character glorp_access2 = glorp
+		glorp_access2.gold = 222
+		Console.write("2:\{glorp.gold == glorp_access2.gold}!. ")
+
+		var ref Character glorp_access3 = glorp
+		glorp_access3.gold = 333
+		Console.write("3:\{glorp.gold == glorp_access3.gold}!. ")
+
+		Console.write("XP before:\{glorp.experience}, ")
+		levelUp(ref glorp, 200)
+		Console.write("after:\{glorp.experience}.\n")
+	}
+	main()
+	t.expect_output("1:false!. 2:true!. 3:true!. XP before:0, after:200.\n")
+}
+
+pub func test_local_ref_var_reassignment_updates_pointer = (ref Tester t) {
+	struct Elephant {
+		var char letter
+		var visited = false
+	}
+
+	func main = () {
+		var elephantA = Elephant('A')
+		var elephantB = Elephant('B')
+
+		var ref Elephant current = elephantA
+		Console.write("\{current.letter} ")
+		current.visited = true
+
+		current = elephantB
+		Console.write("\{current.letter} ")
+		current.visited = true
+
+		Console.write("A:\{elephantA.visited} B:\{elephantB.visited}\n")
+	}
+	main()
+	t.expect_output("A B A:true B:true\n")
+}
+
+pub func test_local_ref_var_passed_to_function = (ref Tester t) {
+	struct Point {
+		var x = 0
+		var y = 0
+	}
+
+	func bump = (ref Point p) {
+		p.x = p.x + 1
+		p.y = p.y + 1
+	}
+
+	func main = () {
+		var a = Point()
+		var b = Point()
+		a.x = 5
+		b.x = 10
+		var ref Point current = a
+		bump(ref current)
+		Console.write("a:\{a.x},\{a.y} ")
+
+		current = b
+		bump(ref current)
+		Console.write("b:\{b.x},\{b.y}\n")
+	}
+	main()
+	t.expect_output("a:6,1 b:11,1\n")
+}
+
+pub func test_regex_find_with_a_composed_const_pattern_and_a_ref_struct_arg = (ref Tester t) {
+	t.expect_error(
+		"import System
+		"
+		"pub const PART_A = \"^(\"
+		"pub const PART_B = \"[a-z]+\"
+		"pub const COMPOSED = PART_A + PART_B + \")$\"
+		"
+		"pub func main = () {
+		"	var RegexMatch m = RegexMatch()
+		"	Regex.find(COMPOSED, \"hello\", ref m)
+		"	Console.write(\"\\{m.found} [\\{m.text}]\\n\")
+		"}",
+		"unknown_type",
+		8,
+	)
+}
+
+pub func test_ref_arg_address_survives_a_calling_scalar_sibling = (ref Tester t) {
+	struct Box {
+		var value = 0
+	}
+
+	func fill = (ref Box b, int v) {
+		b.value = v
+	}
+
+	func next = (int base, out int) {
+		return base + 1
+	}
+
+	func main = () {
+		var box = Box()
+		fill(ref box, next(41))
+		Console.write("\{box.value}\n")
+	}
+	main()
+	t.expect_output("42\n")
+}
+
+pub func test_scalar_ref_method_args_marshal_with_on_c_statement_hoisted = (ref Tester t) {
+	mv struct Counter {
+		var int n
+		func take = (ref self, ref int r, out int) {
+			r = r + 1
+			return self.n
+		}
+	}
+
+	func main = () {
+		var c = Counter(0)
+		var box = 41
+		c.take(ref box)
+		Console.write("\{box} ")
+		var box2 = 9
+		Console.write("\{c.take(ref box2)}\{box2}\n")
+	}
+	main()
+	t.expect_output("42 010\n")
+}
+
+// An inferred binding of a `ref` scalar parameter (`var i = pos` over
+// `ref int pos`) copies the value, like the annotated `var int i = pos`.
+// The inferred type used to keep the `ref`, so the binding aliased the
+// parameter — and on aarch64 held the pointer itself as its value.
+pub func test_an_inferred_copy_of_a_ref_int_float_bool_is_a_value_copy = (ref Tester t) {
+	func skip_spaces = (string s, ref int pos) {
+		var i = pos
+		while i >= 0 && i < s.length {
+			const code = s.at(i) as int
+			if code != 32 {
+				break
+			}
+			i += 1
+		}
+		pos = i
+	}
+
+	func bump = (ref int n, out int) {
+		var c = n
+		c += 1
+		return c * 10 + n
+	}
+
+	func half = (ref float f) {
+		var g = f
+		g = g / 2.0
+		f = g
+	}
+
+	func flip = (ref bool b) {
+		var c = b
+		b = !c
+	}
+
+	func main = () {
+		const s = "   x"
+		var p = 0
+		skip_spaces(s, ref p)
+		var n = 4
+		const r = bump(ref n)
+		var f = 3.0
+		half(ref f)
+		var b = false
+		flip(ref b)
+		Console.write_line("\{p} \{r} \{n} \{f} \{b}")
+	}
+	main()
+	t.expect_output("3 54 4 1.5 true\n")
+}
+
+// The same holds for a value struct (`var c = p` over `ref P p`); an owning
+// struct's copy from a `ref` source must be spelled, like any bare copy.
+pub func test_an_inferred_copy_of_a_ref_struct_is_a_value_copy = (ref Tester t) {
+	struct P {
+		var int x
+	}
+
+	func bump = (ref P p, out int) {
+		var c = p
+		c.x += 1
+		return c.x * 100 + p.x
+	}
+
+	func main = () {
+		var p = P(5)
+		Console.write_line(bump(ref p).to_string())
+	}
+	main()
+	t.expect_output("605\n")
+}
+
+pub func test_copying_an_owning_struct_out_of_a_ref_param_must_be_spelled = (ref Tester t) {
+	t.expect_error(
+		"mv struct Named {
+		"	mv string name
+		"}
+		"func f = (ref Named n) {
+		"	var a = n
+		"	var Named b = n
+		"	var c = Named(\"x\")
+		"	c = n
+		"	var d = n.copy()
+		"}",
+		"cannot_copy_owning_value",
+		5,
+	)
+}

@@ -1,0 +1,12 @@
+import System
+import System::Test
+
+pub func test_env_erase_terminal_checks_and_process_exit = (ref Tester t) {
+	t.expect_exit(0)
+	t.expect_output("true false false false\nfalse true\n")
+	var _ = Env.set("NOMEN_SECRET", "abc")
+	Console.write_line("\{Env.erase("NOMEN_SECRET")} \{Env.erase("NOMEN_SECRET")} \{Env.has("NOMEN_SECRET")} \{Env.erase("A=B")}")
+	Console.write_line("\{Console.output_is_terminal()} \{(Console.terminal_name() ?? "/dev/none").starts_with("/dev/")}")
+	Process.exit(0)
+	Console.write_line("not reached")
+}

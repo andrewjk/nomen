@@ -1,0 +1,19 @@
+import System
+import System::Test
+
+var counter = 0
+
+func bump = (out int) {
+	counter = counter + 1
+	return counter
+}
+
+func program = () {
+	Console.write("\{bump()}")
+	Console.write("\{bump()}")
+}
+
+pub func test_top_level_var_definition_precedes_the_functions_that_read_it = (ref Tester t) {
+	t.expect_output("12")
+	program()
+}

@@ -1,0 +1,904 @@
+import System
+import System::Test
+
+pub func test_spawn_and_wait = (ref Tester tester) {
+	func work = (uint64 arg) {
+		Console.write_line("hello from task")
+	}
+
+	async {
+		var t = Thread(work(0)).start()
+		t.wait()
+		Console.write_line("done")
+	}
+	tester.expect_output("hello from task\ndone\n")
+}
+
+pub func test_spawn_passes_arg = (ref Tester tester) {
+	func work = (uint64 arg) {
+		if arg == 42 {
+			Console.write_line("got it")
+		} else {
+			Console.write_line("wrong value")
+		}
+	}
+
+	async {
+		var t = Thread(work(42)).start()
+		t.wait()
+	}
+	tester.expect_output("got it\n")
+}
+
+// Two-phase: t2 starts only after t1's join, so the print order is
+// deterministic. (Starting both up front raced the two write_lines —
+// the interleaving flapped the tracked output.txt artifact.)
+pub func test_two_tasks_both_run = (ref Tester t) {
+	func work_a = (uint64 arg) {
+		Console.write_line("a")
+	}
+
+	func work_b = (uint64 arg) {
+		Console.write_line("b")
+	}
+
+	async {
+		var t1 = Thread(work_a(0)).start()
+		t1.wait()
+		var t2 = Thread(work_b(0)).start()
+		t2.wait()
+	}
+	t.expect_output("a\nb\n")
+}
+
+// The generic struct is declared AFTER the code that instantiates
+// it, so its body is unchecked at monomorphization time (the
+// clone-before-check ordering). The spawn annotations
+// (is_nursery_spawn, Task<T> typing, Task<T> materialization) must
+// be re-derived on the cloned body for the build to emit the spawn
+// trampoline instead of resolving a nonexistent `spawn` method.
+pub func test_nursery_spawn_inside_a_generic_method_mono_re_derivation = (ref Tester t) {
+	func work = (uint64 n) {
+		if n == 42 {
+			Console.write_line("spawned 42")
+		}
+	}
+
+	func main = () {
+		async pool {
+			var r = Runner<uint64>(7)
+			r.launch(42, ref pool)
+		}
+		Console.write_line("done")
+	}
+
+	pub struct Runner<T> {
+		pub var T value
+
+		pub func launch = (ref self, uint64 n, ref Nursery pool) {
+			pool.start(Thread(work(n)))
+		}
+	}
+	main()
+	t.expect_output("spawned 42\ndone\n")
+}
+
+pub func test_a_statement_start_runs_in_the_background = (ref Tester t) {
+	func bg = (uint64 arg) {
+		Console.write_line("from background")
+	}
+
+	async {
+		Thread(bg(0)).start()
+
+		// Crude sleep: spin until the bg task has had a chance to run.
+		var i = 0
+		while i < 1000000 {
+			i = i + 1
+		}
+	}
+	t.expect_output("from background\n")
+}
+
+pub func test_spawn_with_string_arg = (ref Tester t) {
+	func bg = (uint64 arg) {
+		Console.write_line("ok")
+	}
+
+	async {
+		Thread(bg(0)).start()
+		var i = 0
+		while i < 1000000 {
+			i = i + 1
+		}
+	}
+	t.expect_output("ok\n")
+}
+
+pub func test_spawn_returns_task_that_can_be_waited_on = (ref Tester tester) {
+	func bg = (uint64 arg) {
+		Console.write_line("from task")
+	}
+
+	async {
+		var t = Thread(bg(0)).start()
+		t.wait()
+		Console.write_line("after wait")
+	}
+	tester.expect_output("from task\nafter wait\n")
+}
+
+pub func test_spawn_result_uint64_returns_function_s_return_value = (ref Tester tester) {
+	func compute = (uint64 n) => n + 1
+
+	async {
+		var t = Thread(compute(41)).start()
+		var uint64 r = t.result_uint64()
+		if r == 42 {
+			Console.write_line("correct")
+		} else {
+			Console.write_line("wrong")
+		}
+	}
+	tester.expect_output("correct\n")
+}
+
+pub func test_task_cancel_sets_the_flag_current_cancelled_observes_it = (ref Tester tester) {
+	func long_running = (uint64 arg) {
+		var i = 0
+		while i < 1000000000 {
+			if Task.current_cancelled() {
+				Console.write_line("cancelled")
+				return
+			}
+			i = i + 1
+		}
+		Console.write_line("finished")
+	}
+
+	async {
+		var t = Thread(long_running(0)).start()
+		t.cancel()
+		t.wait()
+	}
+	tester.expect_output("cancelled\n")
+}
+
+pub func test_async_timeout_cancels_long_running_task = (ref Tester t) {
+	func busy = (uint64 arg) {
+		var i = 0
+		// Long enough that the 50ms deadline always fires first (the timeout
+		// path is a real timed wait, not an immediate cancel).
+		while i < 1000000000 {
+			if Task.current_cancelled() {
+				Console.write_line("cancelled")
+				return
+			}
+			i = i + 1
+		}
+		Console.write_line("done")
+	}
+
+	async(timeout = 50) {
+		Thread(busy(0)).start()
+	}
+	t.expect_output("cancelled\n")
+}
+
+pub func test_worker_pool_handles_more_tasks_than_workers = (ref Tester t) {
+	func work = (Channel<uint64> ch, uint64 n) {
+		ch.send(n)
+	}
+
+	func main = () {
+		var ch = Channel<uint64>()
+
+		async {
+			Thread(work(ch, 0)).start()
+			Thread(work(ch, 1)).start()
+			Thread(work(ch, 2)).start()
+			Thread(work(ch, 3)).start()
+			Thread(work(ch, 4)).start()
+			Thread(work(ch, 5)).start()
+			Thread(work(ch, 6)).start()
+			Thread(work(ch, 7)).start()
+			Thread(work(ch, 8)).start()
+			Thread(work(ch, 9)).start()
+		}
+
+		var sum = 0
+		var i = 0
+		while i < 10 {
+			var uint64 v = ch.receive() !! 0
+			sum = sum + (v as int)
+			i = i + 1
+		}
+		if sum == 45 {
+			Console.write_line("all ran")
+		} else {
+			Console.write_line("missing")
+		}
+	}
+	main()
+	t.expect_output("all ran\n")
+}
+
+pub func test_producer_filter_consumer_pipeline_via_channels = (ref Tester t) {
+	func producer = (Channel<uint64> out_ch) {
+		var i = 0
+		while i < 5 {
+			out_ch.send(i as uint64)
+			i = i + 1
+		}
+	}
+
+	func filter = (Channel<uint64> in_ch, Channel<uint64> out_ch) {
+		var i = 0
+		while i < 5 {
+			var uint64 v = in_ch.receive() !! 0
+			out_ch.send(v + v)
+			i = i + 1
+		}
+	}
+
+	func main = () {
+		var a = Channel<uint64>()
+		var b = Channel<uint64>()
+
+		async {
+			Thread(producer(a)).start()
+			Thread(filter(a, b)).start()
+		}
+
+		// Consume from b in main
+		var sum = 0
+		var i = 0
+		while i < 5 {
+			var uint64 v = b.receive() !! 0
+			sum = sum + (v as int)
+			i = i + 1
+		}
+		// 0*2 + 1*2 + 2*2 + 3*2 + 4*2 = 20
+		if sum == 20 {
+			Console.write_line("pipeline ok")
+		} else {
+			Console.write_line("wrong")
+		}
+	}
+	main()
+	t.expect_output("pipeline ok\n")
+}
+
+pub func test_nested_spawns_do_not_deadlock_the_pool = (ref Tester t) {
+	func inner = (Channel<uint64> ch, uint64 n) {
+		ch.send(n)
+	}
+
+	func outer = (Channel<uint64> ch, uint64 n) {
+		var uint64 m = n + 10
+		async {
+			Thread(inner(ch, n)).start()
+			Thread(inner(ch, m)).start()
+		}
+	}
+
+	func main = () {
+		var ch = Channel<uint64>()
+
+		async {
+			Thread(outer(ch, 0)).start()
+			Thread(outer(ch, 1)).start()
+			Thread(outer(ch, 2)).start()
+			Thread(outer(ch, 3)).start()
+		}
+
+		// 8 inner results: 0, 10, 1, 11, 2, 12, 3, 13 = 52
+		var sum = 0
+		var i = 0
+		while i < 8 {
+			var uint64 v = ch.receive() !! 0
+			sum = sum + (v as int)
+			i = i + 1
+		}
+		if sum == 52 {
+			Console.write_line("no deadlock")
+		} else {
+			Console.write_line("wrong")
+		}
+	}
+	main()
+	t.expect_output("no deadlock\n")
+}
+
+pub func test_a_statement_start_is_joined_at_the_block_s_end = (ref Tester t) {
+	func bg = (uint64 arg) {
+		Console.write_line("from background")
+	}
+
+	async {
+		Thread(bg(0)).start()
+	}
+	t.expect_output("from background\n")
+}
+
+pub func test_task_shutdown_pool_joins_outstanding_tasks_explicitly = (ref Tester t) {
+	func bg = (uint64 arg) {
+		Console.write_line("from background")
+	}
+
+	async {
+		Thread(bg(0)).start()
+		Task.shutdown_pool()
+		Console.write_line("after shutdown")
+	}
+	t.expect_output("from background\nafter shutdown\n")
+}
+
+pub func test_async_block_waits_for_spawned_tasks = (ref Tester t) {
+	func bg = (uint64 arg) {
+		Console.write_line("from background")
+	}
+
+	async {
+		Thread(bg(0)).start()
+	}
+
+	Console.write_line("after block")
+	t.expect_output("from background\nafter block\n")
+}
+
+pub func test_async_block_joins_multiple_spawns = (ref Tester t) {
+	func bg = (uint64 n) {
+		if n == 0 {
+			Console.write_line("zero")
+		} else {
+			Console.write_line("nonzero")
+		}
+	}
+
+	async {
+		Thread(bg(0)).start()
+		Thread(bg(1)).start()
+	}
+
+	Console.write_line("done")
+	t.expect_output("zero\nnonzero\ndone\n")
+}
+
+pub func test_spawn_inside_a_nursery_returns_a_usable_task = (ref Tester tester) {
+	func compute = (uint64 n) => n + 1
+
+	async {
+		var t = Thread(compute(41)).start()
+		var uint64 r = t.result_uint64()
+		if r == 42 {
+			Console.write_line("usable")
+		} else {
+			Console.write_line("wrong")
+		}
+	}
+	tester.expect_output("usable\n")
+}
+
+pub func test_nursery_join_after_an_explicit_wait_is_a_no_op = (ref Tester tester) {
+	func bg = (uint64 arg) {
+		Console.write_line("ran")
+	}
+
+	async {
+		var t = Thread(bg(0)).start()
+		t.wait()
+		Console.write_line("waited")
+	}
+
+	Console.write_line("after")
+	tester.expect_output("ran\nwaited\nafter\n")
+}
+
+pub func test_passed_nursery_spawns_tasks_joined_by_the_enclosing_async_block = (ref Tester t) {
+	func worker = (uint64 id) {
+		Console.write_line("from task")
+	}
+
+	func spawn_two = (ref Nursery pool) {
+		pool.start(Thread(worker(0)))
+		pool.start(Thread(worker(1)))
+	}
+
+	async pool {
+		spawn_two(ref pool)
+	}
+
+	Console.write_line("after block")
+	t.expect_output("from task\nfrom task\nafter block\n")
+}
+
+pub func test_nursery_spawn_yields_a_usable_task = (ref Tester tester) {
+	func compute = (uint64 n) => n + 1
+
+	func spawn_one = (uint64 n, ref Nursery pool) {
+		var t = pool.start(Thread(compute(n)))
+		var uint64 r = t.result_uint64()
+		if r == 42 {
+			Console.write_line("got")
+		}
+	}
+
+	async pool {
+		spawn_one(41, ref pool)
+	}
+	tester.expect_output("got\n")
+}
+
+pub func test_nursery_spawn_used_directly_in_async_block = (ref Tester t) {
+	func worker = (uint64 id) {
+		Console.write_line("direct")
+	}
+
+	async pool {
+		pool.start(Thread(worker(0)))
+	}
+	t.expect_output("direct\n")
+}
+
+pub func test_passed_nursery_interops_with_bare_spawn_in_the_same_block = (ref Tester t) {
+	func worker = (uint64 id) {
+		Console.write_line("ran")
+	}
+
+	func spawn_via_ref = (ref Nursery pool) {
+		pool.start(Thread(worker(0)))
+	}
+
+	async pool {
+		Thread(worker(1)).start()
+		spawn_via_ref(ref pool)
+	}
+	t.expect_output("ran\nran\n")
+}
+
+pub func test_named_nursery_with_config_compiles_and_runs = (ref Tester t) {
+	func work = (uint64 arg) {
+		Console.write_line("ran")
+	}
+
+	async pool = Nursery(timeout = 1000) {
+		Thread(work(0)).start()
+	}
+	t.expect_output("ran\n")
+}
+
+pub func test_task_race_yields_the_first_result_and_cancels_the_rest = (ref Tester t) {
+	func quick = (out uint64) {
+		return 1
+	}
+
+	func slow = (out uint64) {
+		var i = 0
+		while i < 100000000 {
+			if Task.current_cancelled() {
+				return 99
+			}
+			i = i + 1
+		}
+		return 99
+	}
+
+	func main = () {
+		const v = async {
+			let Task.race(Thread(slow()).start(), Thread(quick()).start())
+		} !! 0
+		if v == 1 {
+			Console.write_line("quick won")
+		} else {
+			Console.write_line("slow won")
+		}
+	}
+	main()
+	t.expect_output("quick won\n")
+}
+
+pub func test_the_block_s_timeout_fails_a_race_no_task_finishes = (ref Tester t) {
+	func slow = (out uint64 ! Cancelled) {
+		var i = 0
+		while i < 100000000 {
+			Task.check_cancelled()!
+			i = i + 1
+		}
+		return 99
+	}
+
+	func main = () {
+		const v = async(timeout = 50) {
+			let Task.race(Thread(slow()).start())
+		} !! 7
+		if v == 7 {
+			Console.write_line("ok")
+		} else {
+			Console.write_line("wrong")
+		}
+	}
+	main()
+	t.expect_output("ok\n")
+}
+
+pub func test_mutex_can_be_shared_between_spawned_tasks = (ref Tester t) {
+	func worker = (Mutex mu) {
+		mu.lock()
+		Console.write_line("in critical section")
+		mu.unlock()
+	}
+
+	var mu = Mutex()
+
+	async {
+		Thread(worker(mu)).start()
+		Thread(worker(mu)).start()
+	}
+	t.expect_output("in critical section\nin critical section\n")
+}
+
+pub func test_mutex_lock_unlock_smoke_test = (ref Tester t) {
+	var mu = Mutex()
+	mu.lock()
+	mu.unlock()
+	Console.write_line("ok")
+	t.expect_output("ok\n")
+}
+
+pub func test_channel_passes_values_between_tasks = (ref Tester t) {
+	func producer = (Channel<uint64> ch) {
+		ch.send(101)
+		ch.send(202)
+	}
+
+	var ch = Channel<uint64>()
+
+	async {
+		Thread(producer(ch)).start()
+	}
+
+	var v1 = ch.receive() !! 0
+	var v2 = ch.receive() !! 0
+	if v1 == 101 {
+		Console.write_line("first")
+	} else {
+		Console.write_line("wrong")
+	}
+	if v2 == 202 {
+		Console.write_line("second")
+	} else {
+		Console.write_line("wrong")
+	}
+	t.expect_output("first\nsecond\n")
+}
+
+// spawn of a string-returning function; result moves the string out
+pub func test_spawn_of_a_string_returning_function_result_moves_the_string_out = (ref Tester tester) {
+	func greet = (uint64 n) => "hello " + "world"
+
+	async {
+		var t = Thread(greet(0)).start()
+		var string s = t.result() !! ""
+		Console.write_line(s)
+	}
+	tester.expect_output("hello world\n")
+}
+
+// aarch64: a literal-only return is rodata — the result() transfer
+// must hand the caller an owned heap copy (the caller frees it).
+pub func test_spawn_of_a_literal_returning_function_result_is_an_owned_copy = (ref Tester tester) {
+	func greet = (uint64 n) => "hello"
+
+	async {
+		var t = Thread(greet(0)).start()
+		var string s = t.result() !! ""
+		if s.length == 5 {
+			Console.write_line("literal ok")
+		}
+	}
+	tester.expect_output("literal ok\n")
+}
+
+pub func test_unconsumed_string_result_is_freed_by_task_destroy_no_leak = (ref Tester tester) {
+	func greet = (uint64 n) => "hello " + "world"
+
+	async {
+		var t = Thread(greet(0)).start()
+		t.wait()
+		Console.write_line("done")
+	}
+	tester.expect_output("done\n")
+}
+
+pub func test_spawn_with_a_fat_string_argument = (ref Tester tester) {
+	func shout = (string s) {
+		if s.length == 8 {
+			Console.write_line("len ok")
+		}
+		Console.write_line(s)
+	}
+
+	async {
+		var t = Thread(shout("heap " + "arg")).start()
+		t.wait()
+	}
+	tester.expect_output("len ok\nheap arg\n")
+}
+
+pub func test_nursery_pool_spawn_of_a_string_returning_function = (ref Tester tester) {
+	func greet = (uint64 n) => "from pool"
+
+	func spawn_one = (ref Nursery pool) {
+		var t = pool.start(Thread(greet(0)))
+		var string s = t.result() !! ""
+		Console.write_line(s)
+	}
+
+	async pool {
+		spawn_one(ref pool)
+	}
+	tester.expect_output("from pool\n")
+}
+
+pub func test_scalar_result_still_moves_out_intact = (ref Tester tester) {
+	func compute = (uint64 n) => n + 1
+
+	async {
+		var t = Thread(compute(41)).start()
+		var uint64 r = t.result() !! 0
+		if r == 42 {
+			Console.write_line("scalar ok")
+		}
+	}
+	tester.expect_output("scalar ok\n")
+}
+
+pub func test_channel_send_string_receive_string_carries_the_fat_pair_intact = (ref Tester t) {
+	func producer = (Channel<string> ch) {
+		ch.send("hello")
+		ch.send("wor" + "ld")
+	}
+
+	var ch = Channel<string>()
+
+	async {
+		Thread(producer(ch)).start()
+	}
+
+	var string a = ch.receive() !! ""
+	var string b = ch.receive() !! ""
+	if a.length == 5 {
+		Console.write_line("len ok")
+	}
+	Console.write_line(a)
+	Console.write_line(b)
+	t.expect_output("len ok\nhello\nworld\n")
+}
+
+// The payload moves into the node, so the producer's scope exit
+// doesn't free it: it is still fully alive on receipt.
+pub func test_channel_string_payload_survives_the_sender_s_scope_exit = (ref Tester t) {
+	func producer = (Channel<string> ch) {
+		var string temp = "temp " + "value"
+		ch.send(mv temp)
+	}
+
+	var ch = Channel<string>()
+
+	async {
+		Thread(producer(ch)).start()
+	}
+
+	var string s = ch.receive() !! ""
+	Console.write_line(s)
+	t.expect_output("temp value\n")
+}
+
+pub func test_unreceived_string_message_is_freed_by_channel_destroy_no_leak = (ref Tester t) {
+	func producer = (Channel<string> ch) {
+		ch.send("never received")
+	}
+
+	var ch = Channel<string>()
+
+	async {
+		Thread(producer(ch)).start()
+	}
+
+	Console.write_line("done")
+	t.expect_output("done\n")
+}
+
+// unreceived uint64 message is not freed as a pointer by Channel destroy
+// A queued send(uint64) stores the raw number in the node; #destroy's
+// drain must only free owned-string payloads, not that value.
+pub func test_unreceived_uint64_message_is_not_freed_as_a_pointer_by_channel = (ref Tester t) {
+	func producer = (Channel<uint64> ch) {
+		ch.send(42)
+	}
+
+	var ch = Channel<uint64>()
+
+	async {
+		Thread(producer(ch)).start()
+	}
+
+	Console.write_line("done")
+	t.expect_output("done\n")
+}
+
+pub func test_channels_of_different_element_types_side_by_side = (ref Tester t) {
+	func producer = (Channel<uint64> nums, Channel<string> names) {
+		nums.send(7)
+		names.send("seven")
+	}
+
+	var nums = Channel<uint64>()
+	var names = Channel<string>()
+
+	async {
+		Thread(producer(nums, names)).start()
+	}
+
+	var n = nums.receive() !! 0
+	var s = names.receive() !! ""
+	if n == 7 {
+		Console.write_line("num ok")
+	}
+	Console.write_line(s)
+	t.expect_output("num ok\nseven\n")
+}
+
+pub func test_non_sendable_struct_arg_fails_to_compile = (ref Tester t) {
+	t.expect_error(
+		"import System
+		"
+		"pub mv struct Counter {
+		"	var int count = 0
+		"}
+		"
+		"pub struct HoldsClass {
+		"	mv Counter c
+		"}
+		"
+		"pub func work = (HoldsClass h) {
+		"}
+		"
+		"pub func main = () {
+		"	var Counter c = Counter()
+		"	var HoldsClass h = HoldsClass(c)
+		"	Thread(work(h)).start()
+		"}",
+		"cannot_copy_owning_field",
+		16,
+	)
+}
+
+pub func test_sendable_struct_arg_passes = (ref Tester t) {
+	t.expect_compiles(
+		"import System
+		"
+		"pub struct Sendy : Sendable {
+		"	var int x
+		"}
+		"
+		"pub func work = (Sendy s) {
+		"}
+		"
+		"pub func main = () {
+		"	async {
+		"		var Sendy s = Sendy(0)
+		"		Thread(work(s)).start()
+		"	}
+		"}",
+	)
+}
+
+pub func test_struct_with_all_sendable_fields_auto_derives_sendable = (ref Tester t) {
+	t.expect_compiles(
+		"import System
+		"
+		"pub struct Point {
+		"	var int x
+		"	var int y
+		"}
+		"
+		"pub func work = (Point p) {
+		"}
+		"
+		"pub func main = () {
+		"	async {
+		"		var Point p = Point(0, 0)
+		"		Thread(work(p)).start()
+		"	}
+		"}",
+	)
+}
+
+pub func test_a_bare_mv_thread_arg_outside_a_nursery_is_rejected_r1 = (ref Tester t) {
+	t.expect_error(
+		"import System
+		"
+		"pub mv struct Counter {
+		"	var int count = 0
+		"}
+		"
+		"pub func work = (Counter c) {
+		"}
+		"
+		"pub func main = () {
+		"	var Counter c = Counter()
+		"	Thread(work(c)).start()
+		"}",
+		"start_needs_async_block",
+		12,
+	)
+}
+
+// A never-launched Task (or one whose machinery #destroy already
+// released) owns no result cell. result()/result_uint64() used to
+// read through the null slot — they must return the zero value.
+// is_done stays false for an empty handle (its documented contract).
+pub func test_an_empty_handle_s_result_reads_as_the_zero_value = (ref Tester tester) {
+	var t = Task<uint64>()
+	if !t.is_done() {
+		Console.write_line("empty handle not done")
+	}
+	var uint64 empty = t.result_uint64()
+	if empty == 0 {
+		Console.write_line("empty uint64 result")
+	}
+	var string es = Task<string>().result() !! ""
+	if es.length == 0 {
+		Console.write_line("empty string result")
+	}
+	Console.write_line("done")
+	tester.expect_output("empty handle not done
+		"empty uint64 result
+		"empty string result
+		"done
+	"")
+}
+
+pub func test_a_consumed_handle_s_second_result_observes_the_zero = (ref Tester t) {
+	func compute = (uint64 n, out uint64) {
+		return n + 1
+	}
+
+	async {
+		var h = Thread(compute(41)).start()
+		var uint64 first = h.result() !! 0
+		var uint64 second = h.result() !! 0
+		if first == 42 && second == 0 {
+			Console.write_line("consumed once")
+		}
+	}
+	t.expect_output("consumed once\n")
+}
+
+pub func test_is_done_flips_to_true_once_a_running_task_completes = (ref Tester tester) {
+	func slow = (uint64 ms, out uint64) {
+		Time.sleep_ms(ms)
+		return 42
+	}
+
+	var empty = Task<uint64>()
+	if empty.is_done() {
+		Console.write_line("empty handle done")
+	}
+	async {
+		var t = Thread(slow(200)).start()
+		var uint64 polls = 0
+		while !t.is_done() && polls < 200 {
+			Time.sleep_ms(50)
+			polls += 1
+		}
+		if t.is_done() {
+			Console.write_line("done: \{t.result_uint64()}")
+		} else {
+			Console.write_line("still running")
+		}
+	}
+	tester.expect_output("done: 42\n")
+}

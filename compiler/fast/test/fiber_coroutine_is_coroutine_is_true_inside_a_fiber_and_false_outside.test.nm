@@ -1,0 +1,28 @@
+import System
+import System::Test
+
+func probe = (Channel<uint64> ch) {
+	ch.send(Coroutine.is_coroutine() as uint64)
+}
+
+func program = () {
+	Coroutine.set_cooperative(true)
+	var ch = Channel<uint64>()
+	async {
+		var f = Coroutine(probe(ch)).start()
+		var uint64 r = f.result_uint64()
+		if Coroutine.is_coroutine() {
+			Console.write_line("main is fiber")
+		} else {
+			Console.write_line("main not fiber")
+		}
+		if (ch.receive() !! 0) == 1 {
+			Console.write_line("fiber is fiber")
+		}
+	}
+}
+
+pub func test_coroutine_is_coroutine_is_true_inside_a_fiber_and_false_outside = (ref Tester t) {
+	t.expect_output("main not fiber\nfiber is fiber\n")
+	program()
+}

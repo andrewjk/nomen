@@ -1,0 +1,533 @@
+import System
+import System::Test
+
+pub func test_mv_and_copy_bindings = (ref Tester t) {
+	var Array<int> q = [7, 8]
+	var c = q.copy()
+	if c.length > 0 {
+		c.set(0, 1)
+	}
+	const w = mv q
+	var Array<int>? nq = null
+	const n0 = nq ?. copy()
+	nq = [3]
+	const n1 = nq ?. copy()
+	Console.write_line("\{c.at_or(0, 0)} \{w.at_or(0, 0)} \{w.length} \{n0 == null} \{n1?.length ?? -1}")
+	t.expect_output("1 7 2 true 1\n")
+}
+
+pub func test_mv_bindings_of_owning_and_nested_arrays = (ref Tester t) {
+	var Array<string> ss = ["a" + "1", "b" + "2"]
+	const ts = mv ss
+	var Array<Array<int>> g = [[1, 2], [3, 4, 5]]
+	const h = mv g
+	Console.write_line(ts.at_or(1, "-") + " \{h.length}")
+	t.expect_output("b2 2\n")
+}
+
+pub func test_a_bare_binding_would_share_the_buffer = (ref Tester t) {
+	t.expect_error(
+		"var Array<int> q = [7, 8]
+		"const w = q
+		"var Array<int>? nq = null
+		"var v = nq",
+		"cannot_copy_owning_value",
+		4,
+	)
+}
+
+pub func test_fresh_moved_and_literal_rows = (ref Tester tester) {
+	var a = "q"
+	a = a + "z"
+	const t = a + "r"
+	const f = "x" + "y"
+	var Array<string> ss = ["a" + "1", mv t, mv f, "lit"]
+	Console.write_line(ss.at_or(0, "-") + ss.at_or(1, "-") + ss.at_or(2, "-") + ss.at_or(3, "-"))
+	tester.expect_output("a1qzrxylit\n")
+}
+
+pub func test_a_literal_s_boxes_are_destroyed_with_the_array = (ref Tester tester) {
+	mv struct P {
+		var int v
+		mv string s
+	}
+
+	mv struct H {
+		var Array<Box<P>> xs
+	}
+
+	func show = (Array<Box<P>> xs) {
+		for b of xs {
+			Console.write("\{b.v}\{b.s} ")
+		}
+	}
+
+	func eat = (mv Array<Box<P>> xs) {
+		show(xs)
+	}
+
+	func run = () {
+		var Array<Box<P>> a = [Box<P>(P(1, "a" + "b")), Box<P>(P(2, "c" + "d"))]
+		const t = a.at(0)
+		Console.write("\{t.s} ")
+		show(a)
+	}
+
+	func main = () {
+		run()
+		Console.write_line("")
+	}
+	main()
+	tester.expect_output("ab 1ab 2cd \n")
+}
+
+pub func test_array_with_clones_the_seed_into_every_slot = (ref Tester t) {
+	mv struct P {
+		var int v
+		mv string s
+	}
+
+	mv struct H {
+		var Array<Box<P>> xs
+	}
+
+	func show = (Array<Box<P>> xs) {
+		for b of xs {
+			Console.write("\{b.v}\{b.s} ")
+		}
+	}
+
+	func eat = (mv Array<Box<P>> xs) {
+		show(xs)
+	}
+
+	func run = () {
+		var a = Array.with(Box<P>(P(1, "a" + "b")), 2)
+		show(a)
+	}
+
+	func main = () {
+		run()
+		Console.write_line("")
+	}
+	main()
+	t.expect_output("1ab 1ab \n")
+}
+
+pub func test_set_destroys_the_displaced_box_and_clones_the_new_one = (ref Tester t) {
+	mv struct P {
+		var int v
+		mv string s
+	}
+
+	mv struct H {
+		var Array<Box<P>> xs
+	}
+
+	func show = (Array<Box<P>> xs) {
+		for b of xs {
+			Console.write("\{b.v}\{b.s} ")
+		}
+	}
+
+	func eat = (mv Array<Box<P>> xs) {
+		show(xs)
+	}
+
+	func run = () {
+		var Array<Box<P>> a = [Box<P>(P(1, "a" + "b"))]
+		a.set(0, Box<P>(P(2, "c" + "d")))
+		show(a)
+	}
+
+	func main = () {
+		run()
+		Console.write_line("")
+	}
+	main()
+	t.expect_output("2cd \n")
+}
+
+pub func test_copy_clones_every_box = (ref Tester t) {
+	mv struct P {
+		var int v
+		mv string s
+	}
+
+	mv struct H {
+		var Array<Box<P>> xs
+	}
+
+	func show = (Array<Box<P>> xs) {
+		for b of xs {
+			Console.write("\{b.v}\{b.s} ")
+		}
+	}
+
+	func eat = (mv Array<Box<P>> xs) {
+		show(xs)
+	}
+
+	func run = () {
+		var Array<Box<P>> a = [Box<P>(P(1, "a" + "b"))]
+		var b = a.copy()
+		for ref x of b {
+			x.v = 5
+		}
+		a.set(0, Box<P>(P(7, "x" + "y")))
+		show(a)
+		show(b)
+	}
+
+	func main = () {
+		run()
+		Console.write_line("")
+	}
+	main()
+	t.expect_output("7xy 5ab \n")
+}
+
+pub func test_and_clone_the_boxes = (ref Tester t) {
+	mv struct P {
+		var int v
+		mv string s
+	}
+
+	mv struct H {
+		var Array<Box<P>> xs
+	}
+
+	func show = (Array<Box<P>> xs) {
+		for b of xs {
+			Console.write("\{b.v}\{b.s} ")
+		}
+	}
+
+	func eat = (mv Array<Box<P>> xs) {
+		show(xs)
+	}
+
+	func run = () {
+		var Array<Box<P>> a = [Box<P>(P(1, "a" + "b"))]
+		const b = a + a
+		const c = a * 2
+		show(b)
+		show(c)
+	}
+
+	func main = () {
+		run()
+		Console.write_line("")
+	}
+	main()
+	t.expect_output("1ab 1ab 1ab 1ab \n")
+}
+
+pub func test_an_array_box_t_struct_field_owns_its_boxes = (ref Tester t) {
+	mv struct P {
+		var int v
+		mv string s
+	}
+
+	mv struct H {
+		var Array<Box<P>> xs
+	}
+
+	func show = (Array<Box<P>> xs) {
+		for b of xs {
+			Console.write("\{b.v}\{b.s} ")
+		}
+	}
+
+	func eat = (mv Array<Box<P>> xs) {
+		show(xs)
+	}
+
+	func run = () {
+		var h = H(Array.with(Box<P>(P(1, "a" + "b")), 2))
+		h.xs.set(1, Box<P>(P(2, "c" + "d")))
+		show(h.xs)
+		const d = h.xs.copy()
+		show(d)
+	}
+
+	func main = () {
+		run()
+		Console.write_line("")
+	}
+	main()
+	t.expect_output("1ab 2cd 1ab 2cd \n")
+}
+
+pub func test_an_mv_array_box_t_param_takes_the_buffer = (ref Tester t) {
+	mv struct P {
+		var int v
+		mv string s
+	}
+
+	mv struct H {
+		var Array<Box<P>> xs
+	}
+
+	func show = (Array<Box<P>> xs) {
+		for b of xs {
+			Console.write("\{b.v}\{b.s} ")
+		}
+	}
+
+	func eat = (mv Array<Box<P>> xs) {
+		show(xs)
+	}
+
+	func run = () {
+		const a = Array.with(Box<P>(P(1, "a" + "b")), 2)
+		eat(mv a)
+	}
+
+	func main = () {
+		run()
+		Console.write_line("")
+	}
+	main()
+	t.expect_output("1ab 1ab \n")
+}
+
+pub func test_for_ref_writes_through_a_box_element = (ref Tester t) {
+	mv struct P {
+		var int v
+		mv string s
+	}
+
+	mv struct H {
+		var Array<Box<P>> xs
+	}
+
+	func show = (Array<Box<P>> xs) {
+		for b of xs {
+			Console.write("\{b.v}\{b.s} ")
+		}
+	}
+
+	func eat = (mv Array<Box<P>> xs) {
+		show(xs)
+	}
+
+	func run = () {
+		var Array<Box<P>> a = [Box<P>(P(1, "a" + "b"))]
+		for ref x of a {
+			x.v = 5
+		}
+		show(a)
+	}
+
+	func main = () {
+		run()
+		Console.write_line("")
+	}
+	main()
+	t.expect_output("5ab \n")
+}
+
+pub func test_int_and_string_copies_are_independent_of_the_source = (ref Tester tester) {
+	const Array<int> a = Array.with(3, 4)
+	var b = a.copy()
+	if b.length > 0 {
+		b.set(0, 9)
+	}
+	Console.write_line("\{a.at_or(0, 0)} \{b.at_or(0, 0)} \{b.length}")
+	const Array<string> s = Array.with("a\x00b", 2)
+	var t = s.copy()
+	if t.length > 1 {
+		t.set(1, "zz")
+	}
+	Console.write_line("\{s.at_or(1, "?").length} " + t.at_or(
+		1,
+		"?",
+	) + " \{t.at_or(0, "?").char_code_at_or(1, -1)}")
+	const Array<int> e = Array.with(1, 0)
+	const empty = e.copy()
+	Console.write_line("\{empty.length}")
+	tester.expect_output("3 9 4\n3 zz 0\n0\n")
+}
+
+pub func test_a_copy_can_seed_or_replace_an_owned_field = (ref Tester t) {
+	mv struct Holder {
+		var Array<string> names
+	}
+
+	func main = () {
+		const a = Holder(Array.with("x", 2))
+		var b = Holder(a.names.copy())
+		b.names = a.names.copy()
+		const Array<string> loose = a.names.copy()
+		Console.write_line("\{b.names.length} \{loose.length} " + b.names.at_or(1, "?"))
+	}
+	main()
+	t.expect_output("2 2 x\n")
+}
+
+pub func test_a_struct_s_synthesized_copy_copies_its_array_t_fields = (ref Tester t) {
+	mv struct Roster {
+		var Array<string> names
+		var Array<int> scores = Array.with(1, 2)
+		mv label = "r"
+	}
+
+	func main = () {
+		const a = Roster(Array.with("x", 2))
+		var b = a.copy()
+		if b.names.length > 0 {
+			b.names.set(0, "y")
+		}
+		if b.scores.length > 0 {
+			b.scores.set(0, 7)
+		}
+		Console.write_line(a.names.at_or(
+			0,
+			"?",
+		) + b.names.at_or(0, "?") + " \{a.scores.at_or(0, 0)} \{b.scores.at_or(0, 0)} \{b.scores.length} " + b.label)
+	}
+	main()
+	t.expect_output("xy 1 7 2 r\n")
+}
+
+pub func test_struct_elements_copy_through_their_own_copy = (ref Tester t) {
+	mv struct Tag {
+		mv string s
+		var int n
+	}
+
+	func main = () {
+		const Array<Tag> tags = [Tag("a".to_string(), 1), Tag("b".to_string(), 2)]
+		var c = tags.copy()
+		if c.length > 1 {
+			c.set(0, Tag("z".to_string(), 9))
+			Console.write_line(tags.at(0).s + c.at(0).s + c.at(1).s + " \{c.at(1).n} \{c.length}")
+		}
+	}
+	main()
+	t.expect_output("azb 2 2\n")
+}
+
+pub func test_nested_arrays_copy_every_row = (ref Tester tester) {
+	mv struct Rec {
+		mv string name
+	}
+
+	func main = () {
+		const g = [[1, 2], [3, 4]]
+		var h = g.copy()
+		if h.length > 1 {
+			var row = h.at(1)
+			if row.length > 0 {
+				row.set(0, 5)
+			}
+			Console.write_line("\{g.at(1).at(0)} \{h.at(1).at(0)} \{h.at(0).at(1)} \{h.length}")
+		}
+		const w = [["ab", "cd"], ["ef"]]
+		const v = w.copy()
+		if v.length > 1 {
+			Console.write_line(v.at(1).at(0) + v.at(0).at(1) + " \{v.at(0).length}")
+		}
+		const t = [[[1, 2], [3]], [[4]]]
+		const u = t.copy()
+		if u.length > 1 {
+			Console.write_line("\{u.at(0).length} \{u.at(1).length}")
+		}
+		const r = [[Rec("a"), Rec("b")], [Rec("c")]]
+		const q = r.copy()
+		if q.length > 1 {
+			Console.write_line(q.at(0).at(1).name + q.at(1).at(0).name)
+		}
+	}
+	main()
+	tester.expect_output("3 5 2 2\nefcd 2\n2 1\nbc\n")
+}
+
+pub func test_elements_with_no_copy_story_are_rejected = (ref Tester t) {
+	t.expect_error(
+		"import System
+		"trait Animal {
+		"	pub func speak = (self, out string)
+		"}
+		"
+		"mv struct S {
+		"	mv Map<string, Animal> m
+		"}
+		"
+		"func dup = (Array<S> a) {
+		"	const c = a.copy()
+		"	Console.write_line(\"\\{c.length}\")
+		"}
+		"
+		"pub func main = () {
+		"}",
+		"copy_shares_elements",
+		11,
+	)
+}
+
+pub func test_a_a_with_no_copy_story_is_rejected = (ref Tester t) {
+	t.expect_error(
+		"import System
+		"trait Animal {
+		"	pub func speak = (self, out string)
+		"}
+		"
+		"mv struct S {
+		"	mv Map<string, Animal> m
+		"}
+		"
+		"func dup = (Array<S> a) {
+		"	const c = a + a
+		"	Console.write_line(\"\\{c.length}\")
+		"}
+		"
+		"pub func main = () {
+		"}",
+		"copy_shares_elements",
+		11,
+	)
+}
+
+pub func test_a_2_with_no_copy_story_is_rejected = (ref Tester t) {
+	t.expect_error(
+		"import System
+		"trait Animal {
+		"	pub func speak = (self, out string)
+		"}
+		"
+		"mv struct S {
+		"	mv Map<string, Animal> m
+		"}
+		"
+		"func dup = (Array<S> a) {
+		"	const c = a * 2
+		"	Console.write_line(\"\\{c.length}\")
+		"}
+		"
+		"pub func main = () {
+		"}",
+		"copy_shares_elements",
+		11,
+	)
+}
+
+pub func test_a_struct_s_copy_deep_copies_nested_array_fields = (ref Tester t) {
+	mv struct Board {
+		var Array<Array<int>> rows
+		var Array<Array<string>> names
+	}
+
+	func main = () {
+		const a = Board([[1, 2], [3]], [["n"]])
+		const b = a.copy()
+		if b.rows.length > 1 {
+			if b.names.length > 0 {
+				Console.write_line("\{b.rows.at(0).at(1)} \{b.rows.at(1).length} " + b.names.at(0).at(0))
+			}
+		}
+	}
+	main()
+	t.expect_output("2 1 n\n")
+}

@@ -1,0 +1,117 @@
+import System
+import System::Test
+
+pub func test_read_back_owns_an_independent_buffer = (ref Tester t) {
+	t.expect_error(
+		"mv struct Holder {
+		"	mv buf = Buffer<int>()
+		"}
+		"
+		"var list = List<Holder>()
+		"var h = Holder()
+		"var _ = h.buf.alloc(4)
+		"h.buf.store_int(1, 42)
+		"list.push(mv h)
+		"Console.write(\"len=\\{list.length}\\n\")
+		"var loaded = list.at_or_panic(0)
+		"Console.write(\"cap=\\{loaded.buf.cap}\\n\")",
+		"cannot_access_function",
+		8,
+	)
+}
+
+pub func test_nested_list_member_still_deep_copies_alongside_a_buffer_member = (ref Tester t) {
+	t.expect_error(
+		"mv struct Holder {
+		"	mv buf = Buffer<int>()
+		"	mv vals = List<int>()
+		"}
+		"
+		"var list = List<Holder>()
+		"var h = Holder()
+		"var _ = h.buf.alloc(4)
+		"h.buf.store_int(1, 7)
+		"h.vals.push(1)
+		"h.vals.push(2)
+		"list.push(mv h)
+		"var loaded = list.at_or_panic(0)
+		"Console.write(\"cap=\\{loaded.buf.cap} n=\\{loaded.vals.length}\\n\")",
+		"cannot_access_function",
+		9,
+	)
+}
+
+pub func test_box_field_of_a_container_element_is_cloned_on_load = (ref Tester t) {
+	mv struct Payload {
+		var int v
+	}
+	mv struct Cell {
+		mv Box<Payload> payload
+	}
+	var l = List<Cell>()
+	l.push(mv Cell(mv Box<Payload>(Payload(5))))
+	var Cell n = l.at_or_panic(0)
+	Console.write("\{n.payload.v}\n")
+	t.expect_output("5\n")
+}
+
+pub func test_enum_with_data_field_of_a_container_element_is_deep_copied = (ref Tester t) {
+	mv enum Val {
+		case text(string s)
+		case none
+	}
+	mv struct Cell {
+		var Val v
+	}
+	var l = List<Cell>()
+	l.push(mv Cell(Val.text("abc".to_string())))
+	var Cell n = l.at_or_panic(0)
+	match n.v {
+		case .text(s) {
+			Console.write("\{s}\n")
+		}
+		case .none {
+			Console.write("none\n")
+		}
+	}
+	t.expect_output("abc\n")
+}
+
+// The chained Box deref through the accessor result (the shape that used
+// to fail checking with the internal "Unknown value: _recv_N" — the
+// Box transparent-access rewrite re-walks the hoisted receiver temp).
+// Audit ON: the hoisted temp must still reach its scope-exit destroy.
+pub func test_chained_box_deref_through_an_accessor_result_builds_and_runs = (ref Tester t) {
+	mv struct Payload {
+		var int v
+	}
+	mv struct Cell {
+		mv Box<Payload> payload
+	}
+	var l = List<Cell>()
+	l.push(mv Cell(mv Box<Payload>(Payload(5))))
+	Console.write("\{l.at_or_panic(0).payload.v}\n")
+	t.expect_output("5\n")
+}
+
+pub func test_scalar_elements_copy_into_an_independent_slab = (ref Tester t) {
+	t.expect_error(
+		"var b = Buffer<int>()
+		"var _ = b.alloc(4)
+		"b.store_int(1, 7)
+		"var c = b.copy()
+		"c.store_int(2, 9)
+		"Console.write(\"c1=\\{c.load_int(1)} c2=\\{c.load_int(2)} b1=\\{b.load_int(1)}\\n\")",
+		"cannot_access_function",
+		3,
+	)
+}
+
+pub func test_string_elements_are_deep_copied_source_keeps_its_slot = (ref Tester t) {
+	var s = Buffer<string>()
+	var _ = s.alloc(2)
+	s.replace(1, "hello")
+	var s2 = s.copy()
+	Console.write("s2=\{s2.load(1).to_string()} s1=\{s.load(1).to_string()}\n")
+	t.expect_output("s2=hello s1=hello\n")
+}

@@ -1,0 +1,21 @@
+import System
+import System::Test
+
+// a program type named like a System internal leaves System's alone
+// List's `Buffer<T>` storage resolves to System's Buffer, the
+// program's `Buffer` to its own.
+pub func test_a_program_type_named_like_a_system_internal_leaves_system_s = (ref Tester t) {
+	struct Buffer {
+		var size = 3
+	}
+
+	func main = () {
+		const b = Buffer()
+		var list = List<int>()
+		list.push(5)
+		list.push(6)
+		Console.write_line("\{b.size} \{list.length} \{list.at_or_panic(1)}")
+	}
+	main()
+	t.expect_output("3 2 6\n")
+}

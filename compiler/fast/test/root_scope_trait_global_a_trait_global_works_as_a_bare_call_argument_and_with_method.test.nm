@@ -1,0 +1,23 @@
+import System
+import System::Test
+
+trait Greeter { func greet = (self, int n, out string) }
+mv struct Dog: Greeter {
+	func greet = (self, int n, out string) { return "woof" + n.to_string() }
+}
+var Greeter g = Dog()
+func use = (Greeter p, out string) {
+	return p.greet(3)
+}
+func readg = (out string) {
+	return g.greet(7)
+}
+func program = () {
+	Console.write("\{readg()} \{use(g)}")
+}
+
+// a trait global works as a bare call argument and with method args
+pub func test_a_trait_global_works_as_a_bare_call_argument_and_with_method = (ref Tester t) {
+	t.expect_output("woof7 woof3")
+	program()
+}

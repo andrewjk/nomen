@@ -1,0 +1,37 @@
+import System
+import System::Test
+
+// user top-level const does not shadow String.hash's own loop local
+// String.hash declares `var i = 0` and updates it (`i += 1`) in its own
+// body; a user top-level `const i` declared before the call must not turn
+// that update into "Assignment to const: i".
+pub func test_user_top_level_const_does_not_shadow_string_hash_s_own_loop = (ref Tester t) {
+	const i = 42
+
+	func main = () {
+		Console.write_line("\{"abc".hash()}")
+	}
+	main()
+	t.expect_output("6835686386461847875\n")
+}
+
+// main-local const does not shadow core body locals of the same name
+pub func test_main_local_const_does_not_shadow_core_body_locals_of_the_same = (ref Tester t) {
+	const i = 0
+	Console.write_line("\{"abc".hash()} \{i}")
+	t.expect_output("6835686386461847875 0\n")
+}
+
+pub func test_chained_box_deref_through_an_accessor_result_resolves = (ref Tester t) {
+	t.expect_panic("index out of range")
+	t.expect_output("")
+	mv struct Payload {
+		var int v
+	}
+	mv struct Cell {
+		mv Box<Payload> payload
+	}
+	var l = List<Cell>()
+	var int x = l.at_or_panic(0).payload.v
+	Console.write_line("\{l.at_or_panic(0).payload.v} \{x}")
+}

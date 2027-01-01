@@ -1,0 +1,208 @@
+import System
+import System::Test
+
+pub func test_a_var_binding_copies_the_array = (ref Tester t) {
+	t.expect_error(
+		"import System
+		"
+		"struct P {
+		"	var int k
+		"}
+		"
+		"struct H {
+		"	var int[2] xs = [1, 2]
+		"}
+		"
+		"func poke = (int[] xs) {
+		"	var b = xs
+		"	if b.length > 1 {
+		"		b.set(1, 50)
+		"	}
+		"}
+		"
+		"pub func main = () {
+		"	var a = [1, 2, 3]
+		"	var b = a
+		"	b.set(1, 50)
+		"	var int[3] f = a
+		"	f.set(2, 60)
+		"	Console.write(\"\\{a.at(1)} \\{a.at(2)} \\{b.at(1)} \\{f.at(2)}\")
+		"	Console.write_line(\"\")
+		"}",
+		"cannot_copy_owning_value",
+		12,
+	)
+}
+
+pub func test_a_const_binding_keeps_the_old_values = (ref Tester t) {
+	t.expect_error(
+		"import System
+		"
+		"struct P {
+		"	var int k
+		"}
+		"
+		"struct H {
+		"	var int[2] xs = [1, 2]
+		"}
+		"
+		"func poke = (int[] xs) {
+		"	var b = xs
+		"	if b.length > 1 {
+		"		b.set(1, 50)
+		"	}
+		"}
+		"
+		"pub func main = () {
+		"	const a = [1, 2, 3]
+		"	var b = a
+		"	b.set(1, 50)
+		"	var c = [4, 5, 6]
+		"	const d = c
+		"	c.set(1, 70)
+		"	Console.write(\"\\{a.at(1)} \\{b.at(1)} \\{c.at(1)} \\{d.at(1)}\")
+		"	Console.write_line(\"\")
+		"}",
+		"cannot_copy_owning_value",
+		12,
+	)
+}
+
+pub func test_struct_elements_a_field_and_a_parameter = (ref Tester t) {
+	t.expect_error(
+		"import System
+		"
+		"struct P {
+		"	var int k
+		"}
+		"
+		"struct H {
+		"	var int[2] xs = [1, 2]
+		"}
+		"
+		"func poke = (int[] xs) {
+		"	var b = xs
+		"	if b.length > 1 {
+		"		b.set(1, 50)
+		"	}
+		"}
+		"
+		"pub func main = () {
+		"	var a = [P(1), P(2)]
+		"	var b = a
+		"	b.set(0, P(9))
+		"	var h = H()
+		"	var x = h.xs
+		"	x.set(0, 50)
+		"	const n = [1, 2, 3]
+		"	poke(n)
+		"	Console.write(\"\\{a.at(0).k} \\{b.at(0).k} \\{h.xs.at(0)} \\{x.at(0)} \\{n.at(1)}\")
+		"	Console.write_line(\"\")
+		"}",
+		"cannot_copy_owning_value",
+		12,
+	)
+}
+
+pub func test_an_array_built_from_a_range = (ref Tester t) {
+	t.expect_error(
+		"import System
+		"
+		"struct P {
+		"	var int k
+		"}
+		"
+		"struct H {
+		"	var int[2] xs = [1, 2]
+		"}
+		"
+		"func poke = (int[] xs) {
+		"	var b = xs
+		"	if b.length > 1 {
+		"		b.set(1, 50)
+		"	}
+		"}
+		"
+		"pub func main = () {
+		"	var a = 0 .. 3
+		"	var b = a
+		"	b.set(0, 7)
+		"	Console.write(\"\\{a.at_or(1, 0)} \\{b.at_or(2, 0)} \\{a.at(0)} \\{b.at(0)} \\{a.length}\")
+		"	Console.write_line(\"\")
+		"}",
+		"cannot_copy_owning_value",
+		12,
+	)
+}
+
+pub func test_borrowed_array_arguments_run_balanced_on_both_backends = (ref Tester tester) {
+	func sum = (Array<int> a, out int) {
+		var t = 0
+		for v of a {
+			t += v
+		}
+		return t
+	}
+
+	func total_length = (Array<string> a, out int) {
+		var t = 0
+		for s of a {
+			t += s.length
+		}
+		return t
+	}
+
+	func first = (Array<int> a, out int) {
+		return a.at_or(0, -1)
+	}
+
+	func take = (mv Array<int> a, out int) {
+		return a.length
+	}
+
+	var t = 0
+	for i of 0..5 {
+		t += sum([i, i * 2, 3])
+	}
+	const local = Array<int>(4, 5, 6)
+	const name = "ab"
+	const big = 0..200
+	Console.write_line("\{t} \{sum(local)} \{total_length([name.copy(), name + "c", "d"])} \{first([9])} \{sum(big)} \{take([7, 8])}")
+	tester.expect_output("45 15 6 9 19900 2\n")
+}
+
+pub func test_only_the_borrowed_small_temps_skip_malloc_c = (ref Tester tester) {
+	func sum = (Array<int> a, out int) {
+		var t = 0
+		for v of a {
+			t += v
+		}
+		return t
+	}
+
+	func total_length = (Array<string> a, out int) {
+		var t = 0
+		for s of a {
+			t += s.length
+		}
+		return t
+	}
+
+	func first = (Array<int> a, out int) {
+		return a.at_or(0, -1)
+	}
+
+	func take = (mv Array<int> a, out int) {
+		return a.length
+	}
+
+	var t = 0
+	for i of 0..5 {
+		t += sum([i, i * 2, 3])
+	}
+	const local = Array<int>(4, 5, 6)
+	const name = "ab"
+	const big = 0..200
+	Console.write_line("\{t} \{sum(local)} \{total_length([name.copy(), name + "c", "d"])} \{first([9])} \{sum(big)} \{take([7, 8])}")
+	tester.expect_output("45 15 6 9 19900 2\n")
+}

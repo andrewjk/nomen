@@ -1,0 +1,308 @@
+import System
+import System::Test
+
+pub func test_structs_of_7_words_keep_their_fields = (ref Tester t) {
+	mv struct Wide {
+		mv string name
+		var int f0
+		var int f1
+		var int f2
+		var int f3
+		var bool flag
+	}
+
+	func sum = (Wide w, out int) {
+		return w.f0 * 1 + w.f1 * 2 + w.f2 * 3 + w.f3 * 4
+	}
+
+	var list = List<Wide>()
+	for i of 0 .. 40 {
+		list.push(Wide("n\{i}", i + 0, i + 1, i + 2, i + 3, i % 3 == 0))
+	}
+	_ = list.remove_at_or_panic(7)
+	list.insert_or_panic(3, Wide("mid", 100, 101, 102, 103, true))
+	var total = 0
+	var flags = 0
+	for w of list {
+		total += sum(w)
+		if w.flag {
+			flags += 1
+		}
+	}
+	Console.write_line("\{total} \{flags}")
+	t.expect_output("9530 15\n")
+}
+
+pub func test_structs_of_8_words_keep_their_fields = (ref Tester t) {
+	mv struct Wide {
+		mv string name
+		var int f0
+		var int f1
+		var int f2
+		var int f3
+		var int f4
+		var bool flag
+	}
+
+	func sum = (Wide w, out int) {
+		return w.f0 * 1 + w.f1 * 2 + w.f2 * 3 + w.f3 * 4 + w.f4 * 5
+	}
+
+	var list = List<Wide>()
+	for i of 0 .. 40 {
+		list.push(Wide("n\{i}", i + 0, i + 1, i + 2, i + 3, i + 4, i % 3 == 0))
+	}
+	_ = list.remove_at_or_panic(7)
+	list.insert_or_panic(3, Wide("mid", 100, 101, 102, 103, 104, true))
+	var total = 0
+	var flags = 0
+	for w of list {
+		total += sum(w)
+		if w.flag {
+			flags += 1
+		}
+	}
+	Console.write_line("\{total} \{flags}")
+	t.expect_output("14695 15\n")
+}
+
+pub func test_structs_of_10_words_keep_their_fields = (ref Tester t) {
+	mv struct Wide {
+		mv string name
+		var int f0
+		var int f1
+		var int f2
+		var int f3
+		var int f4
+		var int f5
+		var int f6
+		var bool flag
+	}
+
+	func sum = (Wide w, out int) {
+		return w.f0 * 1 + w.f1 * 2 + w.f2 * 3 + w.f3 * 4 + w.f4 * 5 + w.f5 * 6 + w.f6 * 7
+	}
+
+	var list = List<Wide>()
+	for i of 0 .. 40 {
+		list.push(Wide("n\{i}", i + 0, i + 1, i + 2, i + 3, i + 4, i + 5, i + 6, i % 3 == 0))
+	}
+	_ = list.remove_at_or_panic(7)
+	list.insert_or_panic(3, Wide("mid", 100, 101, 102, 103, 104, 105, 106, true))
+	var total = 0
+	var flags = 0
+	for w of list {
+		total += sum(w)
+		if w.flag {
+			flags += 1
+		}
+	}
+	Console.write_line("\{total} \{flags}")
+	t.expect_output("28924 15\n")
+}
+
+pub func test_structs_of_14_words_keep_their_fields = (ref Tester t) {
+	mv struct Wide {
+		mv string name
+		var int f0
+		var int f1
+		var int f2
+		var int f3
+		var int f4
+		var int f5
+		var int f6
+		var int f7
+		var int f8
+		var int f9
+		var int f10
+		var bool flag
+	}
+
+	func sum = (Wide w, out int) {
+		return w.f0 * 1 + w.f1 * 2 + w.f2 * 3 + w.f3 * 4 + w.f4 * 5 + w.f5 * 6 + w.f6 * 7 + w.f7 * 8 + w.f8 * 9 + w.f9 * 10 + w.f10 * 11
+	}
+
+	var list = List<Wide>()
+	for i of 0 .. 40 {
+		list.push(Wide(
+			"n\{i}",
+			i + 0,
+			i + 1,
+			i + 2,
+			i + 3,
+			i + 4,
+			i + 5,
+			i + 6,
+			i + 7,
+			i + 8,
+			i + 9,
+			i + 10,
+			i % 3 == 0,
+		))
+	}
+	_ = list.remove_at_or_panic(7)
+	list.insert_or_panic(
+		3,
+		Wide("mid", 100, 101, 102, 103, 104, 105, 106, 107, 108, 109, 110, true),
+	)
+	var total = 0
+	var flags = 0
+	for w of list {
+		total += sum(w)
+		if w.flag {
+			flags += 1
+		}
+	}
+	Console.write_line("\{total} \{flags}")
+	t.expect_output("75218 15\n")
+}
+
+pub func test_structs_of_17_words_keep_their_fields = (ref Tester t) {
+	mv struct Wide {
+		mv string name
+		var int f0
+		var int f1
+		var int f2
+		var int f3
+		var int f4
+		var int f5
+		var int f6
+		var int f7
+		var int f8
+		var int f9
+		var int f10
+		var int f11
+		var int f12
+		var int f13
+		var bool flag
+	}
+
+	func sum = (Wide w, out int) {
+		return w.f0 * 1 + w.f1 * 2 + w.f2 * 3 + w.f3 * 4 + w.f4 * 5 + w.f5 * 6 + w.f6 * 7 + w.f7 * 8 + w.f8 * 9 + w.f9 * 10 + w.f10 * 11 + w.f11 * 12 + w.f12 * 13 + w.f13 * 14
+	}
+
+	var list = List<Wide>()
+	for i of 0 .. 40 {
+		list.push(Wide(
+			"n\{i}",
+			i + 0,
+			i + 1,
+			i + 2,
+			i + 3,
+			i + 4,
+			i + 5,
+			i + 6,
+			i + 7,
+			i + 8,
+			i + 9,
+			i + 10,
+			i + 11,
+			i + 12,
+			i + 13,
+			i % 3 == 0,
+		))
+	}
+	_ = list.remove_at_or_panic(7)
+	list.insert_or_panic(
+		3,
+		Wide("mid", 100, 101, 102, 103, 104, 105, 106, 107, 108, 109, 110, 111, 112, 113, true),
+	)
+	var total = 0
+	var flags = 0
+	for w of list {
+		total += sum(w)
+		if w.flag {
+			flags += 1
+		}
+	}
+	Console.write_line("\{total} \{flags}")
+	t.expect_output("128065 15\n")
+}
+
+pub func test_structs_of_20_words_keep_their_fields = (ref Tester t) {
+	mv struct Wide {
+		mv string name
+		var int f0
+		var int f1
+		var int f2
+		var int f3
+		var int f4
+		var int f5
+		var int f6
+		var int f7
+		var int f8
+		var int f9
+		var int f10
+		var int f11
+		var int f12
+		var int f13
+		var int f14
+		var int f15
+		var int f16
+		var bool flag
+	}
+
+	func sum = (Wide w, out int) {
+		return w.f0 * 1 + w.f1 * 2 + w.f2 * 3 + w.f3 * 4 + w.f4 * 5 + w.f5 * 6 + w.f6 * 7 + w.f7 * 8 + w.f8 * 9 + w.f9 * 10 + w.f10 * 11 + w.f11 * 12 + w.f12 * 13 + w.f13 * 14 + w.f14 * 15 + w.f15 * 16 + w.f16 * 17
+	}
+
+	var list = List<Wide>()
+	for i of 0 .. 40 {
+		list.push(Wide(
+			"n\{i}",
+			i + 0,
+			i + 1,
+			i + 2,
+			i + 3,
+			i + 4,
+			i + 5,
+			i + 6,
+			i + 7,
+			i + 8,
+			i + 9,
+			i + 10,
+			i + 11,
+			i + 12,
+			i + 13,
+			i + 14,
+			i + 15,
+			i + 16,
+			i % 3 == 0,
+		))
+	}
+	_ = list.remove_at_or_panic(7)
+	list.insert_or_panic(
+		3,
+		Wide(
+			"mid",
+			100,
+			101,
+			102,
+			103,
+			104,
+			105,
+			106,
+			107,
+			108,
+			109,
+			110,
+			111,
+			112,
+			113,
+			114,
+			115,
+			116,
+			true,
+		),
+	)
+	var total = 0
+	var flags = 0
+	for w of list {
+		total += sum(w)
+		if w.flag {
+			flags += 1
+		}
+	}
+	Console.write_line("\{total} \{flags}")
+	t.expect_output("198849 15\n")
+}

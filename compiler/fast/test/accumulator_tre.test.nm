@@ -1,0 +1,347 @@
+import System
+import System::Test
+
+pub func test_accumulator_tre_fib_keeps_one_call_and_loops = (ref Tester t) {
+	t.expect_compiles(
+		"import System
+		"
+		"func fib = (int n, out int) {
+		"	if n < 2 {
+		"		return n
+		"	}
+		"	return fib(n - 1) + fib(n - 2)
+		"}
+		"
+		"pub func main = () {}",
+	)
+}
+
+pub func test_accumulator_tre_a_linear_sum_becomes_a_call_free_loop = (ref Tester t) {
+	t.expect_compiles(
+		"import System
+		"
+		"func sum_to = (int n, out int) {
+		"	if n == 0 {
+		"		return 0
+		"	}
+		"	return n + sum_to(n - 1)
+		"}
+		"
+		"pub func main = () {}",
+	)
+}
+
+pub func test_accumulator_tre_refused_shapes = (ref Tester t) {
+	t.expect_compiles(
+		"import System
+		"func g = (float x, int n, out float) {
+		"	if n == 0 { return 0.0 }
+		"	return x + g(x, n - 1)
+		"}
+		"pub func main = () {}",
+	)
+}
+
+// accumulator tre -- refused shapes
+pub func test_accumulator_tre_refused_shapes_2 = (ref Tester t) {
+	t.expect_compiles(
+		"import System
+		"func g = (int n, out string) {
+		"	if n == 0 { return \"\" }
+		"	return \"a\" + g(n - 1)
+		"}
+		"pub func main = () {}",
+	)
+}
+
+// accumulator tre -- refused shapes
+pub func test_accumulator_tre_refused_shapes_3 = (ref Tester t) {
+	t.expect_compiles(
+		"import System
+		"func g = (int n, out int) {
+		"	if n < 2 { return n }
+		"	return g(n - 1) - g(n - 2)
+		"}
+		"pub func main = () {}",
+	)
+}
+
+// accumulator tre -- refused shapes
+pub func test_accumulator_tre_refused_shapes_4 = (ref Tester t) {
+	t.expect_compiles(
+		"import System
+		"func g = (int n, int d, out int) {
+		"	if n == 0 { return 0 }
+		"	return g(n - 1, d) + n / 3
+		"}
+		"pub func main = () {}",
+	)
+}
+
+// accumulator tre -- refused shapes
+pub func test_accumulator_tre_refused_shapes_5 = (ref Tester t) {
+	t.expect_compiles(
+		"import System
+		"func g = (int n, out int) {
+		"	Console.write(\"x\")
+		"	if n == 0 { return 0 }
+		"	return n + g(n - 1)
+		"}
+		"pub func main = () {}",
+	)
+}
+
+// accumulator tre -- refused shapes
+pub func test_accumulator_tre_refused_shapes_6 = (ref Tester t) {
+	t.expect_compiles(
+		"import System
+		"func g = (int n, out int) {
+		"	if n == 0 { return 0 }
+		"	var i = 0
+		"	while i < 2 {
+		"		i += 1
+		"	}
+		"	return n + g(n - 1)
+		"}
+		"pub func main = () {}",
+	)
+}
+
+// accumulator tre -- refused shapes
+pub func test_accumulator_tre_refused_shapes_7 = (ref Tester t) {
+	t.expect_compiles(
+		"import System
+		"func g = (ref int k, int n, out int) {
+		"	if n == 0 { return 0 }
+		"	return n + g(ref k, n - 1)
+		"}
+		"pub func main = () {}",
+	)
+}
+
+// accumulator tre -- refused shapes
+pub func test_accumulator_tre_refused_shapes_8 = (ref Tester t) {
+	t.expect_compiles(
+		"import System
+		"struct V {
+		"	var int x
+		"
+		"	func #op_add = (self, V other, out V) {
+		"		return V(self.x + other.x)
+		"	}
+		"}
+		"func g = (int n, out V) {
+		"	if n == 0 { return V(0) }
+		"	return V(n) + g(n - 1)
+		"}
+		"pub func main = () {}",
+	)
+}
+
+// accumulator tre -- refused shapes
+pub func test_accumulator_tre_refused_shapes_9 = (ref Tester t) {
+	t.expect_compiles(
+		"import System
+		"func h = (int n, out int) {
+		"	return n - 1
+		"}
+		"func g = (int n, out int) {
+		"	if n <= 0 { return 0 }
+		"	return n + g(h(n))
+		"}
+		"pub func main = () {}",
+	)
+}
+
+// accumulator tre -- refused shapes
+pub func test_accumulator_tre_refused_shapes_10 = (ref Tester t) {
+	t.expect_compiles(
+		"import System
+		"func g = (int n, out int) {
+		"	return g(n + 1) + 1
+		"}
+		"pub func main = () {}",
+	)
+}
+
+// accumulator tre -- refused shapes
+pub func test_accumulator_tre_refused_shapes_11 = (ref Tester t) {
+	t.expect_compiles(
+		"import System
+		"func g = (int n, out int) {
+		"	if n == 0 { return 0 }
+		"	return g(n - 1)
+		"}
+		"pub func main = () {}",
+	)
+}
+
+// accumulator tre -- refused shapes
+pub func test_accumulator_tre_refused_shapes_12 = (ref Tester t) {
+	t.expect_compiles(
+		"import System
+		"var counter = 0
+		"func g = (int n, out int) {
+		"	counter = counter + 1
+		"	if n == 0 { return 0 }
+		"	return g(n - 1) + counter
+		"}
+		"pub func main = () {}",
+	)
+}
+
+// accumulator tre -- refused shapes
+pub func test_accumulator_tre_refused_shapes_13 = (ref Tester t) {
+	t.expect_compiles(
+		"import System
+		"var bump = 0
+		"func g = (int n, out int) {
+		"	bump = bump + 1
+		"	if n <= 0 { return 1 }
+		"	return g(n - 1) + g(n - 2 - bump)
+		"}
+		"pub func main = () {}",
+	)
+}
+
+pub func test_accumulator_tre_results_and_call_order_match_the_recursion = (ref Tester tester) {
+	tester.expect_output("fib 75025
+		"trib 85525
+		"sum 500500
+		"count 500
+		"fact 7034535277573963776
+		"5 4 3 2 1 0 1 2 1 0 3 2 1 0 1 trace 5
+		"4 3 2 1 left 10
+		"pairs 2178308
+		"mixed 1
+		"xors 903
+		"usum 5050
+		"flag 30
+		"fsum 5.0
+	"")
+func fib = (int n, out int) {
+	if n < 2 {
+		return n
+	}
+	return fib(n - 1) + fib(n - 2)
+}
+
+func trib = (int n, out int) {
+	if n < 3 {
+		return 1
+	}
+	return trib(n - 1) + trib(n - 2) + trib(n - 3)
+}
+
+func sum_to = (int n, out int) {
+	if n == 0 {
+		return 0
+	}
+	return n + sum_to(n - 1)
+}
+
+func count_down = (int n, out int) {
+	if n <= 0 {
+		return 0
+	}
+	return count_down(n - 1) + 1
+}
+
+// wraps past 2^63
+func fact = (int n, out int) {
+	if n <= 1 {
+		return 1
+	}
+	return n * fact(n - 1)
+}
+
+func note = (int n, out int) {
+	Console.write("\{n} ")
+	return n
+}
+
+// every call prints on entry: the order must be the recursion's
+func trace = (int n, out int) {
+	const t = note(n)
+	if t < 2 {
+		return t
+	}
+	return trace(n - 1) + trace(n - 2)
+}
+
+func left_note = (int n, out int) {
+	if n <= 0 {
+		return 0
+	}
+	return note(n) + left_note(n - 1)
+}
+
+// arguments read each other's parameters
+func pairs = (int a, int b, int n, out int) {
+	if n == 0 {
+		return a
+	}
+	return a + pairs(b, a + b, n - 1)
+}
+
+// a non-associative return, a plain tail call and an accumulating return
+func mixed = (int n, out int) {
+	if n < 2 {
+		return n
+	}
+	if n % 3 == 0 {
+		return mixed(n - 1) - mixed(n - 2)
+	}
+	if n % 5 == 0 {
+		return mixed(n - 3)
+	}
+	return mixed(n - 1) + mixed(n - 2)
+}
+
+func xors = (int n, out int) {
+	if n == 0 {
+		return 7
+	}
+	return (n * 31) ^ xors(n - 1)
+}
+
+func usum = (uint n, out uint) {
+	if n == 0 {
+		return 0
+	}
+	return n + usum(n - 1)
+}
+
+func flag_sum = (int n, bool odd, out int) {
+	if n == 0 {
+		return 0
+	}
+	if odd {
+		return n + flag_sum(n - 1, false)
+	}
+	return flag_sum(n - 1, true)
+}
+
+func fsum = (float x, int n, out float) {
+	if n == 0 {
+		return 0.0
+	}
+	return x + fsum(x, n - 1)
+}
+
+Console.write_line("fib \{fib(25)}")
+Console.write_line("trib \{trib(20)}")
+Console.write_line("sum \{sum_to(1000)}")
+Console.write_line("count \{count_down(500)}")
+Console.write_line("fact \{fact(25)}")
+const tr = trace(5)
+Console.write_line("trace \{tr}")
+const ln = left_note(4)
+Console.write_line("left \{ln}")
+Console.write_line("pairs \{pairs(0, 1, 30)}")
+Console.write_line("mixed \{mixed(20)}")
+Console.write_line("xors \{xors(100)}")
+Console.write_line("usum \{usum(100)}")
+Console.write_line("flag \{flag_sum(10, true)}")
+Console.write_line("fsum \{fsum(0.5, 10)}")
+}

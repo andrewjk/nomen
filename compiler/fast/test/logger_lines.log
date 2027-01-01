@@ -1,0 +1,4 @@
+2027-01-01T16:37:15.962Z INFO listening port=8080
+2027-01-01T16:37:15.962Z WARNING two\nlines \u001b[31m a b="x y" q="say \"hi\"" e=""
+2027-01-01T16:37:15.963Z ERROR failed id=7f3a why="a=b"
+2027-01-01T16:37:15.963Z DEBUG shown

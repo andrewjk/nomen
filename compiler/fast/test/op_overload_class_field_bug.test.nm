@@ -1,0 +1,67 @@
+import System
+import System::Test
+
+pub func test_read_struct_field_from_main_runs = (ref Tester t) {
+	struct Money {
+		var int cents
+		func to_string = (self, out string) {
+			return "\{self.cents}"
+		}
+	}
+	mv struct Wallet {
+		var Money funds
+	}
+	var w = Wallet(Money(777))
+	Console.write("\{w.funds}")
+	t.expect_output("777")
+}
+
+pub func test_copy_struct_field_into_local_in_method_runs = (ref Tester t) {
+	struct Money {
+		var int cents
+		func to_string = (self, out string) {
+			return "\{self.cents}"
+		}
+	}
+	mv struct Wallet {
+		var funds = Money(0)
+		func peek = (self) {
+			var Money cur = self.funds
+			Console.write("\{cur}")
+		}
+	}
+	var w = Wallet()
+	w.peek()
+	t.expect_output("0")
+}
+
+pub func test_overload_result_assigned_to_struct_class_field_runs = (ref Tester t) {
+	struct Money {
+		var int cents
+		func #op_add = (self, Money other, out Money) {
+			return Money(self.cents + other.cents)
+		}
+		func to_string = (self, out string) {
+			return "\{self.cents}"
+		}
+	}
+	mv struct Wallet {
+		var funds = Money(0)
+		func add = (ref self, Money amount) {
+			self.funds = self.funds + amount
+		}
+	}
+	var w = Wallet()
+	w.add(Money(500))
+	Console.write("\{w.funds}")
+	t.expect_output("500")
+}
+
+pub func test_class_with_only_int_field_works_control = (ref Tester t) {
+	mv struct Wallet {
+		var int funds
+	}
+	var w = Wallet(777)
+	Console.write("\{w.funds}")
+	t.expect_output("777")
+}

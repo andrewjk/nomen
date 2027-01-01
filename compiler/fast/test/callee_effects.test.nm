@@ -1,0 +1,1087 @@
+import System
+import System::Test
+
+pub func test_an_index = (ref Tester t) {
+	t.expect_error(
+		"import System
+		"
+		"var int n = 1
+		"
+		"func bump = (out int) {
+		"	n = 4000
+		"	return 0
+		"}
+		"
+		"func pick = (int[] xs, out int) {
+		"	if n >= 0 && n < xs.length {
+		"		const z = bump()
+		"		return z + xs.at(n)
+		"	}
+		"	return -1
+		"}
+		"
+		"pub func main = (Init init) {
+		"	Console.write_line(\"\\{pick([7, 8, 9])}\")
+		"}",
+		"parameter_constraint_not_verified",
+		13,
+	)
+}
+
+pub func test_a_list_s_length = (ref Tester t) {
+	t.expect_error(
+		"import System
+		"
+		"var names = List<string>()
+		"
+		"func wipe = () {
+		"	names = List<string>()
+		"}
+		"
+		"pub func main = () {
+		"	names.push(\"hello\")
+		"	if names.length > 0 {
+		"		wipe()
+		"		Console.write_line(\"[\\{names.at(0)}]\")
+		"	}
+		"}",
+		"parameter_constraint_not_verified",
+		13,
+	)
+}
+
+pub func test_a_borrowed_element = (ref Tester t) {
+	t.expect_error(
+		"import System
+		"
+		"var names = List<string>()
+		"
+		"func wipe = () {
+		"	names = List<string>()
+		"}
+		"
+		"pub func main = () {
+		"	const x = \"abc\"
+		"	names.push(\"hello \\{x}\")
+		"	if names.length > 0 {
+		"		ref s = names.at(0)
+		"		wipe()
+		"		Console.write_line(\"[\\{s}]\")
+		"	}
+		"}",
+		"borrow_invalidated_mutation",
+		15,
+	)
+}
+
+pub func test_a_divisor = (ref Tester t) {
+	t.expect_error(
+		"import System
+		"
+		"var d = 5
+		"
+		"func zero = () {
+		"	d = 0
+		"}
+		"
+		"pub func main = () {
+		"	if d != 0 {
+		"		zero()
+		"		Console.write_line(\"\\{10 / d}\")
+		"	}
+		"}",
+		"parameter_constraint_not_verified",
+		12,
+	)
+}
+
+pub func test_a_null_check = (ref Tester t) {
+	t.expect_error(
+		"import System
+		"
+		"var string? name = \"hello\"
+		"
+		"func wipe = () {
+		"	name = null
+		"}
+		"
+		"pub func main = () {
+		"	if name != null {
+		"		wipe()
+		"		Console.write_line(\"[\\{name}]\")
+		"	}
+		"}",
+		"variable_may_be_null",
+		12,
+	)
+}
+
+pub func test_through_another_function = (ref Tester t) {
+	t.expect_error(
+		"import System
+		"
+		"var names = List<string>()
+		"func wipe = () {
+		"	names = List<string>()
+		"}
+		"func outer = () {
+		"	wipe()
+		"}
+		"func f = () {
+		"	if names.length > 0 {
+		"		outer()
+		"		Console.write_line(names.at(0))
+		"	}
+		"}",
+		"parameter_constraint_not_verified",
+		13,
+	)
+}
+
+pub func test_through_a_method = (ref Tester t) {
+	t.expect_error(
+		"import System
+		"
+		"var names = List<string>()
+		"struct A {
+		"	var int x
+		"	func go = (self) {
+		"		names.clear()
+		"	}
+		"}
+		"func f = (A a) {
+		"	if names.length > 0 {
+		"		a.go()
+		"		Console.write_line(names.at(0))
+		"	}
+		"}",
+		"parameter_constraint_not_verified",
+		13,
+	)
+}
+
+pub func test_through_a_trait = (ref Tester t) {
+	t.expect_error(
+		"import System
+		"
+		"var names = List<string>()
+		"trait T {
+		"	func go = (self)
+		"}
+		"struct A : T {
+		"	var int x
+		"	func go = (self) {
+		"		names.clear()
+		"	}
+		"}
+		"func f = (T a) {
+		"	if names.length > 0 {
+		"		a.go()
+		"		Console.write_line(names.at(0))
+		"	}
+		"}",
+		"parameter_constraint_not_verified",
+		16,
+	)
+}
+
+pub func test_a_field_of_a_global = (ref Tester t) {
+	t.expect_error(
+		"import System
+		"
+		"mv struct St {
+		"	mv List<string> items
+		"	var int n
+		"}
+		"var state = St(List<string>(), 1)
+		"func wipe = () {
+		"	state.items.clear()
+		"}
+		"func f = () {
+		"	if state.items.length > 0 {
+		"		wipe()
+		"		Console.write_line(state.items.at(0))
+		"	}
+		"}",
+		"parameter_constraint_not_verified",
+		14,
+	)
+}
+
+pub func test_in_a_loop_s_earlier_pass = (ref Tester t) {
+	t.expect_error(
+		"import System
+		"
+		"var n = 1
+		"func bump = () {
+		"	n = 4000
+		"}
+		"func f = (int[] xs) {
+		"	if n >= 0 && n < xs.length {
+		"		for i of 0..3 {
+		"			Console.write_line(\"\\{xs.at(n)}\")
+		"			bump()
+		"		}
+		"	}
+		"}",
+		"parameter_constraint_not_verified",
+		10,
+	)
+}
+
+pub func test_after_a_loop = (ref Tester t) {
+	t.expect_error(
+		"import System
+		"
+		"var n = 1
+		"func bump = () {
+		"	n = 4000
+		"}
+		"func f = (int[] xs) {
+		"	if n >= 0 && n < xs.length {
+		"		for i of 0..3 {
+		"			bump()
+		"		}
+		"		Console.write_line(\"\\{xs.at(n)}\")
+		"	}
+		"}",
+		"parameter_constraint_not_verified",
+		12,
+	)
+}
+
+pub func test_after_a_branch = (ref Tester t) {
+	t.expect_error(
+		"import System
+		"
+		"var n = 1
+		"func bump = () {
+		"	n = 4000
+		"}
+		"func f = (int[] xs, bool c) {
+		"	if n >= 0 && n < xs.length {
+		"		if c {
+		"			bump()
+		"		}
+		"		Console.write_line(\"\\{xs.at(n)}\")
+		"	}
+		"}",
+		"parameter_constraint_not_verified",
+		12,
+	)
+}
+
+pub func test_later_in_the_same_condition = (ref Tester t) {
+	t.expect_error(
+		"import System
+		"
+		"var n = 1
+		"func bump = (out bool) {
+		"	n = 4000
+		"	return true
+		"}
+		"func f = (int[] xs) {
+		"	if n >= 0 && n < xs.length && bump() {
+		"		Console.write_line(\"\\{xs.at(n)}\")
+		"	}
+		"}",
+		"parameter_constraint_not_verified",
+		10,
+	)
+}
+
+pub func test_its_first_value = (ref Tester t) {
+	t.expect_error(
+		"import System
+		"
+		"var n = 0
+		"func set = () {
+		"	n = 4000
+		"}
+		"func f = (int[] xs: xs.length > 0, out int) {
+		"	return xs.at(n)
+		"}",
+		"parameter_constraint_not_verified",
+		8,
+	)
+}
+
+pub func test_a_value_that_isn_t_null_at_first = (ref Tester t) {
+	t.expect_error(
+		"import System
+		"
+		"var string? name = \"hello\"
+		"func wipe = () {
+		"	name = null
+		"}
+		"func f = () {
+		"	Console.write_line(\"\\{name}\")
+		"}",
+		"variable_may_be_null",
+		8,
+	)
+}
+
+pub func test_one_that_nothing_writes_keeps_its_value = (ref Tester t) {
+	t.expect_error(
+		"import System
+		"
+		"var n = 0
+		"func f = (int[] xs: xs.length > 0, out int) {
+		"	return xs.at(n)
+		"}",
+		"parameter_constraint_not_verified",
+		5,
+	)
+}
+
+pub func test_a_list = (ref Tester t) {
+	t.expect_error(
+		"import System
+		"
+		"var names = List<string>()
+		"func wipe = () {
+		"	names.clear()
+		"}
+		"func show = (List<string> xs) {
+		"	if xs.length > 0 {
+		"		wipe()
+		"		Console.write_line(xs.at(0))
+		"	}
+		"}
+		"func f = () {
+		"	show(names)
+		"}",
+		"global_argument_changed",
+		14,
+	)
+}
+
+pub func test_a_string = (ref Tester t) {
+	t.expect_error(
+		"import System
+		"
+		"var name = \"a\".copy()
+		"func show = (string s) {
+		"	name = \"b \\{s.length}\"
+		"	Console.write_line(s)
+		"}
+		"func f = () {
+		"	show(name)
+		"}",
+		"global_argument_changed",
+		9,
+	)
+}
+
+pub func test_only_read_through_an_element = (ref Tester t) {
+	t.expect_compiles(
+		"import System
+		"
+		"mv struct Pet {
+		"	pub mv name = \"\"
+		"}
+		"mv struct Box2<T> {
+		"	mv items = List<T>()
+		"	pub func add = (ref self { items }, mv T item) {
+		"		self.items.push(mv item)
+		"	}
+		"	pub func at = (self, int i, ref out T) {
+		"		return self.items.at_or_panic(i)
+		"	}
+		"	pub func copy = (ref self { items }, int i) {
+		"		self.items.clear()
+		"	}
+		"}
+		"var pets = Box2<Pet>()
+		"func greeting = (string s, int i, out string) {
+		"	const other = pets.at(i).name.copy()
+		"	return \"\\{pets.at(i).name} \\{other} \\{s}\"
+		"}
+		"func f = () {
+		"	Console.write_line(greeting(pets.at(0).name, 1))
+		"}",
+	)
+}
+
+pub func test_another_variable_is_fine = (ref Tester t) {
+	t.expect_compiles(
+		"import System
+		"
+		"var names = List<string>()
+		"func wipe = () {
+		"	names.clear()
+		"}
+		"func show = (List<string> xs) {
+		"	if xs.length > 0 {
+		"		wipe()
+		"		Console.write_line(xs.at(0))
+		"	}
+		"}
+		"func f = () {
+		"	var other = List<string>()
+		"	other.push(\"a\")
+		"	show(other)
+		"}",
+	)
+}
+
+pub func test_condition_order = (ref Tester t) {
+	t.expect_compiles(
+		"import System
+		"
+		"var n = 1
+		"func bump = (out bool) {
+		"	n = 4000
+		"	return true
+		"}
+		"func f = (int[] xs) {
+		"	if bump() && n >= 0 && n < xs.length {
+		"		Console.write_line(\"\\{xs.at(n)}\")
+		"	}
+		"}",
+	)
+}
+
+pub func test_other_field_of_a_global = (ref Tester t) {
+	t.expect_error(
+		"import System
+		"
+		"mv struct St {
+		"	mv List<string> items
+		"	var int n
+		"}
+		"var state = St(List<string>(), 1)
+		"func count = () {
+		"	state.n += 1
+		"}
+		"func f = () {
+		"	if state.items.length > 0 {
+		"		count()
+		"		Console.write_line(state.items.at(0))
+		"	}
+		"}",
+		"parameter_constraint_not_verified",
+		14,
+	)
+}
+
+pub func test_read_only_callee = (ref Tester t) {
+	t.expect_compiles(
+		"import System
+		"
+		"var names = List<string>()
+		"func show = () {
+		"	Console.write_line(\"\\{names.length}\")
+		"}
+		"func wipe = () {
+		"	names.clear()
+		"}
+		"func f = () {
+		"	if names.length > 0 {
+		"		show()
+		"		Console.write_line(names.at(0))
+		"		wipe()
+		"	}
+		"}",
+	)
+}
+
+pub func test_callee_only_grows = (ref Tester t) {
+	t.expect_error(
+		"import System
+		"
+		"var names = List<string>()
+		"func add = () {
+		"	names.push(\"x\")
+		"}
+		"func f = () {
+		"	if names.length > 0 {
+		"		add()
+		"		Console.write_line(names.at(0))
+		"	}
+		"}",
+		"parameter_constraint_not_verified",
+		10,
+	)
+}
+
+pub func test_local_copy = (ref Tester t) {
+	t.expect_compiles(
+		"import System
+		"
+		"var n = 1
+		"func bump = () {
+		"	n = 4000
+		"}
+		"func f = (int[] xs) {
+		"	const i = n
+		"	if i >= 0 && i < xs.length {
+		"		bump()
+		"		Console.write_line(\"\\{xs.at(i)}\")
+		"	}
+		"}",
+	)
+}
+
+pub func test_shadowed = (ref Tester t) {
+	t.expect_error(
+		"import System
+		"
+		"var n = 1
+		"func bump = () {
+		"	var n = 5
+		"	n = 6
+		"	Console.write_line(\"\\{n}\")
+		"}
+		"func f = (int[] xs) {
+		"	if n >= 0 && n < xs.length {
+		"		bump()
+		"		Console.write_line(\"\\{xs.at(n)}\")
+		"	}
+		"}",
+		"parameter_constraint_not_verified",
+		12,
+	)
+}
+
+pub func test_own_loop_counter = (ref Tester t) {
+	t.expect_compiles(
+		"import System
+		"
+		"var n = 0
+		"func f = (int[] xs) {
+		"	n = 0
+		"	while n < xs.length {
+		"		Console.write_line(\"\\{xs.at(n)}\")
+		"		n += 1
+		"	}
+		"}",
+	)
+}
+
+pub func test_the_same_lock = (ref Tester t) {
+	t.expect_error(
+		"import System
+		"
+		"func add = (Locked<List<int>> jobs) {
+		"	with(jobs) (ref q) {
+		"		q.push(1)
+		"	}
+		"}
+		"
+		"pub func main = (Init init) {
+		"	const jobs = Locked(List<int>())
+		"	with(jobs) (ref q) {
+		"		q.push(2)
+		"		add(jobs)
+		"	}
+		"	Console.write_line(\"done\")
+		"}",
+		"lock_already_held",
+		13,
+	)
+}
+
+pub func test_a_helper_that_waits_for_a_task_taking_it = (ref Tester t) {
+	t.expect_error(
+		"import System
+		"
+		"const jobs = Locked(0)
+		"const other = Locked(0)
+		"func work = (Locked<int> lock) {
+		"	with(lock) (ref n) {
+		"		n += 1
+		"	}
+		"}
+		"func wait_for = (Locked<int> lock) {
+		"	async {
+		"		Thread(work(lock)).start()
+		"	}
+		"}
+		"
+		"pub func main = (Init init) {
+		"with(jobs) (ref n) {
+		"wait_for(jobs)
+		"n += 1
+		"}
+		"}",
+		"lock_already_held",
+		18,
+	)
+}
+
+pub func test_a_task_the_block_waits_for = (ref Tester t) {
+	t.expect_error(
+		"import System
+		"
+		"const jobs = Locked(0)
+		"const other = Locked(0)
+		"func work = (Locked<int> lock) {
+		"	with(lock) (ref n) {
+		"		n += 1
+		"	}
+		"}
+		"func wait_for = (Locked<int> lock) {
+		"	async {
+		"		Thread(work(lock)).start()
+		"	}
+		"}
+		"
+		"pub func main = (Init init) {
+		"with(jobs) (ref n) {
+		"async {
+		"Thread(work(jobs)).start()
+		"}
+		"n += 1
+		"}
+		"}",
+		"lock_already_held",
+		19,
+	)
+}
+
+pub func test_a_named_nursery = (ref Tester t) {
+	t.expect_error(
+		"import System
+		"
+		"const jobs = Locked(0)
+		"const other = Locked(0)
+		"func work = (Locked<int> lock) {
+		"	with(lock) (ref n) {
+		"		n += 1
+		"	}
+		"}
+		"func wait_for = (Locked<int> lock) {
+		"	async {
+		"		Thread(work(lock)).start()
+		"	}
+		"}
+		"
+		"pub func main = (Init init) {
+		"with(jobs) (ref n) {
+		"async pool {
+		"pool.start(Thread(work(jobs)))
+		"}
+		"n += 1
+		"}
+		"}",
+		"lock_already_held",
+		19,
+	)
+}
+
+pub func test_a_lambda_task = (ref Tester t) {
+	t.expect_error(
+		"import System
+		"
+		"const jobs = Locked(0)
+		"const other = Locked(0)
+		"func work = (Locked<int> lock) {
+		"	with(lock) (ref n) {
+		"		n += 1
+		"	}
+		"}
+		"func wait_for = (Locked<int> lock) {
+		"	async {
+		"		Thread(work(lock)).start()
+		"	}
+		"}
+		"
+		"pub func main = (Init init) {
+		"with(jobs) (ref n) {
+		"async {
+		"Thread(() => work(jobs)).start()
+		"}
+		"n += 1
+		"}
+		"}",
+		"lock_already_held",
+		19,
+	)
+}
+
+pub func test_no_deadlock_another_lock = (ref Tester t) {
+	t.expect_compiles(
+		"import System
+		"
+		"const jobs = Locked(0)
+		"const other = Locked(0)
+		"func work = (Locked<int> lock) {
+		"	with(lock) (ref n) {
+		"		n += 1
+		"	}
+		"}
+		"func wait_for = (Locked<int> lock) {
+		"	async {
+		"		Thread(work(lock)).start()
+		"	}
+		"}
+		"
+		"pub func main = (Init init) {
+		"with(jobs) (ref n) {
+		"wait_for(other)
+		"n += 1
+		"}
+		"}",
+	)
+}
+
+pub func test_no_deadlock_after_the_with = (ref Tester t) {
+	t.expect_compiles(
+		"import System
+		"
+		"const jobs = Locked(0)
+		"const other = Locked(0)
+		"func work = (Locked<int> lock) {
+		"	with(lock) (ref n) {
+		"		n += 1
+		"	}
+		"}
+		"func wait_for = (Locked<int> lock) {
+		"	async {
+		"		Thread(work(lock)).start()
+		"	}
+		"}
+		"
+		"pub func main = (Init init) {
+		"with(jobs) (ref n) {
+		"n += 1
+		"}
+		"wait_for(jobs)
+		"}",
+	)
+}
+
+pub func test_no_deadlock_a_with_inside_the_async_block = (ref Tester t) {
+	t.expect_compiles(
+		"import System
+		"
+		"const jobs = Locked(0)
+		"const other = Locked(0)
+		"func work = (Locked<int> lock) {
+		"	with(lock) (ref n) {
+		"		n += 1
+		"	}
+		"}
+		"func wait_for = (Locked<int> lock) {
+		"	async {
+		"		Thread(work(lock)).start()
+		"	}
+		"}
+		"
+		"pub func main = (Init init) {
+		"async {
+		"with(jobs) (ref n) {
+		"Thread(work(jobs)).start()
+		"n += 1
+		"}
+		"}
+		"}",
+	)
+}
+
+pub func test_through_two_methods = (ref Tester t) {
+	t.expect_error(
+		"import System
+		"
+		"mv struct Q {
+		"	mv Locked<List<int>> jobs
+		"	func add = (self) {
+		"		with(self.jobs) (ref q) {
+		"			q.push(1)
+		"		}
+		"	}
+		"	func deep = (self) {
+		"		self.add()
+		"	}
+		"	func go = (self) {
+		"		with(self.jobs) (ref q) {
+		"			self.deep()
+		"		}
+		"	}
+		"}",
+		"lock_already_held",
+		15,
+	)
+}
+
+pub func test_after_the_block = (ref Tester t) {
+	func add = (Locked<List<int>> jobs) {
+		with(jobs) (ref q) {
+			q.push(1)
+		}
+	}
+
+	func main = () {
+		const jobs = Locked(List<int>())
+		with(jobs) (ref q) {
+			q.push(2)
+		}
+		add(jobs)
+		Console.write_line("done")
+	}
+	main()
+	t.expect_output("done\n")
+}
+
+pub func test_another_lock = (ref Tester t) {
+	t.expect_compiles(
+		"import System
+		"
+		"func add = (Locked<List<int>> jobs) {
+		"	with(jobs) (ref q) {
+		"		q.push(1)
+		"	}
+		"}
+		"func f = () {
+		"	const a = Locked(List<int>())
+		"	const b = Locked(List<int>())
+		"	with(a) (ref q) {
+		"		q.push(2)
+		"		add(b)
+		"	}
+		"	add(a)
+		"}",
+	)
+}
+
+pub func test_in_a_thread = (ref Tester t) {
+	t.expect_compiles(
+		"import System
+		"
+		"func add = (Locked<List<int>> jobs) {
+		"	with(jobs) (ref q) {
+		"		q.push(1)
+		"	}
+		"}
+		"func f = () {
+		"	const a = Locked(List<int>())
+		"	async {
+		"		with(a) (ref q) {
+		"			q.push(2)
+		"			Thread(add(a)).start()
+		"		}
+		"	}
+		"}",
+	)
+}
+
+pub func test_a_recursive_helper = (ref Tester t) {
+	t.expect_compiles(
+		"import System
+		"
+		"func add = (Locked<List<int>> jobs, int n) {
+		"	if n > 0 {
+		"		add(jobs, n - 1)
+		"	}
+		"	with(jobs) (ref q) {
+		"		q.push(1)
+		"	}
+		"}",
+	)
+}
+
+pub func test_directly = (ref Tester t) {
+	t.expect_error(
+		"import System
+		"
+		"mv struct Logger {
+		"	view int data
+		"
+		"	func #destroy = (self) {
+		"		for x of self.data {
+		"			Console.write_line(\"bye \\{x}\")
+		"		}
+		"	}
+		"}
+		"
+		"pub func main = (Init init) {
+		"	var xs = List<int>()
+		"	xs.push(7)
+		"	const log = Logger(xs.slice(0, 1))
+		"	Console.write_line(\"in \\{log.data.length}\")
+		"}",
+		"view_field_in_destroy",
+		7,
+	)
+}
+
+pub func test_in_a_string = (ref Tester t) {
+	t.expect_error(
+		"import System
+		"
+		"mv struct Logger {
+		"	view string data
+		"	func #destroy = (self) {
+		"		Console.write_line(\"bye \\{self.data}\")
+		"	}
+		"}",
+		"view_field_in_destroy",
+		6,
+	)
+}
+
+// through a method
+pub func test_through_a_method_2 = (ref Tester t) {
+	t.expect_error(
+		"import System
+		"
+		"mv struct Logger {
+		"	view int data
+		"	func show = (self) {
+		"		for x of self.data {
+		"			Console.write_line(\"bye \\{x}\")
+		"		}
+		"	}
+		"	func #destroy = (self) {
+		"		self.show()
+		"	}
+		"}",
+		"view_field_in_destroy",
+		11,
+	)
+}
+
+pub func test_other_fields_are_fine = (ref Tester t) {
+	t.expect_compiles(
+		"import System
+		"
+		"mv struct Logger {
+		"	view int data
+		"	mv string name
+		"	func show = (self) {
+		"		for x of self.data {
+		"			Console.write_line(\"bye \\{x}\")
+		"		}
+		"	}
+		"	func #destroy = (self) {
+		"		Console.write_line(self.name)
+		"	}
+		"}",
+	)
+}
+
+pub func test_a_nested_function_writes_a_global = (ref Tester t) {
+	t.expect_error(
+		"import System
+		"
+		"var names = List<string>()
+		"func f = (out string) {
+		"	func wipe = () {
+		"		names.clear()
+		"	}
+		"	if names.length > 0 {
+		"		wipe()
+		"		return names.at(0).copy()
+		"	}
+		"	return \"\"
+		"}",
+		"parameter_constraint_not_verified",
+		10,
+	)
+}
+
+pub func test_a_local_struct_s_method_writes_a_global = (ref Tester t) {
+	t.expect_error(
+		"import System
+		"
+		"var names = List<string>()
+		"func f = (out string) {
+		"	struct Wiper {
+		"		var int n
+		"		func wipe = (self) {
+		"			names.clear()
+		"		}
+		"	}
+		"	const w = Wiper(1)
+		"	if names.length > 0 {
+		"		w.wipe()
+		"		return names.at(0).copy()
+		"	}
+		"	return \"\"
+		"}",
+		"parameter_constraint_not_verified",
+		14,
+	)
+}
+
+pub func test_a_thread_writes_a_global = (ref Tester t) {
+	t.expect_error(
+		"import System
+		"
+		"var names = List<string>()
+		"func wipe = () {
+		"	names.clear()
+		"}
+		"func start = () {
+		"	const t = Thread(wipe())
+		"}
+		"func f = (out string) {
+		"	if names.length > 0 {
+		"		start()
+		"		return names.at(0).copy()
+		"	}
+		"	return \"\"
+		"}",
+		"parameter_constraint_not_verified",
+		13,
+	)
+}
+
+pub func test_a_nested_function_takes_the_caller_s_lock = (ref Tester t) {
+	t.expect_error(
+		"import System
+		"
+		"func f = (Locked<List<int>> jobs) {
+		"	func add = (Locked<List<int>> j) {
+		"		with(j) (ref q) {
+		"			q.push(1)
+		"		}
+		"	}
+		"	with(jobs) (ref q) {
+		"		q.push(2)
+		"		add(jobs)
+		"	}
+		"}",
+		"lock_already_held",
+		11,
+	)
+}
+
+pub func test_a_local_struct_s_destructor_reads_a_view = (ref Tester t) {
+	t.expect_error(
+		"mv struct Logger {
+		"	view string data
+		"	func #destroy = (self) {
+		"		Console.write_line(\"bye \\{self.data}\")
+		"	}
+		"}",
+		"view_field_in_destroy",
+		4,
+	)
+}
+
+pub func test_a_helper_that_only_starts_a_thread = (ref Tester t) {
+	t.expect_error(
+		"import System
+		"
+		"const jobs = Locked(List<int>())
+		"func add = () {
+		"	with(jobs) (ref q) {
+		"		q.push(1)
+		"	}
+		"}
+		"func start = () {
+		"	const t = Thread(add())
+		"}
+		"func f = () {
+		"	with(jobs) (ref q) {
+		"		q.push(2)
+		"		start()
+		"	}
+		"}",
+		"lock_already_held",
+		15,
+	)
+}

@@ -1,0 +1,45 @@
+import System
+import System::Test
+
+func work = (Channel<uint64> ch, uint64 n) {
+	ch.send(n)
+}
+
+func program = () {
+	var int ok = Task.set_pool_size(8)
+	if ok == 1 {
+		var ch = Channel<uint64>()
+
+		async {
+			Thread(work(ch, 0)).start()
+			Thread(work(ch, 1)).start()
+			Thread(work(ch, 2)).start()
+			Thread(work(ch, 3)).start()
+			Thread(work(ch, 4)).start()
+			Thread(work(ch, 5)).start()
+			Thread(work(ch, 6)).start()
+			Thread(work(ch, 7)).start()
+		}
+
+		var sum = 0
+		var i = 0
+		while i < 8 {
+			var uint64 v = ch.receive() !! 0
+			sum = sum + (v as int)
+			i = i + 1
+		}
+		// sum of 0..7 = 28
+		if sum == 28 {
+			Console.write_line("ok")
+		} else {
+			Console.write_line("wrong")
+		}
+	} else {
+		Console.write_line("set failed")
+	}
+}
+
+pub func test_task_set_pool_size_configures_the_pool_before_first_spawn = (ref Tester t) {
+	t.expect_output("ok\n")
+	program()
+}

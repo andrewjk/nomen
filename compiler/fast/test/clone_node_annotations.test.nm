@@ -1,0 +1,70 @@
+import System
+import System::Test
+
+pub func test_clone_node_keeps_the_checker_s_transfer_and_slot_stamps = (ref Tester t) {
+	func main = () {
+		var m = Map<int, Rec>()
+		var r = Rec()
+		r.id = 5
+		m.set(1, mv r)
+		var string s = "x" + "y"
+		var string b = mv s
+		ref Rec v = m.get_or_panic(1)
+		Console.write("\{v.id}\{b.length}")
+	}
+
+	mv struct Rec {
+		pub var id = 0
+	}
+	main()
+	t.expect_output("52")
+}
+
+pub func test_rederive_owned_return_on_mv_out_method_call_inside_mono_body = (ref Tester t) {
+	t.expect_compiles(
+		"var List<int> list = List<int>()
+		"list.push(1)
+		"const int v = list.pop()",
+	)
+}
+
+pub func test_rederive_owned_return_absent_on_borrow_accessor_inside_mono_body = (ref Tester t) {
+	t.expect_compiles(
+		"var List<int> list = List<int>()
+		"list.push(1)",
+	)
+}
+
+pub func test_return_bounds_with_a_self_referencing_contract_inside_mono_body = (ref Tester t) {
+	t.expect_compiles(
+		"var Map<string, int> m = Map<string, int>()
+		"m.set(\"a\", 1)
+		"m.remove(\"a\")",
+	)
+}
+
+// rederive is_nursery_spawn on a nursery.start(Thread(...)) inside a mono body
+pub func test_rederive_is_nursery_spawn_on_a_nursery_start_thread_inside_a = (ref Tester t) {
+	t.expect_compiles(
+		"import System
+		"
+		"func work = (int n, out int) {
+		"	return n * 2
+		"}
+		"
+		"pub func main = () {
+		"	async pool {
+		"		var Runner<int> r = Runner<int>(5)
+		"		r.run(21, ref pool)
+		"	}
+		"}
+		"
+		"pub struct Runner<T> {
+		"	pub var T value
+		"
+		"	pub func run = (ref self, int n, ref Nursery pool) {
+		"		pool.start(Thread(work(n)))
+		"	}
+		"}",
+	)
+}

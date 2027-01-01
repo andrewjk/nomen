@@ -1,0 +1,116 @@
+import System
+import System::Test
+
+func bump = (ref int x, out int) {
+	x += 1
+	return x
+}
+func bump8 = (ref uint8 x, out uint8) {
+	x += 1
+	return x
+}
+func retb = (out int) {
+	var t = 10
+	return t + bump(ref t)
+}
+func bumps = (ref string s, out int) {
+	s = s + "!"
+	return s.length
+}
+func bumpf = (ref float x, out float) {
+	x += 1.0
+	return x
+}
+func add_s = (ref string s, out string) {
+	s = s + "!"
+	return s
+}
+func say = (int n, out int) {
+	Console.write("\{n} ")
+	return n
+}
+func mk = (int n, out Pt) {
+	var p = Pt()
+	p.x = say(n)
+	return p
+}
+func word = (int n, out string) {
+	return "w" + say(n).to_string()
+}
+func id = (int x, out int) {
+	return x
+}
+func two = (int a, int b, out int) {
+	return a * 100 + b
+}
+func three = (int a, int b, int c, out int) {
+	return a * 10000 + b * 100 + c
+}
+func in_param = (ref int p, out int) {
+	return p + bump(ref p)
+}
+func fact = (int n, out int) {
+	if n < 2 {
+		return 1
+	}
+	return n * fact(n - 1)
+}
+func grow = (ref Array<int> a, out int) {
+	if a.length > 0 {
+		a.set(0, 11)
+	}
+	return 11
+}
+struct Pt {
+	pub var x = 0
+	pub var y = 0
+
+	pub func next = (ref self, out int) {
+		self.x += 1
+		return self.x
+	}
+	pub func both = (ref self, out int) {
+		return self.x + self.next()
+	}
+}
+
+var g = 10
+
+func set_g = (int v, out int) {
+	g = v
+	return v
+}
+
+func program = () {
+	if true {
+		g = 10
+		const a = g + set_g(5)
+		Console.write("\{a}")
+		Console.write("\n")
+	}
+	if true {
+		g = 10
+		Console.write("\{two(g, set_g(5))}")
+		Console.write("\n")
+	}
+	if true {
+		g = 10
+		Console.write("\{g} \{set_g(5)} \{g}")
+		Console.write("\n")
+	}
+	if true {
+		g = 10
+		var t = 10
+		const f = func(out int) {
+			g = 3
+			return t
+		}
+		Console.write("\{g + f()}")
+		Console.write("\n")
+	}
+}
+
+pub func test_globals = (ref Tester tester) {
+	tester.expect_output("15\n1005\n10 5 5\n20\n")
+	program()
+}

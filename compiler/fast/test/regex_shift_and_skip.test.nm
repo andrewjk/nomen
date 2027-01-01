@@ -1,0 +1,42 @@
+import System
+import System::Test
+
+pub func test_every_backend_agrees_with_regexp = (ref Tester t) {
+	t.expect_error(
+		"func show = (string pattern, string input) {
+		"	const re = Regex.compile(pattern)
+		"	Console.write(\"\\{re.count(input)}|\" + re.replace_all(input, \"#\") + \"|\")
+		"	Console.write(\"\\{Regex.count(pattern, input)}|\" + Regex.replace_all(pattern, input, \"#\") + \";\")
+		"}
+		"
+		"func show_ci = (string pattern, string input) {
+		"	const re = Regex.compile_ci(pattern)
+		"	Console.write(\"\\{re.count(input)}|\" + re.replace_all(input, \"#\") + \"|\")
+		"	Console.write(\"\\{Regex.count_ci(pattern, input)}|\" + Regex.replace_all_ci(pattern, input, \"#\") + \";\")
+		"}
+		"show(\"tHa[Nt]\", \"tHaNxxtHatyytHaN\")
+		"show(\"tHa[Nt]\", \"xxxx\")
+		"show(\"tHa[Nt]\", \"\")
+		"show(\"tHa[Nt]\", \"tHa\")
+		"show(\"aQb\", \"aQbaQb\")
+		"show(\"aQb\", \"QaQbaaQ\")
+		"show(\"QQ\", \"QQQQQ\")
+		"show(\"aND|caN|Ha[DS]|WaS\", \"caNDHaSWaSaND\")
+		"show(\"aND|caN|Ha[DS]|WaS\", \"aNcaNHaDxWaSaN\")
+		"show(\"xxZ|Zyy\", \"xxZyy xZyy Zyy xxZ\")
+		"show(\"abZ|Zq\", \"Zq abZq Zqq\")
+		"show(\"[XY]q|w[XY]\", \"aXqbwYcXYqwX\")
+		"show(\"ABCD|BC\", \"ABCBCD ABCD\")
+		"show(\"XAB|A\", \"XAB XAC A\")
+		"show(\"a[NSt]|BY\", \"xaNyBYzat\")
+		"show(\"ab|cd\", \"abcdxab\")
+		"show(\"ZZ|ab\", \"ZZab xZZ\")
+		"show(\"é\", \"café été\")
+		"show(\"q-|-q\", \"q--q-qq\")
+		"show_ci(\"q9\", \"Q9 q9 x9 Q8 q9\")
+		"show_ci(\"tHa[Nt]\", \"THAN that tHaN\")
+		"show_ci(\"Xz|zX\", \"xZzxXZ\")",
+		"unknown_value",
+		2,
+	)
+}

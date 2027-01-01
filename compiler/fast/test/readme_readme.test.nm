@@ -1,0 +1,569 @@
+import System
+import System::Test
+
+pub func test_basic_types = (ref Tester t) {
+	t.expect_compiles(
+		"const i = 1
+		"const uint u = 2
+		"const int8 small = 3
+		"const f = 3.0
+		"const s = \"hello\"
+		"const c = 'h'
+		"const ready = true
+		"const int[] arr = [1, 2, 3]
+		"var int? maybe = null",
+	)
+}
+
+pub func test_const_var_and_inference = (ref Tester t) {
+	t.expect_compiles(
+		"const name = \"Alice\"
+		"var age = 30
+		"var count = 10",
+	)
+}
+
+pub func test_concatenation_repetition_interpolation = (ref Tester t) {
+	const name = "Alice"
+	var age = 30
+	const string greeting = "Hello, " + name
+	const string dashes = "-" * 10
+	Console.write("You are \{age} years old.")
+	t.expect_output("You are 30 years old.")
+}
+
+pub func test_view_string_slice_returns_a_non_mv_view = (ref Tester t) {
+	const greeting = "Hello, world"
+	if greeting.length >= 5 {
+		view hi = greeting.slice(0, 5)
+		Console.write(hi.to_string())
+	}
+	t.expect_output("Hello")
+}
+
+pub func test_if_else_switch_match_while_for = (ref Tester t) {
+	enum Direction {
+		case north
+		case south
+		case east
+		case west
+	}
+
+	var x = 5
+	var Direction direction = Direction.north
+	const int[] items = [1, 2, 3]
+
+	if x > 0 {
+		Console.write("positive")
+	} else {
+		Console.write("zero")
+	}
+
+	switch {
+		case x > 100 -> Console.write("big")
+		case x > 10 -> Console.write("medium")
+		case _ -> Console.write("small")
+	}
+
+	const label = match direction {
+		case .north -> "N"
+		case .south -> "S"
+		case _ -> "?"
+	}
+
+	while x < 10; x += 1 {
+		Console.write("\{x}")
+	}
+
+	for item of items {
+		Console.write("\{item}")
+	}
+	t.expect_output("positivesmall56789123")
+}
+
+pub func test_function_bodies_arrow_form_defaults_variadic = (ref Tester t) {
+	func add = (int a, int b, out int) {
+		return a + b
+	}
+
+	pub func double = (int x, out int) => x * 2
+
+	Console.write("\{add(1, 2)}")
+
+	func greet = (string name = "world", string greeting = "Hello") {
+		Console.write("\{greeting}, \{name}!")
+	}
+
+	greet()
+	greet("Alice")
+	greet(greeting = "Hi")
+
+	func sum = (...int numbers, out int) {
+		var total = 0
+		for i of 0..numbers.length {
+			total += numbers.at(i)
+		}
+		return total
+	}
+
+	sum(1, 2, 3)
+	t.expect_output("3Hello, world!Hello, Alice!Hi, world!")
+}
+
+pub func test_mv_struct_with_ref_self_method_and_mv_field = (ref Tester t) {
+	t.expect_compiles(
+		"mv struct Box {
+		"	var int value
+		"}
+		"
+		"mv struct Holder {
+		"	mv Box content
+		"}
+		"
+		"func take = (mv Box b, out int) {
+		"	return b.value
+		"}
+		"
+		"pub func main = () {
+		"	const h = Holder(mv Box(7))
+		"	var b = Box(42)
+		"	var int v = take(mv b)
+		"	Console.write(\"\\{v} \\{h.content.value}\")
+		"}",
+	)
+}
+
+pub func test_extend_adds_out_of_line_trait_conformance = (ref Tester t) {
+	t.expect_compiles(
+		"trait Describable {
+		"    func to_string = (self, out string)
+		"}
+		"
+		"mv struct Circle {
+		"    var int radius
+		"}
+		"
+		"extend struct Circle : Describable {
+		"    func to_string = (self, out string) {
+		"        return \"Circle\"
+		"    }
+		"}
+		"
+		"const Describable s = Circle(5)",
+	)
+}
+
+pub func test_equatable_and_stringable_derive_methods = (ref Tester t) {
+	t.expect_compiles(
+		"pub struct Point : Equatable, Stringable {
+		"    pub var int x
+		"    pub var int y
+		"}
+		"
+		"const a = Point(1, 2)
+		"const b = Point(1, 2)
+		"const same = a == b
+		"const diff = a != b
+		"const s = a.to_string()",
+	)
+}
+
+pub func test_plain_enum_enum_with_associated_data_shorthand = (ref Tester t) {
+	t.expect_compiles(
+		"import System
+		"
+		"pub enum Direction {
+		"    case north
+		"    case south
+		"    case east
+		"    case west
+		"}
+		"
+		"pub enum Shape {
+		"    case circle(int radius)
+		"    case rect(int width, int height)
+		"}
+		"
+		"var Direction dir = .east
+		"const shape = Shape.rect(10, 20)",
+	)
+}
+
+pub func test_trait_with_implementing_struct_assigned_to_trait_type = (ref Tester t) {
+	t.expect_compiles(
+		"pub trait Printable {
+		"    func to_string = (self, out string)
+		"}
+		"
+		"pub struct Point : Printable {
+		"    pub var int x
+		"    pub var int y
+		"
+		"    pub func to_string = (self, out string) {
+		"        return \"Point(\\{self.x}, \\{self.y})\"
+		"    }
+		"}
+		"
+		"const Printable p = Point(1, 2)
+		"const s = p.to_string()",
+	)
+}
+
+pub func test_match_on_enum_with_associated_data_binding_the_payload = (ref Tester t) {
+	t.expect_compiles(
+		"import System
+		"
+		"pub enum Shape {
+		"    case circle(int radius)
+		"    case rect(int width, int height)
+		"}
+		"
+		"const shape = Shape.rect(10, 20)
+		"const message = match shape {
+		"    case .circle(r) -> \"radius \\{r}\"
+		"    case .rect(w, h) -> \"\\{w}x\\{h}\"
+		"}",
+	)
+}
+
+pub func test_a_guard_refines_an_arm = (ref Tester t) {
+	t.expect_compiles(
+		"import System
+		"
+		"pub enum Shape {
+		"    case circle(int radius)
+		"    case rect(int width, int height)
+		"}
+		"
+		"const shape = Shape.rect(10, 20)
+		"const label = match shape {
+		"    case .rect(w, h) && w == h -> \"square\"
+		"    case .rect(w, h) -> \"\\{w}x\\{h}\"
+		"    case .circle(r) -> \"radius \\{r}\"
+		"}",
+	)
+}
+
+pub func test_alternatives_share_one_arm = (ref Tester t) {
+	t.expect_compiles(
+		"import System
+		"
+		"pub enum Shape {
+		"    case circle(int radius)
+		"    case rect(int width, int height)
+		"}
+		"
+		"const shape = Shape.rect(10, 20)
+		"const side = match shape {
+		"    case .circle(n), .rect(n, _) -> n
+		"}",
+	)
+}
+
+pub func test_tuple_array_and_struct_destructuring = (ref Tester t) {
+	t.expect_compiles(
+		"import System
+		"
+		"struct Point {
+		"	var int x
+		"	var int y
+		"}
+		"pub func main = () {
+		"	// Tuples — bind positionally
+		"	func get_person = (int id, out [string, int]) {
+		"		return [\"Andrew\", id + 100]
+		"	}
+		"	var [pname, page] = get_person(12)
+		"	var [a, b] = [11, \"hello\"]
+		"
+		"	// Arrays — bind positionally by index
+		"	const int[] nums = [1, 2, 3]
+		"	var [first, second, third] = nums
+		"
+		"	// Structs and classes — bind by field name (bare name or field = name)
+		"	const p = Point(3, 4)
+		"	var [x, y] = p
+		"	var [x = px, y = py] = p
+		"}",
+	)
+}
+
+pub func test_anonymous_struct_destructures_by_field_name = (ref Tester t) {
+	const p = [name = "C", x = 25, y = 70]
+	Console.write("\{p.name} \{p.x} \{p.y}")
+	var [x, y] = p   // destructures by field name
+	t.expect_output("C 25 70")
+}
+
+pub func test_nullable_types_and_the_compile_time_null_tracking = (ref Tester t) {
+	t.expect_error(
+		"var int? maybe = null        // any type can be nullable
+		"
+		"var int? x = 5
+		"const y = x + 1              // OK — the compiler knows x is not null
+		"
+		"var int? n = null
+		"const bad = n + 1            // Error: Variable 'n' is null",
+		"variable_may_be_null",
+		7,
+	)
+}
+
+pub func test_chains_read_on_the_non_null_path_picks_the_fallback = (ref Tester t) {
+	t.expect_compiles(
+		"import System
+		"
+		"struct Profile {
+		"    var int score
+		"}
+		"
+		"func find = (int id, out Profile?) {
+		"    if id == 1 {
+		"        return Profile(7)
+		"    }
+		"    return null
+		"}
+		"
+		"func score_or = (int id, out int) {
+		"    var p = find(id)
+		"    return p?.score ?? 0     // the fallback runs only when p is null
+		"}",
+	)
+}
+
+pub func test_return_binds_the_value_or_exits = (ref Tester t) {
+	t.expect_compiles(
+		"import System
+		"
+		"struct Profile {
+		"    var int score
+		"}
+		"
+		"func find = (int id, out Profile?) {
+		"    if id == 1 {
+		"        return Profile(7)
+		"    }
+		"    return null
+		"}
+		"
+		"func score_of = (int id, out int) {
+		"    const p = find(id) ?? return -1   // non-null from here on
+		"    return p.score
+		"}",
+	)
+}
+
+pub func test_error_enums_t_e_results_and_lifted_bare_returns = (ref Tester t) {
+	error FetchError {
+		case notfound
+	}
+
+	func fetch = (string url, out int ! FetchError) {
+		if url == "" {
+			return .notfound     // lifts to Result.fail
+		}
+		return 7                 // lifts to Result.ok
+	}
+
+	var result = fetch("u")
+	match result {
+		case .ok(value) -> Console.write("\{value}")
+		case .fail(err) -> Console.write("failed")
+	}
+
+	const body = fetch("example.com") !! 0   // the value, or 0 on failure
+
+	func reload = (string url, out int ! FetchError) {
+		return fetch(url)!                   // propagate to the caller
+	}
+	t.expect_output("7")
+}
+
+pub func test_try_expr_catch_handles_the_error_side_at_the_point_of_encounter = (ref Tester t) {
+	t.expect_compiles(
+		"import System
+		"
+		"error FetchError {
+		"    case notfound
+		"}
+		"
+		"func fetch = (string url, out int ! FetchError) {
+		"    if url == \"\" {
+		"        return .notfound
+		"    }
+		"    return 7
+		"}
+		"
+		"func describe = (string url, out int) {
+		"    return try fetch(url) catch {
+		"        case .notfound -> -1
+		"    }
+		"}",
+	)
+}
+
+pub func test_struct_with_custom_init_and_destroy = (ref Tester t) {
+	t.expect_compiles(
+		"import System
+		"
+		"mv struct Transaction {
+		"    var int handle
+		"
+		"    func #init = (ref self, int handle) {
+		"        self.handle = handle
+		"    }
+		"
+		"    func #destroy = (ref self) {
+		"    }
+		"}",
+	)
+}
+
+pub func test_mv_mv_field_and_mv_mv_parameter = (ref Tester t) {
+	mv struct Crate {
+		var int value
+	}
+
+	mv struct Holder {
+		mv Crate content
+	}
+
+	func take = (mv Crate c) {
+		Console.write("\{c.value}")
+	}
+
+	func main = () {
+		const h = Holder(mv Crate(7))
+		var c = Crate(42)
+		take(mv c)
+	}
+	main()
+	t.expect_output("42")
+}
+
+pub func test_view_string_slice_borrows_from_source = (ref Tester t) {
+	var s = "hello world"
+	view v = s.slice(0, 5)
+	Console.write(v.to_string())
+	t.expect_output("hello")
+}
+
+pub func test_using_a_view_after_reassigning_its_source_is_rejected = (ref Tester t) {
+	t.expect_error(
+		"var s = \"hello world\"
+		"view v = s.slice(0, 5)
+		"s = \"changed\"
+		"Console.write(\"\\{v.length}\")",
+		"borrow_invalidated_mutation",
+		4,
+	)
+}
+
+pub func test_generic_free_function_infers_t_from_the_call_site = (ref Tester t) {
+	t.expect_compiles(
+		"struct Slot<T> {
+		"    var T value
+		"}
+		"
+		"func unwrap<T> = (Slot<T> slot, out T) {
+		"    return slot.value
+		"}
+		"
+		"const b = Slot<int>(42)
+		"const v = unwrap(b)",
+	)
+}
+
+pub func test_parameter_constraint_ok_call_compiles = (ref Tester t) {
+	func restricted = (int x: x > 5) {
+		Console.write("\{x}")
+	}
+
+	restricted(10)
+	t.expect_output("10")
+}
+
+pub func test_parameter_constraint_violating_call_is_an_error = (ref Tester t) {
+	t.expect_error(
+		"func restricted = (int x: x > 5) {
+		"    Console.write(\"\\{x}\")
+		"}
+		"
+		"restricted(2)",
+		"parameter_constraint_not_satisfied",
+		5,
+	)
+}
+
+pub func test_in_bounds_reads_discharge_guarded_read_and_range_for = (ref Tester t) {
+	t.expect_compiles(
+		"func sum = (...int nums, out int) {
+		"    // ok, because we make sure we are in bounds:
+		"    const second = if nums.length > 2 -> nums.at(1)
+		"                   else -> -1
+		"
+		"    // ok, because we know we are in bounds in each iteration:
+		"    var result = 0
+		"    for i of 0..nums.length {
+		"        result += nums.at(i)
+		"    }
+		"    return result + second
+		"}
+		"
+		"sum(1, 2, 3)",
+	)
+}
+
+pub func test_an_unproven_bounds_read_is_an_error = (ref Tester t) {
+	t.expect_error(
+		"func first = (...int nums, out int) {
+		"    // not ok, because we don't know how many items are in nums:
+		"    return nums.at(0)
+		"}
+		"
+		"first(1)",
+		"parameter_constraint_not_verified",
+		3,
+	)
+}
+
+pub func test_if_selects_code_per_compile_target = (ref Tester t) {
+	#if META.arch == "c" {
+		Console.write_line("portable path")
+	} else {
+		Console.write_line("not c")
+	}
+	t.expect_output("not c\n")
+}
+
+pub func test_a_typed_channel_carries_strings_between_tasks = (ref Tester t) {
+	func produce = (Channel<string> ch) {
+		ch.send("ping")
+	}
+
+	func main = () {
+		var ch = Channel<string>()
+		async {
+			Coroutine(produce(ch)).start()
+		}
+		Console.write_line(ch.receive() !! "")   // "ping"
+	}
+	main()
+	t.expect_output("ping\n")
+}
+
+pub func test_bg_red_bold_green_styling_helpers = (ref Tester tester) {
+	Console.write("\{Ansi.bg_red("ERROR")}: it didn't work")
+	Console.write_line(Ansi.bold(Ansi.green("success")))
+	tester.expect_output("\x1b[41mERROR\x1b[0m: it didn't work\x1b[1m\x1b[32msuccess\x1b[0m\x1b[0m\n")
+}
+
+pub func test_a_program_declares_and_calls_a_foreign_func = (ref Tester t) {
+	foreign func getenv = (string name, out string)
+
+	func main = () {
+		Console.write_line(getenv("HOME"))
+	}
+	main()
+	t.expect_output("/Users/andrewjk\n")
+}

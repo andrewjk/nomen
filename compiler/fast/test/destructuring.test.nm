@@ -1,0 +1,120 @@
+import System
+import System::Test
+
+pub func test_parse_array_destructuring = (ref Tester t) {
+	t.expect_compiles(
+		"const int[] arr = [1, 2, 3]
+		"var [a, b, c] = arr",
+	)
+}
+
+pub func test_destructure_int_array = (ref Tester t) {
+	const int[] arr = [1, 2, 3]
+	var [a, b, c] = arr
+	Console.write("\{a} \{b} \{c}")
+	t.expect_output("1 2 3")
+}
+
+pub func test_destructure_two_element_array = (ref Tester t) {
+	const int[] nums = [10, 20]
+	var [first, second] = nums
+	Console.write("\{first} \{second}")
+	t.expect_output("10 20")
+}
+
+pub func test_destructure_string_array = (ref Tester t) {
+	const string[] names = ["alpha", "beta", "gamma"]
+	var [a, b, c] = names
+	Console.write("\{a}\{b}\{c}")
+	t.expect_output("alphabetagamma")
+}
+
+pub func test_destructure_from_range = (ref Tester t) {
+	const range = 5..8
+	var [a, b, c] = range
+	Console.write("\{a} \{b} \{c}")
+	t.expect_output("5 6 7")
+}
+
+pub func test_discard_array_element_with_underscore = (ref Tester t) {
+	const int[] nums = [1, 2, 3]
+	var [first, _, last] = nums
+	Console.write("\{first} \{last}")
+	t.expect_output("1 3")
+}
+
+pub func test_discard_trailing_array_element_with_underscore = (ref Tester t) {
+	const int[] nums = [10, 20, 30]
+	var [a, b, _] = nums
+	Console.write("\{a} \{b}")
+	t.expect_output("10 20")
+}
+
+pub func test_destructure_struct_by_field_name = (ref Tester t) {
+	struct Point {
+		var int x
+		var int y
+	}
+	const p = Point(3, 4)
+	var [x, y] = p
+	Console.write("\{x} \{y}")
+	t.expect_output("3 4")
+}
+
+pub func test_destructure_struct_with_rename = (ref Tester t) {
+	struct Point {
+		var int x
+		var int y
+	}
+	const p = Point(3, 4)
+	var [x = px, y = py] = p
+	Console.write("\{px} \{py}")
+	t.expect_output("3 4")
+}
+
+pub func test_destructure_struct_partially = (ref Tester t) {
+	struct Box {
+		var int width
+		var int height
+		var int depth
+	}
+	const b = Box(2, 4, 6)
+	var [width = w, depth = d] = b
+	Console.write("\{w} \{d}")
+	t.expect_output("2 6")
+}
+
+// D3: `string` is mv, so destructuring a string field out is a
+// mv (the synthesized `mv ... swap ""` revalidates the field).
+pub func test_destructure_struct_with_string_field = (ref Tester t) {
+	mv struct Person {
+		mv string name
+		var int age
+	}
+	var p = Person("Ada", 30)
+	var [mv name, age] = p
+	Console.write("\{name} \{age}")
+	t.expect_output("Ada 30")
+}
+
+pub func test_destructure_class_by_field_name = (ref Tester t) {
+	mv struct Point {
+		var int x
+		var int y
+	}
+	var p = Point(7, 8)
+	var [x, y] = p
+	Console.write("\{x} \{y}")
+	t.expect_output("7 8")
+}
+
+pub func test_destructure_class_with_rename = (ref Tester tester) {
+	mv struct Counter {
+		var int count
+		var int total
+	}
+	var c = Counter(5, 50)
+	var [count = n, total = t] = c
+	Console.write("\{n} \{t}")
+	tester.expect_output("5 50")
+}

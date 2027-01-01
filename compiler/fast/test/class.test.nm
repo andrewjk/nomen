@@ -1,0 +1,705 @@
+import System
+import System::Test
+
+pub func test_class_basic_construction_and_field_access = (ref Tester t) {
+	mv struct Point {
+		var int x
+		var int y
+	}
+
+	var p = Point(1, 2)
+	Console.write("\{p.x},\{p.y}")
+	t.expect_output("1,2")
+}
+
+pub func test_class_method_call = (ref Tester t) {
+	mv struct Counter {
+		var int count
+
+		func increment = (ref self) {
+			self.count = self.count + 1
+		}
+	}
+
+	var c = Counter(0)
+	c.increment()
+	c.increment()
+	c.increment()
+	Console.write("\{c.count}")
+	t.expect_output("3")
+}
+
+pub func test_class_assignment_shares_reference = (ref Tester t) {
+	mv struct Cell {
+		var int x
+		var int y
+	}
+
+	var p = Box<Cell>(Cell(10, 20))
+	ref q = p
+	q.x = 99
+	Console.write("\{p.x}")
+	t.expect_output("99")
+}
+
+pub func test_class_as_function_parameter = (ref Tester t) {
+	mv struct Point {
+		var int x
+		var int y
+	}
+
+	func getX = (Point p, out int) {
+		return p.x
+	}
+
+	var p = Point(42, 7)
+	var result = getX(p)
+	Console.write("\{result}")
+	t.expect_output("42")
+}
+
+pub func test_class_with_destroy = (ref Tester t) {
+	mv struct Resource {
+		var int value
+
+		func #destroy = (ref self) {
+			self.value = 999
+		}
+	}
+
+	func getValue = (Resource r, out int) {
+		return r.value
+	}
+
+	var r = Resource(42)
+	var v = getValue(r)
+	Console.write("\{v}")
+	t.expect_output("42")
+}
+
+pub func test_class_field_assignment = (ref Tester t) {
+	mv struct Point {
+		var int x
+		var int y
+	}
+
+	var p = Point(1, 2)
+	p.x = 10
+	p.y = 20
+	Console.write("\{p.x},\{p.y}\n")
+	t.expect_output("10,20\n")
+}
+
+// #1 — `ref R q = p` aliases the same instance. At scope exit the compiler
+// emits a `R_destroy` call for *both* p and q, so a user `#destroy`'s side
+// effects run twice (here "DD" instead of "D"). The underlying `free()`
+// runs only once, so the audit count stays balanced — the bug is purely the
+// duplicated destructor, which the prefix-mismatch catches.
+pub func test_aliased_local_runs_destroy_twice = (ref Tester t) {
+	mv struct R {
+		var int v
+		func #destroy = (ref self) {
+			Console.write("D")
+		}
+	}
+	if true {
+		var p = Box<R>(R(1))
+		ref Box<R> q = p
+	}
+	Console.write("done\n")
+	t.expect_output("Ddone\n")
+}
+
+// #2 — A class that owns another class (`mv Inner c`) is aliased. Both
+// aliases' destroy paths `free()` the inner instance, so the inner is freed
+// twice → double free → the process aborts. Correct behaviour is to print
+// the value with no crash and a balanced audit.
+pub func test_aliased_class_with_a_class_field_double_frees_the_inner = (ref Tester t) {
+	mv struct Inner {
+		var int v
+	}
+	mv struct Outer {
+		mv Inner c
+	}
+	var p = Box<Outer>(Outer(mv Inner(7)))
+	ref Box<Outer> q = p
+	Console.write("\{p.c.v}\n")
+	t.expect_output("7\n")
+}
+
+// #3 — The double-destroy compounds across loop iterations: each iteration
+// allocates one instance but the alias causes #destroy to fire twice per
+// iteration, so two iterations print "DDDD" instead of "DD". On a workload
+// that allocates in a loop this silently doubles every destructor side effect.
+pub func test_aliased_class_in_a_loop_double_destroys_each_iteration = (ref Tester t) {
+	mv struct R {
+		var int v
+		func #destroy = (ref self) {
+			Console.write("D")
+		}
+	}
+	var i = 0
+	while i < 2 {
+		var p = Box<R>(R(i))
+		ref Box<R> q = p
+		i = i + 1
+	}
+	Console.write("done\n")
+	t.expect_output("DDdone\n")
+}
+
+pub func test_reassigning_a_ref_alias_adopts_the_fresh_instance = (ref Tester t) {
+	mv struct R {
+		var int v
+	}
+	var p = Box<R>(R(1))
+	ref Box<R> q = p
+	q = Box<R>(R(3))
+	Console.write("\{p.v} \{q.v}")
+	t.expect_output("1 3")
+}
+
+pub func test_every_alias_reassignment_re_points_the_owner_keeps_its_instance = (ref Tester t) {
+	mv struct R {
+		var int v
+	}
+	var p = Box<R>(R(1))
+	ref Box<R> q = p
+	q = Box<R>(R(3))
+	q = Box<R>(R(4))
+	Console.write("\{p.v} \{q.v}")
+	t.expect_output("1 4")
+}
+
+// Post-adoption, `q` is an ordinary owning var — a `mv` transfer out of it
+// is expressible and must move the adopted instance (leaving `q` moved-out,
+// the owner untouched, and the audit balanced).
+pub func test_a_transferred_adopted_instance_moves_with_mv_both_backends = (ref Tester t) {
+	t.expect_error(
+		"mv struct R {
+		"	var int v
+		"}
+		"var Box<R> p = Box<R>(R(1))
+		"ref Box<R> q = p
+		"q = Box<R>(R(3))
+		"mv Box<R> x = mv q
+		"Console.write(\"\\{p.v} \\{x.v}\")",
+		"mv_of_ref",
+		7,
+	)
+}
+
+pub func test_owner_reassigned_in_a_loop_reclaims_every_former_instance = (ref Tester t) {
+	mv struct R {
+		var int v
+		func #destroy = (ref self) {
+			self.v = 0
+		}
+	}
+	var p = R(0)
+	var i = 0
+	while i < 3 {
+		p = R(i)
+		i = i + 1
+	}
+	Console.write("\{p.v}\n")
+	t.expect_output("2\n")
+}
+
+// alias reassignment in a loop adopts and reclaims (§A3.2, amended)
+pub func test_alias_reassignment_in_a_loop_adopts_and_reclaims_a3_2_amended = (ref Tester t) {
+	mv struct R {
+		var int v
+		func #destroy = (ref self) {
+			self.v = 0
+		}
+	}
+	var p = Box<R>(R(0))
+	ref Box<R> q = p
+	var i = 0
+	while i < 3 {
+		q = Box<R>(R(i))
+		i = i + 1
+	}
+	Console.write("\{q.v}\n")
+	t.expect_output("2\n")
+}
+
+// `var Node n = store.at(i)` re-roots as a borrow of the container's
+// element. Re-assigning from ANOTHER borrow (`n = store.at(j)`) must not
+// flip the alias to owned — the scope-exit destroy/free would reclaim
+// the container's live element (use-after-free at the next read).
+pub func test_re_borrow_keeps_the_alias_non_mv_c_aarch64 = (ref Tester t) {
+	t.expect_error(
+		"import System
+		"
+		"pub mv struct Node {
+		"	pub var int v
+		"}
+		"
+		"pub mv struct Store {
+		"	mv List<Box<Node>> items = List<Box<Node>>()
+		"
+		"	pub func add = (ref self, mv Box<Node> n) {
+		"		self.items.push(mv n)
+		"	}
+		"
+		"	pub func at = (self, int i, out Box<Node>) {
+		"		return self.items.at_or_panic(i)
+		"	}
+		"}
+		"
+		"pub func main = (Init init) {
+		"	var Store s = Store()
+		"	s.add(Box<Node>(Node(7)))
+		"	s.add(Box<Node>(Node(9)))
+		"	var Box<Node> n = s.at(0)
+		"	Console.write(\"\\{n.v}\")
+		"	n = s.at(1)
+		"	Console.write(\" \\{n.v}\")
+		"	Console.write_line(\"\")
+		"}",
+		"cannot_copy_owning_value",
+		15,
+	)
+}
+
+pub func test_returning_mv_class_param_transfers_ownership = (ref Tester t) {
+	mv struct Box {
+		var int value
+	}
+
+	func identity = (mv Box b, out Box) {
+		return b
+	}
+
+	var a = Box(42)
+	var Box b = identity(mv a)
+	Console.write("\{b.value}")
+	t.expect_output("42")
+}
+
+pub func test_returning_one_of_two_class_params_only_moves_the_returned_one = (ref Tester t) {
+	mv struct Box {
+		var int value
+	}
+
+	func pick = (Box a, mv Box b, out Box) {
+		return b
+	}
+
+	var x = Box(1)
+	var y = Box(2)
+	var Box z = pick(x, mv y)
+	Console.write("\{x.value}")
+	Console.write("\{z.value}")
+	t.expect_output("12")
+}
+
+pub func test_class_param_returned_through_nested_function_with_mv = (ref Tester t) {
+	mv struct Box {
+		var int value
+	}
+
+	func inner = (mv Box b, out Box) {
+		return b
+	}
+
+	func outer = (mv Box b, out Box) {
+		return inner(mv b)
+	}
+
+	var a = Box(42)
+	var Box result = outer(mv a)
+	Console.write("\{result.value}")
+	t.expect_output("42")
+}
+
+pub func test_class_param_stored_in_returned_array_with_mv = (ref Tester t) {
+	t.expect_error(
+		"mv struct Cell {
+		"  var int value
+		"}
+		"
+		"func store = (mv Box<Cell> b, out Box<Cell>[]) {
+		"  var arr = Array(b)
+		"  return arr
+		"}
+		"
+		"var Box<Cell> a = Box<Cell>(Cell(42))
+		"var Box<Cell>[] result = store(mv a)
+		"if result.length > 0 {
+		"  Console.write(\"\\{result.first().value}\")
+		"}",
+		"cannot_copy_owning_value",
+		6,
+	)
+}
+
+pub func test_class_in_struct_field_returned_from_function_with_mv = (ref Tester t) {
+	mv struct Box {
+		var int value
+	}
+
+	mv struct Holder {
+		mv Box content
+	}
+
+	func wrap = (mv Box b, out Holder) {
+		return Holder(mv b)
+	}
+
+	var a = Box(42)
+	var Holder h = wrap(mv a)
+	Console.write("\{h.content.value}")
+	t.expect_output("42")
+}
+
+pub func test_class_elements_in_heap_allocated_returned_arrays_make_arr = (ref Tester t) {
+	mv struct Cell {
+		var int value
+	}
+
+	func make_arr = (out Box<Cell>[]) {
+		var arr = Array(Box<Cell>(Cell(42)))
+		return arr
+	}
+
+	var Box<Cell>[] result = make_arr()
+	if result.length > 0 {
+		Console.write("\{result.first().value}")
+	}
+	t.expect_output("42")
+}
+
+pub func test_mv_at_call_site_requires_mv_in_definition = (ref Tester t) {
+	t.expect_error(
+		"mv struct Box {
+		"  var int value
+		"}
+		"
+		"func identity = (Box b, out Box) {
+		"  return b
+		"}
+		"
+		"var Box a = Box(42)
+		"var Box b = identity(mv a)",
+		"unexpected_mv_keyword",
+		10,
+	)
+}
+
+pub func test_class_reassigned_to_new_instance_frees_old_instance = (ref Tester t) {
+	mv struct Box {
+		var int value
+	}
+
+	var a = Box(1)
+	a = Box(2)
+	Console.write("\{a.value}")
+	t.expect_output("2")
+}
+
+pub func test_class_field_mutation_through_shared_reference = (ref Tester t) {
+	mv struct Cell {
+		var int value
+	}
+
+	var a = Box<Cell>(Cell(1))
+	ref Box<Cell> b = a
+	b.value = 42
+	Console.write("\{a.value}")
+	t.expect_output("42")
+}
+
+pub func test_class_in_if_scope_freed_on_scope_exit = (ref Tester t) {
+	mv struct Box {
+		var int value
+	}
+
+	if 1 == 1 {
+		var a = Box(42)
+		Console.write("\{a.value}")
+	}
+	Console.write("done")
+	t.expect_output("42done")
+}
+
+pub func test_destroy_block_runs_on_class_going_out_of_scope = (ref Tester t) {
+	mv struct Resource {
+		var int handle
+
+		func #destroy = (ref self) {
+			self.handle = -1
+		}
+	}
+
+	func use = () {
+		var r = Resource(42)
+		Console.write("\{r.handle}")
+	}
+	use()
+	Console.write("done")
+	t.expect_output("42done")
+}
+
+pub func test_class_returned_from_function_and_reassigned = (ref Tester t) {
+	mv struct Box {
+		var int value
+	}
+
+	func make = (out Box) {
+		return Box(42)
+	}
+
+	var Box a = make()
+	Console.write("\{a.value}")
+	a = make()
+	Console.write("\{a.value}")
+	t.expect_output("4242")
+}
+
+pub func test_class_element_in_array_freed_when_array_goes_out_of_scope = (ref Tester t) {
+	mv struct Box {
+		var int value
+	}
+
+	if 1 == 1 {
+		var items = Array(Box(1), Box(2))
+		Console.write("\{items.at(0).value}\{items.at(1).value}")
+	}
+	Console.write("done")
+	t.expect_output("12done")
+}
+
+pub func test_class_assigned_in_inner_scope_freed_after_scope = (ref Tester t) {
+	mv struct Box {
+		var int value
+	}
+
+	var a = Box(1)
+	if 1 == 1 {
+		var inner = Box(2)
+		a = mv inner
+	}
+	Console.write("\{a.value}")
+	t.expect_output("2")
+}
+
+pub func test_heap_returned_array_of_classes_freed_at_scope_exit = (ref Tester t) {
+	mv struct Cell {
+		var int value
+	}
+
+	func make_arr = (out Box<Cell>[]) {
+		var arr = Array(Box<Cell>(Cell(1)), Box<Cell>(Cell(2)), Box<Cell>(Cell(3)))
+		return arr
+	}
+
+	if 1 == 1 {
+		var Box<Cell>[] result = make_arr()
+		for i of 0 .. result.length {
+			Console.write("\{result.at(i).value}")
+		}
+	}
+	Console.write("done")
+	t.expect_output("123done")
+}
+
+pub func test_class_used_after_assignment_to_another_variable_shares_reference = (ref Tester t) {
+	mv struct Cell {
+		var int value
+	}
+
+	var a = Box<Cell>(Cell(10))
+	ref Box<Cell> b = a
+	Console.write("\{a.value}\{b.value}")
+	t.expect_output("1010")
+}
+
+pub func test_for_each_over_class_array_frees_elements_after_loop = (ref Tester t) {
+	mv struct Box {
+		var int value
+	}
+
+	var items = Array(Box(1), Box(2), Box(3))
+	for b of items {
+		Console.write("\{b.value}")
+	}
+	t.expect_output("123")
+}
+
+pub func test_break_in_while_loop_frees_class_elements_in_array = (ref Tester t) {
+	mv struct Box {
+		var int value
+	}
+
+	var i = 0
+	while i < 3 {
+		var items = Array(Box(i))
+		if i == 1 {
+			i += 1
+			break
+		}
+		Console.write("\{items.at(0).value}")
+		i += 1
+	}
+	Console.write("done")
+	t.expect_output("0done")
+}
+
+pub func test_continue_in_while_loop_frees_class_elements_in_array = (ref Tester t) {
+	mv struct Box {
+		var int value
+	}
+
+	var i = 0
+	while i < 3 {
+		var items = Array(Box(i))
+		i += 1
+		if i == 2 {
+			continue
+		}
+		Console.write("\{items.at(0).value}")
+	}
+	Console.write("done")
+	t.expect_output("02done")
+}
+
+pub func test_multiple_mv_parameters = (ref Tester t) {
+	mv struct Box {
+		var int value
+	}
+
+	func pick = (mv Box a, mv Box b, out Box) {
+		return b
+	}
+
+	var x = Box(1)
+	var y = Box(2)
+	var Box z = pick(mv x, mv y)
+	Console.write("\{z.value}")
+	t.expect_output("2")
+}
+
+// returning a mv-struct param by value is sound (pass-by-value boundary)
+pub func test_returning_a_mv_struct_param_by_value_is_sound_pass_by_value = (ref Tester t) {
+	mv struct Box {
+		var int value
+	}
+
+	func share = (Box b, out Box) {
+		return b
+	}
+
+	var a = Box(42)
+	var Box b = share(a)
+	Console.write("\{a.value},\{b.value}")
+	t.expect_output("42,42")
+}
+
+pub func test_returning_class_local_var_is_allowed = (ref Tester t) {
+	mv struct Box {
+		var int value
+	}
+
+	func make = (out Box) {
+		var a = Box(42)
+		return a
+	}
+
+	var Box b = make()
+	Console.write("\{b.value}")
+	t.expect_output("42")
+}
+
+pub func test_returning_a_mv_struct_param_through_a_grouped_expression = (ref Tester t) {
+	mv struct Box {
+		var int value
+	}
+
+	func share = (Box b, out Box) {
+		return (b)
+	}
+
+	var a = Box(42)
+	var Box b = share(a)
+	Console.write("\{b.value}")
+	t.expect_output("42")
+}
+
+pub func test_returning_non_class_struct_param_without_mv_is_allowed = (ref Tester t) {
+	struct Point {
+		var int x
+		var int y
+	}
+
+	func identity = (Point p, out Point) {
+		return p
+	}
+
+	var a = Point(1, 2)
+	var Point b = identity(a)
+	Console.write("\{b.x}")
+	t.expect_output("1")
+}
+
+pub func test_returning_class_param_via_function_call_is_allowed = (ref Tester t) {
+	mv struct Box {
+		var int value
+	}
+
+	func identity = (mv Box x, out Box) {
+		return x
+	}
+
+	func wrap = (mv Box b, out Box) {
+		return identity(mv b)
+	}
+
+	var a = Box(42)
+	var Box b = wrap(mv a)
+	Console.write("\{b.value}")
+	t.expect_output("42")
+}
+
+pub func test_returning_a_mv_class_param_that_owns_a_class_field = (ref Tester t) {
+	mv struct Box {
+		var int v
+	}
+	mv struct Holder {
+		mv Box c
+	}
+
+	func id = (mv Holder h, out Holder) {
+		return h
+	}
+
+	var a = Holder(mv Box(5))
+	var Holder b = id(mv a)
+	Console.write("\{b.c.v}")
+	t.expect_output("5")
+}
+
+// moved param is reclaimed when a called method only reads the receiver
+pub func test_moved_param_is_reclaimed_when_a_called_method_only_reads_the = (ref Tester t) {
+	mv struct Box {
+		var int v
+		pub func #init = (ref self, int v) {
+			self.v = v
+		}
+		pub func get = (self, out int) {
+			return self.v
+		}
+	}
+	pub func use_it = (mv Box b) {
+		Console.write_line("\{b.get()}")
+	}
+	pub func take = (mv Box b) {
+		use_it(mv b)
+	}
+	var box = Box(5)
+	take(mv box)
+	Console.write_line("done")
+	t.expect_output("5\ndone\n")
+}

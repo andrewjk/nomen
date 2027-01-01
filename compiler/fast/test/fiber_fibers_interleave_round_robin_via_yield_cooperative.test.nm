@@ -1,0 +1,41 @@
+import System
+import System::Test
+
+func step = (Channel<uint64> ch, uint64 id) {
+	ch.send(id)
+	Coroutine.yield()
+	ch.send(id)
+}
+
+func program = () {
+	Coroutine.set_cooperative(true)
+	var ch = Channel<uint64>()
+	async {
+		var f1 = Coroutine(step(ch, 1)).start()
+		var f2 = Coroutine(step(ch, 2)).start()
+		// Cooperative mode defers execution to a would-block wait: joining
+		// f1 drains the shared queue, interleaving both fibers
+		// deterministically. The block joins both fibers; ch crosses as a
+		// checked region borrow (Phase R tranche 3: Channel is a mv
+		// struct — the join bounds the borrow).
+		var uint64 r1 = f1.result_uint64()
+		var uint64 r2 = f2.result_uint64()
+	}
+	var order = ""
+	var uint64 i = 0
+	while i < 4 {
+		var uint64 v = ch.receive() !! 0
+		order = order + v.to_string()
+		i = i + 1
+	}
+	Console.write_line(order)
+}
+
+// fibers interleave round-robin via yield (cooperative, deterministic)
+// Cooperative mode is single-threaded with a FIFO run queue, so the
+// interleaving is fully deterministic: A sends 1, yields; B sends 2,
+// yields; A sends 1; B sends 2 → receive order 1,2,1,2.
+pub func test_fibers_interleave_round_robin_via_yield_cooperative = (ref Tester t) {
+	t.expect_output("1212\n")
+	program()
+}

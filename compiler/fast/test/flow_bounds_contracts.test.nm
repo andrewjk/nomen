@@ -1,0 +1,1087 @@
+import System
+import System::Test
+
+pub func test_at_in_a_while_condition_sees_earlier_operands_bounds = (ref Tester t) {
+	t.expect_compiles(
+		"func common = (List<int> xs, List<int> ys, out int) {
+		"	var int i = 0
+		"	while i < xs.length && i < ys.length && xs.at(i) == ys.at(i) {
+		"		i += 1
+		"	}
+		"	return i
+		"}",
+	)
+}
+
+pub func test_at_in_an_if_condition_sees_earlier_operands_bounds = (ref Tester t) {
+	t.expect_compiles(
+		"func prev_eq = (List<int> xs, int i, out bool) {
+		"	if i > 0 && i < xs.length && xs.at(i - 1) == xs.at(i) {
+		"		return true
+		"	}
+		"	return false
+		"}",
+	)
+}
+
+pub func test_at_after_operands_sees_the_negated_bounds = (ref Tester t) {
+	t.expect_compiles(
+		"func probe = (List<int> xs, int i, out int) {
+		"	if i < 0 || i >= xs.length || xs.at(i) == 7 {
+		"		return 0
+		"	}
+		"	return xs.at(i)
+		"}",
+	)
+}
+
+// bounds flow left-to-right only: at() before its guard still errors
+pub func test_bounds_flow_left_to_right_only_at_before_its_guard_still_errors = (ref Tester t) {
+	t.expect_error(
+		"func bad = (List<int> xs, int i, out int) {
+		"	while xs.at(i) == 0 && i < xs.length {
+		"		i += 1
+		"	}
+		"	return i
+		"}",
+		"cannot_mutate_field",
+		3,
+	)
+}
+
+pub func test_common_prefix_loop_computes_correctly = (ref Tester t) {
+	func common = (List<int> xs, List<int> ys, out int) {
+		var i = 0
+		while i < xs.length && i < ys.length && xs.at(i) == ys.at(i) {
+			i += 1
+		}
+		return i
+	}
+	var a = List<int>()
+	a.push(1)
+	a.push(2)
+	a.push(3)
+	var b = List<int>()
+	b.push(1)
+	b.push(2)
+	b.push(9)
+	Console.write("\{common(a, b)}\n")
+	t.expect_output("2\n")
+}
+
+pub func test_a_length_b_length_param_contract_unlocks_both_containers = (ref Tester t) {
+	t.expect_compiles(
+		"func sum_par = (List<int> xs, List<int> hash: hash.length == xs.length, out int) {
+		"	var int i = 0
+		"	var int n = 0
+		"	while i < xs.length {
+		"		n += hash.at(i)
+		"		i += 1
+		"	}
+		"	return n
+		"}",
+	)
+}
+
+pub func test_contract_clause_position_does_not_matter = (ref Tester t) {
+	t.expect_compiles(
+		"func sum_par = (List<int> xs, List<int> hash, int hi: hash.length == xs.length && hi >= 0 && hi <= xs.length, out int) {
+		"	var int i = 0
+		"	while i < hi {
+		"		const int h = hash.at(i)
+		"		i += 1
+		"	}
+		"	return i
+		"}",
+	)
+}
+
+pub func test_a_guard_on_one_list_bounds_the_other_the_first_item = (ref Tester t) {
+	t.expect_compiles(
+		"func f = (ref List<int> xs, ref List<int> hash: hash.length == xs.length, int i, int hi, out int) {
+		"	if xs.length > 0 { return hash.at(0) }
+		"	return 0
+		"}",
+	)
+}
+
+pub func test_a_guard_on_one_list_bounds_the_other_the_last_item = (ref Tester t) {
+	t.expect_compiles(
+		"func f = (ref List<int> xs, ref List<int> hash: hash.length == xs.length, int i, int hi, out int) {
+		"	if xs.length > 0 { return hash.at(xs.length - 1) }
+		"	return 0
+		"}",
+	)
+}
+
+pub func test_a_guard_on_one_list_bounds_the_other_through_another_bound = (ref Tester t) {
+	t.expect_compiles(
+		"func f = (ref List<int> xs, ref List<int> hash: hash.length == xs.length, int i, int hi, out int) {
+		"	if i >= 0 && i < hi && hi <= xs.length { return hash.at(i) }
+		"	return 0
+		"}",
+	)
+}
+
+pub func test_a_guard_on_one_list_bounds_the_other_an_offset = (ref Tester t) {
+	t.expect_compiles(
+		"func f = (ref List<int> xs, ref List<int> hash: hash.length == xs.length, int i, int hi, out int) {
+		"	if i >= 0 && i < xs.length - 1 { return hash.at(i + 1) }
+		"	return 0
+		"}",
+	)
+}
+
+pub func test_a_guard_on_one_list_doesn_t_cover_the_other_the_second_item = (ref Tester t) {
+	t.expect_error(
+		"func f = (ref List<int> xs, ref List<int> hash: hash.length == xs.length, int i, int hi, out int) {
+		"	if xs.length > 0 { return hash.at(1) }
+		"	return 0
+		"}",
+		"parameter_constraint_not_verified",
+		2,
+	)
+}
+
+pub func test_a_guard_on_one_list_doesn_t_cover_the_other_one_past_the_end = (ref Tester t) {
+	t.expect_error(
+		"func f = (ref List<int> xs, ref List<int> hash: hash.length == xs.length, int i, int hi, out int) {
+		"	if i >= 0 && i < xs.length { return hash.at(i + 1) }
+		"	return 0
+		"}",
+		"parameter_constraint_not_verified",
+		2,
+	)
+}
+
+pub func test_a_guard_on_one_list_doesn_t_cover_the_other_an_inclusive_bound = (ref Tester t) {
+	t.expect_error(
+		"func f = (ref List<int> xs, ref List<int> hash: hash.length == xs.length, int i, int hi, out int) {
+		"	if i >= 0 && i <= hi && hi <= xs.length { return hash.at(i) }
+		"	return 0
+		"}",
+		"parameter_constraint_not_verified",
+		2,
+	)
+}
+
+// a guard on one list doesn't cover the other: the first item after a pop
+pub func test_a_guard_on_one_list_doesn_t_cover_the_other_the_first_item = (ref Tester t) {
+	t.expect_error(
+		"func f = (ref List<int> xs, ref List<int> hash: hash.length == xs.length, int i, int hi, out int) {
+		"	if xs.length > 0 { hash.pop()
+		" return hash.at(0) }
+		"	return 0
+		"}",
+		"constraint_not_verified",
+		2,
+	)
+}
+
+// a guard on one list doesn't cover the other: the last item after a pop
+pub func test_a_guard_on_one_list_doesn_t_cover_the_other_the_last_item_after = (ref Tester t) {
+	t.expect_error(
+		"func f = (ref List<int> xs, ref List<int> hash: hash.length == xs.length, int i, int hi, out int) {
+		"	if xs.length > 0 { hash.pop()
+		" return hash.at(xs.length - 1) }
+		"	return 0
+		"}",
+		"constraint_not_verified",
+		2,
+	)
+}
+
+// a guard on one list doesn't cover the other: another bound after a clear
+pub func test_a_guard_on_one_list_doesn_t_cover_the_other_another_bound_after = (ref Tester t) {
+	t.expect_error(
+		"func f = (ref List<int> xs, ref List<int> hash: hash.length == xs.length, int i, int hi, out int) {
+		"	if i >= 0 && i < hi && hi <= xs.length { hash.clear()
+		" return hash.at(i) }
+		"	return 0
+		"}",
+		"constraint_not_satisfied",
+		2,
+	)
+}
+
+pub func test_without_the_equality_clause_the_access_still_errors = (ref Tester t) {
+	t.expect_error(
+		"func sum_par = (List<int> xs, List<int> hash, out int) {
+		"	var int i = 0
+		"	while i < xs.length {
+		"		const int h = hash.at(i)
+		"		i += 1
+		"	}
+		"	return i
+		"}",
+		"parameter_constraint_not_verified",
+		4,
+	)
+}
+
+pub func test_parallel_length_sum_computes_correctly = (ref Tester t) {
+	func sum_par = (List<int> xs, List<int> hash: hash.length == xs.length, out int) {
+		var i = 0
+		var n = 0
+		while i < xs.length {
+			n += hash.at(i)
+			i += 1
+		}
+		return n
+	}
+	var a = List<int>()
+	a.push(1)
+	a.push(2)
+	var h = List<int>()
+	h.push(10)
+	h.push(20)
+	if a.length == h.length { Console.write("\{sum_par(a, h)}\n") }
+	t.expect_output("30\n")
+}
+
+pub func test_inside_a_guard_either_way_round_accepted = (ref Tester t) {
+	t.expect_compiles(
+		"func pair = (List<int> a, List<int> b: b.length == a.length, int i, out int) {
+		"	if i >= 0 && i < b.length { return a.at(i) }
+		"	return 0
+		"}
+		"func first = (List<int> a, List<int> b, int i: i >= 0 && i < a.length, out int) {
+		"	return a.at(i)
+		"}
+		"mv struct Three {
+		"	mv xs = List<int>()
+		"	mv ys = List<int>()
+		"	mv zs = List<int>()
+		"	func same = (self, out int) {
+		"		if self.xs.length == self.ys.length { return pair(self.xs, self.ys, 0) }
+		"		return 0
+		"	}
+		"}
+		"func f = (List<int> x, List<int> y, out int) {
+		"	if y.length == x.length { return pair(x, y, 0) + pair(y, x, 0) }
+		"	return 0
+		"}",
+	)
+}
+
+pub func test_after_an_early_return_accepted = (ref Tester t) {
+	t.expect_compiles(
+		"func pair = (List<int> a, List<int> b: b.length == a.length, int i, out int) {
+		"	if i >= 0 && i < b.length { return a.at(i) }
+		"	return 0
+		"}
+		"func first = (List<int> a, List<int> b, int i: i >= 0 && i < a.length, out int) {
+		"	return a.at(i)
+		"}
+		"mv struct Three {
+		"	mv xs = List<int>()
+		"	mv ys = List<int>()
+		"	mv zs = List<int>()
+		"	func same = (self, out int) {
+		"		if self.xs.length == self.ys.length { return pair(self.xs, self.ys, 0) }
+		"		return 0
+		"	}
+		"}
+		"func f = (List<int> x, List<int> y, out int) {
+		"	if x.length != y.length { return 0 }
+		"	return pair(x, y, 0)
+		"}",
+	)
+}
+
+pub func test_from_the_caller_s_own_contract_accepted = (ref Tester t) {
+	t.expect_compiles(
+		"func pair = (List<int> a, List<int> b: b.length == a.length, int i, out int) {
+		"	if i >= 0 && i < b.length { return a.at(i) }
+		"	return 0
+		"}
+		"func first = (List<int> a, List<int> b, int i: i >= 0 && i < a.length, out int) {
+		"	return a.at(i)
+		"}
+		"mv struct Three {
+		"	mv xs = List<int>()
+		"	mv ys = List<int>()
+		"	mv zs = List<int>()
+		"	func same = (self, out int) {
+		"		if self.xs.length == self.ys.length { return pair(self.xs, self.ys, 0) }
+		"		return 0
+		"	}
+		"}
+		"func f = (List<int> x, List<int> y: x.length == y.length, out int) { return pair(x, y, 0) }",
+	)
+}
+
+pub func test_one_list_passed_twice_accepted = (ref Tester t) {
+	t.expect_compiles(
+		"func pair = (List<int> a, List<int> b: b.length == a.length, int i, out int) {
+		"	if i >= 0 && i < b.length { return a.at(i) }
+		"	return 0
+		"}
+		"func first = (List<int> a, List<int> b, int i: i >= 0 && i < a.length, out int) {
+		"	return a.at(i)
+		"}
+		"mv struct Three {
+		"	mv xs = List<int>()
+		"	mv ys = List<int>()
+		"	mv zs = List<int>()
+		"	func same = (self, out int) {
+		"		if self.xs.length == self.ys.length { return pair(self.xs, self.ys, 0) }
+		"		return 0
+		"	}
+		"}
+		"func f = (List<int> x, out int) { return pair(x, x, 0) }",
+	)
+}
+
+pub func test_a_caller_whose_names_are_the_parameters_swapped_accepted = (ref Tester t) {
+	t.expect_compiles(
+		"func pair = (List<int> a, List<int> b: b.length == a.length, int i, out int) {
+		"	if i >= 0 && i < b.length { return a.at(i) }
+		"	return 0
+		"}
+		"func first = (List<int> a, List<int> b, int i: i >= 0 && i < a.length, out int) {
+		"	return a.at(i)
+		"}
+		"mv struct Three {
+		"	mv xs = List<int>()
+		"	mv ys = List<int>()
+		"	mv zs = List<int>()
+		"	func same = (self, out int) {
+		"		if self.xs.length == self.ys.length { return pair(self.xs, self.ys, 0) }
+		"		return 0
+		"	}
+		"}
+		"func f = (List<int> a, List<int> b, int i, out int) {
+		"	if i >= 0 && i < b.length { return first(b, a, i) }
+		"	return 0
+		"}",
+	)
+}
+
+pub func test_no_guard_rejected = (ref Tester t) {
+	t.expect_error(
+		"func pair = (List<int> a, List<int> b: b.length == a.length, int i, out int) {
+		"	if i >= 0 && i < b.length { return a.at(i) }
+		"	return 0
+		"}
+		"func first = (List<int> a, List<int> b, int i: i >= 0 && i < a.length, out int) {
+		"	return a.at(i)
+		"}
+		"mv struct Three {
+		"	mv xs = List<int>()
+		"	mv ys = List<int>()
+		"	mv zs = List<int>()
+		"	func same = (self, out int) {
+		"		if self.xs.length == self.ys.length { return pair(self.xs, self.ys, 0) }
+		"		return 0
+		"	}
+		"}
+		"func f = (List<int> x, List<int> y, out int) { return pair(x, y, 0) }",
+		"parameter_constraint_not_verified",
+		17,
+	)
+}
+
+pub func test_a_guard_that_only_says_at_most_rejected = (ref Tester t) {
+	t.expect_error(
+		"func pair = (List<int> a, List<int> b: b.length == a.length, int i, out int) {
+		"	if i >= 0 && i < b.length { return a.at(i) }
+		"	return 0
+		"}
+		"func first = (List<int> a, List<int> b, int i: i >= 0 && i < a.length, out int) {
+		"	return a.at(i)
+		"}
+		"mv struct Three {
+		"	mv xs = List<int>()
+		"	mv ys = List<int>()
+		"	mv zs = List<int>()
+		"	func same = (self, out int) {
+		"		if self.xs.length == self.ys.length { return pair(self.xs, self.ys, 0) }
+		"		return 0
+		"	}
+		"}
+		"func f = (List<int> x, List<int> y, out int) {
+		"	if x.length <= y.length { return pair(x, y, 0) }
+		"	return 0
+		"}",
+		"parameter_constraint_not_verified",
+		18,
+	)
+}
+
+pub func test_a_guard_on_another_list_rejected = (ref Tester t) {
+	t.expect_error(
+		"func pair = (List<int> a, List<int> b: b.length == a.length, int i, out int) {
+		"	if i >= 0 && i < b.length { return a.at(i) }
+		"	return 0
+		"}
+		"func first = (List<int> a, List<int> b, int i: i >= 0 && i < a.length, out int) {
+		"	return a.at(i)
+		"}
+		"mv struct Three {
+		"	mv xs = List<int>()
+		"	mv ys = List<int>()
+		"	mv zs = List<int>()
+		"	func same = (self, out int) {
+		"		if self.xs.length == self.ys.length { return pair(self.xs, self.ys, 0) }
+		"		return 0
+		"	}
+		"}
+		"func f = (List<int> x, List<int> y, List<int> z, out int) {
+		"	if x.length == y.length { return pair(x, z, 0) }
+		"	return 0
+		"}",
+		"parameter_constraint_not_verified",
+		18,
+	)
+}
+
+pub func test_a_list_changed_after_the_guard_rejected = (ref Tester t) {
+	t.expect_error(
+		"func pair = (List<int> a, List<int> b: b.length == a.length, int i, out int) {
+		"	if i >= 0 && i < b.length { return a.at(i) }
+		"	return 0
+		"}
+		"func first = (List<int> a, List<int> b, int i: i >= 0 && i < a.length, out int) {
+		"	return a.at(i)
+		"}
+		"mv struct Three {
+		"	mv xs = List<int>()
+		"	mv ys = List<int>()
+		"	mv zs = List<int>()
+		"	func same = (self, out int) {
+		"		if self.xs.length == self.ys.length { return pair(self.xs, self.ys, 0) }
+		"		return 0
+		"	}
+		"}
+		"func f = (ref List<int> a, List<int> b, out int) {
+		"	if a.length == b.length {
+		"		a.push(1)
+		"		return pair(b, a, 0)
+		"	}
+		"	return 0
+		"}",
+		"parameter_constraint_not_satisfied",
+		20,
+	)
+}
+
+pub func test_a_field_changed_after_the_guard_rejected = (ref Tester t) {
+	t.expect_error(
+		"func pair = (List<int> a, List<int> b: b.length == a.length, int i, out int) {
+		"	if i >= 0 && i < b.length { return a.at(i) }
+		"	return 0
+		"}
+		"func first = (List<int> a, List<int> b, int i: i >= 0 && i < a.length, out int) {
+		"	return a.at(i)
+		"}
+		"mv struct Three {
+		"	mv xs = List<int>()
+		"	mv ys = List<int>()
+		"	mv zs = List<int>()
+		"	func same = (self, out int) {
+		"		if self.xs.length == self.ys.length { return pair(self.xs, self.ys, 0) }
+		"		return 0
+		"	}
+		"}
+		"func f = (ref Three t, out int) {
+		"	if t.xs.length == t.ys.length {
+		"		t.xs.push(1)
+		"		return pair(t.xs, t.ys, 0)
+		"	}
+		"	return 0
+		"}",
+		"parameter_constraint_not_satisfied",
+		20,
+	)
+}
+
+pub func test_a_guard_on_another_field_rejected = (ref Tester t) {
+	t.expect_error(
+		"func pair = (List<int> a, List<int> b: b.length == a.length, int i, out int) {
+		"	if i >= 0 && i < b.length { return a.at(i) }
+		"	return 0
+		"}
+		"func first = (List<int> a, List<int> b, int i: i >= 0 && i < a.length, out int) {
+		"	return a.at(i)
+		"}
+		"mv struct Three {
+		"	mv xs = List<int>()
+		"	mv ys = List<int>()
+		"	mv zs = List<int>()
+		"	func same = (self, out int) {
+		"		if self.xs.length == self.ys.length { return pair(self.xs, self.ys, 0) }
+		"		return 0
+		"	}
+		"}
+		"func f = (Three t, out int) {
+		"	if t.xs.length == t.ys.length { return pair(t.zs, t.ys, 0) }
+		"	return 0
+		"}",
+		"parameter_constraint_not_verified",
+		18,
+	)
+}
+
+pub func test_swapped_names_rejected = (ref Tester t) {
+	t.expect_error(
+		"func pair = (List<int> a, List<int> b: b.length == a.length, int i, out int) {
+		"	if i >= 0 && i < b.length { return a.at(i) }
+		"	return 0
+		"}
+		"func first = (List<int> a, List<int> b, int i: i >= 0 && i < a.length, out int) {
+		"	return a.at(i)
+		"}
+		"mv struct Three {
+		"	mv xs = List<int>()
+		"	mv ys = List<int>()
+		"	mv zs = List<int>()
+		"	func same = (self, out int) {
+		"		if self.xs.length == self.ys.length { return pair(self.xs, self.ys, 0) }
+		"		return 0
+		"	}
+		"}
+		"func f = (List<int> a, List<int> b, int i, out int) {
+		"	if i >= 0 && i < a.length { return first(b, a, i) }
+		"	return 0
+		"}",
+		"parameter_constraint_not_verified",
+		18,
+	)
+}
+
+pub func test_a_list_the_body_cleared_rejected = (ref Tester t) {
+	t.expect_error(
+		"func pair = (List<int> a, List<int> b: b.length == a.length, int i, out int) {
+		"	if i >= 0 && i < b.length { return a.at(i) }
+		"	return 0
+		"}
+		"func first = (List<int> a, List<int> b, int i: i >= 0 && i < a.length, out int) {
+		"	return a.at(i)
+		"}
+		"mv struct Three {
+		"	mv xs = List<int>()
+		"	mv ys = List<int>()
+		"	mv zs = List<int>()
+		"	func same = (self, out int) {
+		"		if self.xs.length == self.ys.length { return pair(self.xs, self.ys, 0) }
+		"		return 0
+		"	}
+		"}
+		"func f = (ref List<int> a, List<int> b: b.length == a.length, int i, out int) {
+		"	a.clear()
+		"	if i >= 0 && i < b.length { return a.at(i) }
+		"	return 0
+		"}",
+		"parameter_constraint_not_satisfied",
+		19,
+	)
+}
+
+pub func test_arrays_of_different_lengths_rejected = (ref Tester t) {
+	t.expect_error(
+		"func f = (Array<int> a, Array<int> b: b.length == a.length, out int) { return a.length }
+		"Console.write_line(\"\\{f([1], [3, 4])}\")",
+		"parameter_constraint_not_satisfied",
+		2,
+	)
+}
+
+pub func test_out_a_bounds_flow_to_p_a_uses_through_a_class = (ref Tester t) {
+	t.expect_compiles(
+		"pub mv struct Pair {
+		"	var int a = 0
+		"}
+		"func find = (List<int> xs: xs.length > 0, out Pair: out.a >= 0 && out.a < xs.length) {
+		"	var Pair p = Pair()
+		"	p.a = xs.length / 2
+		"	return p
+		"}
+		"func use = (List<int> xs: xs.length > 0, out int) {
+		"	const Pair p = find(xs)
+		"	return xs.at(p.a)
+		"}",
+	)
+}
+
+pub func test_bounds_on_one_field_do_not_leak_to_another_field = (ref Tester t) {
+	t.expect_error(
+		"pub mv struct Pair2 {
+		"	var int a = 0
+		"	var int b = 0
+		"}
+		"func find = (List<int> xs: xs.length > 0, out Pair2: out.a >= 0 && out.a < xs.length) {
+		"	var Pair2 p = Pair2()
+		"	p.a = xs.length / 2
+		"	return p
+		"}
+		"func use = (List<int> xs: xs.length > 0, out int) {
+		"	const Pair2 p = find(xs)
+		"	return xs.at(p.b)
+		"}",
+		"parameter_constraint_not_verified",
+		12,
+	)
+}
+
+pub func test_const_binding_carries_the_contract = (ref Tester t) {
+	t.expect_compiles(
+		"func mid = (List<int> xs: xs.length > 0, out int: out >= 0 && out < xs.length) {
+		"	return xs.length / 2
+		"}
+		"func use = (List<int> xs: xs.length > 0, out int) {
+		"	const int m = mid(xs)
+		"	return xs.at(m)
+		"}",
+	)
+}
+
+pub func test_var_binding_carries_the_contract = (ref Tester t) {
+	t.expect_compiles(
+		"func mid = (List<int> xs: xs.length > 0, out int: out >= 0 && out < xs.length) {
+		"	return xs.length / 2
+		"}
+		"func use = (List<int> xs: xs.length > 0, out int) {
+		"	var int m = mid(xs)
+		"	return xs.at(m)
+		"}",
+	)
+}
+
+pub func test_assignment_not_declaration_carries_the_contract = (ref Tester t) {
+	t.expect_compiles(
+		"func mid = (List<int> xs: xs.length > 0, out int: out >= 0 && out < xs.length) {
+		"	return xs.length / 2
+		"}
+		"func use = (List<int> xs: xs.length > 0, out int) {
+		"	var int m = 0
+		"	m = mid(xs)
+		"	return xs.at(m)
+		"}",
+	)
+}
+
+pub func test_reassigning_the_variable_drops_the_contract_bounds = (ref Tester t) {
+	t.expect_error(
+		"func mid = (List<int> xs: xs.length > 0, out int: out >= 0 && out < xs.length) {
+		"	return xs.length / 2
+		"}
+		"func use = (List<int> xs: xs.length > 0, out int) {
+		"	var int m = mid(xs)
+		"	m = m + xs.length
+		"	return xs.at(m)
+		"}",
+		"parameter_constraint_not_satisfied",
+		7,
+	)
+}
+
+pub func test_mid_helper_computes_correctly_through_a_binding = (ref Tester t) {
+	func mid = (List<int> xs: xs.length > 0, out int: out >= 0 && out < xs.length) {
+		return xs.length / 2
+	}
+	func use = (List<int> xs: xs.length > 0, out int) {
+		const int m = mid(xs)
+		return xs.at(m)
+	}
+	var a = List<int>()
+	a.push(4)
+	a.push(5)
+	a.push(6)
+	a.push(7)
+	if a.length > 0 {
+		Console.write("\{use(a)}\n")
+	}
+	t.expect_output("6\n")
+}
+
+pub func test_a_two_row_edit_distance_proves_every_index = (ref Tester tester) {
+	func distance = (string s1, string s2, out int) {
+		const m = s1.length
+		const len = m + 1
+		var prev = Array<int>.with(0, len)
+		var curr = Array<int>.with(0, len)
+		for i of 0..len {
+			prev.set(i, i)
+		}
+		for j of 1..s2.length + 1 {
+			curr.set(0, j)
+			const c2 = s2.at(j - 1)
+			for i of 1..len {
+				var cost = 1
+				if s1.at(i - 1) == c2 {
+					cost = 0
+				}
+				var best = prev.at(i) + 1
+				const insertion = curr.at(i - 1) + 1
+				if insertion < best {
+					best = insertion
+				}
+				const substitution = prev.at(i - 1) + cost
+				if substitution < best {
+					best = substitution
+				}
+				curr.set(i, best)
+			}
+			const t = mv prev
+			prev = mv curr
+			curr = mv t
+		}
+		return prev.at_or(m, -1)
+	}
+
+	func guarded = (int[] a, int n, out int) {
+		var total = 0
+		if a.length == n {
+			for i of 0..n {
+				total += a.at(i)
+			}
+		}
+		return total
+	}
+
+	func last = (string s, out int) {
+		const m = s.length
+		const len = m + 1
+		const row = Array<int>.with(7, len)
+		return row.at(m)
+	}
+
+	Console.write_line("\{distance("kitten", "sitting")} \{distance("flaw", "lawn")} \{guarded([1, 2, 3], 3)} \{last("ab")}")
+	tester.expect_output("3 2 6 7\n")
+}
+
+pub func test_a_two_row_edit_distance_proves_every_index_checks = (ref Tester tester) {
+	func distance = (string s1, string s2, out int) {
+		const m = s1.length
+		const len = m + 1
+		var prev = Array<int>.with(0, len)
+		var curr = Array<int>.with(0, len)
+		for i of 0..len {
+			prev.set(i, i)
+		}
+		for j of 1..s2.length + 1 {
+			curr.set(0, j)
+			const c2 = s2.at(j - 1)
+			for i of 1..len {
+				var cost = 1
+				if s1.at(i - 1) == c2 {
+					cost = 0
+				}
+				var best = prev.at(i) + 1
+				const insertion = curr.at(i - 1) + 1
+				if insertion < best {
+					best = insertion
+				}
+				const substitution = prev.at(i - 1) + cost
+				if substitution < best {
+					best = substitution
+				}
+				curr.set(i, best)
+			}
+			const t = mv prev
+			prev = mv curr
+			curr = mv t
+		}
+		return prev.at_or(m, -1)
+	}
+
+	func guarded = (int[] a, int n, out int) {
+		var total = 0
+		if a.length == n {
+			for i of 0..n {
+				total += a.at(i)
+			}
+		}
+		return total
+	}
+
+	func last = (string s, out int) {
+		const m = s.length
+		const len = m + 1
+		const row = Array<int>.with(7, len)
+		return row.at(m)
+	}
+
+	Console.write_line("\{distance("kitten", "sitting")} \{distance("flaw", "lawn")} \{guarded([1, 2, 3], 3)} \{last("ab")}")
+	tester.expect_output("3 2 6 7\n")
+}
+
+pub func test_rejects_an_inclusive_shifted_guard_proves_one_less = (ref Tester t) {
+	t.expect_error(
+		"import System
+		"
+		"func f = (int[] a, int[] b, int x, int y, out int) {
+		"	if x >= 0 && x + 1 <= a.length {
+		"		return a.at(x + 1)
+		"	}
+		"	return 0
+		"}
+		"
+		"pub func main = () {
+		"}",
+		"parameter_constraint_not_verified",
+		5,
+	)
+}
+
+pub func test_rejects_the_named_length_itself = (ref Tester t) {
+	t.expect_error(
+		"import System
+		"
+		"func f = (int[] a, int[] b, int x, int y, out int) {
+		"	const m = a.length
+		"	const len = m + 1
+		"	const row = Array<int>.with(0, len)
+		"	return row.at(len)
+		"	return 0
+		"}
+		"
+		"pub func main = () {
+		"}",
+		"parameter_constraint_not_satisfied",
+		7,
+	)
+}
+
+pub func test_rejects_a_const_range_end_one_past_the_array = (ref Tester t) {
+	t.expect_error(
+		"import System
+		"
+		"func f = (int[] a, int[] b, int x, int y, out int) {
+		"	const m = a.length
+		"	const len = m + 1
+		"	for i of 0..len {
+		"		x += a.at(i)
+		"	}
+		"	return 0
+		"}
+		"
+		"pub func main = () {
+		"}",
+		"cannot_mutate_field",
+		7,
+	)
+}
+
+pub func test_rejects_a_floor_from_an_unknown_base = (ref Tester t) {
+	t.expect_error(
+		"import System
+		"
+		"func f = (int[] a, int[] b, int x, int y, out int) {
+		"	const len = y + 1
+		"	if b.length == len {
+		"		return b.at(0)
+		"	}
+		"	return 0
+		"}
+		"
+		"pub func main = () {
+		"}",
+		"parameter_constraint_not_verified",
+		6,
+	)
+}
+
+pub func test_each_shape_verifies_and_reads_the_right_element = (ref Tester tester) {
+	func ring = (int[] a, int x, out int) {
+		if a.length > 0 && x >= 0 {
+			return a.at(x % a.length)
+		}
+		return -1
+	}
+
+	func masked = (int[] a, int h, out int) {
+		if a.length >= 8 {
+			return a.at(h & 7)
+		}
+		return -1
+	}
+
+	func middle = (int[] a, out int) {
+		if a.length > 0 {
+			return a.at(a.length / 2)
+		}
+		return -1
+	}
+
+	func midpoint = (int[] a, int lo, int hi, out int) {
+		if lo >= 0 && hi < a.length && lo <= hi {
+			return a.at(lo + (hi - lo) / 2)
+		}
+		return -1
+	}
+
+	func reversed_sum = (int[] a, out int) {
+		var t = 0
+		for i of 0..a.length {
+			t = t * 10 + a.at(a.length - 1 - i)
+		}
+		return t
+	}
+
+	func dot = (int[] a, int[] b, out int) {
+		var t = 0
+		if a.length == b.length {
+			for i of 0..a.length {
+				t += a.at(i) * b.at(i)
+			}
+		}
+		return t
+	}
+
+	func main = () {
+		const a = [1, 2, 3, 4, 5, 6, 7, 8, 9]
+		Console.write_line("\{ring(a, 20)} \{masked(a, 13)} \{middle(a)} \{midpoint(a, 2, 7)}")
+		Console.write_line("\{reversed_sum([1, 2, 3])} \{dot([1, 2], [3, 4])}")
+	}
+	main()
+	tester.expect_output("3 6 5 5\n321 11\n")
+}
+
+pub func test_rejects_remainder_of_a_possibly_negative_value = (ref Tester t) {
+	t.expect_error(
+		"import System
+		"
+		"func f = (int[] a, int[] b, int x, int y, out int) {
+		"	if a.length > 0 {
+		"		return a.at(x % a.length)
+		"	}
+		"	return 0
+		"}
+		"
+		"pub func main = () {
+		"}",
+		"parameter_constraint_not_verified",
+		5,
+	)
+}
+
+pub func test_rejects_mask_wider_than_the_guaranteed_length = (ref Tester t) {
+	t.expect_error(
+		"import System
+		"
+		"func f = (int[] a, int[] b, int x, int y, out int) {
+		"	if a.length >= 7 {
+		"		return a.at(x & 7)
+		"	}
+		"	return 0
+		"}
+		"
+		"pub func main = () {
+		"}",
+		"parameter_constraint_not_verified",
+		5,
+	)
+}
+
+pub func test_rejects_half_of_a_possibly_empty_array = (ref Tester t) {
+	t.expect_error(
+		"import System
+		"
+		"func f = (int[] a, int[] b, int x, int y, out int) {
+		"	return a.at(a.length / 2)
+		"	return 0
+		"}
+		"
+		"pub func main = () {
+		"}",
+		"parameter_constraint_not_verified",
+		4,
+	)
+}
+
+pub func test_rejects_reverse_index_with_no_upper_bound_on_i = (ref Tester t) {
+	t.expect_error(
+		"import System
+		"
+		"func f = (int[] a, int[] b, int x, int y, out int) {
+		"	if x >= 0 {
+		"		return a.at(a.length - 1 - x)
+		"	}
+		"	return 0
+		"}
+		"
+		"pub func main = () {
+		"}",
+		"parameter_constraint_not_verified",
+		5,
+	)
+}
+
+pub func test_rejects_reverse_index_with_a_possibly_negative_i = (ref Tester t) {
+	t.expect_error(
+		"import System
+		"
+		"func f = (int[] a, int[] b, int x, int y, out int) {
+		"	if x < a.length {
+		"		return a.at(a.length - 1 - x)
+		"	}
+		"	return 0
+		"}
+		"
+		"pub func main = () {
+		"}",
+		"parameter_constraint_not_verified",
+		5,
+	)
+}
+
+pub func test_rejects_midpoint_without_lo_hi = (ref Tester t) {
+	t.expect_error(
+		"import System
+		"
+		"func f = (int[] a, int[] b, int x, int y, out int) {
+		"	if x >= 0 && y < a.length {
+		"		return a.at(x + (y - x) / 2)
+		"	}
+		"	return 0
+		"}
+		"
+		"pub func main = () {
+		"}",
+		"parameter_constraint_not_verified",
+		5,
+	)
+}
+
+pub func test_rejects_bound_on_a_different_array_without_a_length_guard = (ref Tester t) {
+	t.expect_error(
+		"import System
+		"
+		"func f = (int[] a, int[] b, int x, int y, out int) {
+		"	for i of 0..a.length {
+		"		return b.at(i)
+		"	}
+		"	return 0
+		"}
+		"
+		"pub func main = () {
+		"}",
+		"parameter_constraint_not_verified",
+		5,
+	)
+}
+
+// A range's end is read once, before the first pass, on every backend. The
+// native backends used to re-read it each pass, so a body that pushed onto
+// the list it measured ran on (C/aarch64) while JS ran the original count.
+pub func test_a_range_s_end_is_read_once_before_the_first_pass = (ref Tester t) {
+	var xs = List<int>()
+	xs.push(1)
+	for i of 0..xs.length {
+		xs.push(i)
+	}
+	var n = 3
+	var count = 0
+	for i of 0..n {
+		n = n + 1
+		count = count + 1
+	}
+	const k = 2
+	for i of 0..k {
+		count = count + 10
+	}
+	Console.write_line("\{xs.length} \{count} \{n}")
+	t.expect_output("2 23 6\n")
+}

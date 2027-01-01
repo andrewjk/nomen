@@ -1,0 +1,36 @@
+import System
+import System::Test
+
+pub func test_map_get_or_splices_with_its_probe_loop = (ref Tester t) {
+	var m = Map<int, int>()
+	var i = 0
+	while i < 100; i += 1 {
+		m.set(i, i * 2)
+	}
+	var total = 0
+	var k = 0
+	while k < 200; k += 1 {
+		total += m.get_or(k, 1)
+	}
+	Console.write("\{total}")
+	t.expect_output("10000")
+}
+
+pub func test_behavioral_spliced_map_lookups_and_removals_both_backends = (ref Tester t) {
+	var m = Map<int, int>()
+	var i = 0
+	while i < 500; i += 1 {
+		m.set(i * 7, i)
+	}
+	var j = 0
+	while j < 500; j += 3 {
+		m.remove(j * 7)
+	}
+	var total = 0
+	var k = 0
+	while k < 4000; k += 1 {
+		total += m.get_or(k, 1)
+	}
+	Console.write("\{m.length} \{total}")
+	t.expect_output("333 86834")
+}

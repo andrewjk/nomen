@@ -1,0 +1,245 @@
+import System
+import System::Test
+
+pub func test_function_with_no_params = (ref Tester t) {
+	func greet = () {
+		Console.write("hello")
+	}
+	greet()
+	t.expect_output("hello")
+}
+
+pub func test_function_with_return_value = (ref Tester t) {
+	func get_num = (out int) {
+		return 5
+	}
+	Console.write("\{get_num()}")
+	t.expect_output("5")
+}
+
+pub func test_function_with_params = (ref Tester t) {
+	func add = (int a, int b, out int) {
+		return a + b
+	}
+	Console.write("\{add(3, 4)}")
+	t.expect_output("7")
+}
+
+// A struct-returning call inside another struct-returning function must
+// still receive a valid sret destination in x8 at the call site — x8 is
+// caller-saved, so any intervening call leaves garbage there and the
+// callee's result copy faults (SIGSEGV on aarch64). The func-value call
+// (`blr x8`) first is the deterministic trigger: it leaves x8 holding a
+// read-only code address, so the callee's `str` through it always faults.
+pub func test_struct_return_forwarded_through_struct_returning_caller = (ref Tester t) {
+	struct Point {
+		var x = 0
+		var y = 0
+	}
+
+	func inner = (int v, out Point) {
+		var p = Point()
+		p.x = v
+		p.y = 10
+		return p
+	}
+
+	func inc = (int a, out int) {
+		return a + 1
+	}
+
+	func outer = (func(int, out int) cb, int v, out Point) {
+		const int ignored = cb(v)
+		return inner(v)
+	}
+
+	var Point q = outer(inc, 3)
+	Console.write_line("\{q.x} \{q.y}")
+	t.expect_output("3 10\n")
+}
+
+pub func test_arrow_function = (ref Tester t) {
+	func double = (int x, out int) => x * 2
+	Console.write("\{double(6)}")
+	t.expect_output("12")
+}
+
+pub func test_arrow_function_infers_return_type_without_out = (ref Tester t) {
+	func double = (int x) => x * 2
+	Console.write("\{double(6)}")
+	t.expect_output("12")
+}
+
+pub func test_function_called_multiple_times = (ref Tester t) {
+	func square = (int x, out int) => x * x
+	Console.write("\{square(3)} \{square(5)}")
+	t.expect_output("9 25")
+}
+
+pub func test_function_with_local_var_copied_from_param = (ref Tester t) {
+	func increment = (int x, out int) {
+		var int y = x
+		y = y + 1
+		return y
+	}
+	Console.write("\{increment(10)}")
+	t.expect_output("11")
+}
+
+pub func test_function_with_default_param = (ref Tester t) {
+	func greet = (string name = "world") {
+		Console.write("Hello \{name}!")
+	}
+	greet()
+	t.expect_output("Hello world!")
+}
+
+pub func test_function_with_string_return = (ref Tester t) {
+	func make_greeting = (string name, out string) {
+		return "Hi \{name}!"
+	}
+	Console.write(make_greeting("Alice"))
+	t.expect_output("Hi Alice!")
+}
+
+pub func test_nested_function_calls = (ref Tester t) {
+	func double = (int x, out int) => x * 2
+	func add = (int a, int b, out int) => a + b
+	Console.write("\{add(double(3), 4)}")
+	t.expect_output("10")
+}
+
+pub func test_function_with_local_variables = (ref Tester t) {
+	func sum_to = (int n, out int) {
+		var total = 0
+		var i = 1
+		while i <= n {
+			total = total + i
+			i = i + 1
+		}
+		return total
+	}
+	Console.write("\{sum_to(5)}")
+	t.expect_output("15")
+}
+
+pub func test_function_returning_boolean = (ref Tester t) {
+	func is_positive = (int x, out bool) {
+		return x > 0
+	}
+	Console.write("\{is_positive(5)}")
+	t.expect_output("true")
+}
+
+pub func test_multiple_returns_with_if_else = (ref Tester t) {
+	func abs = (int x, out int) {
+		if x < 0 {
+			return 0 - x
+		} else {
+			return x
+		}
+	}
+	Console.write("\{abs(-7)} \{abs(3)}")
+	t.expect_output("7 3")
+}
+
+pub func test_function_with_three_params = (ref Tester t) {
+	func sum3 = (int a, int b, int c, out int) => a + b + c
+	Console.write("\{sum3(1, 2, 3)}")
+	t.expect_output("6")
+}
+
+pub func test_function_with_negative_return = (ref Tester t) {
+	func negate = (int x, out int) => 0 - x
+	Console.write("\{negate(7)}")
+	t.expect_output("-7")
+}
+
+pub func test_function_with_expression_return = (ref Tester t) {
+	func calc = (int a, int b, out int) => (a + b) * 2
+	Console.write("\{calc(3, 4)}")
+	t.expect_output("14")
+}
+
+pub func test_function_with_return = (ref Tester t) {
+	func calc = (int a, int b, out int) {
+		return a + b
+	}
+	Console.write("\{calc(3, 4)}")
+	t.expect_output("7")
+}
+
+pub func test_function_using_console_write_inside = (ref Tester t) {
+	func say_hi = () {
+		Console.write("hi ")
+		Console.write("there")
+	}
+	say_hi()
+	t.expect_output("hi there")
+}
+
+pub func test_recursive_function = (ref Tester t) {
+	func factorial = (int n, out int) {
+		if n <= 1 {
+			return 1
+		}
+		return n * factorial(n - 1)
+	}
+	Console.write("\{factorial(5)}")
+	t.expect_output("120")
+}
+
+// function with default param
+pub func test_function_with_default_param_2 = (ref Tester t) {
+	func greet = (string name, string greeting = "Hello") {
+		Console.write("\{greeting} \{name}!")
+	}
+	greet("Alice")
+	t.expect_output("Hello Alice!")
+}
+
+pub func test_multi_line_param_list_with_trailing_comma = (ref Tester t) {
+	t.expect_output("6")
+	func add3 = (
+		int a,
+		int b,
+		int c,
+		out int
+	) {
+		return a + b + c
+	}
+	Console.write("\{add3(1, 2, 3)}")
+}
+
+pub func test_multi_line_ref_param_with_trailing_comma = (ref Tester t) {
+	t.expect_output("15")
+	func bump = (
+		ref int n,
+		int by,
+		out int
+	) {
+		return n + by
+	}
+	var x = 10
+	Console.write("\{bump(ref x, 5)}")
+}
+
+pub func test_trailing_comma_after_out_return_type = (ref Tester t) {
+	func two = (int a, int b, out int,) {
+		return a + b
+	}
+	Console.write("\{two(3, 4)}")
+	t.expect_output("7")
+}
+
+pub func test_multi_line_param_list_without_trailing_comma = (ref Tester t) {
+	t.expect_output("5")
+	func sub = (
+		int a,
+		int b,
+		out int
+	) {
+		return a - b
+	}
+	Console.write("\{sub(9, 4)}")
+}

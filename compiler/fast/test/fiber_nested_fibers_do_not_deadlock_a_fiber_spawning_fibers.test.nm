@@ -1,0 +1,46 @@
+import System
+import System::Test
+
+func leaf = (Channel<uint64> ch, uint64 n, out uint64) {
+	ch.send(n)
+	return n
+}
+
+func branch = (Channel<uint64> ch) {
+	// The nested spawns borrow ch — itself a region borrow from main's
+	// nursery — so branch's body gets its own block: the join bounds the
+	// nested fibers before branch's frame (and ch's region) ends.
+	async {
+		var c1 = Coroutine(leaf(ch, 1)).start()
+		var c2 = Coroutine(leaf(ch, 2)).start()
+		Coroutine.yield()
+		const uint64 a = c1.result_uint64()
+		const uint64 b = c2.result_uint64()
+		ch.send(a + b)
+	}
+}
+
+func program = () {
+	Coroutine.set_cooperative(true)
+	var ch = Channel<uint64>()
+	async {
+		// ch crosses both spawns as a checked region borrow; the nested
+		// fibers' region is bounded by this block's join (a borrowed capture
+		// inside a spawned call is join-bounded through the same root rule).
+		var f = Coroutine(branch(ch)).start()
+		var uint64 r = f.result_uint64()
+		var uint64 v1 = ch.receive() !! 0
+		var uint64 v2 = ch.receive() !! 0
+		var uint64 sum = ch.receive() !! 0
+		if v1 == 1 && v2 == 2 && sum == 3 {
+			Console.write_line("nested ok")
+		}
+	}
+}
+
+// A fiber spawns children and yields; the pool (or the cooperative
+// drain) keeps running everyone. Deterministic under cooperative mode.
+pub func test_nested_fibers_do_not_deadlock_a_fiber_spawning_fibers = (ref Tester t) {
+	t.expect_output("nested ok\n")
+	program()
+}

@@ -1,0 +1,696 @@
+import System
+import System::Test
+
+pub func test_struct_array_build = (ref Tester t) {
+	struct Point {
+		var int x
+		var int y
+	}
+
+	func main = () {
+		const points = Array(Point(1, 2), Point(3, 4), Point(5, 6))
+		Console.write("\{points.at(0).x} \{points.at(0).y}\n")
+		Console.write("\{points.at(1).x} \{points.at(1).y}\n")
+		Console.write("\{points.at(2).x} \{points.at(2).y}")
+	}
+	main()
+	t.expect_output("1 2\n3 4\n5 6")
+}
+
+// Each literal element is constructed fresh (the mv ctor strdup's its
+// string field), so the array's scope-exit teardown must destroy every
+// element before freeing the buffer — previously the elements leaked.
+pub func test_owning_struct_array_literal_teardown_audit_clean = (ref Tester t) {
+	mv struct Rec {
+		mv string name
+	}
+	var Array<Rec> rs = [Rec("a"), Rec("b"), Rec("c")]
+	Console.write("\{rs.at_or_panic(1).name} \{rs.length}")
+	t.expect_output("b 3")
+}
+
+// `mv r` hands r's bytes (and its strdup'd string) to the slot: r's own
+// cleanup is skipped, the element teardown frees exactly once.
+pub func test_moved_struct_array_element_transfers_ownership_audit_clean = (ref Tester t) {
+	mv struct Rec {
+		mv string name
+	}
+	var r = Rec("z")
+	var Array<Rec> rs = [mv r]
+	Console.write("\{rs.at_or_panic(0).name}")
+	t.expect_output("z")
+}
+
+pub func test_bare_owning_struct_array_element_read_again_is_rejected = (ref Tester t) {
+	t.expect_error(
+		"mv struct Rec {
+		"	mv string name
+		"}
+		"var r = Rec(\"z\")
+		"var Array<Rec> rs = [r]
+		"Console.write(\"\\{rs.at_or_panic(0).name} \\{r.name}\")",
+		"cannot_copy_owning_value",
+		5,
+	)
+}
+
+pub func test_bare_string_array_element_read_again_is_rejected = (ref Tester t) {
+	t.expect_error(
+		"var s = \"hello\".to_string()
+		"var Array<string> xs = [s]
+		"Console.write(\"\\{xs.at_or_panic(0)} \\{s}\")",
+		"cannot_copy_string",
+		2,
+	)
+}
+
+pub func test_moved_string_array_element_transfers_ownership_audit_clean = (ref Tester t) {
+	var s = "hello".to_string()
+	var string[] xs = [mv s]
+	Console.write("\{xs.at(0)}")
+	t.expect_output("hello")
+}
+
+pub func test_fields_read_back_through_the_packed_layout = (ref Tester t) {
+	struct Padded {
+		var int a
+		var bool f
+		var int b
+		var bool g
+	}
+
+	func main = () {
+		var l = List<Padded>()
+		l.push(Padded(1, true, 2, false))
+		l.push(Padded(3, false, 4, true))
+		var sum = 0
+		var j = 0
+		while j < l.length; j += 1 {
+			var Padded p = l.at(j)
+			if p.f { sum += 1 }
+			if p.g { sum += 2 }
+			sum += p.a + p.b
+		}
+		Console.write("\{sum}")
+	}
+	main()
+	t.expect_output("13")
+}
+
+pub func test_c_wrapper_omits_the_vtable_word = (ref Tester t) {
+	var int?[] a = [1, null, 0]
+	var bool?[] b = [false, null, true]
+	Console.write("\{a.at(0) ?? -1} \{a.at_or(1, 9) ?? -1} \{b.at(2) == true}")
+	t.expect_output("1 -1 true")
+}
+
+// strings and containers in a packed struct survive copies and destroys
+// The destroy/strdup/copy walks must free exactly the packed offsets:
+// a string field and an owned List field with bools interleaved.
+// Packed: xs@8, name@48, hot@64, tag@65 (T_SIZE 72). Each owning read
+// walks the deep-copy path over the packed layout; the scope destroys
+// reclaim the copies' packed fields.
+pub func test_strings_and_containers_in_a_packed_struct_survive_copies_and = (ref Tester tester) {
+	mv struct Rec {
+		mv string name
+		var bool hot
+		mv List<int> xs
+		var bool tag
+	}
+
+	func main = () {
+		var l = List<Rec>()
+		l.push(Rec("a", true, List<int>(), false))
+		l.push(Rec("b", false, List<int>(), true))
+		var i = 0
+		while i < l.length; i += 1 {
+			var Rec r = l.at(i).copy()
+			r.xs.push(40 + i)
+			var string line = r.name + ":" + r.xs.length.to_string()
+			if r.hot { line = line + "h" }
+			if r.tag { line = line + "t" }
+			Console.write(line + " ")
+		}
+		var s = Rec("c", false, List<int>(), true)
+		s.xs.push(9)
+		var Rec t = s.copy()
+		t.name = "d"
+		t.xs.push(10)
+		Console.write(s.name + ":" + s.xs.length.to_string() + " ")
+		Console.write(t.name + ":" + t.xs.length.to_string())
+		if t.tag { Console.write("t") }
+	}
+	main()
+	tester.expect_output("a:1h b:1t c:1 d:2t")
+}
+
+pub func test_a_packed_struct_in_a_map_round_trips = (ref Tester t) {
+	struct Pair {
+		var int64 key
+		var bool on
+		var int64 val
+	}
+
+	func main = () {
+		var m = Map<string, Pair>()
+		m.set("x", Pair(1, true, 10))
+		m.set("y", Pair(2, false, 20))
+		var Pair p = m.get_or_panic("x")
+		var Pair q = m.get_or_panic("y")
+		Console.write("\{p.key}\{p.val}\{q.key}\{q.val}")
+		if p.on { Console.write("on") }
+		if q.on { Console.write("qon") }
+	}
+	main()
+	t.expect_output("110220on")
+}
+
+// acc = (0+1+2+3+4+5) * 10 — the transferred rows stay intact (the
+// string field reads back through dst.name's owner, the List pops in
+// order), and the audit ledger asserts the transfer leaks nothing and
+// frees nothing twice.
+pub func test_loop_local_donor_transfers_instead_of_deep_copying = (ref Tester t) {
+	mv struct Row {
+		mv name = ""
+		mv tags = List<int>()
+	}
+
+	func fill = (int i, out Row) {
+		var src = Row()
+		src.name = "row\{i}"
+		src.tags.push(i)
+		src.tags.push(i * 10)
+		return src
+	}
+
+	func main = () {
+		var acc = 0
+		var i = 0
+		while i < 6 {
+			var src = fill(i)
+			var dst = src.copy()
+			acc = acc + dst.tags.pop()
+			i += 1
+		}
+		Console.write("\{acc}")
+	}
+	main()
+	t.expect_output("150")
+}
+
+pub func test_return_site_donor_transfers_instead_of_deep_copying = (ref Tester t) {
+	mv struct Rec {
+		mv name = ""
+		var n = 0
+	}
+
+	func make = (int i, out Rec) {
+		var src = Rec()
+		src.name = "r\{i}"
+		src.n = i * 2
+		return src.copy()
+	}
+
+	func main = () {
+		var acc = 0
+		var i = 0
+		while i < 5 {
+			var r = make(i)
+			acc = acc + r.n + r.name.length
+			i += 1
+		}
+		Console.write("\{acc}")
+	}
+	main()
+	t.expect_output("30")
+}
+
+pub func test_container_store_donor_transfers_instead_of_deep_copying = (ref Tester t) {
+	mv struct Rec {
+		mv name = ""
+		var n = 0
+	}
+
+	func main = () {
+		var list = List<Rec>()
+		var acc = 0
+		var i = 0
+		while i < 5 {
+			var src = Rec()
+			src.name = "r\{i}"
+			src.n = i
+			list.push(src.copy())
+			i += 1
+		}
+		while list.length > 0 {
+			var r = list.pop()
+			acc = acc + r.n
+		}
+		Console.write("\{acc}")
+	}
+	main()
+	t.expect_output("10")
+}
+
+// `holder.r = src.copy()` at src's last use: the field takes the
+// donor's state (audit on: the displaced field value released, the
+// donor not double-released).
+// (0+1+2+3) + 4*9 = 6 + 36 = 42, name = r3
+pub func test_field_store_donor_transfers_instead_of_deep_copying = (ref Tester t) {
+	mv struct Rec {
+		mv name = ""
+		var n = 0
+	}
+
+	mv struct Holder {
+		mv r = Rec()
+		var tag = 0
+	}
+
+	func main = () {
+		var h = Holder()
+		h.tag = 9
+		var acc = 0
+		var i = 0
+		while i < 4 {
+			var src = Rec()
+			src.name = "r\{i}"
+			src.n = i
+			h.r = src.copy()
+			acc = acc + h.r.n + h.tag
+			i += 1
+		}
+		Console.write("\{acc}\{h.r.name}")
+	}
+	main()
+	t.expect_output("42r3")
+}
+
+pub func test_container_typed_donor_list_transfers_instead_of_deep_copying = (ref Tester t) {
+	func main = () {
+		var acc = 0
+		var i = 0
+		while i < 5 {
+			var list = List<int>()
+			list.push(i)
+			list.push(i * 10)
+			var dst = list.copy()
+			acc = acc + dst.pop()
+			i += 1
+		}
+		Console.write("\{acc}")
+	}
+	main()
+	t.expect_output("100")
+}
+
+// container-typed donor (StableList) transfers instead of deep-copying
+pub func test_container_typed_donor_stablelist_transfers_instead_of_deep = (ref Tester t) {
+	func main = () {
+		var acc = 0
+		var i = 0
+		while i < 5 {
+			var list = StableList<int>()
+			list.push(i)
+			list.push(i * 10)
+			var dst = list.copy()
+			acc = acc + dst.at_or(1, 0)
+			i += 1
+		}
+		Console.write("\{acc}")
+	}
+	main()
+	t.expect_output("100")
+}
+
+pub func test_free_call_mv_param_donor_transfers_instead_of_deep_copying = (ref Tester t) {
+	mv struct Rec {
+		mv name = ""
+		var n = 0
+	}
+
+	func consume = (mv Rec r, out int) {
+		return r.n
+	}
+
+	func main = () {
+		var acc = 0
+		var i = 0
+		while i < 5 {
+			var src = Rec()
+			src.name = "r\{i}"
+			src.n = i * 3
+			var got = consume(src.copy())
+			acc = acc + got
+			i += 1
+		}
+		Console.write("\{acc}")
+	}
+	main()
+	t.expect_output("30")
+}
+
+pub func test_assignment_form_transfers_and_reads_back = (ref Tester t) {
+	mv struct Pair {
+		mv name = ""
+		var a = 0
+	}
+
+	func main = () {
+		var p1 = Pair()
+		p1.name = "hello"
+		p1.a = 7
+		var p2 = Pair()
+		p2.name = "world"
+		p2 = p1.copy()
+		Console.write("\{p2.name} \{p2.a}")
+	}
+	main()
+	t.expect_output("hello 7")
+}
+
+// The synthesized copy recurses (inner routes through Inner.copy), so
+// the whole subtree transfers in one move.
+pub func test_nested_copyable_field_transfers_without_deep_copies = (ref Tester t) {
+	mv struct Inner {
+		mv text = ""
+	}
+
+	mv struct Outer {
+		mv name = ""
+		mv inner = Inner()
+	}
+
+	func main = () {
+		var o = Outer()
+		o.name = "x"
+		o.inner.text = "deep"
+		var p = o.copy()
+		Console.write("\{p.name} \{p.inner.text}")
+	}
+	main()
+	t.expect_output("x deep")
+}
+
+// free-call argument nested in an expression transfers instead of deep-copying
+pub func test_free_call_argument_nested_in_an_expression_transfers_instead_of = (ref Tester t) {
+	mv struct Rec {
+		mv name = ""
+		var n = 0
+	}
+
+	func consume = (mv Rec r, out int) {
+		return r.n
+	}
+
+	func main = () {
+		var acc = 0
+		var i = 0
+		while i < 5 {
+			var src = Rec()
+			src.name = "r\{i}"
+			src.n = i * 3
+			acc = acc + consume(src.copy())
+			i += 1
+		}
+		Console.write("\{acc}")
+	}
+	main()
+	t.expect_output("30")
+}
+
+// method-call argument nested in an expression transfers instead of deep-copying
+pub func test_method_call_argument_nested_in_an_expression_transfers_instead = (ref Tester t) {
+	mv struct Rec {
+		mv name = ""
+		var n = 0
+	}
+
+	mv struct Util {
+		var tag = 0
+		func eat = (ref self, mv Rec r, out int) {
+			return r.n + self.tag
+		}
+	}
+
+	func main = () {
+		var u = Util()
+		u.tag = 100
+		var acc = 0
+		var i = 0
+		while i < 4 {
+			var src = Rec()
+			src.name = "r\{i}"
+			src.n = i
+			acc = acc + u.eat(src.copy())
+			i += 1
+		}
+		Console.write("\{acc}")
+	}
+	main()
+	t.expect_output("406")
+}
+
+pub func test_map_set_two_argument_store_transfers_instead_of_deep_copying = (ref Tester t) {
+	mv struct Rec {
+		mv name = ""
+		var n = 0
+	}
+
+	func main = () {
+		var map = Map<int, Rec>()
+		var acc = 0
+		var i = 0
+		while i < 4 {
+			var src = Rec()
+			src.name = "r\{i}"
+			src.n = i * 7
+			map.set(i, src.copy())
+			i += 1
+		}
+		while i > 0 {
+			i -= 1
+			acc = acc + map.get(i).n + map.get(i).name.length
+		}
+		Console.write("\{acc}")
+	}
+	main()
+	t.expect_output("50")
+}
+
+// nested-expression guard: a sibling/later read of the donor keeps the copy
+pub func test_nested_expression_guard_a_sibling_later_read_of_the_donor_keeps = (ref Tester t) {
+	mv struct Rec {
+		mv name = ""
+		var n = 0
+	}
+
+	func consume = (mv Rec r, out int) {
+		return r.n
+	}
+
+	func main = () {
+		var src = Rec()
+		src.name = "r"
+		src.n = 6
+		var acc = consume(src.copy()) + src.n
+		Console.write("\{acc}")
+	}
+	main()
+	t.expect_output("12")
+}
+
+pub func test_the_kill_switch_restores_a_nested_site_s_hoisted_temp_on_rebuild = (ref Tester t) {
+	mv struct Rec {
+		mv name = ""
+		var n = 0
+	}
+
+	func consume = (mv Rec r, out int) {
+		return r.n
+	}
+
+	func main = () {
+		var src = Rec()
+		src.n = 4
+		var acc = 1 + consume(src.copy())
+		Console.write("\{acc}")
+	}
+	main()
+	t.expect_output("5")
+}
+
+pub func test_a_later_read_of_the_donor_keeps_the_copy = (ref Tester t) {
+	mv struct Pair {
+		mv name = ""
+		var a = 0
+	}
+
+	func main = () {
+		var p1 = Pair()
+		p1.name = "hello"
+		var p2 = p1.copy()
+		Console.write("\{p2.name}/\{p1.name}")
+	}
+	main()
+	t.expect_output("hello/hello")
+}
+
+pub func test_a_back_edge_re_read_of_an_outer_binding_donor_keeps_the_copy = (ref Tester t) {
+	mv struct Pair {
+		mv name = ""
+		var a = 0
+	}
+
+	func main = () {
+		var keep = Pair()
+		keep.name = "k"
+		var acc = 0
+		var i = 0
+		while i < 3 {
+			var d = keep.copy()
+			acc = acc + d.a
+			i += 1
+		}
+		Console.write("\{acc}\{keep.name}")
+	}
+	main()
+	t.expect_output("0k")
+}
+
+pub func test_self_assignment_keeps_the_copy_the_rhs_reads_the_target = (ref Tester t) {
+	mv struct Pair {
+		mv name = ""
+		var a = 0
+	}
+
+	func main = () {
+		var p = Pair()
+		p.name = "self"
+		p = p.copy()
+		Console.write(p.name)
+	}
+	main()
+	t.expect_output("self")
+}
+
+pub func test_a_const_donor_and_a_param_donor_keep_the_copy = (ref Tester t) {
+	mv struct Rec {
+		mv name = ""
+		var n = 0
+	}
+
+	func probe = (mv Rec r, out int) {
+		var d = r.copy()
+		return d.n
+	}
+
+	func main = () {
+		const c = Rec()
+		var d1 = c.copy()
+		var d2 = Rec()
+		d2.n = 5
+		Console.write("\{d1.n}\{probe(mv d2)}")
+	}
+	main()
+	t.expect_output("05")
+}
+
+pub func test_return_site_guard_a_later_read_of_the_donor_keeps_the_copy = (ref Tester t) {
+	mv struct Rec {
+		mv name = ""
+		var n = 0
+	}
+
+	func make = (int i, out Rec) {
+		var src = Rec()
+		src.name = "r\{i}"
+		src.n = i
+		var r = src.copy()
+		Console.write("\{src.n}")
+		return r
+	}
+
+	func main = () {
+		Console.write("\{make(3).n}")
+	}
+	main()
+	t.expect_output("33")
+}
+
+pub func test_container_store_guard_a_later_read_of_the_donor_keeps_the_copy = (ref Tester t) {
+	mv struct Rec {
+		mv name = ""
+		var n = 0
+	}
+
+	func main = () {
+		var list = List<Rec>()
+		var src = Rec()
+		src.n = 4
+		list.push(src.copy())
+		Console.write("\{src.n}")
+		Console.write("\{list.pop().n}")
+	}
+	main()
+	t.expect_output("44")
+}
+
+pub func test_field_store_guard_a_later_read_of_the_donor_keeps_the_copy = (ref Tester t) {
+	mv struct Rec {
+		mv name = ""
+		var n = 0
+	}
+
+	mv struct Holder {
+		mv r = Rec()
+		var tag = 0
+	}
+
+	func main = () {
+		var h = Holder()
+		h.tag = 5
+		var src = Rec()
+		src.n = 2
+		h.r = src.copy()
+		Console.write("\{src.n}\{h.r.n + h.tag}")
+	}
+	main()
+	t.expect_output("27")
+}
+
+pub func test_container_donor_guard_a_later_read_of_the_list_keeps_the_copy = (ref Tester t) {
+	func main = () {
+		var list = List<int>()
+		list.push(7)
+		var dst = list.copy()
+		Console.write("\{dst.pop()}\{list.pop()}")
+	}
+	main()
+	t.expect_output("77")
+}
+
+pub func test_guarded_shapes_report_nothing = (ref Tester t) {
+	mv struct Pair {
+		mv name = ""
+		var a = 0
+	}
+
+	func main = () {
+		var p1 = Pair()
+		p1.name = "hello"
+		var p2 = Pair()
+		p2 = p1.copy()
+		Console.write_line(p1.name)
+		var i = 0
+		var keep = Pair()
+		keep.name = "k"
+		while i < 3 {
+			var d = keep.copy()
+			i += 1
+		}
+		Console.write_line(keep.name)
+	}
+	main()
+	t.expect_output("hello\nk\n")
+}

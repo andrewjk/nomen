@@ -1,0 +1,1363 @@
+import System
+import System::Test
+
+pub func test_operators = (ref Tester tester) {
+	func bump = (ref int x, out int) {
+		x += 1
+		return x
+	}
+	func bump8 = (ref uint8 x, out uint8) {
+		x += 1
+		return x
+	}
+	func retb = (out int) {
+		var t = 10
+		return t + bump(ref t)
+	}
+	func bumps = (ref string s, out int) {
+		s = s + "!"
+		return s.length
+	}
+	func bumpf = (ref float x, out float) {
+		x += 1.0
+		return x
+	}
+	func add_s = (ref string s, out string) {
+		s = s + "!"
+		return s
+	}
+	func say = (int n, out int) {
+		Console.write("\{n} ")
+		return n
+	}
+	func mk = (int n, out Pt) {
+		var p = Pt()
+		p.x = say(n)
+		return p
+	}
+	func word = (int n, out string) {
+		return "w" + say(n).to_string()
+	}
+	func id = (int x, out int) {
+		return x
+	}
+	func two = (int a, int b, out int) {
+		return a * 100 + b
+	}
+	func three = (int a, int b, int c, out int) {
+		return a * 10000 + b * 100 + c
+	}
+	func in_param = (ref int p, out int) {
+		return p + bump(ref p)
+	}
+	func fact = (int n, out int) {
+		if n < 2 {
+			return 1
+		}
+		return n * fact(n - 1)
+	}
+	func grow = (ref Array<int> a, out int) {
+		if a.length > 0 {
+			a.set(0, 11)
+		}
+		return 11
+	}
+	struct Pt {
+		pub var x = 0
+		pub var y = 0
+
+		pub func next = (ref self, out int) {
+			self.x += 1
+			return self.x
+		}
+		pub func both = (ref self, out int) {
+			return self.x + self.next()
+		}
+	}
+
+	func main = () {
+		if true {
+			var t = 10
+			Console.write("\{t + bump(ref t)}")
+			Console.write("\n")
+		}
+		if true {
+			var t = 10
+			const a = t - bump(ref t)
+			Console.write("\{a}")
+			Console.write("\n")
+		}
+		if true {
+			var t = 10
+			Console.write("\{t == bump(ref t)}")
+			Console.write("\n")
+		}
+		if true {
+			var t = 10
+			const a = t + (bump(ref t) * 2)
+			Console.write("\{a}")
+			Console.write("\n")
+		}
+		if true {
+			var t = 10
+			const a = t + (t + bump(ref t))
+			Console.write("\{a}")
+			Console.write("\n")
+		}
+		if true {
+			var t = 10
+			const a = t + bump(ref t) + t + bump(ref t)
+			Console.write("\{a}")
+			Console.write("\n")
+		}
+		if true {
+			var t = 10
+			const a = (t) + bump(ref t)
+			Console.write("\{a}")
+			Console.write("\n")
+		}
+		if true {
+			var t = 10
+			const a = (t as int32) + (bump(ref t) as int32)
+			Console.write("\{a}")
+			Console.write("\n")
+		}
+		if true {
+			var t = 2
+			const a = t << bump(ref t)
+			Console.write("\{a}")
+			Console.write("\n")
+		}
+		if true {
+			var t = 10
+			const a = t ^ bump(ref t)
+			Console.write("\{a}")
+			Console.write("\n")
+		}
+		if true {
+			var t = 10
+			const a = -t + bump(ref t)
+			Console.write("\{a}")
+			Console.write("\n")
+		}
+		if true {
+			var t = (250 as uint8)
+			const a = t + bump8(ref t)
+			Console.write("\{a}")
+			Console.write("\n")
+		}
+		if true {
+			var t = 10
+			Console.write("\{in_param(ref t)}")
+			Console.write("\n")
+		}
+		if true {
+			Console.write("\{retb()}")
+			Console.write("\n")
+		}
+	}
+	main()
+	tester.expect_output("21
+		"-1
+		"false
+		"32
+		"31
+		"44
+		"21
+		"21
+		"16
+		"1
+		"1
+		"245
+		"21
+		"21
+	"")
+}
+
+pub func test_operands_whose_call_is_hoisted = (ref Tester tester) {
+	func bump = (ref int x, out int) {
+		x += 1
+		return x
+	}
+	func bump8 = (ref uint8 x, out uint8) {
+		x += 1
+		return x
+	}
+	func retb = (out int) {
+		var t = 10
+		return t + bump(ref t)
+	}
+	func bumps = (ref string s, out int) {
+		s = s + "!"
+		return s.length
+	}
+	func bumpf = (ref float x, out float) {
+		x += 1.0
+		return x
+	}
+	func add_s = (ref string s, out string) {
+		s = s + "!"
+		return s
+	}
+	func say = (int n, out int) {
+		Console.write("\{n} ")
+		return n
+	}
+	func mk = (int n, out Pt) {
+		var p = Pt()
+		p.x = say(n)
+		return p
+	}
+	func word = (int n, out string) {
+		return "w" + say(n).to_string()
+	}
+	func id = (int x, out int) {
+		return x
+	}
+	func two = (int a, int b, out int) {
+		return a * 100 + b
+	}
+	func three = (int a, int b, int c, out int) {
+		return a * 10000 + b * 100 + c
+	}
+	func in_param = (ref int p, out int) {
+		return p + bump(ref p)
+	}
+	func fact = (int n, out int) {
+		if n < 2 {
+			return 1
+		}
+		return n * fact(n - 1)
+	}
+	func grow = (ref Array<int> a, out int) {
+		if a.length > 0 {
+			a.set(0, 11)
+		}
+		return 11
+	}
+	struct Pt {
+		pub var x = 0
+		pub var y = 0
+
+		pub func next = (ref self, out int) {
+			self.x += 1
+			return self.x
+		}
+		pub func both = (ref self, out int) {
+			return self.x + self.next()
+		}
+	}
+
+	func main = () {
+		if true {
+			var t = 10
+			const a = t + id(bump(ref t))
+			Console.write("\{a}")
+			Console.write("\n")
+		}
+		if true {
+			var t = 10
+			const a = t * 2 + id(bump(ref t) + 1)
+			Console.write("\{a}")
+			Console.write("\n")
+		}
+		if true {
+			var t = 10
+			const a = bump(ref t) + id(t * 2)
+			Console.write("\{a}")
+			Console.write("\n")
+		}
+		if true {
+			var t = 10
+			const a = bump(ref t) + (t + bump(ref t))
+			Console.write("\{a}")
+			Console.write("\n")
+		}
+	}
+	main()
+	tester.expect_output("21\n32\n33\n34\n")
+}
+
+pub func test_conditions = (ref Tester tester) {
+	func bump = (ref int x, out int) {
+		x += 1
+		return x
+	}
+	func bump8 = (ref uint8 x, out uint8) {
+		x += 1
+		return x
+	}
+	func retb = (out int) {
+		var t = 10
+		return t + bump(ref t)
+	}
+	func bumps = (ref string s, out int) {
+		s = s + "!"
+		return s.length
+	}
+	func bumpf = (ref float x, out float) {
+		x += 1.0
+		return x
+	}
+	func add_s = (ref string s, out string) {
+		s = s + "!"
+		return s
+	}
+	func say = (int n, out int) {
+		Console.write("\{n} ")
+		return n
+	}
+	func mk = (int n, out Pt) {
+		var p = Pt()
+		p.x = say(n)
+		return p
+	}
+	func word = (int n, out string) {
+		return "w" + say(n).to_string()
+	}
+	func id = (int x, out int) {
+		return x
+	}
+	func two = (int a, int b, out int) {
+		return a * 100 + b
+	}
+	func three = (int a, int b, int c, out int) {
+		return a * 10000 + b * 100 + c
+	}
+	func in_param = (ref int p, out int) {
+		return p + bump(ref p)
+	}
+	func fact = (int n, out int) {
+		if n < 2 {
+			return 1
+		}
+		return n * fact(n - 1)
+	}
+	func grow = (ref Array<int> a, out int) {
+		if a.length > 0 {
+			a.set(0, 11)
+		}
+		return 11
+	}
+	struct Pt {
+		pub var x = 0
+		pub var y = 0
+
+		pub func next = (ref self, out int) {
+			self.x += 1
+			return self.x
+		}
+		pub func both = (ref self, out int) {
+			return self.x + self.next()
+		}
+	}
+
+	func main = () {
+		if true {
+			var t = 10
+			if t < bump(ref t) {
+				Console.write("lt")
+			} else {
+				Console.write("no")
+			}
+			Console.write("\n")
+		}
+		if true {
+			var t = 10
+			var n = 0
+			while t < bump(ref t) && n < 3 {
+				n += 1
+			}
+			Console.write("\{n}")
+			Console.write("\n")
+		}
+		if true {
+			var t = 10
+			switch {
+				case t == bump(ref t) {
+					Console.write("eq")
+				}
+				case _ {
+					Console.write("ne")
+				}
+			}
+			Console.write("\n")
+		}
+		if true {
+			var t = 10
+			const ok = t > 5 && t == bump(ref t)
+			Console.write("\{ok}")
+			Console.write("\n")
+		}
+		if true {
+			var t = 10
+			if t == 0 || t < bump(ref t) {
+				Console.write("lt")
+			}
+			Console.write("\n")
+		}
+		if true {
+			var t = 0
+			var n = 0
+			while t * 2 + bump(ref t) < 20 {
+				n += 1
+			}
+			Console.write("\{n} \{t}")
+			Console.write("\n")
+		}
+		if true {
+			var t = 10
+			const a = (switch { case t == 10 -> t + bump(ref t) case _ -> 0 })
+			Console.write("\{a}")
+			Console.write("\n")
+		}
+	}
+	main()
+	tester.expect_output("lt
+		"3
+		"ne
+		"false
+		"lt
+		"7 8
+		"21
+	"")
+}
+
+pub func test_floats = (ref Tester tester) {
+	func bump = (ref int x, out int) {
+		x += 1
+		return x
+	}
+	func bump8 = (ref uint8 x, out uint8) {
+		x += 1
+		return x
+	}
+	func retb = (out int) {
+		var t = 10
+		return t + bump(ref t)
+	}
+	func bumps = (ref string s, out int) {
+		s = s + "!"
+		return s.length
+	}
+	func bumpf = (ref float x, out float) {
+		x += 1.0
+		return x
+	}
+	func add_s = (ref string s, out string) {
+		s = s + "!"
+		return s
+	}
+	func say = (int n, out int) {
+		Console.write("\{n} ")
+		return n
+	}
+	func mk = (int n, out Pt) {
+		var p = Pt()
+		p.x = say(n)
+		return p
+	}
+	func word = (int n, out string) {
+		return "w" + say(n).to_string()
+	}
+	func id = (int x, out int) {
+		return x
+	}
+	func two = (int a, int b, out int) {
+		return a * 100 + b
+	}
+	func three = (int a, int b, int c, out int) {
+		return a * 10000 + b * 100 + c
+	}
+	func in_param = (ref int p, out int) {
+		return p + bump(ref p)
+	}
+	func fact = (int n, out int) {
+		if n < 2 {
+			return 1
+		}
+		return n * fact(n - 1)
+	}
+	func grow = (ref Array<int> a, out int) {
+		if a.length > 0 {
+			a.set(0, 11)
+		}
+		return 11
+	}
+	struct Pt {
+		pub var x = 0
+		pub var y = 0
+
+		pub func next = (ref self, out int) {
+			self.x += 1
+			return self.x
+		}
+		pub func both = (ref self, out int) {
+			return self.x + self.next()
+		}
+	}
+
+	func main = () {
+		if true {
+			var t = 1.5
+			const a = t * bumpf(ref t)
+			Console.write("\{a}")
+			Console.write("\n")
+		}
+		if true {
+			var t = 1.5
+			Console.write("\{t < bumpf(ref t)}")
+			Console.write("\n")
+		}
+		if true {
+			var t = 1.5
+			if t < bumpf(ref t) {
+				Console.write("lt")
+			}
+			Console.write("\n")
+		}
+	}
+	main()
+	tester.expect_output("3.75\ntrue\nlt\n")
+}
+
+pub func test_strings = (ref Tester tester) {
+	func bump = (ref int x, out int) {
+		x += 1
+		return x
+	}
+	func bump8 = (ref uint8 x, out uint8) {
+		x += 1
+		return x
+	}
+	func retb = (out int) {
+		var t = 10
+		return t + bump(ref t)
+	}
+	func bumps = (ref string s, out int) {
+		s = s + "!"
+		return s.length
+	}
+	func bumpf = (ref float x, out float) {
+		x += 1.0
+		return x
+	}
+	func add_s = (ref string s, out string) {
+		s = s + "!"
+		return s
+	}
+	func say = (int n, out int) {
+		Console.write("\{n} ")
+		return n
+	}
+	func mk = (int n, out Pt) {
+		var p = Pt()
+		p.x = say(n)
+		return p
+	}
+	func word = (int n, out string) {
+		return "w" + say(n).to_string()
+	}
+	func id = (int x, out int) {
+		return x
+	}
+	func two = (int a, int b, out int) {
+		return a * 100 + b
+	}
+	func three = (int a, int b, int c, out int) {
+		return a * 10000 + b * 100 + c
+	}
+	func in_param = (ref int p, out int) {
+		return p + bump(ref p)
+	}
+	func fact = (int n, out int) {
+		if n < 2 {
+			return 1
+		}
+		return n * fact(n - 1)
+	}
+	func grow = (ref Array<int> a, out int) {
+		if a.length > 0 {
+			a.set(0, 11)
+		}
+		return 11
+	}
+	struct Pt {
+		pub var x = 0
+		pub var y = 0
+
+		pub func next = (ref self, out int) {
+			self.x += 1
+			return self.x
+		}
+		pub func both = (ref self, out int) {
+			return self.x + self.next()
+		}
+	}
+
+	func main = () {
+		if true {
+			var s = "a"
+			const r = s + add_s(ref s)
+			Console.write("\{r}")
+			Console.write("\n")
+		}
+		if true {
+			var s = "a"
+			Console.write("\{s == add_s(ref s)}")
+			Console.write("\n")
+		}
+		if true {
+			var s = "a"
+			Console.write("\{s} \{add_s(ref s)} \{s}")
+			Console.write("\n")
+		}
+		if true {
+			var s = "a"
+			s = s + "b"
+			const r = s + add_s(ref s)
+			Console.write("\{r} \{s}")
+			Console.write("\n")
+		}
+		if true {
+			var s = "a"
+			s = s + "b"
+			s += add_s(ref s)
+			Console.write("\{s}")
+			Console.write("\n")
+		}
+	}
+	main()
+	tester.expect_output("aa!\nfalse\na a! a!\nabab! ab!\nabab!\n")
+}
+
+pub func test_arguments_and_interpolations = (ref Tester tester) {
+	func bump = (ref int x, out int) {
+		x += 1
+		return x
+	}
+	func bump8 = (ref uint8 x, out uint8) {
+		x += 1
+		return x
+	}
+	func retb = (out int) {
+		var t = 10
+		return t + bump(ref t)
+	}
+	func bumps = (ref string s, out int) {
+		s = s + "!"
+		return s.length
+	}
+	func bumpf = (ref float x, out float) {
+		x += 1.0
+		return x
+	}
+	func add_s = (ref string s, out string) {
+		s = s + "!"
+		return s
+	}
+	func say = (int n, out int) {
+		Console.write("\{n} ")
+		return n
+	}
+	func mk = (int n, out Pt) {
+		var p = Pt()
+		p.x = say(n)
+		return p
+	}
+	func word = (int n, out string) {
+		return "w" + say(n).to_string()
+	}
+	func id = (int x, out int) {
+		return x
+	}
+	func two = (int a, int b, out int) {
+		return a * 100 + b
+	}
+	func three = (int a, int b, int c, out int) {
+		return a * 10000 + b * 100 + c
+	}
+	func in_param = (ref int p, out int) {
+		return p + bump(ref p)
+	}
+	func fact = (int n, out int) {
+		if n < 2 {
+			return 1
+		}
+		return n * fact(n - 1)
+	}
+	func grow = (ref Array<int> a, out int) {
+		if a.length > 0 {
+			a.set(0, 11)
+		}
+		return 11
+	}
+	struct Pt {
+		pub var x = 0
+		pub var y = 0
+
+		pub func next = (ref self, out int) {
+			self.x += 1
+			return self.x
+		}
+		pub func both = (ref self, out int) {
+			return self.x + self.next()
+		}
+	}
+
+	func main = () {
+		if true {
+			var t = 10
+			Console.write("\{two(t, bump(ref t))}")
+			Console.write("\n")
+		}
+		if true {
+			var t = 10
+			Console.write("\{three(t, bump(ref t), t)}")
+			Console.write("\n")
+		}
+		if true {
+			var t = 10
+			Console.write("\{t} \{bump(ref t)} \{t}")
+			Console.write("\n")
+		}
+	}
+	main()
+	tester.expect_output("1011\n101111\n10 11 11\n")
+}
+
+pub func test_literals = (ref Tester tester) {
+	func bump = (ref int x, out int) {
+		x += 1
+		return x
+	}
+	func bump8 = (ref uint8 x, out uint8) {
+		x += 1
+		return x
+	}
+	func retb = (out int) {
+		var t = 10
+		return t + bump(ref t)
+	}
+	func bumps = (ref string s, out int) {
+		s = s + "!"
+		return s.length
+	}
+	func bumpf = (ref float x, out float) {
+		x += 1.0
+		return x
+	}
+	func add_s = (ref string s, out string) {
+		s = s + "!"
+		return s
+	}
+	func say = (int n, out int) {
+		Console.write("\{n} ")
+		return n
+	}
+	func mk = (int n, out Pt) {
+		var p = Pt()
+		p.x = say(n)
+		return p
+	}
+	func word = (int n, out string) {
+		return "w" + say(n).to_string()
+	}
+	func id = (int x, out int) {
+		return x
+	}
+	func two = (int a, int b, out int) {
+		return a * 100 + b
+	}
+	func three = (int a, int b, int c, out int) {
+		return a * 10000 + b * 100 + c
+	}
+	func in_param = (ref int p, out int) {
+		return p + bump(ref p)
+	}
+	func fact = (int n, out int) {
+		if n < 2 {
+			return 1
+		}
+		return n * fact(n - 1)
+	}
+	func grow = (ref Array<int> a, out int) {
+		if a.length > 0 {
+			a.set(0, 11)
+		}
+		return 11
+	}
+	struct Pt {
+		pub var x = 0
+		pub var y = 0
+
+		pub func next = (ref self, out int) {
+			self.x += 1
+			return self.x
+		}
+		pub func both = (ref self, out int) {
+			return self.x + self.next()
+		}
+	}
+
+	func main = () {
+		if true {
+			var t = 10
+			const a = [t, bump(ref t), t]
+			Console.write("\{a.at(0)} \{a.at(1)} \{a.at(2)}")
+			Console.write("\n")
+		}
+		if true {
+			var t = 10
+			const a = [t, id(bump(ref t)), t * 2]
+			Console.write("\{a.at(0)} \{a.at(1)} \{a.at(2)}")
+			Console.write("\n")
+		}
+		if true {
+			var s = "a"
+			const a = [s.copy(), add_s(ref s)]
+			Console.write("\{a.at(0)} \{a.at(1)}")
+			Console.write("\n")
+		}
+		if true {
+			var s = "a"
+			s = s + "b"
+			const a = [s + "x", add_s(ref s)]
+			Console.write("\{a.at(0)} \{a.at(1)}")
+			Console.write("\n")
+		}
+		if true {
+			var t = 10
+			const p = [x = t, y = bump(ref t)]
+			Console.write("\{p.x} \{p.y}")
+			Console.write("\n")
+		}
+		if true {
+			var t = 10
+			const [a, b] = [t, bump(ref t)]
+			Console.write("\{a} \{b}")
+			Console.write("\n")
+		}
+		if true {
+			var t = 10
+			var s = "a"
+			const [a, b, c] = [t * 2, id(bump(ref t)), true]
+			Console.write("\{a} \{b} \{c}")
+			Console.write("\n")
+		}
+		if true {
+			var s = "a"
+			s = s + "b"
+			const [a, b] = [s.copy(), bumps(ref s)]
+			Console.write("\{a} \{b}")
+			Console.write("\n")
+		}
+		if true {
+			var s = "a"
+			s = s + "b"
+			const p = [n = s.copy(), k = bumps(ref s)]
+			Console.write("\{p.n} \{p.k}")
+			Console.write("\n")
+		}
+	}
+	main()
+	tester.expect_output("10 11 11
+		"10 11 22
+		"a a!
+		"abx ab!
+		"10 11
+		"10 11
+		"20 11 true
+		"ab 3
+		"ab 3
+	"")
+}
+
+pub func test_compound_assignment = (ref Tester tester) {
+	func bump = (ref int x, out int) {
+		x += 1
+		return x
+	}
+	func bump8 = (ref uint8 x, out uint8) {
+		x += 1
+		return x
+	}
+	func retb = (out int) {
+		var t = 10
+		return t + bump(ref t)
+	}
+	func bumps = (ref string s, out int) {
+		s = s + "!"
+		return s.length
+	}
+	func bumpf = (ref float x, out float) {
+		x += 1.0
+		return x
+	}
+	func add_s = (ref string s, out string) {
+		s = s + "!"
+		return s
+	}
+	func say = (int n, out int) {
+		Console.write("\{n} ")
+		return n
+	}
+	func mk = (int n, out Pt) {
+		var p = Pt()
+		p.x = say(n)
+		return p
+	}
+	func word = (int n, out string) {
+		return "w" + say(n).to_string()
+	}
+	func id = (int x, out int) {
+		return x
+	}
+	func two = (int a, int b, out int) {
+		return a * 100 + b
+	}
+	func three = (int a, int b, int c, out int) {
+		return a * 10000 + b * 100 + c
+	}
+	func in_param = (ref int p, out int) {
+		return p + bump(ref p)
+	}
+	func fact = (int n, out int) {
+		if n < 2 {
+			return 1
+		}
+		return n * fact(n - 1)
+	}
+	func grow = (ref Array<int> a, out int) {
+		if a.length > 0 {
+			a.set(0, 11)
+		}
+		return 11
+	}
+	struct Pt {
+		pub var x = 0
+		pub var y = 0
+
+		pub func next = (ref self, out int) {
+			self.x += 1
+			return self.x
+		}
+		pub func both = (ref self, out int) {
+			return self.x + self.next()
+		}
+	}
+
+	func main = () {
+		if true {
+			var t = 10
+			t += bump(ref t)
+			Console.write("\{t}")
+			Console.write("\n")
+		}
+		if true {
+			var t = 10
+			t = t + bump(ref t)
+			Console.write("\{t}")
+			Console.write("\n")
+		}
+		if true {
+			var p = Pt()
+			p.x = 10
+			p.x += bump(ref p.x)
+			Console.write("\{p.x}")
+			Console.write("\n")
+		}
+	}
+	main()
+	tester.expect_output("21\n21\n21\n")
+}
+
+pub func test_fields_and_methods = (ref Tester tester) {
+	func bump = (ref int x, out int) {
+		x += 1
+		return x
+	}
+	func bump8 = (ref uint8 x, out uint8) {
+		x += 1
+		return x
+	}
+	func retb = (out int) {
+		var t = 10
+		return t + bump(ref t)
+	}
+	func bumps = (ref string s, out int) {
+		s = s + "!"
+		return s.length
+	}
+	func bumpf = (ref float x, out float) {
+		x += 1.0
+		return x
+	}
+	func add_s = (ref string s, out string) {
+		s = s + "!"
+		return s
+	}
+	func say = (int n, out int) {
+		Console.write("\{n} ")
+		return n
+	}
+	func mk = (int n, out Pt) {
+		var p = Pt()
+		p.x = say(n)
+		return p
+	}
+	func word = (int n, out string) {
+		return "w" + say(n).to_string()
+	}
+	func id = (int x, out int) {
+		return x
+	}
+	func two = (int a, int b, out int) {
+		return a * 100 + b
+	}
+	func three = (int a, int b, int c, out int) {
+		return a * 10000 + b * 100 + c
+	}
+	func in_param = (ref int p, out int) {
+		return p + bump(ref p)
+	}
+	func fact = (int n, out int) {
+		if n < 2 {
+			return 1
+		}
+		return n * fact(n - 1)
+	}
+	func grow = (ref Array<int> a, out int) {
+		if a.length > 0 {
+			a.set(0, 11)
+		}
+		return 11
+	}
+	struct Pt {
+		pub var x = 0
+		pub var y = 0
+
+		pub func next = (ref self, out int) {
+			self.x += 1
+			return self.x
+		}
+		pub func both = (ref self, out int) {
+			return self.x + self.next()
+		}
+	}
+
+	func main = () {
+		if true {
+			var p = Pt()
+			p.x = 10
+			const a = p.x + bump(ref p.x)
+			Console.write("\{a}")
+			Console.write("\n")
+		}
+		if true {
+			var p = Pt()
+			p.x = 10
+			const a = p.x + p.next()
+			Console.write("\{a} \{p.both()}")
+			Console.write("\n")
+		}
+		if true {
+			var Array<int> a = [10, 2]
+			const r = a.at_or(0, 0) + grow(ref a)
+			Console.write("\{r}")
+			Console.write("\n")
+		}
+	}
+	main()
+	tester.expect_output("21\n21 23\n21\n")
+}
+
+pub func test_calls_run_in_the_order_they_are_written = (ref Tester tester) {
+	func bump = (ref int x, out int) {
+		x += 1
+		return x
+	}
+	func bump8 = (ref uint8 x, out uint8) {
+		x += 1
+		return x
+	}
+	func retb = (out int) {
+		var t = 10
+		return t + bump(ref t)
+	}
+	func bumps = (ref string s, out int) {
+		s = s + "!"
+		return s.length
+	}
+	func bumpf = (ref float x, out float) {
+		x += 1.0
+		return x
+	}
+	func add_s = (ref string s, out string) {
+		s = s + "!"
+		return s
+	}
+	func say = (int n, out int) {
+		Console.write("\{n} ")
+		return n
+	}
+	func mk = (int n, out Pt) {
+		var p = Pt()
+		p.x = say(n)
+		return p
+	}
+	func word = (int n, out string) {
+		return "w" + say(n).to_string()
+	}
+	func id = (int x, out int) {
+		return x
+	}
+	func two = (int a, int b, out int) {
+		return a * 100 + b
+	}
+	func three = (int a, int b, int c, out int) {
+		return a * 10000 + b * 100 + c
+	}
+	func in_param = (ref int p, out int) {
+		return p + bump(ref p)
+	}
+	func fact = (int n, out int) {
+		if n < 2 {
+			return 1
+		}
+		return n * fact(n - 1)
+	}
+	func grow = (ref Array<int> a, out int) {
+		if a.length > 0 {
+			a.set(0, 11)
+		}
+		return 11
+	}
+	struct Pt {
+		pub var x = 0
+		pub var y = 0
+
+		pub func next = (ref self, out int) {
+			self.x += 1
+			return self.x
+		}
+		pub func both = (ref self, out int) {
+			return self.x + self.next()
+		}
+	}
+
+	func main = () {
+		if true {
+			const p = [z = say(1), a = say(2), m = say(3)]
+			Console.write("\{p.z} \{p.a} \{p.m}")
+			Console.write("\n")
+		}
+		if true {
+			const o = [z = word(1), a = word(2), b = say(3), d = mk(4), c = say(5)]
+			Console.write("\{o.z} \{o.a} \{o.d.x}")
+			Console.write("\n")
+		}
+		if true {
+			const b = word(say(1)) + word(say(2))
+			Console.write("\{b} \{word(say(3)) == word(say(4))}")
+			Console.write("\n")
+		}
+		if true {
+			var s = "a" + 1.to_string()
+			const r = add_s(ref s).copy() + s
+			Console.write("\{r}")
+			Console.write("\n")
+		}
+		if true {
+			const t = [say(1), mk(2), say(3)]
+			const [a, b, c] = t
+			Console.write("\{a} \{c}")
+			Console.write("\n")
+		}
+		if true {
+			Console.write("\{say(1) + id(say(2))}")
+			Console.write("\n")
+		}
+		if true {
+			var t = 10
+			const q = [y = t, x = bump(ref t), w = t]
+			Console.write("\{q.y} \{q.x} \{q.w}")
+			Console.write("\n")
+		}
+	}
+	main()
+	tester.expect_output("1 2 3 1 2 3
+		"1 2 3 4 5 w1 w2 4
+		"1 1 2 2 3 3 4 4 w1w2 false
+		"a1!a1!
+		"1 2 3 1 3
+		"1 2 3
+		"10 11 11
+	"")
+}
+
+pub func test_a_concat_after_its_string_was_written = (ref Tester tester) {
+	func bump = (ref int x, out int) {
+		x += 1
+		return x
+	}
+	func bump8 = (ref uint8 x, out uint8) {
+		x += 1
+		return x
+	}
+	func retb = (out int) {
+		var t = 10
+		return t + bump(ref t)
+	}
+	func bumps = (ref string s, out int) {
+		s = s + "!"
+		return s.length
+	}
+	func bumpf = (ref float x, out float) {
+		x += 1.0
+		return x
+	}
+	func add_s = (ref string s, out string) {
+		s = s + "!"
+		return s
+	}
+	func say = (int n, out int) {
+		Console.write("\{n} ")
+		return n
+	}
+	func mk = (int n, out Pt) {
+		var p = Pt()
+		p.x = say(n)
+		return p
+	}
+	func word = (int n, out string) {
+		return "w" + say(n).to_string()
+	}
+	func id = (int x, out int) {
+		return x
+	}
+	func two = (int a, int b, out int) {
+		return a * 100 + b
+	}
+	func three = (int a, int b, int c, out int) {
+		return a * 10000 + b * 100 + c
+	}
+	func in_param = (ref int p, out int) {
+		return p + bump(ref p)
+	}
+	func fact = (int n, out int) {
+		if n < 2 {
+			return 1
+		}
+		return n * fact(n - 1)
+	}
+	func grow = (ref Array<int> a, out int) {
+		if a.length > 0 {
+			a.set(0, 11)
+		}
+		return 11
+	}
+	struct Pt {
+		pub var x = 0
+		pub var y = 0
+
+		pub func next = (ref self, out int) {
+			self.x += 1
+			return self.x
+		}
+		pub func both = (ref self, out int) {
+			return self.x + self.next()
+		}
+	}
+
+	func main = () {
+		if true {
+			var s = "a"
+			s = s + "b"
+			const r = s + "x"
+			Console.write("\{r}")
+			Console.write("\n")
+		}
+		if true {
+			var s = "a"
+			const q = add_s(ref s)
+			const r = s + "x"
+			Console.write("\{r} \{q}")
+			Console.write("\n")
+		}
+		if true {
+			async {
+				var s = "a"
+				s = s + "b"
+				const r = s + "x"
+				Console.write("\{r}")
+			}
+			Console.write("\n")
+		}
+	}
+	main()
+	tester.expect_output("abx\na!x a!\nabx\n")
+}
+
+pub func test_a_ref_argument_changes_what_later_arguments_read = (ref Tester tester) {
+	func grow = (ref int n, out int) {
+		n += 5
+		return 1
+	}
+	func show = (int n, out int) {
+		Console.write("s\{n} ")
+		return n }
+	func two = (int a, int b, out int) { return a * 100 + b }
+	func main = () {
+		var n = 1
+		const e = grow(ref n) == show(n - 1)
+		Console.write("\{e} ")
+		const t = two(grow(ref n), show(n - 1))
+		Console.write("\{t} ")
+		const s = grow(ref n) + show(n * 2)
+		Console.write("\{s} ")
+		if n > 0 && grow(ref n) == show(n - 1) { Console.write("no") }
+		Console.write("\{grow(ref n)}\{show(n - 1)}")
+	}
+	main()
+	tester.expect_output("s5 false s10 110 s32 33 s20 s25 125")
+}
+
+pub func test_a_ref_argument_in_conditions_methods_and_strings = (ref Tester t) {
+	func grow = (ref int n, out int) {
+		n += 5
+		return n
+	}
+	func show = (int n, out int) {
+		Console.write("s\{n} ")
+		return n }
+	func two = (int a, int b, out int) { return a * 100 + b }
+	struct C {
+		var int v
+		func add = (ref self, int k, out int) {
+			self.v += k
+			return self.v
+		}
+	}
+	func str = (ref int n, string s, out string) {
+		n += 1
+		return "\{s}\{n}"
+	}
+	func main = () {
+		var n = 1
+		if grow(ref n) == show(n - 1) || grow(ref n) + show(n * 2) > two(
+			grow(ref n),
+			show(n - 1),
+		) { Console.write("A") }
+		while n < 30 && grow(ref n) != show(n - 1) + 1 + show(n + 1) { Console.write("w") }
+		var c = C(1)
+		if n > 0 && c.add(2) == show(c.v - 1) { Console.write("no") }
+		const b = n > 0 && c.add(2) < show(c.v + 1) && two(c.add(1), show(c.v * 1)) > 3
+		Console.write("\{b} ")
+		if n > 0 && str(ref n, "a") == str(ref n, "\{n - 1}") { Console.write("no") }
+		const m = if grow(ref n) - show(n - 1) == 1 -> show(n + 0) else -> 0
+		Console.write("\{m}")
+	}
+	main()
+	t.expect_output("s5 s22 s15 s20 s22 ws25 s27 ws30 s32 ws2 s6 s6 true s37 s38 38")
+}

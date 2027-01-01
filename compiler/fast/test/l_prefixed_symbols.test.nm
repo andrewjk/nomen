@@ -1,0 +1,70 @@
+import System
+import System::Test
+
+pub func test_run_on_both_backends = (ref Tester t) {
+	trait Lookup {
+		func get = (self, int key, out int)
+	}
+
+	struct LRU: Lookup {
+		var newest = -1
+		var oldest = -1
+		var hits = 0
+		var misses = 0
+
+		func put = (ref self, int key) {
+			if key == self.newest {
+				self.hits += 1
+				return
+			}
+			if key == self.oldest {
+				self.hits += 1
+			} else {
+				self.misses += 1
+			}
+			self.oldest = self.newest
+			self.newest = key
+		}
+
+		func get = (self, int key, out int) {
+			if key == self.newest || key == self.oldest {
+				return 1
+			}
+			return 0
+		}
+	}
+
+	struct Lbox<T> {
+		var T value
+
+		func get = (self, out T) {
+			return self.value
+		}
+	}
+
+	func Lsum = (int a, int b, out int) {
+		return a + b
+	}
+
+	func apply = (func(int, int, out int) f, int a, int b, out int) {
+		return f(a, b)
+	}
+
+	func probe = (Lookup l, int key, out int) {
+		return l.get(key)
+	}
+
+	func main = () {
+		var cache = LRU()
+		cache.put(1)
+		cache.put(2)
+		cache.put(1)
+		cache.put(3)
+		cache.put(3)
+		const b = Lbox<int>(7)
+		Console.write("LRU_put \{cache.hits} \{cache.misses} \{probe(cache, 1)} \{probe(cache, 2)}\n")
+		Console.write("\{Lsum(4, 5)} \{apply(Lsum, 2, 3)} \{b.get()}\n")
+	}
+	main()
+	t.expect_output("LRU_put 2 3 1 0\n9 5 7\n")
+}

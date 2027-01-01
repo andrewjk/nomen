@@ -1,0 +1,90 @@
+import System
+import System::Test
+
+pub func test_int8_to_int_widening = (ref Tester t) {
+	var int8 x = 5
+	var int y = x as int
+	Console.write("\{y}")
+	t.expect_output("5")
+}
+
+pub func test_uint8_to_int_widening = (ref Tester t) {
+	var uint8 x = 200
+	var int y = x as int
+	Console.write("\{y}")
+	t.expect_output("200")
+}
+
+pub func test_int_to_int8_truncation = (ref Tester t) {
+	var x = 258
+	var int8 y = x as int8
+	Console.write("\{y}")
+	t.expect_output("2")
+}
+
+pub func test_int_to_uint8_truncation = (ref Tester t) {
+	var x = 300
+	var uint8 y = x as uint8
+	Console.write("\{y}")
+	t.expect_output("44")
+}
+
+pub func test_int16_to_int_widening = (ref Tester t) {
+	var int16 x = 1000
+	var int y = x as int
+	Console.write("\{y}")
+	t.expect_output("1000")
+}
+
+pub func test_same_type_cast_is_no_op = (ref Tester t) {
+	var x = 42
+	var int y = x as int
+	Console.write("\{y}")
+	t.expect_output("42")
+}
+
+pub func test_cast_in_expression = (ref Tester t) {
+	var int8 x = 10
+	var int y = (x as int) + 5
+	Console.write("\{y}")
+	t.expect_output("15")
+}
+
+pub func test_cast_with_declaration_value = (ref Tester t) {
+	var int8 x = 100
+	const y = x as int
+	Console.write("\{y}")
+	t.expect_output("100")
+}
+
+pub func test_uint_to_int_cast = (ref Tester t) {
+	var uint x = 42
+	var int y = x as int
+	Console.write("\{y}")
+	t.expect_output("42")
+}
+
+pub func test_int8_negative_widening = (ref Tester t) {
+	var int8 x = -1
+	var int y = x as int
+	Console.write("\{y}")
+	t.expect_output("-1")
+}
+
+pub func test_cast_in_function = (ref Tester t) {
+	func convert = (int8 val, out int) {
+		return val as int
+	}
+	var int8 x = 7
+	const y = convert(x)
+	Console.write("\{y}")
+	t.expect_output("7")
+}
+
+pub func test_chained_cast = (ref Tester t) {
+	var int8 x = 5
+	var int y = x as int
+	var int z2 = y as int
+	Console.write("\{z2}")
+	t.expect_output("5")
+}

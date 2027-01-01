@@ -1,0 +1,104 @@
+import System
+import System::Test
+
+pub func test_a_runtime_index_into_at_is_rejected_in_plain_user_code = (ref Tester t) {
+	t.expect_error(
+		"import System
+		"
+		"func probe = (List<int> xs, int i, out int) {
+		"	return xs.at(i)
+		"}",
+		"parameter_constraint_not_verified",
+		4,
+	)
+}
+
+// a runtime index into .at is rejected inside a user struct named Buffer_*
+pub func test_a_runtime_index_into_at_is_rejected_inside_a_user_struct_named = (ref Tester t) {
+	t.expect_error(
+		"import System
+		"
+		"struct Buffer_Foo {
+		"	pub func probe = (self, List<int> xs, int i, out int) {
+		"		return xs.at(i)
+		"	}
+		"}",
+		"parameter_constraint_not_verified",
+		5,
+	)
+}
+
+// a runtime index into .at is rejected inside a user struct named BigInt_*
+pub func test_a_runtime_index_into_at_is_rejected_inside_a_user_struct_named_2 = (ref Tester t) {
+	t.expect_error(
+		"import System
+		"
+		"struct BigInt_Helper {
+		"	pub func probe = (self, List<int> xs, int i, out int) {
+		"		return xs.at(i)
+		"	}
+		"}",
+		"parameter_constraint_not_verified",
+		5,
+	)
+}
+
+// an unproven literal index is rejected inside a user struct named Buffer_*
+pub func test_an_unproven_literal_index_is_rejected_inside_a_user_struct = (ref Tester t) {
+	t.expect_error(
+		"import System
+		"
+		"struct Buffer_Foo {
+		"	pub func probe = (self, List<int> xs, out int) {
+		"		return xs.at(9)
+		"	}
+		"}
+		"var Buffer_Foo f = Buffer_Foo()
+		"var List<int> xs = List<int>()
+		"xs.push(1)
+		"Console.write(\"\\{f.probe(xs)}\")",
+		"expected_declaration",
+		10,
+	)
+}
+
+pub func test_library_code_keeps_its_trust_list_works_end_to_end = (ref Tester t) {
+	var xs = List<int>()
+	xs.push(1)
+	xs.push(2)
+	Console.write("\{xs.length} \{xs.pop()}")
+	t.expect_output("2 2")
+}
+
+pub func test_bigint_internals_still_work_runtime_index_limb_loads = (ref Tester t) {
+	t.expect_error(
+		"var BigInt a = BigInt(42)
+		"Console.write(\"\\{a.sign} \\{a.len} \\{(a.get(0) as int)}\")",
+		"cannot_access_function",
+		2,
+	)
+}
+
+// internal Buffer primitives stay callable from trusted-internal contexts
+pub func test_internal_buffer_primitives_stay_callable_from_trusted_internal = (ref Tester t) {
+	t.expect_error(
+		"import System
+		"
+		"mv struct Packed {
+		"	var int v
+		"}
+		"struct Driver {
+		"	func drive = (ref self, mv Box<Packed> seed, out int) {
+		"		var HandleBuffer<Box<Packed>> cb = HandleBuffer<Box<Packed>>()
+		"		cb.alloc_int(2)
+		"		cb.store(0, mv seed)
+		"		Console.write(\"\\{cb.load(0).v}\")
+		"		return 0
+		"	}
+		"}
+		"var Driver d = Driver()
+		"d.drive(Box<Packed>(Packed(7)))",
+		"expected_declaration",
+		16,
+	)
+}

@@ -1,0 +1,710 @@
+import System
+import System::Test
+
+pub func test_a_body_uses_what_its_bounds_provide = (ref Tester t) {
+	t.expect_error(
+		"import System
+		"
+		"trait Speaker {
+		"	func speak = (self, out string)
+		"	func twice = (self, out string) {
+		"		return self.speak() + self.speak()
+		"	}
+		"}
+		"
+		"struct Dog: Speaker, Stringable, Equatable {
+		"	var int age
+		"
+		"	func speak = (self, out string) {
+		"		return \"woof\\{self.age}\"
+		"	}
+		"}
+		"
+		"struct Rock {
+		"	var int kg
+		"}
+		"
+		"func same<T: Equatable> = (T a, T b, out bool) {
+		"	return a == b
+		"}
+		"
+		"func unlike<T: Equatable> = (T a, T b) => a != b
+		"
+		"func talk<T: Speaker + Stringable, U: Hashable> = (T a, U u, out string) {
+		"	return \"\\{a} \\{a.speak()} \\{a.twice()} \\{u.hash()}\"
+		"}
+		"
+		"func count<T: Equatable> = (List<T> xs, T wanted, out int) {
+		"	var n = 0
+		"	for x of xs {
+		"		if same(x, wanted) {
+		"			n += 1
+		"		}
+		"	}
+		"	return n
+		"}
+		"
+		"func distinct<T: Hashable + Equatable + Copyable> = (List<T> xs, out int) {
+		"	var seen = Set<T>()
+		"	for x of xs {
+		"		seen.add(x.copy())
+		"	}
+		"	return seen.length
+		"}
+		"
+		"pub func main = () {
+		"	Console.write_line(\"\\{same(1, 2)} \\{same(\"a\", \"a\")} \\{same(Dog(1), Dog(1))} \\{unlike('a', 'b')}\")
+		"	Console.write_line(talk(Dog(3), 7))
+		"	var ns = List<int>()
+		"	ns.push(4)
+		"	ns.push(5)
+		"	ns.push(4)
+		"	Console.write_line(\"\\{count(ns, 4)} \\{distinct(ns)}\")
+		"}",
+		"no_operator_for_type",
+		26,
+	)
+}
+
+pub func test_methods_recursion_construction_and_lambdas = (ref Tester t) {
+	struct Printer {
+		var int width
+
+		func show<T: Stringable> = (self, T a, out string) {
+			return "\{self.width}:\{a}"
+		}
+	}
+
+	struct Pair<V> {
+		var V v
+
+		func same<T: Equatable> = (self, T a, T b, out bool) {
+			return a == b
+		}
+	}
+
+	func repeat<T: Stringable> = (T a, int n, out string) {
+		if n <= 0 {
+			return ""
+		}
+		return a.to_string() + repeat(a, n - 1)
+	}
+
+	func blank<T: Stringable> = (T a, out string) {
+		const zero = T()
+		return zero.to_string() + a.to_string()
+	}
+
+	func kept<T: Stringable> = (T a, func(T, out bool) keep, out string) {
+		if keep(a) {
+			return a.to_string()
+		}
+		return "dropped"
+	}
+
+	func main = () {
+		Console.write_line(Printer(4).show(true) + " " + Printer(5).show("x"))
+		Console.write_line("\{Pair<int>(1).same("a", "b")} \{Pair<bool>(true).same(2, 2)}")
+		Console.write_line(repeat(12, 3) + " " + blank(7))
+		Console.write_line(kept(1, (x) => x > 0) + " " + kept(-1, (x) => x > 0))
+	}
+	main()
+	t.expect_output("4:true 5:x\nfalse true\n121212 07\n1 dropped\n")
+}
+
+pub func test_comparable_is_met_by_anything_with_an_order = (ref Tester t) {
+	struct Version {
+		var int major
+
+		func #op_cmp = (self, Version other, out int) {
+			return self.major - other.major
+		}
+	}
+
+	struct Grade: Comparable {
+		var int points
+
+		func #op_cmp = (self, Grade other, out int) {
+			return other.points - self.points
+		}
+	}
+
+	func larger<T: Comparable + Copyable> = (T a, T b, out T) {
+		if a > b {
+			return a.copy()
+		}
+		return b.copy()
+	}
+
+	func in_order<T: Comparable> = (List<T> xs, out bool) {
+		var i = 1
+		while i < xs.length; i += 1 {
+			if xs.at(i) < xs.at(i - 1) {
+				return false
+			}
+		}
+		return true
+	}
+
+	func sorted_first<T: Comparable + Stringable> = (ref List<T> xs, out string) {
+		xs.sort()
+		if xs.length > 0 {
+			return xs.at(0).to_string()
+		}
+		return "empty"
+	}
+
+	func main = () {
+		Console.write_line("\{larger(1, 2)} \{larger(2.5, 1.5)} \{larger('a', 'b')}")
+		Console.write_line("\{larger(Version(3), Version(2)).major} \{larger(Grade(3), Grade(2)).points}")
+		var names = List<string>()
+		names.push("pear")
+		names.push("fig")
+		Console.write_line("\{in_order(names)} \{sorted_first(ref names)} \{in_order(names)}")
+	}
+	main()
+	t.expect_output("2 2.5 b\n3 2\nfalse fig true\n")
+}
+
+pub func test_a_body_moves_its_values_or_copies_them_with_copyable = (ref Tester t) {
+	struct Size {
+		var int n
+	}
+
+	enum Mark {
+		case none
+		case at(int n)
+	}
+
+	mv enum Note {
+		case none
+		case text(string s)
+	}
+
+	mv struct Bag {
+		mv string name
+		mv xs = List<int>()
+
+		func #op_cmp = (self, Bag other, out int) {
+			return self.xs.length - other.xs.length
+		}
+	}
+
+	mv struct Slot<V: Copyable> {
+		mv V v
+
+		func get = (self, out V) {
+			return self.v.copy()
+		}
+
+		func put<U: Copyable> = (self, ref List<V> vs, ref List<U> us, U u) {
+			vs.push(self.v.copy())
+			us.push(u.copy())
+		}
+	}
+
+	func dup<T: Copyable> = (T a, out T) {
+		return a.copy()
+	}
+
+	func dup_twice<T: Copyable> = (T a, out T) {
+		const once = dup(a)
+		return once.copy()
+	}
+
+	func add<T: Copyable> = (ref List<T> xs, T a) {
+		xs.push(a.copy())
+		xs.push(a.copy())
+	}
+
+	func largest<T: Comparable + Copyable> = (List<T> xs, T least, out T) {
+		var best = least.copy()
+		for x of xs {
+			if best < x {
+				best = x.copy()
+			}
+		}
+		return best
+	}
+
+	func larger<T: Comparable> = (mv T a, mv T b, out T) {
+		if a > b {
+			return a
+		}
+		return b
+	}
+
+	func main = () {
+		var size = Size(3)
+		const other = dup(size)
+		size.n = 4
+		const mark = match dup(Mark.at(5)) {
+			case .at(n) -> n
+			case .none -> 0
+		}
+		Console.write_line("\{dup(1)} \{dup(2.5)} \{dup('c')} \{dup(true)} \{size.n}\{other.n} \{mark}")
+
+		var bag = Bag("one".copy())
+		bag.xs.push(7)
+		var again = dup_twice(bag)
+		again.xs.push(8)
+		Console.write_line("\{bag.name} \{bag.xs.length} \{again.name} \{again.xs.length}")
+
+		const word = "a" + "b"
+		var words = List<string>()
+		add(ref words, word)
+		var bags = List<Bag>()
+		add(ref bags, bag)
+		Console.write_line("\{word} \{words.length} \{bag.name} \{bags.length}")
+
+		Console.write_line("\{largest(words, "aa")} \{largest(bags, again).name}")
+		const top = larger(mv bag, mv again)
+		Console.write_line("\{top.xs.length} \{larger(1, 2)} \{larger("x", "y")}")
+		const note = dup(Note.text("hi".copy()))
+		match note {
+			case .text(s) -> Console.write_line(s)
+			case .none -> Console.write_line("none")
+		}
+		const slot = Slot<string>("s".copy())
+		var numbers = List<int>()
+		slot.put(ref words, ref numbers, 9)
+		Console.write_line("\{slot.get()} \{words.length}\{numbers.length} \{Slot<int>(6).get()}")
+	}
+	main()
+	t.expect_output("1 2.5 c true 43 5
+		"one 1 one 2
+		"ab 2 one 2
+		"ab one
+		"2 2 y
+		"hi
+		"s 31 6
+	"")
+}
+
+pub func test_copyable_needs_a_type_that_can_be_copied = (ref Tester t) {
+	t.expect_error(
+		"import System
+		"trait Speaker {
+		"	func speak = (self, out string)
+		"	func twice = (self, out string) {
+		"		return self.speak() + self.speak()
+		"	}
+		"}
+		"
+		"struct Dog: Speaker, Stringable, Equatable {
+		"	var int age
+		"
+		"	func speak = (self, out string) {
+		"		return \"woof\\{self.age}\"
+		"	}
+		"}
+		"
+		"struct Rock {
+		"	var int kg
+		"}
+		"
+		"mv struct Holder {
+		"	mv Box<Rock> rock
+		"}
+		"struct Odd {
+		"	var int n
+		"	func copy = (self, out int) {
+		"		return self.n
+		"	}
+		"}
+		"func dup<T: Copyable> = (T a, out T) {
+		"	return a.copy()
+		"}
+		"pub func main = () {
+		"	const holder = Holder(Box<Rock>(Rock(1)))
+		"	const a = dup(holder)
+		"	const b = dup(Odd(1))
+		"	const c = dup([1, 2])
+		"}",
+		"type_argument_not_conform",
+		35,
+	)
+}
+
+pub func test_bounds_are_joined_with_not_a_comma = (ref Tester t) {
+	t.expect_error(
+		"import System
+		"trait Speaker {
+		"	func speak = (self, out string)
+		"	func twice = (self, out string) {
+		"		return self.speak() + self.speak()
+		"	}
+		"}
+		"
+		"struct Dog: Speaker, Stringable, Equatable {
+		"	var int age
+		"
+		"	func speak = (self, out string) {
+		"		return \"woof\\{self.age}\"
+		"	}
+		"}
+		"
+		"struct Rock {
+		"	var int kg
+		"}
+		"
+		"func f<T: Comparable, Copyable> = (T a, T b, out T) {
+		"	if a > b {
+		"		return a.copy()
+		"	}
+		"	return b.copy()
+		"}
+		"struct Kit<K: Hashable, Equatable, V> {
+		"	var int n
+		"	func same<U: Stringable, Equatable> = (self, U a, out bool) {
+		"		return a == a
+		"	}
+		"}
+		"pub func main = () {
+		"	const kit = Kit<int, bool>(1)
+		"	Console.write(\"\\{f(1, 2)} \\{kit.same(1)}\")
+		"}",
+		"cannot_infer_type_arguments",
+		35,
+	)
+}
+
+pub func test_comparable_needs_an_order = (ref Tester t) {
+	t.expect_error(
+		"import System
+		"trait Speaker {
+		"	func speak = (self, out string)
+		"	func twice = (self, out string) {
+		"		return self.speak() + self.speak()
+		"	}
+		"}
+		"
+		"struct Dog: Speaker, Stringable, Equatable {
+		"	var int age
+		"
+		"	func speak = (self, out string) {
+		"		return \"woof\\{self.age}\"
+		"	}
+		"}
+		"
+		"struct Rock {
+		"	var int kg
+		"}
+		"
+		"func f<T: Comparable> = (T a, T b, out bool) {
+		"	return a < b
+		"}
+		"struct Claimed: Comparable {
+		"	var int n
+		"}
+		"pub func main = () {
+		"	const a = f(Rock(1), Rock(2))
+		"	const b = f(true, false)
+		"}",
+		"type_argument_not_conform",
+		28,
+	)
+}
+
+pub func test_a_type_argument_that_doesn_t_conform_is_an_error_at_the_call = (ref Tester t) {
+	t.expect_error(
+		"import System
+		"trait Speaker {
+		"	func speak = (self, out string)
+		"	func twice = (self, out string) {
+		"		return self.speak() + self.speak()
+		"	}
+		"}
+		"
+		"struct Dog: Speaker, Stringable, Equatable {
+		"	var int age
+		"
+		"	func speak = (self, out string) {
+		"		return \"woof\\{self.age}\"
+		"	}
+		"}
+		"
+		"struct Rock {
+		"	var int kg
+		"}
+		"
+		"func f<T: Equatable> = (T a, T b, out bool) {
+		"	return a == b
+		"}
+		"struct Show {
+		"	var int n
+		"	func it<T: Stringable> = (self, T a, out string) {
+		"		return a.to_string()
+		"	}
+		"}
+		"pub func main = () {
+		"	const a = f(Rock(1), Rock(2))
+		"	const b = f(1.0, 2.0)
+		"	const c = Show(1).it(Rock(1))
+		"}",
+		"type_argument_not_conform",
+		31,
+	)
+}
+
+pub func test_a_body_can_t_use_more_than_its_bounds_oops = (ref Tester t) {
+	t.expect_error(
+		"import System
+		"trait Speaker {
+		"	func speak = (self, out string)
+		"	func twice = (self, out string) {
+		"		return self.speak() + self.speak()
+		"	}
+		"}
+		"
+		"struct Dog: Speaker, Stringable, Equatable {
+		"	var int age
+		"
+		"	func speak = (self, out string) {
+		"		return \"woof\\{self.age}\"
+		"	}
+		"}
+		"
+		"struct Rock {
+		"	var int kg
+		"}
+		"
+		"func f<T: Equatable> = (T a, T b, out bool) {
+		"	return oops
+		"}
+		"pub func main = () {}",
+		"unknown_value",
+		22,
+	)
+}
+
+// a body can't use more than its bounds: oops
+pub func test_a_body_can_t_use_more_than_its_bounds_oops_2 = (ref Tester t) {
+	t.expect_error(
+		"import System
+		"trait Speaker {
+		"	func speak = (self, out string)
+		"	func twice = (self, out string) {
+		"		return self.speak() + self.speak()
+		"	}
+		"}
+		"
+		"struct Dog: Speaker, Stringable, Equatable {
+		"	var int age
+		"
+		"	func speak = (self, out string) {
+		"		return \"woof\\{self.age}\"
+		"	}
+		"}
+		"
+		"struct Rock {
+		"	var int kg
+		"}
+		"
+		"func f<T: Equatable> = (T a, T b, out bool) {
+		"	return oops
+		"}
+		"
+		"pub func main = () {
+		"	Console.write_line(\"\\{f(1, 2)} \\{f(\"a\", \"a\")}\")
+		"}",
+		"unknown_value",
+		22,
+	)
+}
+
+pub func test_a_bound_must_be_a_trait_that_can_be_one_nope = (ref Tester t) {
+	t.expect_error(
+		"import System
+		"trait Speaker {
+		"	func speak = (self, out string)
+		"	func twice = (self, out string) {
+		"		return self.speak() + self.speak()
+		"	}
+		"}
+		"
+		"struct Dog: Speaker, Stringable, Equatable {
+		"	var int age
+		"
+		"	func speak = (self, out string) {
+		"		return \"woof\\{self.age}\"
+		"	}
+		"}
+		"
+		"struct Rock {
+		"	var int kg
+		"}
+		"
+		"func f<T: Nope> = (T a, T b, out bool) {
+		"	return true
+		"}
+		"
+		"pub func main = () {
+		"	Console.write_line(\"\\{f(1, 2)} \\{f(\"a\", \"a\")}\")
+		"}",
+		"unknown_trait_bound",
+		21,
+	)
+}
+
+pub func test_a_bound_must_be_a_trait_that_can_be_one_channelelement = (ref Tester t) {
+	t.expect_error(
+		"import System
+		"trait Speaker {
+		"	func speak = (self, out string)
+		"	func twice = (self, out string) {
+		"		return self.speak() + self.speak()
+		"	}
+		"}
+		"
+		"struct Dog: Speaker, Stringable, Equatable {
+		"	var int age
+		"
+		"	func speak = (self, out string) {
+		"		return \"woof\\{self.age}\"
+		"	}
+		"}
+		"
+		"struct Rock {
+		"	var int kg
+		"}
+		"
+		"func f<T: ChannelElement> = (T a, T b, out bool) {
+		"	return true
+		"}
+		"
+		"pub func main = () {
+		"	Console.write_line(\"\\{f(1, 2)} \\{f(\"a\", \"a\")}\")
+		"}",
+		"cannot_access_type",
+		21,
+	)
+}
+
+pub func test_a_bound_must_be_a_trait_that_can_be_one_iterable = (ref Tester t) {
+	t.expect_error(
+		"import System
+		"trait Speaker {
+		"	func speak = (self, out string)
+		"	func twice = (self, out string) {
+		"		return self.speak() + self.speak()
+		"	}
+		"}
+		"
+		"struct Dog: Speaker, Stringable, Equatable {
+		"	var int age
+		"
+		"	func speak = (self, out string) {
+		"		return \"woof\\{self.age}\"
+		"	}
+		"}
+		"
+		"struct Rock {
+		"	var int kg
+		"}
+		"
+		"func f<T: Iterable> = (T a, T b, out bool) {
+		"	return true
+		"}
+		"
+		"pub func main = () {
+		"	Console.write_line(\"\\{f(1, 2)} \\{f(\"a\", \"a\")}\")
+		"}",
+		"type_argument_not_conform",
+		26,
+	)
+}
+
+// a pub generic that orders an unbounded type is told to declare it
+pub func test_a_pub_generic_that_orders_an_unbounded_type_is_told_to_declare = (ref Tester t) {
+	pub func pick<T, U> = (T a, T b, U c, U d, out bool) {
+		return c < d
+	}
+	func main = () {
+		Console.write("\{pick(1, 2, 3, 4)}")
+	}
+	main()
+	t.expect_output("true")
+}
+
+// a pub generic that orders an unbounded type is told to declare it
+pub func test_a_pub_generic_that_orders_an_unbounded_type_is_told_to_declare_2 = (ref Tester t) {
+	t.expect_compiles(
+		"import System
+		"pub struct Kit {
+		"	pub var int n
+		"	pub func less<T> = (self, T a, T b, out bool) {
+		"		return a < b
+		"	}
+		"}
+		"pub func main = () {}",
+	)
+}
+
+// a pub generic that orders an unbounded type is told to declare it
+pub func test_a_pub_generic_that_orders_an_unbounded_type_is_told_to_declare_3 = (ref Tester t) {
+	pub func pick<T, U: Comparable> = (T a, T b, U c, U d, out bool) {
+		return c < d
+	}
+	func main = () {
+		Console.write("\{pick(1, 2, 3, 4)}")
+	}
+	main()
+	t.expect_output("true")
+}
+
+// a pub generic that orders an unbounded type is told to declare it
+pub func test_a_pub_generic_that_orders_an_unbounded_type_is_told_to_declare_4 = (ref Tester t) {
+	func pick<T, U> = (T a, T b, U c, U d, out bool) {
+		return c < d
+	}
+	func main = () {
+		Console.write("\{pick(1, 2, 3, 4)}")
+	}
+	main()
+	t.expect_output("true")
+}
+
+// a pub generic that orders an unbounded type is told to declare it
+pub func test_a_pub_generic_that_orders_an_unbounded_type_is_told_to_declare_5 = (ref Tester t) {
+	pub func pick<T, U> = (T a, T b, U c, U d, out bool) {
+		return c == d
+	}
+	func main = () {
+		Console.write("\{pick(1, 2, 3, 4)}")
+	}
+	main()
+	t.expect_output("false")
+}
+
+pub func test_a_trait_declared_in_a_function_body_bounds_a_function_there = (ref Tester t) {
+	trait Sized {
+		func size = (self, out int)
+	}
+	struct Crate: Sized {
+		var int n
+		func size = (self, out int) {
+			return self.n
+		}
+	}
+	func f<T: Sized> = (T a, out int) {
+		return a.size()
+	}
+	Console.write("\{f(Crate(1))}")
+	t.expect_output("1")
+}
+
+pub func test_nothing_made_for_the_check_stays_in_the_program = (ref Tester t) {
+	func f<T: Hashable + Equatable + Copyable> = (T a, out int) {
+		var xs = List<T>()
+		xs.push(a.copy())
+		var seen = Set<T>()
+		seen.add(a.copy())
+		return xs.length + seen.length
+	}
+	func main = () {
+		Console.write("\{f("a")}")
+	}
+	main()
+	t.expect_output("2")
+}

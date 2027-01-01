@@ -1,0 +1,313 @@
+import System
+import System::Test
+
+pub func test_nullable_locals_with_a_null_arm = (ref Tester t) {
+	func main_test = (out int) {
+		var int? a = 5
+		var int? b = 7
+		var int? n = null
+		n = match 1 {
+			case 0 -> a
+			case 1 -> b
+			case _ -> null
+		}
+		return n ?? -1
+	}
+
+	Console.write_line("\{main_test()}")
+	t.expect_output("7\n")
+}
+
+pub func test_the_null_arm_lands_null = (ref Tester t) {
+	func main_test = (out int) {
+		var int? a = 5
+		var int? n = 9
+		n = match 1 {
+			case 0 -> a
+			case 1 -> null
+			case _ -> a
+		}
+		return n ?? -1
+	}
+
+	Console.write_line("\{main_test()}")
+	t.expect_output("-1\n")
+}
+
+pub func test_a_nullable_struct_slot_joins_per_arm_flags = (ref Tester t) {
+	struct Point {
+		var int x
+		var int y
+	}
+
+	func main_test = (out int) {
+		var Point? p = Point(1, 1)
+		var Point? q = Point(3, 4)
+		p = match 1 {
+			case 0 -> q
+			case 1 -> null
+			case _ -> Point(9, 9)
+		}
+		if p == null {
+			return -1
+		}
+		return p.y
+	}
+
+	Console.write_line("\{main_test()}")
+	t.expect_output("-1\n")
+}
+
+pub func test_a_nullable_struct_field_joins_per_arm_flags = (ref Tester t) {
+	struct Point {
+		var int x
+		var int y
+	}
+
+	mv struct Holder {
+		var Point? pt
+	}
+
+	func main_test = (out int) {
+		var h = Holder(Point(1, 1))
+		var Point? q = Point(3, 4)
+		h.pt = match 1 {
+			case 0 -> q
+			case 1 -> q
+			case _ -> null
+		}
+		if h.pt == null {
+			return -1
+		}
+		return h.pt.y
+	}
+
+	Console.write_line("\{main_test()}")
+	t.expect_output("4\n")
+}
+
+pub func test_a_scalar_nullable_field_joins_per_arm_flags = (ref Tester t) {
+	mv struct Cell {
+		var int? ink
+	}
+
+	func main_test = (out int) {
+		var c = Cell(1)
+		var int? v = 8
+		c.ink = match 1 {
+			case 0 -> v
+			case 1 -> null
+			case _ -> v
+		}
+		return c.ink ?? -1
+	}
+
+	Console.write_line("\{main_test()}")
+	t.expect_output("-1\n")
+}
+
+pub func test_class_field_store_in_else_call_in_if = (ref Tester t) {
+	mv struct Pair {
+		mv a = ""
+	}
+
+	func decorated = (string v, mv out string) {
+		return "[" + v + "]"
+	}
+
+	func commit = (ref Pair pair, string raw) {
+		if raw.length > 2 {
+			pair.a = decorated(raw)
+		} else {
+			pair.a = raw.copy()
+		}
+	}
+
+	func main = () {
+		var short = Pair()
+		commit(ref short, "x")
+		Console.write("short a=\{short.a}\n")
+		var long = Pair()
+		commit(ref long, "hello")
+		Console.write("long a=\{long.a}\n")
+	}
+	main()
+	t.expect_output("short a=x\nlong a=[hello]\n")
+}
+
+pub func test_value_struct_local_field_stores_across_branches = (ref Tester t) {
+	mv struct Pair {
+		mv a = ""
+	}
+
+	func decorated = (string v, mv out string) {
+		return "[" + v + "]"
+	}
+
+	func commit = (string raw, out int) {
+		var p = Pair()
+		if raw.length > 2 {
+			p.a = raw.copy()
+		} else {
+			p.a = decorated(raw)
+		}
+		return p.a.length
+	}
+
+	func main = () {
+		Console.write("short=\{commit("x")} long=\{commit("hello")}\n")
+	}
+	main()
+	t.expect_output("short=3 long=5\n")
+}
+
+pub func test_class_field_store_across_switch_cases = (ref Tester t) {
+	mv struct Pair {
+		mv a = ""
+	}
+
+	func decorated = (string v, mv out string) {
+		return "[" + v + "]"
+	}
+
+	func pick = (ref Pair pair, int which, string raw) {
+		switch {
+			case which == 1 {
+				pair.a = raw.copy()
+			}
+			case which == 2 {
+				pair.a = decorated(raw)
+			}
+			case _ {
+				pair.a = "default"
+			}
+		}
+	}
+
+	func main = () {
+		var one = Pair()
+		pick(ref one, 1, "ab")
+		Console.write("one a=\{one.a}\n")
+		var two = Pair()
+		pick(ref two, 2, "ab")
+		Console.write("two a=\{two.a}\n")
+		var three = Pair()
+		pick(ref three, 3, "ab")
+		Console.write("three a=\{three.a}\n")
+	}
+	main()
+	t.expect_output("one a=ab\ntwo a=[ab]\nthree a=default\n")
+}
+
+// if/else: direct store into a local value-struct field in both arms
+pub func test_if_else_direct_store_into_a_local_value_struct_field_in_both = (ref Tester t) {
+	mv struct Attr {
+		mv name = ""
+		mv value = ""
+	}
+
+	mv struct Node {
+		mv attributes = List<Attr>()
+	}
+
+	func owned_of = (string text, mv out string) {
+		return text.to_string()
+	}
+
+	func has_attribute = (Node node, string name, out bool) {
+		var i = 0
+		while i < node.attributes.length; i += 1 {
+			var a = node.attributes.at_or_panic(i)
+			if a.name == name {
+				return true
+			}
+		}
+		return false
+	}
+
+	func commit = (ref Node holder, string attr_name, string raw_value, bool needs_decode) {
+		if !has_attribute(holder, attr_name) {
+			var attr = Attr()
+			attr.name = attr_name.copy()
+			if needs_decode {
+				attr.value = owned_of(raw_value)
+			} else {
+				attr.value = raw_value.copy()
+			}
+			holder.attributes.push(mv attr)
+		}
+	}
+
+	func main = () {
+		var n = Node()
+		commit(ref n, "href", "https://x", false)
+		Console.write("[0]\{n.attributes.at_or_panic(0).value}\n")
+		commit(ref n, "alt", "a&b", true)
+		Console.write("[1]\{n.attributes.at_or_panic(1).value}\n")
+	}
+	main()
+	t.expect_output("[0]https://x\n[1]a&b\n")
+}
+
+// switch: direct store into a local value-struct field across cases
+pub func test_switch_direct_store_into_a_local_value_struct_field_across_cases = (ref Tester t) {
+	mv struct Pair {
+		mv a = ""
+	}
+
+	func owned_of = (string text, mv out string) {
+		return text.to_string()
+	}
+
+	func commit = (ref List<Pair> sink, string raw, int mode) {
+		var p = Pair()
+		switch {
+			case mode == 0 {
+				p.a = owned_of(raw)
+			}
+			case mode == 1 {
+				p.a = raw.copy()
+			}
+			case _ {
+				p.a = "other"
+			}
+		}
+		sink.push(mv p)
+	}
+
+	func main = () {
+		var pairs = List<Pair>()
+		commit(ref pairs, "zero", 0)
+		Console.write("[0]\{pairs.at_or_panic(0).a}\n")
+		commit(ref pairs, "one", 1)
+		Console.write("[1]\{pairs.at_or_panic(1).a}\n")
+		commit(ref pairs, "x", 2)
+		Console.write("[2]\{pairs.at_or_panic(2).a}\n")
+	}
+	main()
+	t.expect_output("[0]zero\n[1]one\n[2]other\n")
+}
+
+pub func test_an_index_target_match_store_runs_on_both_backends = (ref Tester t) {
+	t.expect_error(
+		"print_int(write_and_read(0, 0))
+		"print_space()
+		"print_int(write_and_read(0, 1))
+		"print_space()
+		"print_int(write_and_read(0, 9))",
+		"function_not_found",
+		1,
+	)
+}
+
+pub func test_an_index_target_switch_if_store_runs_on_both_backends = (ref Tester t) {
+	t.expect_error(
+		"print_int(write_two(0))
+		"print_space()
+		"print_int(write_two(1))
+		"print_space()
+		"print_int(write_two(9))",
+		"function_not_found",
+		1,
+	)
+}

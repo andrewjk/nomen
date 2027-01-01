@@ -1,0 +1,77 @@
+import System
+import System::Test
+
+pub func test_registered_handler_dispatches_with_the_app_as_receiver = (ref Tester t) {
+	t.expect_error(
+		"import System
+		"import System::Controls
+		"
+		"mv struct ClickApp : App {
+		"	mv Button btn
+		"	mv Text label
+		"	var int frames = 0
+		"
+		"	pub func #init = (ref self, Window window) {
+		"		self.label = Text(window)
+		"		self.label.set_text(\"idle\")
+		"		self.btn = Button(window, \"Go\")
+		"	}
+		"
+		"	// Wire the handler once the app is in final storage: the arm
+		"	// re-evaluates self.btn's handle at dispatch, so registration needs no
+		"	// captures and nothing can go stale.
+		"	pub func start = (ref self, ref Window win) {
+		"		self.btn.on_click(func () { self.label.set_text(\"clicked\") })
+		"	}
+		"
+		"	// Synthesize the click at the AppKit seam: performClick: fires the
+		"	// button's armed target/action (the ring recorder) synchronously — the
+		"	// NEXT frame's handle_clicks drain runs the arm.
+		"	pub func poke = (ref self, ref Window win) {
+		"		#if META.arch == \"c\" && META.platform == \"macos\" {
+		"			#raw {
+		"				((void(*)(id, SEL, id))objc_msgSend)(
+		"					(id)self->btn.handle, sel_registerName(\"performClick:\"), (id)0);
+		"			}
+		"		}
+		"		#if META.arch == \"aarch64\" && META.platform == \"macos\" {
+		"			#raw(\"c\") {
+		"				((void(*)(id, SEL, id))objc_msgSend)(
+		"					(id)self->btn.handle, sel_registerName(\"performClick:\"), (id)0);
+		"			}
+		"		}
+		"		#if META.arch == \"c\" && META.platform == \"ios\" {
+		"			#raw {
+		"				/* TODO: iOS (see #init) */
+		"			}
+		"		}
+		"		#if META.arch == \"aarch64\" && META.platform == \"ios\" {
+		"			#raw(\"c\") {
+		"				/* TODO: iOS (see #init) */
+		"			}
+		"		}
+		"	}
+		"
+		"	pub func frame = (ref self, ref Window win, FrameEvents ev) {
+		"		self.frames = self.frames + 1
+		"		if self.frames == 2 {
+		"			self.poke(ref win)
+		"		}
+		"		if self.frames == 3 {
+		"			// handle_clicks ran before this frame: the arm's hidden method set
+		"			// the text through the ref-self receiver. Read it through the owner.
+		"			Console.write_line(self.label.get_text())
+		"			win.quit()
+		"		}
+		"	}
+		"}
+		"
+		"pub func main = (Init init) {
+		"	var Window win = Window(\"on_click\", 200, 140)
+		"	var ClickApp app = ClickApp(win)
+		"	win.run(mv app)
+		"}",
+		"raw_reserved",
+		33,
+	)
+}

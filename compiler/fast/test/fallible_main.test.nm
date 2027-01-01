@@ -1,0 +1,38 @@
+import System
+import System::Test
+
+pub func test_main_s_error_still_has_to_be_an_error_enum = (ref Tester t) {
+	t.expect_error(
+		"import System
+		"
+		"enum Bad {
+		"	case no
+		"}
+		"
+		"pub func main = (out ! Bad) {
+		"	return .no
+		"}",
+		"requires_error_enum",
+		7,
+	)
+}
+
+pub func test_an_error_enum_is_named_as_it_was_written = (ref Tester t) {
+	t.expect_error(
+		"import System
+		"
+		"enum E {
+		"	case no
+		"}
+		"
+		"func work = (out ! E) {
+		"	return .no
+		"}
+		"
+		"pub func main = () {
+		"	var _ = work()
+		"}",
+		"requires_error_enum",
+		7,
+	)
+}

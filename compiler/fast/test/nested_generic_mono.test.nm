@@ -1,0 +1,158 @@
+import System
+import System::Test
+
+// Nested generics inside generic struct bodies must monomorphize: a field
+// shaped `List<Box<T>>` (any Generic<G<T>> in a generic struct's own body)
+// materializes every nested mono (`Box_int`, `HandleBuffer_Box_int`,
+// `List_Box_int`) and the cloned method bodies dispatch through the
+// field's REWRITTEN mono (Buffer→HandleBuffer), not the substituted
+// annotation spelling — previously the aarch64 clone bodies emitted calls
+// to a never-materialized `Buffer_Box_int_grow` (link failure), and a
+// `mv`-declared field substituted to a non-owning type (`Box<int>`'s
+// `mv T __value` → `int`) synthesized an illegal `var` init param
+// (check error).
+// `mv T __value` substituted to `int`: the synthesized init param stays a
+// plain read-only binding (the mv is a no-op on a non-owning type).
+pub func test_box_over_a_scalar_pointee = (ref Tester t) {
+	var b = Box<int>(42)
+	Console.write("\{b.__value}")
+	t.expect_output("42")
+}
+
+pub func test_box_box_int_nested_over_a_scalar = (ref Tester t) {
+	var Box<Box<int>> b = Box<Box<int>>(Box<int>(7))
+	Console.write("\{b.__value.__value}")
+	t.expect_output("7")
+}
+
+pub func test_list_box_t_field_in_a_generic_body_scalar_element = (ref Tester t) {
+	mv struct Outer<T> {
+		var List<Box<T>> items = List<Box<T>>()
+	}
+	var o = Outer<int>()
+	o.items.push(Box<int>(5))
+	if o.items.length > 0 {
+		Console.write("\{o.items.length} \{o.items.at(0).__value}")
+	}
+	t.expect_output("1 5")
+}
+
+// The cloned `add` body's `self.items.push(...)` must dispatch through
+// the field's rewritten mono (HandleBuffer_Box_Packed), not the stale
+// substituted `Buffer<Box<Packed>>` spelling (aarch64 link failure).
+pub func test_template_method_constructs_the_nested_generic = (ref Tester t) {
+	mv struct Packed {
+		var int v
+	}
+	mv struct Outer<T> {
+		var List<Box<T>> items = List<Box<T>>()
+
+		pub func add = (ref self, mv T value) {
+			self.items.push(Box<T>(mv value))
+		}
+	}
+	var o = Outer<Packed>()
+	o.add(Packed(3))
+	o.add(Packed(4))
+	Console.write("\{o.items.length} \{o.items.pop().v} \{o.items.pop().v}")
+	t.expect_output("2 4 3")
+}
+
+pub func test_template_method_returns_the_nested_generic_element = (ref Tester t) {
+	t.expect_error(
+		"mv struct Packed {
+		"	var int v
+		"}
+		"mv struct Outer<T> {
+		"	var List<Box<T>> items = List<Box<T>>()
+		"
+		"	pub func add = (ref self, mv T value) {
+		"		self.items.push(Box<T>(mv value))
+		"	}
+		"
+		"	pub func first_or_new = (ref self, mv T fallback, out Box<T>) {
+		"		if self.items.length > 0 {
+		"			return self.items.at(0)
+		"		}
+		"		self.items.push(Box<T>(mv fallback))
+		"		return self.items.at_or_panic(0)
+		"	}
+		"}
+		"var Outer<Packed> o = Outer<Packed>()
+		"o.add(Packed(9))
+		"var Box<Packed> b = o.first_or_new(Packed(1))
+		"Console.write(\"\\{b.v}\")",
+		"cannot_copy_owning_value",
+		13,
+	)
+}
+
+pub func test_list_list_t_field_and_method_pushing_into_the_nesting = (ref Tester t) {
+	mv struct Outer<T> {
+		var List<List<T>> items = List<List<T>>()
+
+		pub func seed = (ref self, T value) {
+			var inner = List<T>()
+			inner.push(value)
+			self.items.push(mv inner)
+		}
+	}
+	var o = Outer<int>()
+	o.seed(5)
+	if o.items.length > 0 {
+		Console.write("\{o.items.length} \{o.items.at(0).pop()}")
+	}
+	t.expect_output("1 5")
+}
+
+pub func test_list_box_buffer_t_the_stablelist_v2_shape = (ref Tester t) {
+	t.expect_error(
+		"mv struct Outer<T> {
+		"	var List<Box<Buffer<T>>> items = List<Box<Buffer<T>>>()
+		"
+		"	pub func add = (ref self, T value) {
+		"		var Buffer<T> buf = Buffer<T>()
+		"		buf.grow(4)
+		"		buf.store(0, value)
+		"		self.items.push(Box<Buffer<T>>(mv buf))
+		"	}
+		"}
+		"var Outer<int> o = Outer<int>()
+		"o.add(11)
+		"if o.items.length > 0 {
+		"	var Box<Buffer<int>> b = o.items.at(0)
+		"	if b.cap > 0 {
+		"		Console.write(\"\\{o.items.length} \\{b.load(0)}\")
+		"	}
+		"}",
+		"cannot_access_function",
+		7,
+	)
+}
+
+// Top<U>'s field `Mid<List<U>>` — the nested argument still names Top's
+// own type param, so the whole chain materializes only at Top's mono.
+pub func test_two_level_nesting_the_inner_arg_references_the_outer_param = (ref Tester tester) {
+	mv struct Mid<T> {
+		var List<Box<T>> items = List<Box<T>>()
+	}
+	mv struct Top<U> {
+		var Mid<List<U>> mid = Mid<List<U>>()
+	}
+	var t = Top<int>()
+	t.mid.items.push(Box<List<int>>(List<int>()))
+	if t.mid.items.length > 0 {
+		Console.write("\{t.mid.items.length}")
+	}
+	tester.expect_output("1")
+}
+
+pub func test_nested_generic_field_types_materialize_the_full_mono_chain = (ref Tester t) {
+	t.expect_compiles(
+		"mv struct Outer<T> {
+		"	var List<Box<T>> items = List<Box<T>>()
+		"}
+		"var Outer<int> o = Outer<int>()
+		"o.items.push(Box<int>(5))",
+	)
+}

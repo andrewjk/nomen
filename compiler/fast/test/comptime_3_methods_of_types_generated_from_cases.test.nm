@@ -1,0 +1,45 @@
+import System
+import System::Test
+
+@row
+pub struct Star {
+	pub var int x
+}
+
+pub enum Kind {
+	case x
+}
+
+#for v of META.info(Kind).cases {
+	pub mv struct Counter_#{v.name} {
+		pub var count = 0
+		pub func add = (ref self, int n) {
+			self.count = self.count + n
+		}
+	}
+
+	pub enum Level_#{v.name}: Stringable {
+		case low
+		case high(int by)
+
+		pub func size = (self, out int) {
+			return match self {
+				case .low -> 0
+				case .high(by) -> by
+			}
+		}
+	}
+}
+
+func program = () {
+	var c = Counter_x()
+	c.add(3)
+	c.add(4)
+	const level = Level_x.high(c.count)
+	Console.write_line("\{c.count} \{level.size()} \{level.to_string()}")
+}
+
+pub func test_methods_of_types_generated_from_cases = (ref Tester t) {
+	t.expect_output("7 7 Level_x.high(by=7)\n")
+	program()
+}

@@ -1,0 +1,699 @@
+import System
+import System::Test
+
+pub func test_finishes_each_value_first_to_last = (ref Tester tester) {
+	mv struct Tx {
+		mv string name
+		final func commit = (self) {
+			Console.write("c\{self.name} ")
+		}
+		final func rollback = (self) {
+			Console.write("r\{self.name} ")
+		}
+	}
+	func begin = (int n, out Tx) {
+		return Tx("t\{n}")
+	}
+	func open_all = (int count, out List<Tx>) {
+		var open = List<Tx>()
+		for i of 0..count {
+			open.push(begin(i))
+		}
+		return open
+	}
+
+	func finish = (mv List<Tx> open) {
+		var n = 0
+		for mv t of open; n += 1 {
+			if n % 2 == 0 {
+				t.commit()
+				continue
+			}
+			t.rollback()
+		}
+		Console.write("n=\{n} ")
+	}
+	finish(mv open_all(5))
+	finish(mv open_all(0))
+	for mv t of open_all(2) {
+		t.commit()
+	}
+	tester.expect_output("ct0 rt1 ct2 rt3 ct4 n=5 n=0 ct0 ct1 ")
+}
+
+pub func test_a_field_a_finisher_takes_apart = (ref Tester tester) {
+	mv struct Tx {
+		mv string name
+		final func commit = (self) {
+			Console.write("c\{self.name} ")
+		}
+		final func rollback = (self) {
+			Console.write("r\{self.name} ")
+		}
+	}
+	func begin = (int n, out Tx) {
+		return Tx("t\{n}")
+	}
+	func open_all = (int count, out List<Tx>) {
+		var open = List<Tx>()
+		for i of 0..count {
+			open.push(begin(i))
+		}
+		return open
+	}
+
+	mv struct Batch {
+		mv open = List<Tx>()
+		func add = (ref self, int n) {
+			self.open.push(begin(n))
+		}
+		final func commit = (self) {
+			for mv t of self.open {
+				t.commit()
+			}
+		}
+	}
+	var b = Batch()
+	b.add(7)
+	b.add(8)
+	b.commit()
+	tester.expect_output("ct7 ct8 ")
+}
+
+pub func test_strings_and_leaving_early = (ref Tester t) {
+	var names = List<string>()
+	for i of 0..4 {
+		names.push("s\{i}")
+	}
+	var kept = List<string>()
+	for mv s of names {
+		if s == "s2" {
+			break
+		}
+		kept.push(mv s)
+	}
+	for s of kept {
+		Console.write("\{s} ")
+	}
+	t.expect_output("s0 s1 ")
+}
+
+pub func test_plain_numbers = (ref Tester t) {
+	var ns = List<int>()
+	ns.push(3)
+	ns.push(4)
+	var total = 0
+	for mv n of ns {
+		total += n
+	}
+	Console.write("\{total}")
+	t.expect_output("7")
+}
+
+pub func test_a_loop_inside_a_loop_with_pop_first = (ref Tester tester) {
+	mv struct Tx {
+		mv string name
+		final func commit = (self) {
+			Console.write("c\{self.name} ")
+		}
+		final func rollback = (self) {
+			Console.write("r\{self.name} ")
+		}
+	}
+	func begin = (int n, out Tx) {
+		return Tx("t\{n}")
+	}
+	func open_all = (int count, out List<Tx>) {
+		var open = List<Tx>()
+		for i of 0..count {
+			open.push(begin(i))
+		}
+		return open
+	}
+
+	for round of 0..2 {
+		var open = open_all(3)
+		if open.length > 0 {
+			const last = open.pop()
+			last.rollback()
+		}
+		for mv t of open {
+			for i of 0..3 {
+				if i == 1 {
+					break
+				}
+			}
+			t.commit()
+		}
+	}
+	tester.expect_output("rt2 ct0 ct1 rt2 ct0 ct1 ")
+}
+
+pub func test_never_emptied = (ref Tester t) {
+	t.expect_error(
+		"import System
+		"
+		"mv struct Tx {
+		"	mv string name
+		"	final func commit = (self) {
+		"		Console.write(\"c\\{self.name} \")
+		"	}
+		"	final func rollback = (self) {
+		"		Console.write(\"r\\{self.name} \")
+		"	}
+		"}
+		"func begin = (int n, out Tx) {
+		"	return Tx(\"t\\{n}\")
+		"}
+		"func open_all = (int count, out List<Tx>) {
+		"	var open = List<Tx>()
+		"	for i of 0..count {
+		"		open.push(begin(i))
+		"	}
+		"	return open
+		"}
+		"
+		"pub func main = () {
+		"	var open = open_all(2)
+		"
+		"}",
+		"value_not_finished",
+		24,
+	)
+}
+
+pub func test_an_element_not_finished = (ref Tester t) {
+	t.expect_error(
+		"import System
+		"
+		"mv struct Tx {
+		"	mv string name
+		"	final func commit = (self) {
+		"		Console.write(\"c\\{self.name} \")
+		"	}
+		"	final func rollback = (self) {
+		"		Console.write(\"r\\{self.name} \")
+		"	}
+		"}
+		"func begin = (int n, out Tx) {
+		"	return Tx(\"t\\{n}\")
+		"}
+		"func open_all = (int count, out List<Tx>) {
+		"	var open = List<Tx>()
+		"	for i of 0..count {
+		"		open.push(begin(i))
+		"	}
+		"	return open
+		"}
+		"
+		"pub func main = () {
+		"	var open = open_all(2)
+		"for mv t of open {
+		"}
+		"}",
+		"value_not_finished",
+		25,
+	)
+}
+
+pub func test_break = (ref Tester t) {
+	t.expect_error(
+		"import System
+		"
+		"mv struct Tx {
+		"	mv string name
+		"	final func commit = (self) {
+		"		Console.write(\"c\\{self.name} \")
+		"	}
+		"	final func rollback = (self) {
+		"		Console.write(\"r\\{self.name} \")
+		"	}
+		"}
+		"func begin = (int n, out Tx) {
+		"	return Tx(\"t\\{n}\")
+		"}
+		"func open_all = (int count, out List<Tx>) {
+		"	var open = List<Tx>()
+		"	for i of 0..count {
+		"		open.push(begin(i))
+		"	}
+		"	return open
+		"}
+		"
+		"pub func main = () {
+		"	var open = open_all(2)
+		"for mv t of open {
+		"t.commit()
+		"break
+		"}
+		"}",
+		"value_not_finished",
+		27,
+	)
+}
+
+pub func test_return_from_a_loop_inside = (ref Tester t) {
+	t.expect_error(
+		"import System
+		"
+		"mv struct Tx {
+		"	mv string name
+		"	final func commit = (self) {
+		"		Console.write(\"c\\{self.name} \")
+		"	}
+		"	final func rollback = (self) {
+		"		Console.write(\"r\\{self.name} \")
+		"	}
+		"}
+		"func begin = (int n, out Tx) {
+		"	return Tx(\"t\\{n}\")
+		"}
+		"func open_all = (int count, out List<Tx>) {
+		"	var open = List<Tx>()
+		"	for i of 0..count {
+		"		open.push(begin(i))
+		"	}
+		"	return open
+		"}
+		"
+		"pub func main = () {
+		"	var open = open_all(2)
+		"for mv t of open {
+		"t.commit()
+		"for i of 0..2 {
+		"return
+		"}
+		"}
+		"}",
+		"value_not_finished",
+		28,
+	)
+}
+
+pub func test_clear = (ref Tester t) {
+	t.expect_error(
+		"import System
+		"
+		"mv struct Tx {
+		"	mv string name
+		"	final func commit = (self) {
+		"		Console.write(\"c\\{self.name} \")
+		"	}
+		"	final func rollback = (self) {
+		"		Console.write(\"r\\{self.name} \")
+		"	}
+		"}
+		"func begin = (int n, out Tx) {
+		"	return Tx(\"t\\{n}\")
+		"}
+		"func open_all = (int count, out List<Tx>) {
+		"	var open = List<Tx>()
+		"	for i of 0..count {
+		"		open.push(begin(i))
+		"	}
+		"	return open
+		"}
+		"
+		"pub func main = () {
+		"	var open = open_all(2)
+		"open.clear()
+		"for mv t of open {
+		"t.commit()
+		"}
+		"}",
+		"value_not_finished",
+		25,
+	)
+}
+
+pub func test_replacing_the_list = (ref Tester t) {
+	t.expect_error(
+		"import System
+		"
+		"mv struct Tx {
+		"	mv string name
+		"	final func commit = (self) {
+		"		Console.write(\"c\\{self.name} \")
+		"	}
+		"	final func rollback = (self) {
+		"		Console.write(\"r\\{self.name} \")
+		"	}
+		"}
+		"func begin = (int n, out Tx) {
+		"	return Tx(\"t\\{n}\")
+		"}
+		"func open_all = (int count, out List<Tx>) {
+		"	var open = List<Tx>()
+		"	for i of 0..count {
+		"		open.push(begin(i))
+		"	}
+		"	return open
+		"}
+		"
+		"pub func main = () {
+		"	var open = open_all(2)
+		"open = open_all(1)
+		"for mv t of open {
+		"t.commit()
+		"}
+		"}",
+		"value_not_finished",
+		25,
+	)
+}
+
+pub func test_using_the_list_after = (ref Tester t) {
+	t.expect_error(
+		"import System
+		"
+		"mv struct Tx {
+		"	mv string name
+		"	final func commit = (self) {
+		"		Console.write(\"c\\{self.name} \")
+		"	}
+		"	final func rollback = (self) {
+		"		Console.write(\"r\\{self.name} \")
+		"	}
+		"}
+		"func begin = (int n, out Tx) {
+		"	return Tx(\"t\\{n}\")
+		"}
+		"func open_all = (int count, out List<Tx>) {
+		"	var open = List<Tx>()
+		"	for i of 0..count {
+		"		open.push(begin(i))
+		"	}
+		"	return open
+		"}
+		"
+		"pub func main = () {
+		"	var open = open_all(2)
+		"for mv t of open {
+		"t.commit()
+		"}
+		"Console.write(\"\\{open.length}\")
+		"}",
+		"use_after_mv",
+		28,
+	)
+}
+
+pub func test_emptied_on_one_path = (ref Tester t) {
+	t.expect_error(
+		"import System
+		"
+		"mv struct Tx {
+		"	mv string name
+		"	final func commit = (self) {
+		"		Console.write(\"c\\{self.name} \")
+		"	}
+		"	final func rollback = (self) {
+		"		Console.write(\"r\\{self.name} \")
+		"	}
+		"}
+		"func begin = (int n, out Tx) {
+		"	return Tx(\"t\\{n}\")
+		"}
+		"func open_all = (int count, out List<Tx>) {
+		"	var open = List<Tx>()
+		"	for i of 0..count {
+		"		open.push(begin(i))
+		"	}
+		"	return open
+		"}
+		"
+		"pub func main = () {
+		"	var open = open_all(2)
+		"if open.length > 1 {
+		"for mv t of open {
+		"t.commit()
+		"}
+		"}
+		"}",
+		"value_not_finished",
+		24,
+	)
+}
+
+pub func test_a_dropped_call_result = (ref Tester t) {
+	t.expect_error(
+		"import System
+		"
+		"mv struct Tx {
+		"	mv string name
+		"	final func commit = (self) {
+		"		Console.write(\"c\\{self.name} \")
+		"	}
+		"	final func rollback = (self) {
+		"		Console.write(\"r\\{self.name} \")
+		"	}
+		"}
+		"func begin = (int n, out Tx) {
+		"	return Tx(\"t\\{n}\")
+		"}
+		"func open_all = (int count, out List<Tx>) {
+		"	var open = List<Tx>()
+		"	for i of 0..count {
+		"		open.push(begin(i))
+		"	}
+		"	return open
+		"}
+		"
+		"pub func main = () {
+		"	var open = open_all(2)
+		"open_all(1)
+		"for mv t of open {
+		"t.commit()
+		"}
+		"}",
+		"value_not_finished",
+		25,
+	)
+}
+
+pub func test_a_borrowing_loop_over_a_call = (ref Tester t) {
+	t.expect_error(
+		"import System
+		"
+		"mv struct Tx {
+		"	mv string name
+		"	final func commit = (self) {
+		"		Console.write(\"c\\{self.name} \")
+		"	}
+		"	final func rollback = (self) {
+		"		Console.write(\"r\\{self.name} \")
+		"	}
+		"}
+		"func begin = (int n, out Tx) {
+		"	return Tx(\"t\\{n}\")
+		"}
+		"func open_all = (int count, out List<Tx>) {
+		"	var open = List<Tx>()
+		"	for i of 0..count {
+		"		open.push(begin(i))
+		"	}
+		"	return open
+		"}
+		"
+		"pub func main = () {
+		"	var open = open_all(2)
+		"for t of open_all(1) {
+		"}
+		"for mv t of open {
+		"t.commit()
+		"}
+		"}",
+		"value_not_finished",
+		25,
+	)
+}
+
+pub func test_a_closure = (ref Tester t) {
+	t.expect_error(
+		"import System
+		"
+		"mv struct Tx {
+		"	mv string name
+		"	final func commit = (self) {
+		"		Console.write(\"c\\{self.name} \")
+		"	}
+		"	final func rollback = (self) {
+		"		Console.write(\"r\\{self.name} \")
+		"	}
+		"}
+		"func begin = (int n, out Tx) {
+		"	return Tx(\"t\\{n}\")
+		"}
+		"func open_all = (int count, out List<Tx>) {
+		"	var open = List<Tx>()
+		"	for i of 0..count {
+		"		open.push(begin(i))
+		"	}
+		"	return open
+		"}
+		"
+		"pub func main = () {
+		"	var open = open_all(2)
+		"const f = () => open.length
+		"for mv t of open {
+		"t.commit()
+		"}
+		"}",
+		"cannot_capture_closure",
+		25,
+	)
+}
+
+pub func test_a_pattern = (ref Tester t) {
+	t.expect_error(
+		"import System
+		"
+		"mv struct Tx {
+		"	mv string name
+		"	final func commit = (self) {
+		"		Console.write(\"c\\{self.name} \")
+		"	}
+		"	final func rollback = (self) {
+		"		Console.write(\"r\\{self.name} \")
+		"	}
+		"}
+		"func begin = (int n, out Tx) {
+		"	return Tx(\"t\\{n}\")
+		"}
+		"func open_all = (int count, out List<Tx>) {
+		"	var open = List<Tx>()
+		"	for i of 0..count {
+		"		open.push(begin(i))
+		"	}
+		"	return open
+		"}
+		"
+		"pub func main = () {
+		"	var open = open_all(2)
+		"for mv [a, b] of open {
+		"}
+		"}",
+		"cannot_destructure_index_tuple",
+		25,
+	)
+}
+
+pub func test_replacing_one_value = (ref Tester t) {
+	t.expect_error(
+		"import System
+		"
+		"mv struct Tx {
+		"	mv string name
+		"	final func commit = (self) {
+		"		Console.write(\"c\\{self.name} \")
+		"	}
+		"	final func rollback = (self) {
+		"		Console.write(\"r\\{self.name} \")
+		"	}
+		"}
+		"func begin = (int n, out Tx) {
+		"	return Tx(\"t\\{n}\")
+		"}
+		"func open_all = (int count, out List<Tx>) {
+		"	var open = List<Tx>()
+		"	for i of 0..count {
+		"		open.push(begin(i))
+		"	}
+		"	return open
+		"}
+		"
+		"pub func main = () {
+		"	var open = open_all(2)
+		"var one = begin(1)
+		"one = begin(2)
+		"one.commit()
+		"for mv t of open {
+		"t.commit()
+		"}
+		"}",
+		"value_not_finished",
+		26,
+	)
+}
+
+pub func test_reading_borrowing_moving_on_and_discarding_are_fine = (ref Tester tester) {
+	mv struct Tx {
+		mv string name
+		final func commit = (self) {
+			Console.write("c\{self.name} ")
+		}
+		final func rollback = (self) {
+			Console.write("r\{self.name} ")
+		}
+	}
+	func begin = (int n, out Tx) {
+		return Tx("t\{n}")
+	}
+	func open_all = (int count, out List<Tx>) {
+		var open = List<Tx>()
+		for i of 0..count {
+			open.push(begin(i))
+		}
+		return open
+	}
+
+	func count = (List<Tx> open, out int) {
+		return open.length
+	}
+	func show = (ref List<Tx> open) {
+		for t of open {
+			Console.write(t.name)
+		}
+		open.push(begin(9))
+	}
+	func pass_on = (mv List<Tx> open, out List<Tx>) {
+		open.reverse()
+		return open
+	}
+	func main = () {
+		var open = open_all(2)
+		show(ref open)
+		Console.write("\{count(open)}")
+		const rest = pass_on(mv open)
+		_ = mv rest
+	}
+	main()
+	tester.expect_output("t0t13")
+}
+
+pub func test_a_field_list_needs_a_finisher_that_empties_it = (ref Tester t) {
+	t.expect_error(
+		"import System
+		"
+		"mv struct Tx {
+		"	mv string name
+		"	final func commit = (self) {
+		"		Console.write(\"c\\{self.name} \")
+		"	}
+		"	final func rollback = (self) {
+		"		Console.write(\"r\\{self.name} \")
+		"	}
+		"}
+		"func begin = (int n, out Tx) {
+		"	return Tx(\"t\\{n}\")
+		"}
+		"func open_all = (int count, out List<Tx>) {
+		"	var open = List<Tx>()
+		"	for i of 0..count {
+		"		open.push(begin(i))
+		"	}
+		"	return open
+		"}
+		"
+		"mv struct Holder {
+		"	mv open = List<Tx>()
+		"}
+		"mv struct Forgets {
+		"	mv open = List<Tx>()
+		"	final func done = (self) {
+		"	}
+		"}",
+		"must_finish_value_in_field",
+		23,
+	)
+}

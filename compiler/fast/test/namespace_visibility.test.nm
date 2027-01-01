@@ -1,0 +1,154 @@
+import System
+import System::Test
+import System::Text
+
+pub func test_no_import_at_all_library_names_unknown = (ref Tester t) {
+	t.expect_error(
+		"pub func main = () {
+		"	var Size s = Size()
+		"}",
+		"unknown_type",
+		2,
+	)
+}
+
+pub func test_p1_qualified_controls_ref_with_only_import_system_is_gated = (ref Tester t) {
+	t.expect_error(
+		"var s = Controls::Size()
+		"s.width = 10
+		"Console.write_line(s.width.to_string())",
+		"unknown_namespace",
+		1,
+	)
+}
+
+pub func test_p2_bare_controls_type_with_only_import_system_is_gated = (ref Tester t) {
+	t.expect_error(
+		"var s = Size()
+		"s.width = 10
+		"Console.write_line(s.width.to_string())",
+		"function_not_found",
+		1,
+	)
+}
+
+pub func test_p8_cross_namespace_reach_through_one_unrelated_import_is_gated = (ref Tester t) {
+	t.expect_error(
+		"import System
+		"import System::Controls
+		"
+		"pub func main = () {
+		"	if Text::Regex.test(\"a\", \"abc\") {
+		"		Console.write_line(\"yes\")
+		"	}
+		"}",
+		"unknown_namespace",
+		5,
+	)
+}
+
+// importing the namespace grants its names (module-file import too)
+pub func test_importing_the_namespace_grants_its_names_module_file_import_too_2 = (ref Tester t) {
+	if Regex.test("a", "abc") {
+		Console.write_line("yes")
+	}
+	t.expect_output("yes\n")
+}
+
+pub func test_p3_internal_members_stay_closed_to_consumers = (ref Tester t) {
+	t.expect_error(
+		"var sb = StringBuilder()
+		"sb.seed(\"hi\")
+		"sb.ensure(100)
+		"var b = Buffer<int>()
+		"Console.write_line(sb.to_string())
+		"Console.write_line(b.data.to_string())",
+		"cannot_access_function",
+		3,
+	)
+}
+
+pub func test_p7_bare_library_helpers_are_not_callable_from_user_code = (ref Tester t) {
+	t.expect_error(
+		"import System
+		"import System::Text
+		"
+		"pub func main = () {
+		"	var a = is_alpha_byte('q')
+		"	Console.write_line(a.to_string())
+		"}",
+		"cannot_access_function",
+		5,
+	)
+}
+
+pub func test_p6_parent_namespace_pub_internal_visible_bare_stays_home = (ref Tester t) {
+	t.expect_compiles(
+		"// file:///virtual/proj/Blah/widget.nm
+		"internal func probe_parent = (out int) {
+		"	return parent_pub() + parent_internal()
+		"}
+		"// file:///virtual/proj/parent.nm
+		"pub func parent_pub = (out int) {
+		"	return 1
+		"}
+		"internal func parent_internal = (out int) {
+		"	return 2
+		"}
+		"func parent_bare = (out int) {
+		"	return 3
+		"}",
+	)
+}
+
+pub func test_a_child_namespace_sees_its_parent_s_internals_but_not_system_s = (ref Tester t) {
+	t.expect_error(
+		"// file:///virtual/proj/src/Blah/widget.nm
+		"import System
+		"
+		"func uses_parent = (out int) {
+		"	var sb = StringBuilder()
+		"	sb.seed(\"hi\")
+		"	sb.ensure(64)
+		"	return entry_internal()
+		"}
+		"// file:///virtual/proj/src/main.nm
+		"import System
+		"
+		"internal func entry_internal = (out int) {
+		"	return 5
+		"}
+		"
+		"pub func main = () {}",
+		"cannot_access_function",
+		7,
+	)
+}
+
+pub func test_same_namespace_bare_declarations_are_visible_across_files = (ref Tester t) {
+	// file:///virtual/proj/main.nm
+
+	func main = () {
+		Console.write_line(helper().to_string())
+	}
+	// file:///virtual/proj/helper.nm
+
+	func helper = (out int) {
+		return 41
+	}
+	main()
+	t.expect_output("41\n")
+}
+
+pub func test_an_internal_library_type_may_not_be_named_by_user_code = (ref Tester t) {
+	t.expect_error(
+		"// file:///virtual/proj/main.nm
+		"import System
+		"
+		"pub func main = () {
+		"	var ProcessOs p = ProcessOs()
+		"}",
+		"cannot_access_type",
+		5,
+	)
+}

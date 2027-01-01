@@ -1,0 +1,26 @@
+import System
+import System::Test
+
+const jobs = Locked(List<int>())
+
+func worker = (Locked<List<int>> jobs) {
+	with(jobs) (ref q) {
+		q.push(1)
+	}
+}
+
+func program = () {
+	async {
+		Thread(worker(jobs)).start()
+		Coroutine(worker(jobs)).start()
+	}
+
+	with(jobs) (ref q) {
+		Console.write_line("\{q.length}")
+	}
+}
+
+pub func test_locked_t_reached_through_a_with_binding = (ref Tester t) {
+	t.expect_output("2\n")
+	program()
+}

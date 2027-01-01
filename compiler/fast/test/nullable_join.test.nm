@@ -1,0 +1,760 @@
+import System
+import System::Test
+
+// `if`/`switch`/`match` expressions with an arm that is or can be null. Run
+// under --audit.
+pub func test_an_int = (ref Tester t) {
+	func mk = (int n, out int) => n + 100
+	func f1 = (int a, out int?) => if a > 0 -> mk(a) else -> null
+	func f2 = (int a, out int?) => if a > 0 -> null else -> mk(a)
+	func f3 = (int a, out int?) {
+		return switch {
+			case a > 5 -> mk(a)
+			case a > 0 -> null
+			case _ -> mk(1)
+		}
+	}
+	func f4 = (int a, out int?) {
+		const int? r = if a > 0 -> mk(a) else -> null
+		return r
+	}
+	func f5 = (int a, out int?) {
+		var int? r = null
+		r = if a > 0 -> mk(a) else -> null
+		return r
+	}
+	func f6 = (int a, out int?) {
+		const r = if a > 0 -> f1(a) else -> null
+		return r
+	}
+	func f7 = (int a, out int?) => if a > 0 -> f1(a - 1) else -> mk(9)
+	func f8 = (int a, out int?) {
+		return if a > 0 -> if a > 5 -> mk(a) else -> null else -> mk(7)
+	}
+	func f9 = (int a, out int?) => if a > 0 -> mk(a) else -> mk(8)
+	func show = (int? x) {
+		if x == null {
+			Console.write_line("null")
+			return
+		}
+		Console.write_line("\{x}")
+	}
+	for i of 0..2 {
+		const n = i * 8
+		show(f1(n))
+		show(f2(n))
+		show(f3(n))
+		show(f3(3))
+		show(f4(n))
+		show(f5(n))
+		show(f6(n))
+		show(f7(n))
+		show(f7(1))
+		show(f8(n))
+		show(f8(3))
+		show(f9(n))
+	}
+	t.expect_output("null
+		"100
+		"101
+		"null
+		"null
+		"null
+		"null
+		"109
+		"null
+		"107
+		"null
+		"108
+		"108
+		"null
+		"108
+		"null
+		"108
+		"108
+		"108
+		"107
+		"null
+		"108
+		"null
+		"108
+	"")
+}
+
+pub func test_a_string = (ref Tester t) {
+	func mk = (int n, out string) => "s\{n}"
+	func f1 = (int a, out string?) => if a > 0 -> mk(a) else -> null
+	func f2 = (int a, out string?) => if a > 0 -> null else -> mk(a)
+	func f3 = (int a, out string?) {
+		return switch {
+			case a > 5 -> mk(a)
+			case a > 0 -> null
+			case _ -> mk(1)
+		}
+	}
+	func f4 = (int a, out string?) {
+		const string? r = if a > 0 -> mk(a) else -> null
+		return r
+	}
+	func f5 = (int a, out string?) {
+		var string? r = null
+		r = if a > 0 -> mk(a) else -> null
+		return r
+	}
+	func f6 = (int a, out string?) {
+		const r = if a > 0 -> f1(a) else -> null
+		return r
+	}
+	func f7 = (int a, out string?) => if a > 0 -> f1(a - 1) else -> mk(9)
+	func f8 = (int a, out string?) {
+		return if a > 0 -> if a > 5 -> mk(a) else -> null else -> mk(7)
+	}
+	func f9 = (int a, out string?) => if a > 0 -> mk(a) else -> mk(8)
+	func show = (string? x) {
+		if x == null {
+			Console.write_line("null")
+			return
+		}
+		Console.write_line(x)
+	}
+	for i of 0..2 {
+		const n = i * 8
+		show(f1(n))
+		show(f2(n))
+		show(f3(n))
+		show(f3(3))
+		show(f4(n))
+		show(f5(n))
+		show(f6(n))
+		show(f7(n))
+		show(f7(1))
+		show(f8(n))
+		show(f8(3))
+		show(f9(n))
+	}
+	t.expect_output("null
+		"s0
+		"s1
+		"null
+		"null
+		"null
+		"null
+		"s9
+		"null
+		"s7
+		"null
+		"s8
+		"s8
+		"null
+		"s8
+		"null
+		"s8
+		"s8
+		"s8
+		"s7
+		"null
+		"s8
+		"null
+		"s8
+	"")
+}
+
+pub func test_a_struct = (ref Tester t) {
+	struct Pt { var int x }
+	func mk = (int n, out Pt) => Pt(n)
+	func f1 = (int a, out Pt?) => if a > 0 -> mk(a) else -> null
+	func f2 = (int a, out Pt?) => if a > 0 -> null else -> mk(a)
+	func f3 = (int a, out Pt?) {
+		return switch {
+			case a > 5 -> mk(a)
+			case a > 0 -> null
+			case _ -> mk(1)
+		}
+	}
+	func f4 = (int a, out Pt?) {
+		const Pt? r = if a > 0 -> mk(a) else -> null
+		return r
+	}
+	func f5 = (int a, out Pt?) {
+		var Pt? r = null
+		r = if a > 0 -> mk(a) else -> null
+		return r
+	}
+	func f6 = (int a, out Pt?) {
+		const r = if a > 0 -> f1(a) else -> null
+		return r
+	}
+	func f7 = (int a, out Pt?) => if a > 0 -> f1(a - 1) else -> mk(9)
+	func f8 = (int a, out Pt?) {
+		return if a > 0 -> if a > 5 -> mk(a) else -> null else -> mk(7)
+	}
+	func f9 = (int a, out Pt?) => if a > 0 -> mk(a) else -> mk(8)
+	func show = (Pt? x) {
+		if x == null {
+			Console.write_line("null")
+			return
+		}
+		Console.write_line("\{x.x}")
+	}
+	for i of 0..2 {
+		const n = i * 8
+		show(f1(n))
+		show(f2(n))
+		show(f3(n))
+		show(f3(3))
+		show(f4(n))
+		show(f5(n))
+		show(f6(n))
+		show(f7(n))
+		show(f7(1))
+		show(f8(n))
+		show(f8(3))
+		show(f9(n))
+	}
+	t.expect_output("null
+		"0
+		"1
+		"null
+		"null
+		"null
+		"null
+		"9
+		"null
+		"7
+		"null
+		"8
+		"8
+		"null
+		"8
+		"null
+		"8
+		"8
+		"8
+		"7
+		"null
+		"8
+		"null
+		"8
+	"")
+}
+
+pub func test_a_mv_struct = (ref Tester t) {
+	mv struct Pt { mv string x }
+	func mk = (int n, out Pt) => Pt("p\{n}")
+	func f1 = (int a, out Pt?) => if a > 0 -> mk(a) else -> null
+	func f2 = (int a, out Pt?) => if a > 0 -> null else -> mk(a)
+	func f3 = (int a, out Pt?) {
+		return switch {
+			case a > 5 -> mk(a)
+			case a > 0 -> null
+			case _ -> mk(1)
+		}
+	}
+	func f4 = (int a, out Pt?) {
+		const Pt? r = if a > 0 -> mk(a) else -> null
+		return r
+	}
+	func f5 = (int a, out Pt?) {
+		var Pt? r = null
+		r = if a > 0 -> mk(a) else -> null
+		return r
+	}
+	func f6 = (int a, out Pt?) {
+		const r = if a > 0 -> f1(a) else -> null
+		return r
+	}
+	func f7 = (int a, out Pt?) => if a > 0 -> f1(a - 1) else -> mk(9)
+	func f8 = (int a, out Pt?) {
+		return if a > 0 -> if a > 5 -> mk(a) else -> null else -> mk(7)
+	}
+	func f9 = (int a, out Pt?) => if a > 0 -> mk(a) else -> mk(8)
+	func show = (Pt? x) {
+		if x == null {
+			Console.write_line("null")
+			return
+		}
+		Console.write_line(x.x)
+	}
+	for i of 0..2 {
+		const n = i * 8
+		show(f1(n))
+		show(f2(n))
+		show(f3(n))
+		show(f3(3))
+		show(f4(n))
+		show(f5(n))
+		show(f6(n))
+		show(f7(n))
+		show(f7(1))
+		show(f8(n))
+		show(f8(3))
+		show(f9(n))
+	}
+	t.expect_output("null
+		"p0
+		"p1
+		"null
+		"null
+		"null
+		"null
+		"p9
+		"null
+		"p7
+		"null
+		"p8
+		"p8
+		"null
+		"p8
+		"null
+		"p8
+		"p8
+		"p8
+		"p7
+		"null
+		"p8
+		"null
+		"p8
+	"")
+}
+
+pub func test_a_caught_error_becomes_null = (ref Tester t) {
+	mv struct Pt {
+		mv string x
+	}
+	mv enum En {
+		case a(string s)
+		case b
+	}
+	enum Co {
+		case red
+		case blue
+	}
+	mv error Bad {
+		case oops
+		case why(string s)
+	}
+	mv struct Holder {
+		var int? n
+		mv Pt? p
+	}
+	func parse = (int n, out Pt ! Bad) {
+		if n < 0 {
+			return .why("bad\{n}")
+		}
+		return Pt("v\{n}")
+	}
+	func num = (int n, out int ! Bad) {
+		if n < 0 {
+			return .oops
+		}
+		return n
+	}
+	func g = (int n, out Pt?) => try parse(n) catch { case _ -> null }
+	const b = g(-1)
+	Console.write_line(if b != null -> "yes" else -> "no")
+	const a = g(3)
+	if a != null {
+		Console.write_line(a.x)
+	}
+	t.expect_output("no\nv3\n")
+}
+
+pub func test_a_matched_error_becomes_null = (ref Tester t) {
+	mv struct Pt {
+		mv string x
+	}
+	mv enum En {
+		case a(string s)
+		case b
+	}
+	enum Co {
+		case red
+		case blue
+	}
+	mv error Bad {
+		case oops
+		case why(string s)
+	}
+	mv struct Holder {
+		var int? n
+		mv Pt? p
+	}
+	func parse = (int n, out Pt ! Bad) {
+		if n < 0 {
+			return .why("bad\{n}")
+		}
+		return Pt("v\{n}")
+	}
+	func num = (int n, out int ! Bad) {
+		if n < 0 {
+			return .oops
+		}
+		return n
+	}
+	func g = (int n, out int?) => match num(n) {
+		case .ok(v) -> v
+		case .fail(_) -> null
+	}
+	func h = (int n, out int?) => try num(n) catch { case _ -> null }
+	Console.write_line("\{g(1) ?? -1} \{g(-3) ?? -1} \{h(0) ?? -1} \{h(-3) ?? -1}")
+	t.expect_output("1 -1 0 -1\n")
+}
+
+pub func test_an_array = (ref Tester t) {
+	mv struct Pt {
+		mv string x
+	}
+	mv enum En {
+		case a(string s)
+		case b
+	}
+	enum Co {
+		case red
+		case blue
+	}
+	mv error Bad {
+		case oops
+		case why(string s)
+	}
+	mv struct Holder {
+		var int? n
+		mv Pt? p
+	}
+	func parse = (int n, out Pt ! Bad) {
+		if n < 0 {
+			return .why("bad\{n}")
+		}
+		return Pt("v\{n}")
+	}
+	func num = (int n, out int ! Bad) {
+		if n < 0 {
+			return .oops
+		}
+		return n
+	}
+	func g = (int n, out Array<int>?) => if n > 0 -> [n, 2] else -> null
+	func h = (int n, out Array<int>?) => if n > 0 -> null else -> [n, 2]
+	const a = g(5)
+	if a != null {
+		Console.write_line("\{a.length}")
+	}
+	Console.write_line("\{g(0) == null} \{h(0) == null} \{h(1) == null}")
+	t.expect_output("2\ntrue false true\n")
+}
+
+pub func test_an_enum_and_a_shorthand_case_after_null = (ref Tester t) {
+	mv struct Pt {
+		mv string x
+	}
+	mv enum En {
+		case a(string s)
+		case b
+	}
+	enum Co {
+		case red
+		case blue
+	}
+	mv error Bad {
+		case oops
+		case why(string s)
+	}
+	mv struct Holder {
+		var int? n
+		mv Pt? p
+	}
+	func parse = (int n, out Pt ! Bad) {
+		if n < 0 {
+			return .why("bad\{n}")
+		}
+		return Pt("v\{n}")
+	}
+	func num = (int n, out int ! Bad) {
+		if n < 0 {
+			return .oops
+		}
+		return n
+	}
+	func g = (int n, out Co?) => if n > 0 -> Co.red else -> null
+	func h = (int n, out Co?) => if n > 0 -> null else -> .blue
+	Console.write_line("\{g(5) == null} \{g(0) == null} \{h(0) == .blue} \{h(1) == null}")
+	t.expect_output("false true true true\n")
+}
+
+pub func test_arguments_fields_and_inferred_variables = (ref Tester t) {
+	mv struct Pt {
+		mv string x
+	}
+	mv enum En {
+		case a(string s)
+		case b
+	}
+	enum Co {
+		case red
+		case blue
+	}
+	mv error Bad {
+		case oops
+		case why(string s)
+	}
+	mv struct Holder {
+		var int? n
+		mv Pt? p
+	}
+	func parse = (int n, out Pt ! Bad) {
+		if n < 0 {
+			return .why("bad\{n}")
+		}
+		return Pt("v\{n}")
+	}
+	func num = (int n, out int ! Bad) {
+		if n < 0 {
+			return .oops
+		}
+		return n
+	}
+	func show = (int? n) {
+		Console.write_line("\{n ?? -1}")
+	}
+	for i of 0..2 {
+		show(if i > 0 -> i else -> null)
+		show(if i > 0 -> null else -> i)
+		const r = if i > 0 -> i else -> null
+		show(r)
+		const h = Holder(if i > 0 -> i else -> null, if i > 0 -> Pt("h\{i}") else -> null)
+		show(h.n)
+		Console.write_line("\{h.p == null}")
+		var k = Holder(null, null)
+		k.n = if i > 0 -> i else -> null
+		k.p = if i > 0 -> Pt("k\{i}") else -> null
+		show(k.n)
+		Console.write_line("\{k.p == null}")
+	}
+	t.expect_output("-1
+		"0
+		"-1
+		"-1
+		"true
+		"-1
+		"true
+		"1
+		"-1
+		"1
+		"1
+		"false
+		"1
+		"false
+	"")
+}
+
+pub func test_arms_that_are_nullable_themselves = (ref Tester t) {
+	mv struct Pt {
+		mv string x
+	}
+	mv enum En {
+		case a(string s)
+		case b
+	}
+	enum Co {
+		case red
+		case blue
+	}
+	mv error Bad {
+		case oops
+		case why(string s)
+	}
+	mv struct Holder {
+		var int? n
+		mv Pt? p
+	}
+	func parse = (int n, out Pt ! Bad) {
+		if n < 0 {
+			return .why("bad\{n}")
+		}
+		return Pt("v\{n}")
+	}
+	func num = (int n, out int ! Bad) {
+		if n < 0 {
+			return .oops
+		}
+		return n
+	}
+	func g = (int n, int? m, out int?) => if n > 0 -> n else -> m
+	func h = (int n, int? m, out int?) => if n > 0 -> m else -> n
+	Console.write_line("\{g(1, null) ?? -1} \{g(0, null) ?? -1} \{g(0, 7) ?? -1} \{h(1, null) ?? -1} \{h(1, 5) ?? -1} \{h(0, 7) ?? -1}")
+	t.expect_output("1 -1 7 -1 5 0\n")
+}
+
+pub func test_nullable_fields_and_chains_returned_and_joined = (ref Tester t) {
+	struct Pt {
+		var int x
+	}
+	struct Hd {
+		var Pt? p
+		var int? n
+	}
+	func p1 = (Pt? p, out Pt?) => p
+	func p2 = (Hd h, out Pt?) => h.p
+	func p3 = (Hd h, int a, out Pt?) => if a > 0 -> h.p else -> null
+	func p4 = (Pt? p, int a, out Pt?) => if a > 0 -> p else -> null
+	func p5 = (Pt? p, int a, out int?) => if a > 0 -> p ?. x else -> null
+	func p6 = (Hd h, int a, out int?) => if a > 0 -> h.n else -> 3
+	func p7 = (Pt? p, int a, out int?) {
+		const r = if a > 0 -> p ?. x else -> null
+		return r
+	}
+	const e = Hd(null, null)
+	const f = Hd(Pt(4), 5)
+	Console.write_line("\{p1(null) == null} \{p1(Pt(1)) == null}")
+	Console.write_line("\{p2(e) == null} \{p2(f) == null}")
+	Console.write_line("\{p3(e, 1) == null} \{p3(f, 1) == null} \{p3(f, 0) == null}")
+	Console.write_line("\{p4(null, 1) == null} \{p4(f.p, 1) == null} \{p4(f.p, 0) == null}")
+	Console.write_line("\{p5(null, 1) ?? -1} \{p5(Pt(6), 1) ?? -1} \{p5(Pt(6), 0) ?? -1}")
+	Console.write_line("\{p6(e, 1) ?? -1} \{p6(f, 1) ?? -1} \{p6(f, 0) ?? -1}")
+	Console.write_line("\{p7(null, 1) ?? -1} \{p7(Pt(6), 1) ?? -1} \{p7(Pt(6), 0) ?? -1}")
+	t.expect_output("true false
+		"true false
+		"true false true
+		"true false true
+		"-1 6 -1
+		"-1 5 3
+		"-1 6 -1
+	"")
+}
+
+pub func test_a_nullable_struct_variable_returned = (ref Tester t) {
+	struct Pt {
+		var int x
+	}
+	func f = (int a, out Pt?) {
+		var Pt? r = null
+		if a > 0 {
+			r = Pt(a)
+		}
+		return r
+	}
+	Console.write_line("\{f(0) == null} \{f(1) == null}")
+	t.expect_output("true false\n")
+}
+
+pub func test_a_nullable_struct_field_copied_and_passed = (ref Tester t) {
+	struct Pt {
+		var int x
+	}
+	struct Hd {
+		var Pt? p
+	}
+	func show = (Pt? p) {
+		Console.write_line(if p == null -> "null" else -> "pt")
+	}
+	const f = Hd(Pt(4))
+	const q = f.p
+	show(q)
+	show(f.p)
+	if f.p != null {
+		Console.write_line("\{f.p.x}")
+	}
+	const a = f.p ?? Pt(9)
+	Console.write_line("\{a.x}")
+	t.expect_output("pt\npt\n4\n4\n")
+}
+
+pub func test_a_result_whose_value_is_nullable = (ref Tester t) {
+	error Bad {
+		case oops
+	}
+	func g = (int n, out int? ! Bad) {
+		if n > 5 {
+			return .oops
+		}
+		return if n > 0 -> null else -> n
+	}
+	func h = (int n, out int? ! Bad) => if n > 0 -> n else -> null
+	for i of 0..2 {
+		match g(i) {
+			case .ok(v) -> Console.write_line("\{v ?? -1}")
+			case .fail(_) -> Console.write_line("fail")
+		}
+		match h(i) {
+			case .ok(v) -> Console.write_line("\{v ?? -1}")
+			case .fail(_) -> Console.write_line("fail")
+		}
+	}
+	t.expect_output("0\n-1\n-1\n1\n")
+}
+
+pub func test_an_operand_of_or_a_null_test = (ref Tester t) {
+	func o = (int n, out int?) {
+		if n > 0 {
+			return n
+		}
+		return null
+	}
+	func f = (int n, out bool) => (if n > 0 -> n else -> null) == null
+	func g = (int n, out int) => (if n > 0 -> n else -> null) ?? 7
+	func h = (int n, out int) => (if n > 0 -> null else -> n) ?? 7
+	func m = (int n, out string) => (if n > 0 -> "s\{n}" else -> null) ?? "none"
+	func sw = (int n, out int) => (switch {
+			case n == 1 -> 0
+			case n == 2 -> null
+			case _ -> 5
+		}) ?? 9
+	func fl = (int n, out float) => (if n > 0 -> 0.0 else -> null) ?? 1.5
+	func bo = (int n, out bool) => (if n > 0 -> false else -> null) ?? true
+	func cmp = (
+		int n,
+		int k,
+		out bool
+	) => (if n > 0 -> 0 else -> null) == (if k > 0 -> 0 else -> null)
+	const int a = (if g(0) > 0 -> null else -> 1) ?? 5
+	Console.write_line("\{f(1)} \{f(0)} \{g(1)} \{g(0)} \{h(1)} \{h(0)} \{a}")
+	Console.write_line("\{m(1)} \{m(0)} \{(if o(1) != null -> o(1) else -> o(0)) == null}")
+	var i = 0
+	while i < 2 {
+		Console.write_line("\{fl(i)} \{bo(i)}")
+		i += 1
+	}
+	Console.write_line("\{sw(1)} \{sw(2)} \{sw(3)} \{cmp(1, 1)} \{cmp(0, 1)} \{cmp(0, 0)}")
+	t.expect_output("false true 1 7 7 0 5
+		"s1 none false
+		"1.5 true
+		"0.0 false
+		"0 9 5 true false true
+	"")
+}
+
+pub func test_compared_with_a_value = (ref Tester t) {
+	func o = (int n, out int?) {
+		if n > 0 {
+			return n
+		}
+		return null
+	}
+	const n = 1
+	const a = o(1)
+	const z = o(0)
+	Console.write_line("\{(if n > 0 -> 1 else -> null) == 1} \{1 == (if n > 0 -> null else -> 1)} \{(if n > 0 -> 1 else -> null) != a} \{z == (if n > 0 -> null else -> 1)}")
+	Console.write_line("\{(if n > 0 -> 1 else -> null) == o(1)} \{o(0) == (if n > 0 -> null else -> 1)}")
+	t.expect_output("true false false true\ntrue true\n")
+}
+
+pub func test_a_null_arm_where_a_value_is_wanted = (ref Tester t) {
+	t.expect_error(
+		"func f = (int n, out int) => if n > 0 -> n else -> null
+		"func g = (int n, out int) => if n > 0 -> null else -> n
+		"const int r = if f(1) > g(1) -> 1 else -> null
+		"Console.write_line(\"\\{r}\")",
+		"type_mismatch",
+		3,
+	)
+}
+
+pub func test_a_null_arm_in_an_argument_or_an_operand = (ref Tester t) {
+	t.expect_error(
+		"func id = (int n, out int) => n
+		"const n = id(1)
+		"const a = id(if n > 0 -> 1 else -> null)
+		"const b = 1 + (if n > 0 -> 1 else -> null)",
+		"type_mismatch",
+		3,
+	)
+}

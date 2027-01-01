@@ -1,0 +1,101 @@
+import System
+import System::Test
+
+pub func test_slot_form_lambda_assigned_over_null_default = (ref Tester t) {
+	var func?(out int) f = null
+	f = () => 6
+	if f != null {
+		Console.write(f().to_string())
+	}
+	t.expect_output("6")
+}
+
+pub func test_slot_form_lambda_assigned_over_named_function = (ref Tester t) {
+	func five = (out int) {
+		return 5
+	}
+	var func(out int) f = five
+	Console.write(f().to_string())
+	f = () => 6
+	Console.write(f().to_string())
+	t.expect_output("56")
+}
+
+pub func test_repeated_lambda_assignment_to_the_same_slot = (ref Tester t) {
+	var func?(out int) f = null
+	f = () => 1
+	Console.write(f().to_string())
+	f = () => 2
+	Console.write(f().to_string())
+	t.expect_output("12")
+}
+
+pub func test_field_target_lambda_assigned_to_a_func_field = (ref Tester t) {
+	mv struct Box {
+		var func?(out int) cb = null
+	}
+	var b = Box()
+	b.cb = () => 7
+	if b.cb != null {
+		Console.write(b.cb().to_string())
+	}
+	t.expect_output("7")
+}
+
+pub func test_params_slot_reassigned_from_named_to_lambda_control = (ref Tester t) {
+	func twice = (int x, out int) {
+		return x * 2
+	}
+	var func(int, out int) g = twice
+	Console.write(g(3).to_string())
+	g = (x) => x * 3
+	Console.write(g(3).to_string())
+	t.expect_output("69")
+}
+
+pub func test_self_typed_lambda_locals_are_callable = (ref Tester t) {
+	func id = (int x, out int) => x
+	func apply = (func(int, out int) f, int v, out int) => f(v)
+
+	func main = () {
+		const base = 10
+		const d = (int x, out int) => x * 2
+		const b = (int x, out int) => x + base
+		const q = func(int x, out int) {
+			return x * 4
+		}
+		Console.write("\{d(1)} \{b(1)} \{q(1)} \{apply(d, 3)} \{apply(b, 3)} ")
+		if id(1) == 1 {
+			const h = (int x, out int) => x * 3
+			const r = h(2)
+			Console.write("\{r}")
+		}
+	}
+	main()
+	t.expect_output("2 11 4 6 13 6")
+}
+
+pub func test_a_capture_free_lambda_var_can_be_reassigned = (ref Tester tester) {
+	func id = (int x, out int) => x
+	func twice = (int x, out int) => x * 2
+	func make_adder = (int n, out func(int, out int)) {
+		return (int x, out int) => x + n
+	}
+
+	func main = () {
+		var func(int, out int) s = (int x, out int) => x - 1
+		Console.write("\{s(5)} ")
+		s = (int x, out int) => x - 2
+		Console.write("\{s(5)} ")
+		var t = (int x, out int) => x * 10
+		if id(1) == 1 {
+			t = make_adder(7)
+		}
+		Console.write("\{t(1)} ")
+		t = twice
+		const k = t
+		Console.write("\{t(4)} \{k(3)}")
+	}
+	main()
+	tester.expect_output("4 3 8 8 6")
+}

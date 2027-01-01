@@ -1,0 +1,334 @@
+import System
+import System::Test
+
+pub func test_a_borrowed_box = (ref Tester t) {
+	t.expect_error(
+		"import System
+		"
+		"mv struct Leaf {
+		"	var int n
+		"	mv string label
+		"}
+		"mv struct Inner {
+		"	mv Box<Leaf> box
+		"	mv string name
+		"}
+		"mv struct Holder {
+		"	mv Box<Leaf> box
+		"	mv Box<Leaf> other
+		"	mv Inner inner
+		"	mv string name
+		"}
+		"func leaf = (int n, out Leaf) {
+		"	return Leaf(n, \"leaf\".copy())
+		"}
+		"func make = (out Holder) {
+		"	return Holder(
+		"		mv Box<Leaf>(leaf(1)),
+		"		mv Box<Leaf>(leaf(2)),
+		"		Inner(mv Box<Leaf>(leaf(3)), \"inner\".copy()),
+		"		\"abcdef\".copy()
+		"	)
+		"}
+		"
+		"pub func main = () {
+		"	var h = make()
+		"	ref q = h.box
+		"	h.box = mv Box<Leaf>(leaf(9))
+		"	Console.write_line(\"\\{q.n}\")
+		"}",
+		"borrow_invalidated_mutation",
+		33,
+	)
+}
+
+pub func test_a_plain_alias_of_a_box = (ref Tester t) {
+	t.expect_error(
+		"import System
+		"
+		"mv struct Leaf {
+		"	var int n
+		"	mv string label
+		"}
+		"mv struct Inner {
+		"	mv Box<Leaf> box
+		"	mv string name
+		"}
+		"mv struct Holder {
+		"	mv Box<Leaf> box
+		"	mv Box<Leaf> other
+		"	mv Inner inner
+		"	mv string name
+		"}
+		"func leaf = (int n, out Leaf) {
+		"	return Leaf(n, \"leaf\".copy())
+		"}
+		"func make = (out Holder) {
+		"	return Holder(
+		"		mv Box<Leaf>(leaf(1)),
+		"		mv Box<Leaf>(leaf(2)),
+		"		Inner(mv Box<Leaf>(leaf(3)), \"inner\".copy()),
+		"		\"abcdef\".copy()
+		"	)
+		"}
+		"
+		"pub func main = () {
+		"	var h = make()
+		"	var Box<Leaf> q = h.box
+		"	h.box = mv Box<Leaf>(leaf(9))
+		"	Console.write_line(\"\\{q.n}\")
+		"}",
+		"borrow_invalidated_mutation",
+		33,
+	)
+}
+
+pub func test_a_box_inside_a_replaced_struct = (ref Tester t) {
+	t.expect_error(
+		"import System
+		"
+		"mv struct Leaf {
+		"	var int n
+		"	mv string label
+		"}
+		"mv struct Inner {
+		"	mv Box<Leaf> box
+		"	mv string name
+		"}
+		"mv struct Holder {
+		"	mv Box<Leaf> box
+		"	mv Box<Leaf> other
+		"	mv Inner inner
+		"	mv string name
+		"}
+		"func leaf = (int n, out Leaf) {
+		"	return Leaf(n, \"leaf\".copy())
+		"}
+		"func make = (out Holder) {
+		"	return Holder(
+		"		mv Box<Leaf>(leaf(1)),
+		"		mv Box<Leaf>(leaf(2)),
+		"		Inner(mv Box<Leaf>(leaf(3)), \"inner\".copy()),
+		"		\"abcdef\".copy()
+		"	)
+		"}
+		"
+		"pub func main = () {
+		"	var h = make()
+		"	ref q = h.inner.box
+		"	h.inner = Inner(mv Box<Leaf>(leaf(9)), \"x\".copy())
+		"	Console.write_line(\"\\{q.n}\")
+		"}",
+		"borrow_invalidated_mutation",
+		33,
+	)
+}
+
+pub func test_a_swapped_out_box = (ref Tester t) {
+	t.expect_error(
+		"import System
+		"
+		"mv struct Leaf {
+		"	var int n
+		"	mv string label
+		"}
+		"mv struct Inner {
+		"	mv Box<Leaf> box
+		"	mv string name
+		"}
+		"mv struct Holder {
+		"	mv Box<Leaf> box
+		"	mv Box<Leaf> other
+		"	mv Inner inner
+		"	mv string name
+		"}
+		"func leaf = (int n, out Leaf) {
+		"	return Leaf(n, \"leaf\".copy())
+		"}
+		"func make = (out Holder) {
+		"	return Holder(
+		"		mv Box<Leaf>(leaf(1)),
+		"		mv Box<Leaf>(leaf(2)),
+		"		Inner(mv Box<Leaf>(leaf(3)), \"inner\".copy()),
+		"		\"abcdef\".copy()
+		"	)
+		"}
+		"
+		"pub func main = () {
+		"	var h = make()
+		"	ref q = h.box
+		"	const old = mv h.box swap mv Box<Leaf>(leaf(9))
+		"	Console.write_line(old.label)
+		"	Console.write_line(\"\\{q.n}\")
+		"}",
+		"borrow_invalidated_mutation",
+		34,
+	)
+}
+
+pub func test_a_view_of_a_swapped_out_string = (ref Tester t) {
+	t.expect_error(
+		"import System
+		"
+		"mv struct Leaf {
+		"	var int n
+		"	mv string label
+		"}
+		"mv struct Inner {
+		"	mv Box<Leaf> box
+		"	mv string name
+		"}
+		"mv struct Holder {
+		"	mv Box<Leaf> box
+		"	mv Box<Leaf> other
+		"	mv Inner inner
+		"	mv string name
+		"}
+		"func leaf = (int n, out Leaf) {
+		"	return Leaf(n, \"leaf\".copy())
+		"}
+		"func make = (out Holder) {
+		"	return Holder(
+		"		mv Box<Leaf>(leaf(1)),
+		"		mv Box<Leaf>(leaf(2)),
+		"		Inner(mv Box<Leaf>(leaf(3)), \"inner\".copy()),
+		"		\"abcdef\".copy()
+		"	)
+		"}
+		"
+		"pub func main = () {
+		"	var h = make()
+		"	if h.name.length > 4 {
+		"		view v = h.name.slice(0, 4)
+		"		const old = mv h.name swap \"x\".copy()
+		"		Console.write_line(old)
+		"		Console.write_line(\"\\{v}\")
+		"	}
+		"}",
+		"borrow_invalidated_mutation",
+		35,
+	)
+}
+
+pub func test_a_string_swapped_into_an_existing_variable = (ref Tester t) {
+	t.expect_error(
+		"import System
+		"
+		"mv struct Leaf {
+		"	var int n
+		"	mv string label
+		"}
+		"mv struct Inner {
+		"	mv Box<Leaf> box
+		"	mv string name
+		"}
+		"mv struct Holder {
+		"	mv Box<Leaf> box
+		"	mv Box<Leaf> other
+		"	mv Inner inner
+		"	mv string name
+		"}
+		"func leaf = (int n, out Leaf) {
+		"	return Leaf(n, \"leaf\".copy())
+		"}
+		"func make = (out Holder) {
+		"	return Holder(
+		"		mv Box<Leaf>(leaf(1)),
+		"		mv Box<Leaf>(leaf(2)),
+		"		Inner(mv Box<Leaf>(leaf(3)), \"inner\".copy()),
+		"		\"abcdef\".copy()
+		"	)
+		"}
+		"
+		"pub func main = () {
+		"	var h = make()
+		"	if h.name.length > 4 {
+		"		view v = h.name.slice(0, 4)
+		"		var old = \"y\".copy()
+		"		old = mv h.name swap \"x\".copy()
+		"		Console.write_line(old)
+		"		Console.write_line(\"\\{v}\")
+		"	}
+		"}",
+		"borrow_invalidated_mutation",
+		36,
+	)
+}
+
+pub func test_borrows_of_what_stays_are_kept = (ref Tester t) {
+	mv struct Leaf {
+		var int n
+		mv string label
+	}
+	mv struct Inner {
+		mv Box<Leaf> box
+		mv string name
+	}
+	mv struct Holder {
+		mv Box<Leaf> box
+		mv Box<Leaf> other
+		mv Inner inner
+		mv string name
+	}
+	func leaf = (int n, out Leaf) {
+		return Leaf(n, "leaf".copy())
+	}
+	func make = (out Holder) {
+		return Holder(
+			mv Box<Leaf>(leaf(1)),
+			mv Box<Leaf>(leaf(2)),
+			Inner(mv Box<Leaf>(leaf(3)), "inner".copy()),
+			"abcdef".copy(),
+		)
+	}
+
+	func main = () {
+		var h = make()
+		ref other = h.other
+		ref deep = h.inner.box
+		h.box = mv Box<Leaf>(leaf(9))
+		const old = mv h.box swap mv Box<Leaf>(leaf(8))
+		Console.write_line("\{other.n} \{deep.n} \{old.n}")
+	}
+	main()
+	t.expect_output("2 3 9\n")
+}
+
+pub func test_a_borrow_taken_again_afterwards_is_fine = (ref Tester t) {
+	mv struct Leaf {
+		var int n
+		mv string label
+	}
+	mv struct Inner {
+		mv Box<Leaf> box
+		mv string name
+	}
+	mv struct Holder {
+		mv Box<Leaf> box
+		mv Box<Leaf> other
+		mv Inner inner
+		mv string name
+	}
+	func leaf = (int n, out Leaf) {
+		return Leaf(n, "leaf".copy())
+	}
+	func make = (out Holder) {
+		return Holder(
+			mv Box<Leaf>(leaf(1)),
+			mv Box<Leaf>(leaf(2)),
+			Inner(mv Box<Leaf>(leaf(3)), "inner".copy()),
+			"abcdef".copy(),
+		)
+	}
+
+	func main = () {
+		var h = make()
+		ref q = h.box
+		Console.write_line("\{q.n}")
+		h.box = mv Box<Leaf>(leaf(9))
+		ref r = h.box
+		Console.write_line("\{r.n}")
+	}
+	main()
+	t.expect_output("1\n9\n")
+}

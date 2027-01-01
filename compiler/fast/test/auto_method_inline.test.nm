@@ -1,0 +1,187 @@
+import System
+import System::Test
+
+pub func test_behavioral_spliced_ref_self_mutation_is_exact_both_backends = (ref Tester t) {
+	struct Acc {
+		var int total
+
+		pub func #init = (ref self) {
+			self.total = 0
+		}
+
+		func add_to = (ref self, int v) {
+			self.total = self.total + v
+		}
+	}
+
+	func main = () {
+		var a = Acc()
+		var i = 0
+		while i < 4; i += 1 {
+			a.add_to(i + 1)
+		}
+		Console.write("\{a.total}\n")
+	}
+	main()
+	t.expect_output("10\n")
+}
+
+// ON: a recursive small method still compiles (nested call takes the bl)
+pub func test_on_a_recursive_small_method_still_compiles_nested_call_takes = (ref Tester t) {
+	struct Down {
+		var int n
+
+		pub func #init = (ref self) {
+			self.n = 0
+		}
+
+		func walk = (ref self, int k) {
+			if k > 0 {
+				self.walk(k - 1)
+			}
+			self.n = k
+		}
+	}
+
+	func main = () {
+		var d = Down()
+		d.walk(3)
+		Console.write("\{d.n}\n")
+	}
+	main()
+	t.expect_output("3\n")
+}
+
+pub func test_generic_callee_user_inline_splices_jsontree_receipt_class = (ref Tester t) {
+	struct TreeNode {
+		var n = 0
+	}
+
+	mv struct Keeper {
+		mv nodes = Buffer<TreeNode>()
+
+		pub func #init = (ref self) {
+			self.nodes.grow(4)
+		}
+
+		pub inline func reserve = (ref self, int extra) {
+			self.nodes.grow(extra)
+		}
+	}
+
+	func main = () {
+		var k = Keeper()
+		k.reserve(4)
+		Console.write("ok\n")
+	}
+	main()
+	t.expect_output("ok\n")
+}
+
+// Regression for the JsonTree receipt: a spliced method's stack-resident
+// local (`var Inner n` — the JsonNode shape) used to overwrite the
+// caller's same-named name→slot entry, so the caller read the body's
+// slot after the splice, yielding 21 instead of 2 + 21.
+pub func test_behavioral_splice_isolates_caller_locals_from_body_locals = (ref Tester t) {
+	struct Inner {
+		var v = 0
+	}
+
+	struct Counter {
+		var base = 1
+
+		pub func #init = (ref self) {
+			self.base = 1
+		}
+
+		pub inline func inner_add = (self, int x, out int) {
+			var n = Inner()
+			n.v = x * 10
+			return n.v + 1
+		}
+
+		pub inline func outer = (self, int seed, out int) {
+			var int n = seed
+			var int r = self.inner_add(seed)
+			return n + r
+		}
+	}
+
+	func main = () {
+		var c = Counter()
+		Console.write("\{c.outer(2)}\n")
+	}
+	main()
+	t.expect_output("23\n")
+}
+
+// behavioral: spliced string params read the right pair (all backends)
+pub func test_behavioral_spliced_string_params_read_the_right_pair_all = (ref Tester t) {
+	mv struct Acc {
+		var total = 0
+		var count = 0
+
+		func grow = (ref self {}, int n) {
+			if n == 0 {
+				return
+			}
+			self.count += n
+		}
+
+		func add_len = (ref self {}, view string s, int scale) {
+			self.total += s.length * scale
+			self.grow(1)
+		}
+
+		func add_two = (ref self {}, string a, view string b) {
+			self.total += a.length + b.length * 10
+		}
+	}
+
+	func main = () {
+		var acc = Acc()
+		const text = "hello world"
+		acc.add_len(text.slice(0, 5), 2)
+		acc.add_len(text.slice(6, 11), 3)
+		acc.add_two("ab", text.slice(0, 3))
+		var sb = StringBuilder()
+		sb.append_string_view(text.slice(0, 5))
+		sb.append_string_view(text.slice(5, 11))
+		Console.write("\{acc.total} \{acc.count} \{sb.to_string()}\n")
+	}
+	main()
+	t.expect_output("57 2 hello world\n")
+}
+
+// behavioral: a spliced float-returning method hands back its result
+// A spliced method returning a float leaves its result in d0; the return
+// label copies it to x0 too, as for an inlined free function (`m.kern()`
+// read the last field load's x0 — 7.5 — instead of `cell - advance`).
+// Splicing into main must not emit main's exit hook either.
+pub func test_behavioral_a_spliced_float_returning_method_hands_back_its = (ref Tester t) {
+	struct Metrics {
+		var cell = 0.0
+		var advance = 0.0
+
+		pub func #init = (ref self {}, float cell, float advance) {
+			self.cell = cell
+			self.advance = advance
+		}
+
+		func kern = (self, out float) {
+			return self.cell - self.advance
+		}
+	}
+
+	func show = (float a, float b) {
+		Console.write_line("\{a} \{b}")
+	}
+
+	func main = () {
+		const m = Metrics(8.0, 7.5)
+		show(1.0, m.kern())
+		Console.write_line("\{m.kern() * 4.0}")
+	}
+	main()
+	t.expect_output("1.0 0.5\n2.0\n")
+}

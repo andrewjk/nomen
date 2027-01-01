@@ -1,0 +1,38 @@
+import System
+import System::Test
+
+pub func test_values_stepped_through_a_ref_and_two_refs_side_by_side = (ref Tester t) {
+	func next = (ref int seed, int below: below > 0, out int) {
+		seed = (seed * 1103515245 + 12345) % 2147483648
+		return (seed / 65536) % below
+	}
+
+	func roll = (ref int seed, out int) {
+		const a = next(ref seed, 100)
+		const b = next(ref seed, 10)
+		if b == 3 {
+			return a
+		}
+		return a * 10 + next(ref seed, 7)
+	}
+
+	func pair = (ref int a, ref int b, out int) {
+		a += 3
+		b = b * 2 + a
+		a += b
+		b -= 1
+		return a * 1000 + b
+	}
+
+	var seed = 7
+	var total = 0
+	for _ of 0..500 {
+		total += roll(ref seed)
+	}
+	var x = 1
+	var y = 2
+	const first = pair(ref x, ref y)
+	const second = pair(ref x, ref y)
+	Console.write_line("\{seed} \{total} \{first} \{second} \{x} \{y}")
+	t.expect_output("360784964 225567 12007 44028 44 28\n")
+}

@@ -1,0 +1,42 @@
+import System
+import System::Test
+
+pub func test_list_animal_stored_class_not_freed_on_container_destroy = (ref Tester t) {
+	mv struct Animal { var char letter }
+	if true {
+		var list = List<Animal>()
+		list.push(mv Animal('Z'))
+	}
+	Console.write("done\n")
+	t.expect_output("done\n")
+}
+
+pub func test_linkedlist_animal_stored_class_not_freed_on_container_destroy = (ref Tester t) {
+	mv struct Animal { var char letter }
+	if true {
+		var list = LinkedList<Animal>()
+		list.add(mv Animal('Z'))
+	}
+	Console.write("done\n")
+	t.expect_output("done\n")
+}
+
+pub func test_tree_box_animal_stored_element_freed_on_container_destroy = (ref Tester tester) {
+	mv struct Animal { var char letter }
+	if true {
+		var Tree<Box<Animal>> t = Tree<Box<Animal>>()
+		t.add(Box<Animal>(Animal('Z')))
+	}
+	Console.write("done\n")
+	tester.expect_output("done\n")
+}
+
+pub func test_graph_box_animal_stored_element_freed_on_container_destroy = (ref Tester t) {
+	mv struct Animal { var char letter }
+	if true {
+		var Graph<Box<Animal>> g = Graph<Box<Animal>>()
+		g.add_node(Box<Animal>(Animal('Z')))
+	}
+	Console.write("done\n")
+	t.expect_output("done\n")
+}

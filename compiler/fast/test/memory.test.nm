@@ -1,0 +1,1816 @@
+import System
+import System::Test
+
+// behavioral: values read after a vector loop are the last iteration's
+pub func test_behavioral_values_read_after_a_vector_loop_are_the_last = (ref Tester t) {
+	mv struct Box {
+		var int value
+	}
+
+	func get_box = (int x, out Box) {
+		var b = Box(x)
+		if x == 42 {
+			return b
+		}
+		return b
+	}
+	var Box result = get_box(42)
+	Console.write("\{result.value}")
+	t.expect_output("42")
+}
+
+pub func test_assigning_heap_string_to_another_does_not_double_free = (ref Tester tester) {
+	var x = 1
+	var y = 2
+	var string s = x.to_string()
+	var string t = y.to_string()
+	t = s.copy()
+	Console.write(s)
+	Console.write(t)
+	tester.expect_output("11")
+}
+
+pub func test_returning_heap_string_is_not_use_after_free = (ref Tester t) {
+	func make_greeting = (int x, out string) {
+		var string s = x.to_string()
+		return s
+	}
+	var string result = make_greeting(42)
+	Console.write(result)
+	t.expect_output("42")
+}
+
+// reassigning heap string to literal does not free non-heap pointer
+pub func test_reassigning_heap_string_to_literal_does_not_free_non_heap = (ref Tester t) {
+	var x = 42
+	var string s = x.to_string()
+	s = "literal"
+	Console.write(s)
+	t.expect_output("literal")
+}
+
+pub func test_reassigning_heap_string_frees_old_value = (ref Tester t) {
+	var a = 1
+	var b = 2
+	var string s = a.to_string()
+	s = b.to_string()
+	Console.write(s)
+	t.expect_output("2")
+}
+
+pub func test_struct_with_string_field_does_not_leak_on_destroy = (ref Tester t) {
+	mv struct Named {
+		var int id
+		mv string name
+	}
+
+	var id = 1
+	var string name = 42.to_string()
+	var n = Named(id, mv name)
+	Console.write("\{n.id}")
+	t.expect_output("1")
+}
+
+pub func test_break_does_not_leak_heap_string_in_loop_body = (ref Tester t) {
+	var i = 0
+	while i < 3 {
+		var string s = i.to_string()
+		if i == 1 {
+			i += 1
+			break
+		}
+		Console.write(s)
+		i += 1
+	}
+	Console.write("done")
+	t.expect_output("0done")
+}
+
+pub func test_continue_does_not_leak_heap_string_in_loop_body = (ref Tester t) {
+	var i = 0
+	while i < 3 {
+		var string s = i.to_string()
+		i += 1
+		if i == 2 {
+			continue
+		}
+		Console.write(s)
+	}
+	Console.write("done")
+	t.expect_output("02done")
+}
+
+// aliasing heap string via declaration then reassigning original is not UAF
+pub func test_aliasing_heap_string_via_declaration_then_reassigning_original = (ref Tester t) {
+	var string a = 42.to_string()
+	var string b = a.copy()
+	a = "literal"
+	Console.write(b)
+	t.expect_output("42")
+}
+
+// assigning heap string to another variable does not leak old value
+pub func test_assigning_heap_string_to_another_variable_does_not_leak_old = (ref Tester tester) {
+	var string s = 42.to_string()
+	mv string t = s
+	Console.write(t)
+	tester.expect_output("42")
+}
+
+pub func test_break_runs_struct_destroy_in_loop = (ref Tester t) {
+	mv struct Resource {
+		var int handle
+
+		func #destroy = (ref self) {
+			self.handle = -1
+		}
+	}
+
+	var i = 0
+	while i < 3 {
+		var r = Resource(i)
+		if i == 1 {
+			i += 1
+			break
+		}
+		i += 1
+	}
+	Console.write("done")
+	t.expect_output("done")
+}
+
+pub func test_break_runs_struct_destroy_in_loop_checks = (ref Tester t) {
+	mv struct Resource {
+		var int handle
+
+		func #destroy = (ref self) {
+			self.handle = -1
+		}
+	}
+
+	var i = 0
+	while i < 3 {
+		var r = Resource(i)
+		if i == 1 {
+			i += 1
+			break
+		}
+		i += 1
+	}
+	Console.write("done")
+	t.expect_output("done")
+}
+
+pub func test_continue_runs_struct_destroy_in_loop = (ref Tester t) {
+	mv struct Resource {
+		var int handle
+
+		func #destroy = (ref self) {
+			self.handle = -1
+		}
+	}
+
+	var i = 0
+	while i < 3 {
+		var r = Resource(i)
+		i += 1
+		if i == 2 {
+			continue
+		}
+	}
+	Console.write("done")
+	t.expect_output("done")
+}
+
+pub func test_continue_runs_struct_destroy_in_loop_checks = (ref Tester t) {
+	mv struct Resource {
+		var int handle
+
+		func #destroy = (ref self) {
+			self.handle = -1
+		}
+	}
+
+	var i = 0
+	while i < 3 {
+		var r = Resource(i)
+		i += 1
+		if i == 2 {
+			continue
+		}
+	}
+	Console.write("done")
+	t.expect_output("done")
+}
+
+pub func test_assigning_class_to_another_does_not_double_free = (ref Tester tester) {
+	mv struct Box {
+		var int value
+	}
+
+	var s = Box(1)
+	var t = Box(2)
+	t = mv s swap Box(0)
+	Console.write("\{s.value}")
+	Console.write("\{t.value}")
+	tester.expect_output("01")
+}
+
+pub func test_returning_class_is_not_use_after_free = (ref Tester t) {
+	mv struct Box {
+		var int value
+	}
+
+	func make_box = (int x, out Box) {
+		var b = Box(x)
+		return b
+	}
+	var Box result = make_box(42)
+	Console.write("\{result.value}")
+	t.expect_output("42")
+}
+
+pub func test_returning_class_from_nested_scope_frees_old_instance = (ref Tester t) {
+	mv struct Box {
+		var int value
+	}
+
+	func get_box = (int x, out Box) {
+		var b = Box(x)
+		if x == 42 {
+			return b
+		}
+		return b
+	}
+	var Box result = get_box(42)
+	Console.write("\{result.value}")
+	t.expect_output("42")
+}
+
+pub func test_break_does_not_leak_class_in_loop_body = (ref Tester t) {
+	mv struct Box {
+		var int value
+	}
+
+	var i = 0
+	while i < 3 {
+		var b = Box(i)
+		if i == 1 {
+			i += 1
+			break
+		}
+		Console.write("\{b.value}")
+		i += 1
+	}
+	Console.write("done")
+	t.expect_output("0done")
+}
+
+pub func test_continue_does_not_leak_class_in_loop_body = (ref Tester t) {
+	mv struct Box {
+		var int value
+	}
+
+	var i = 0
+	while i < 3 {
+		var b = Box(i)
+		i += 1
+		if i == 2 {
+			continue
+		}
+		Console.write("\{b.value}")
+	}
+	Console.write("done")
+	t.expect_output("02done")
+}
+
+// aliasing class via declaration then reassigning original is not UAF
+pub func test_aliasing_class_via_declaration_then_reassigning_original_is_not = (ref Tester t) {
+	t.expect_error(
+		"mv struct Cell {
+		"  var int value
+		"}
+		"
+		"var Box<Cell> a = Box<Cell>(Cell(42))
+		"ref Box<Cell> b = a
+		"a = Box<Cell>(Cell(99))
+		"Console.write(\"\\{b.value}\")",
+		"borrow_invalidated_mutation",
+		8,
+	)
+}
+
+pub func test_assigning_class_to_another_variable_does_not_leak_old_value = (ref Tester tester) {
+	mv struct Cell {
+		var int value
+	}
+
+	var s = Box<Cell>(Cell(42))
+	ref Box<Cell> t = s
+	Console.write("\{t.value}")
+	tester.expect_output("42")
+}
+
+// reassigning struct from self method call does not double-free buffer
+pub func test_reassigning_struct_from_self_method_call_does_not_double_free = (ref Tester t) {
+	var k = BigInt()
+	k = BigInt(1)
+	var k2 = BigInt()
+	k2 = BigInt(2)
+	k = BigInt(3)
+	var int d = k.to_digit()
+	Console.write(d.to_string())
+	t.expect_output("3")
+}
+
+pub func test_struct_reassignment_in_loop_does_not_double_free_buffer = (ref Tester t) {
+	var k = BigInt()
+	var i = 0
+	while i < 3 {
+		k = BigInt(i)
+		var int d = k.to_digit()
+		Console.write(d.to_string())
+		i += 1
+	}
+	t.expect_output("012")
+}
+
+pub func test_class_field_access_borrow_is_not_destroyed = (ref Tester t) {
+	mv struct Box {
+		var int value
+	}
+
+	mv struct Holder {
+		mv Box box
+	}
+
+	func get_value = (ref Holder h, out int) {
+		var Box b = mv h.box swap Box(0)
+		return b.value
+	}
+
+	var box = Box(42)
+	var h = Holder(mv box)
+	var int v = get_value(ref h)
+	Console.write("\{v}")
+	t.expect_output("42")
+}
+
+// Regression: a function that returns a string it does NOT own — a
+// parameter passed through, a borrow-initialized local, a container
+// `.at(i)` result, or a literal local — handed the caller a non-owned
+// pointer. The C backend strdup's every string return so the caller can
+// free it, but it missed bare-variable/borrow-accessor returns; the
+// aarch64 backend classifies a function as heap-returning via an AST walk,
+// but `value_is_owned_string` treated every non-literal variable as owned.
+// Both crashed (the caller freed a borrowed/static pointer).
+pub func test_returning_a_string_parameter = (ref Tester t) {
+	func echo = (string s, out string) {
+		return s
+	}
+	const string r = echo("hello")
+	Console.write(r)
+	t.expect_output("hello")
+}
+
+pub func test_returning_a_borrow_initialized_local = (ref Tester tester) {
+	func first_or = (List<string> xs, string fallback, out string) {
+		if xs.length > 0 {
+			const string t = xs.at(0)
+			return t
+		}
+		return fallback
+	}
+	var names = List<string>()
+	names.push("zebra")
+	const string r = first_or(names, "none")
+	Console.write(r)
+	tester.expect_output("zebra")
+}
+
+pub func test_returning_a_container_at_directly = (ref Tester t) {
+	func first_or = (List<string> xs, string fallback, out string) {
+		if xs.length > 0 {
+			return xs.at(0)
+		}
+		return fallback
+	}
+	var names = List<string>()
+	names.push("ok")
+	const string r = first_or(names, "none")
+	Console.write(r)
+	t.expect_output("ok")
+}
+
+pub func test_returning_a_literal_local = (ref Tester t) {
+	func label = (int n, out string) {
+		if n > 0 {
+			const pos = "positive"
+			return pos
+		}
+		const zero = "zero"
+		return zero
+	}
+	const string r = label(5)
+	Console.write(r)
+	t.expect_output("positive")
+}
+
+// `s` is an owned heap string (from to_string); returning it transfers
+// ownership to the caller. It must not be strdup'd (that would leak the
+// original) and must not be freed at the callee's scope exit.
+pub func test_returning_an_owned_local_still_does_not_leak_or_double_free = (ref Tester t) {
+	func make_greeting = (int x, out string) {
+		var string s = x.to_string()
+		if x == 42 {
+			return s
+		}
+		return s
+	}
+	var string result = make_greeting(42)
+	Console.write(result)
+	t.expect_output("42")
+}
+
+// Regression for the "Backend divergence: returning a container borrow"
+// follow-up: on the C backend a function returning `xs.at(i)` handed the
+// caller an independent (strdup'd) copy, while the aarch64 backend passed
+// the raw borrow through — tied to the receiver's storage (the result
+// observed later mutations of the source container). The aarch64 backend
+// now normalizes container-borrow returns at the return site (a strdup,
+// mirroring the C backend's boundary-strdup), so both backends hand the
+// caller an owned copy. Pinned by mutating the source container after the
+// call: the result keeps the ORIGINAL element value on both backends
+// (pre-fix aarch64 printed the replacement — the borrow aliased the slot,
+// which `set` frees and refills).
+pub func test_returning_a_container_at_directly_yields_an_independent_copy = (ref Tester t) {
+	func pick = (List<string> xs, out string) {
+		var i = 0
+		if i >= 0 && i < xs.length {
+			return xs.at(i)
+		}
+		return "none"
+	}
+	var names = List<string>()
+	names.push("zebra")
+	const string r = pick(names)
+	var j = 0
+	if j >= 0 && j < names.length {
+		names.set(j, "viper")
+	}
+	Console.write(r)
+	t.expect_output("zebra")
+}
+
+pub func test_returning_a_borrow_initialized_local_yields_an_independent_copy = (ref Tester tester) {
+	func pick_via_local = (List<string> xs, out string) {
+		var i = 0
+		if i >= 0 && i < xs.length {
+			const string t = xs.at(i)
+			return t
+		}
+		return "none"
+	}
+	var names = List<string>()
+	names.push("zebra")
+	const string r = pick_via_local(names)
+	var j = 0
+	if j >= 0 && j < names.length {
+		names.set(j, "viper")
+	}
+	Console.write(r)
+	tester.expect_output("zebra")
+}
+
+// a borrow fallback alongside a container borrow is also normalized
+// The heap classification is whole-function: once ANY return is owned
+// (the `.at` here), the caller frees EVERY result — so the parameter
+// fallback branch must be copied too, not passed through raw.
+pub func test_a_borrow_fallback_alongside_a_container_borrow_is_also = (ref Tester t) {
+	func first_or = (List<string> xs, string fallback, out string) {
+		var i = 0
+		if i >= 0 && i < xs.length {
+			return xs.at(i)
+		}
+		return fallback
+	}
+	var names = List<string>()
+	const string r = first_or(names, "none")
+	Console.write(r)
+	t.expect_output("none")
+}
+
+// returning a container borrow via match yields an independent copy
+pub func test_returning_a_container_borrow_via_match_yields_an_independent = (ref Tester t) {
+	func pick_match = (List<string> xs, int c, out string) {
+		var i = 0
+		if i >= 0 && i < xs.length {
+			return match c {
+				case 1 -> xs.at(i)
+				case _ -> "none"
+			}
+		}
+		return "none"
+	}
+	var names = List<string>()
+	names.push("zebra")
+	const string r = pick_match(names, 1)
+	var j = 0
+	if j >= 0 && j < names.length {
+		names.set(j, "viper")
+	}
+	Console.write(r)
+	t.expect_output("zebra")
+}
+
+// `get` is `ref out`: it lends the slot. A `.copy()` owns its bytes,
+// so the displaced value's free doesn't reach it.
+pub func test_map_string_get_copied_with_copy_outlives_a_set = (ref Tester t) {
+	var m = Map<int, string>()
+	m.set(1, "zebra")
+	const string r = m.get(1).copy()
+	m.set(1, "viper")
+	Console.write(r)
+	t.expect_output("zebra")
+}
+
+pub func test_a_map_string_get_borrow_held_past_a_set_is_rejected = (ref Tester t) {
+	t.expect_error(
+		"var Map<int, string> m = Map<int, string>()
+		"m.set(1, \"zebra\")
+		"const string r = m.get(1)
+		"m.set(1, \"viper\")
+		"Console.write(r)",
+		"borrow_invalidated_mutation",
+		5,
+	)
+}
+
+// `.at`'s own body keeps the borrow: `List<string>.at` is named `at`,
+// one of the call-site borrow accessors, so it does NOT strdup (its
+// callers treat the result as a non-owned borrow and never free it —
+// a copy would leak under the audit detector).
+pub func test_the_accessor_itself_still_returns_a_borrow_no_copy_leaked = (ref Tester t) {
+	var names = List<string>()
+	names.push("zebra")
+	var i = 0
+	if i >= 0 && i < names.length {
+		const string s = names.at(i)
+		Console.write(s)
+	}
+	t.expect_output("zebra")
+}
+
+// Same whole-function rule: `maybe_render` is heap-returning (the
+// to_string branch), so the caller frees EVERY result — the field
+// branch must copy its borrow instead of handing over storage that
+// belongs to the struct (a rodata literal here, which free rejects).
+pub func test_a_field_borrow_return_alongside_a_heap_branch_is_normalized = (ref Tester t) {
+	mv struct Named {
+		mv string name
+	}
+	func maybe_render = (Named n, int c, out string) {
+		if c > 0 {
+			return n.name.copy()
+		}
+		return c.to_string()
+	}
+	var n = Named("ann")
+	const string r = maybe_render(n, 1)
+	Console.write(r)
+	t.expect_output("ann")
+}
+
+// pop transfers ownership across a function boundary (no double-free)
+// Regression for the "RAII double-free when the same class instance is
+// referenced by two lists" roadblock. Previously: `dels.push(src.at(i))`
+// silently compiled and crashed at runtime (SIGABRT) — both lists freed
+// the same class pointer on destroy. The checker now rejects the
+// shared-ownership pattern at compile time (see test/uaf-via-container),
+// and the CORRECT pattern (`pop` to extract ownership) round-trips a
+// class across a function boundary with no leak and no double-free.
+// Items pushed with values 0, 1, 2; popped in reverse; sum is 0+1+2 = 3.
+pub func test_pop_transfers_ownership_across_a_function_boundary_no_double = (ref Tester t) {
+	mv struct Item { var int value = 0 }
+	func fill = (ref List<Item> items, int n) {
+		var i = 0
+		while i < n {
+			var x = Item()
+			x.value = i
+			items.push(mv x)
+			i = i + 1
+		}
+	}
+	func drain = (ref List<Item> src, out List<Item>) {
+		var dst = List<Item>()
+		while src.length > 0 {
+			dst.push(src.pop())
+		}
+		return dst
+	}
+	var units = List<Item>()
+	fill(ref units, 3)
+	var List<Item> moved = drain(ref units)
+	var sum = 0
+	var i = 0
+	while i < moved.length {
+		sum = sum + moved.at(i).value
+		i = i + 1
+	}
+	Console.write("\{sum}")
+	t.expect_output("3")
+}
+
+pub func test_reassigning_struct_variable_frees_old_buffer_data = (ref Tester t) {
+	var a = List<int>()
+	a.push(1)
+	a.push(2)
+	a = List<int>()
+	a.push(3)
+	const int v = a.pop()
+	Console.write("\{v}")
+	t.expect_output("3")
+}
+
+pub func test_early_return_runs_buffer_destroy_and_audit_check = (ref Tester t) {
+	t.expect_compiles(
+		"var List<int> a = List<int>()
+		"a.push(1)
+		"a.push(2)
+		"// A runtime condition: with `if true` the code after the if is
+		"// unreachable and the jump threading pass removes it (and the jump).
+		"if a.length > 1 {
+		"	return
+		"}
+		"a.push(3)",
+	)
+}
+
+pub func test_assigning_struct_frees_old_buffer_data = (ref Tester t) {
+	var a = List<int>()
+	a.push(1)
+	var b = List<int>()
+	b.push(2)
+	b = mv a
+	const int v = b.pop()
+	Console.write("\{v}")
+	t.expect_output("1")
+}
+
+pub func test_returning_local_struct_with_owned_buffer_from_function = (ref Tester t) {
+	func make_list = (out List<int>) {
+		var list = List<int>()
+		list.push(42)
+		return list
+	}
+	var List<int> a = make_list()
+	const int v = a.pop()
+	Console.write("\{v}")
+	t.expect_output("42")
+}
+
+pub func test_class_aliasing_is_allowed_when_spelled_with_ref = (ref Tester t) {
+	mv struct Cell {
+		var int value
+	}
+	mv struct Holder {
+		mv Box<Cell> content
+	}
+	var h1 = Box<Holder>(Holder(mv Box<Cell>(Cell(42))))
+	ref Box<Holder> h2 = h1
+	Console.write("\{h1.content.value}")
+	t.expect_output("42")
+}
+
+pub func test_unspelled_class_aliasing_is_an_error_must_say_ref_mv_copy = (ref Tester t) {
+	t.expect_error(
+		"mv struct Cell {
+		"	var int value
+		"}
+		"mv struct Holder {
+		"	mv Box<Cell> content
+		"}
+		"var Box<Holder> h1 = Box<Holder>(Holder(mv Box<Cell>(Cell(42))))
+		"var Box<Holder> h2 = h1
+		"Console.write(\"\\{h1.content.value}\")",
+		"cannot_copy_owning_value",
+		8,
+	)
+}
+
+pub func test_cannot_assign_mv_field_from_another_owner = (ref Tester t) {
+	t.expect_error(
+		"mv struct Box {
+		"	var int value
+		"}
+		"mv struct Holder {
+		"	mv Box content
+		"}
+		"var Holder h1 = Holder(mv Box(1))
+		"var Holder h2 = Holder(mv Box(2))
+		"h1.content = h2.content",
+		"cannot_copy_owning_field",
+		9,
+	)
+}
+
+pub func test_cannot_mv_out_of_a_borrowed_class_field = (ref Tester t) {
+	t.expect_error(
+		"mv struct Box {
+		"	var int value
+		"}
+		"mv struct Holder {
+		"	mv Box content
+		"}
+		"func rehome = (Holder h1) {
+		"	var Holder h2 = Holder(mv h1.content)
+		"}",
+		"borrowed_parameter_transfer",
+		8,
+	)
+}
+
+pub func test_reading_class_field_from_class_is_allowed = (ref Tester t) {
+	mv struct Box {
+		var int value
+	}
+	mv struct Holder {
+		mv Box content
+	}
+	var h = Holder(mv Box(42))
+	Console.write("\{h.content.value}")
+	t.expect_output("42")
+}
+
+pub func test_cannot_copy_a_struct_that_owns_a_mv_field_by_value = (ref Tester t) {
+	t.expect_error(
+		"mv struct Cell {
+		"	var int value
+		"}
+		"mv struct Holder {
+		"	mv Box<Cell> content
+		"}
+		"var Box<Holder> h1 = Box<Holder>(Holder(mv Box<Cell>(Cell(1))))
+		"var Box<Holder> h2 = h1",
+		"cannot_copy_owning_value",
+		8,
+	)
+}
+
+// a struct whose #destroy frees via a raw block is mv (copy rejected)
+pub func test_a_struct_whose_destroy_frees_via_a_raw_block_is_mv_copy_rejected = (ref Tester t) {
+	t.expect_error(
+		"var Buffer<int> a = Buffer<int>()
+		"var Buffer<int> b = a",
+		"cannot_copy_owning_value",
+		2,
+	)
+}
+
+// ownership is transitive through a struct field (List owns a Buffer)
+pub func test_ownership_is_transitive_through_a_struct_field_list_owns_a = (ref Tester t) {
+	t.expect_error(
+		"var List<int> a = List<int>()
+		"var List<int> b = a",
+		"cannot_copy_owning_value",
+		2,
+	)
+}
+
+pub func test_a_copyable_struct_declaring_destroy_is_rejected_named_fix = (ref Tester t) {
+	t.expect_error(
+		"struct Token {
+		"	var int id
+		"
+		"	func #destroy = (ref self) {
+		"		self.id = 0
+		"	}
+		"}
+		"var Token a = Token(1)",
+		"copyable_with_destroy",
+		1,
+	)
+}
+
+// a #destroy that frees inside a switch case is still mv (copy rejected)
+pub func test_a_destroy_that_frees_inside_a_switch_case_is_still_mv_copy = (ref Tester t) {
+	t.expect_error(
+		"mv struct Filey {
+		"	var int handle
+		"
+		"	func #destroy = (ref self) {
+		"		switch {
+		"			case self.handle != 0 {
+		"				#if META.arch == \"c\" {
+		"					#raw {
+		"						free((void*)self.handle);
+		"					}
+		"				}
+		"			}
+		"		}
+		"	}
+		"}
+		"var Filey a = Filey(1)
+		"var Filey b = a",
+		"cannot_copy_owning_value",
+		17,
+	)
+}
+
+// A destructor requires the single-owner form: `mv b = a` transfers
+// the value, the donor is invalid, and the scope-exit destroy runs
+// exactly once (audit clean).
+pub func test_a_reset_only_destroy_runs_once_on_the_moved_owner = (ref Tester t) {
+	mv struct Token {
+		var int id
+
+		func #destroy = (ref self) {
+			self.id = 0
+		}
+	}
+	var a = Token(7)
+	var Token b = mv a
+	Console.write("\{b.id}")
+	t.expect_output("7")
+}
+
+// declaration `var X b = mv a` transfers ownership (no double-free)
+// b takes the list; a is moved (not freed). Only b is destroyed, so the
+// backing Buffer is freed exactly once (audit clean).
+pub func test_declaration_var_x_b_mv_a_transfers_ownership_no_double_free = (ref Tester t) {
+	var a = List<int>()
+	a.push(1)
+	a.push(2)
+	var List<int> b = mv a
+	const int v = b.pop()
+	Console.write("\{v}")
+	t.expect_output("2")
+}
+
+pub func test_assignment_of_a_mv_struct_requires_mv = (ref Tester t) {
+	t.expect_error(
+		"var List<int> a = List<int>()
+		"var List<int> b = List<int>()
+		"b = a",
+		"cannot_copy_owning_value",
+		3,
+	)
+}
+
+pub func test_class_type_fields_must_use_mv = (ref Tester t) {
+	t.expect_error(
+		"mv struct Inner { var int x }
+		"mv struct Outer { mv Inner child }
+		"var Inner i = Inner(5)
+		"var Outer o = Outer(i)",
+		"cannot_copy_owning_field",
+		4,
+	)
+}
+
+pub func test_returning_a_mv_struct_param_through_a_ref_borrow_is_rejected = (ref Tester t) {
+	t.expect_error(
+		"mv struct Box { var int v }
+		"func borrow = (ref Box b, out Box) {
+		"	return b
+		"}",
+		"cannot_copy_owning_field",
+		3,
+	)
+}
+
+pub func test_using_variable_after_mv_is_rejected = (ref Tester t) {
+	t.expect_error(
+		"mv struct Box { var int v }
+		"mv struct Holder { mv Box held }
+		"var Box b = Box(42)
+		"var Holder h = Holder(mv b)
+		"Console.write(\"\\{b.v}\\n\")",
+		"use_after_mv",
+		5,
+	)
+}
+
+pub func test_interpolating_an_int_valued_expression_renders_its_value = (ref Tester t) {
+	const other = "after"
+	Console.write_line("\{other.length} \{other}")
+	t.expect_output("5 after\n")
+}
+
+pub func test_interpolating_an_int_variable_renders_its_value = (ref Tester t) {
+	const n = 42
+	const other = "x"
+	Console.write_line("\{n} \{other}")
+	t.expect_output("42 x\n")
+}
+
+pub func test_passing_a_boxed_child_to_a_ref_param_does_not_double_free = (ref Tester t) {
+	t.expect_error(
+		"import System
+		"mv struct Node {
+		"	var int value = 0
+		"	mv Box<Node>? child = null
+		"}
+		"
+		"func set_value = (ref Box<Node> n) {
+		"	if n.child != null {
+		"		set_value(ref n.child)
+		"	}
+		"	n.value = 42
+		"}
+		"
+		"pub func main = () {
+		"	var Box<Node> root = Box<Node>(Node())
+		"	root.child = Box<Node>(Node())
+		"	set_value(ref root)
+		"	Console.write(\"\\{root.value}\")
+		"	Console.write(\"\\{root.child.value}\")
+		"}",
+		"variable_may_be_null",
+		19,
+	)
+}
+
+pub func test_recursive_ref_param_over_a_boxed_tree_does_not_corrupt_it = (ref Tester t) {
+	t.expect_error(
+		"import System
+		"mv struct TreeNode {
+		"	var int data = 0
+		"	mv Box<TreeNode>? left = null
+		"	mv Box<TreeNode>? right = null
+		"}
+		"
+		"func fill = (ref Box<TreeNode> node) {
+		"	if node.left != null {
+		"		fill(ref node.left)
+		"	}
+		"	if node.right != null {
+		"		fill(ref node.right)
+		"	}
+		"	node.data = node.data + 1
+		"}
+		"
+		"pub func main = () {
+		"	var Box<TreeNode> a = Box<TreeNode>(TreeNode())
+		"	a.left = Box<TreeNode>(TreeNode())
+		"	a.right = Box<TreeNode>(TreeNode())
+		"	fill(ref a)
+		"	Console.write(\"\\{a.data}\")
+		"	Console.write(\"\\{a.left.data}\")
+		"	Console.write(\"\\{a.right.data}\")
+		"}",
+		"variable_may_be_null",
+		24,
+	)
+}
+
+pub func test_struct_with_destroy_inner_scope_assigned_to_outer_var = (ref Tester t) {
+	mv struct Counter {
+		var int count
+
+		func #destroy = (ref self) {
+			self.count = 0
+		}
+	}
+
+	var c = Counter(0)
+	if 1 == 1 {
+		var inner = Counter(5)
+		c = mv inner
+	}
+	Console.write("\{c.count}")
+	t.expect_output("5")
+}
+
+pub func test_struct_with_destroy_transfers_fields_on_an_mv_move = (ref Tester t) {
+	mv struct Token {
+		var int id
+
+		func #destroy = (ref self) {
+			self.id = 0
+		}
+	}
+
+	var a = Token(1)
+	var Token b = mv a
+	Console.write("\{b.id}")
+	Console.write("\{b.id}")
+	t.expect_output("11")
+}
+
+pub func test_boxed_alias_with_destroy_reads_through_both_names = (ref Tester t) {
+	mv struct Token {
+		var int id
+
+		func #destroy = (ref self) {
+			self.id = 0
+		}
+	}
+
+	var a = Box<Token>(Token(1))
+	ref Box<Token> b = a
+	Console.write("\{a.id}")
+	Console.write("\{b.id}")
+	t.expect_output("11")
+}
+
+pub func test_string_interpolation_frees_malloc_d_buffer = (ref Tester t) {
+	var x = 42
+	Console.write("\{x}")
+	t.expect_output("42")
+}
+
+pub func test_int_to_string_frees_malloc_d_buffer = (ref Tester t) {
+	var string s = 42.to_string()
+	Console.write(s)
+	t.expect_output("42")
+}
+
+pub func test_multiple_interpolations_free_each_buffer = (ref Tester t) {
+	var a = 1
+	var b = 2
+	var c = 3
+	Console.write("\{a}")
+	Console.write("\{b}")
+	Console.write("\{c}")
+	t.expect_output("123")
+}
+
+pub func test_struct_destroy_frees_string_fields = (ref Tester t) {
+	mv struct Named {
+		var int id
+		mv string name
+	}
+
+	var id = 1
+	var n = Named(id, "Alice")
+	Console.write("\{n.id}")
+	t.expect_output("1")
+}
+
+pub func test_inner_scope_string_is_freed = (ref Tester t) {
+	if 1 == 1 {
+		var string s = 42.to_string()
+		Console.write(s)
+	}
+	Console.write("done")
+	t.expect_output("42done")
+}
+
+pub func test_bare_string_literal_does_not_malloc = (ref Tester t) {
+	var x = 42
+	Console.write("ok")
+	t.expect_output("ok")
+}
+
+pub func test_class_interpolation_frees_malloc_d_buffer = (ref Tester t) {
+	mv struct Box {
+		var int value
+	}
+
+	var b = Box(42)
+	Console.write("\{b.value}")
+	t.expect_output("42")
+}
+
+pub func test_multiple_class_instances_free_each_allocation = (ref Tester t) {
+	mv struct Box {
+		var int value
+	}
+
+	var a = Box(1)
+	var b = Box(2)
+	var c = Box(3)
+	Console.write("\{a.value}")
+	Console.write("\{b.value}")
+	Console.write("\{c.value}")
+	t.expect_output("123")
+}
+
+pub func test_array_of_strings_from_to_string_frees_each_element = (ref Tester t) {
+	var parts = Array(1.to_string(), 2.to_string(), 3.to_string())
+	Console.write("\{parts.at(0)}")
+	Console.write("\{parts.at(1)}")
+	Console.write("\{parts.at(2)}")
+	t.expect_output("123")
+}
+
+pub func test_array_of_classes_frees_each_element = (ref Tester t) {
+	mv struct Box {
+		var int value
+	}
+
+	var items = Array(Box(1), Box(2), Box(3))
+	Console.write("\{items.at(0).value}")
+	Console.write("\{items.at(1).value}")
+	Console.write("\{items.at(2).value}")
+	t.expect_output("123")
+}
+
+pub func test_array_of_classes_with_destroy_frees_each_element = (ref Tester t) {
+	mv struct Resource {
+		var int handle
+
+		func #destroy = (ref self) {
+			self.handle = -1
+		}
+	}
+
+	var items = Array(Resource(1), Resource(2))
+	Console.write("\{items.at(0).handle}")
+	Console.write("\{items.at(1).handle}")
+	t.expect_output("12")
+}
+
+pub func test_inner_scope_array_of_strings_is_freed = (ref Tester t) {
+	if 1 == 1 {
+		var parts = Array(42.to_string(), 99.to_string())
+		Console.write("\{parts.at(0)}")
+	}
+	Console.write("done")
+	t.expect_output("42done")
+}
+
+pub func test_inner_scope_array_of_classes_is_freed = (ref Tester t) {
+	mv struct Box {
+		var int value
+	}
+
+	if 1 == 1 {
+		var items = Array(Box(10), Box(20))
+		Console.write("\{items.at(0).value}")
+	}
+	Console.write("done")
+	t.expect_output("10done")
+}
+
+pub func test_for_each_over_string_array_frees_elements = (ref Tester t) {
+	var parts = Array(1.to_string(), 2.to_string())
+	for s of parts {
+		Console.write(s)
+	}
+	t.expect_output("12")
+}
+
+pub func test_for_each_over_class_array_frees_elements = (ref Tester t) {
+	mv struct Box {
+		var int value
+	}
+
+	var items = Array(Box(1), Box(2))
+	for b of items {
+		Console.write("\{b.value}")
+	}
+	t.expect_output("12")
+}
+
+pub func test_break_does_not_leak_array_string_elements_in_loop = (ref Tester t) {
+	var i = 0
+	while i < 3 {
+		var parts = Array(i.to_string())
+		if i == 1 {
+			i += 1
+			break
+		}
+		Console.write("\{parts.at(0)}")
+		i += 1
+	}
+	Console.write("done")
+	t.expect_output("0done")
+}
+
+pub func test_continue_does_not_leak_array_string_elements_in_loop = (ref Tester t) {
+	var i = 0
+	while i < 3 {
+		var parts = Array(i.to_string())
+		i += 1
+		if i == 2 {
+			continue
+		}
+		Console.write("\{parts.at(0)}")
+	}
+	Console.write("done")
+	t.expect_output("02done")
+}
+
+pub func test_struct_field_array_of_strings_frees_elements = (ref Tester t) {
+	mv struct Container {
+		var Array<string> items
+	}
+
+	var c = Container(Array("hello", "world"))
+	Console.write("\{c.items.at(0)}\{c.items.at(1)}")
+	t.expect_output("helloworld")
+}
+
+pub func test_array_of_primitives_does_not_heap_allocate = (ref Tester t) {
+	var nums = Array(1, 2, 3)
+	Console.write("\{nums.at(0)}")
+	Console.write("\{nums.at(1)}")
+	Console.write("\{nums.at(2)}")
+	t.expect_output("123")
+}
+
+// pop() relinquishes the element: the slot is zeroed so the container
+// won't free it, and the popped instance is freed by its own scope.
+pub func test_popped_class_element_is_freed = (ref Tester t) {
+	mv struct Animal { var char letter }
+	if true {
+		var list = List<Animal>()
+		list.push(mv Animal('A'))
+		var Animal a = list.pop()
+		Console.write("\{a.letter}")
+	}
+	Console.write("done\n")
+	t.expect_output("Adone\n")
+}
+
+// A struct that transitively owns heap resources (here List, via its Buffer
+// field) cannot be byte-copied from another variable — both copies would
+// free the same backing data (double-free). This is rejected at compile
+// time; copy with .copy() or transfer ownership with mv.
+pub func test_struct_copy_of_a_container_shares_the_buffer_rejected = (ref Tester t) {
+	t.expect_error(
+		"mv struct Animal { var char letter }
+		"if true {
+		"	var List<Animal> a = List<Animal>()
+		"	a.push(mv Animal('A'))
+		"	var List<Animal> b = a
+		"}
+		"Console.write(\"done\\n\")",
+		"cannot_copy_owning_value",
+		5,
+	)
+}
+
+pub func test_bare_class_construction_not_assigned_is_freed = (ref Tester t) {
+	mv struct Box {
+		var int value
+	}
+
+	Box(42)
+	Console.write("done")
+	t.expect_output("done")
+}
+
+pub func test_bare_class_construction_with_destroy_not_assigned_is_freed = (ref Tester t) {
+	mv struct Resource {
+		var int handle
+
+		func #destroy = (ref self) {
+			self.handle = -1
+		}
+	}
+
+	Resource(7)
+	Console.write("done")
+	t.expect_output("done")
+}
+
+pub func test_bare_function_call_returning_a_class_is_freed = (ref Tester t) {
+	mv struct Box {
+		var int value
+	}
+
+	func make_box = (out Box) {
+		return Box(42)
+	}
+
+	make_box()
+	Console.write("done")
+	t.expect_output("done")
+}
+
+pub func test_bare_method_call_with_owned_return_is_freed = (ref Tester t) {
+	mv struct Box {
+		var int value
+	}
+
+	var list = List<Box>()
+	list.push(mv Box(1))
+	list.pop()
+	Console.write("done")
+	t.expect_output("done")
+}
+
+// Value-struct copy-assignment corners (FOLLOWUP.md): the synthesized
+// deep copy borrows its receiver and returns a fresh value, so the
+// assignment must treat it like a fresh constructor.
+// Freeing the displaced value before the call would strdup freed
+// fields (a use-after-free); never reclaiming it leaked the old
+// value's heap fields.
+pub func test_self_assignment_copy_reclaims_the_displaced_value_after_the_copy = (ref Tester t) {
+	mv struct Pair {
+		mv name = ""
+		var a = 0
+	}
+
+	var p = Pair()
+	p.name = "self"
+	p = p.copy()
+	Console.write("\{p.name} \{p.a}")
+	t.expect_output("self 0")
+}
+
+// copy into a displaced slot reclaims the old value and keeps the new one
+// `var p2 = Pair(); p2 = p1.copy()` — the displaced "world" must be
+// freed and the fresh copy must stay owned by p2 (the variable was
+// spliced from its scope frame, so the copy's heap field leaked).
+pub func test_copy_into_a_displaced_slot_reclaims_the_old_value_and_keeps_the = (ref Tester t) {
+	mv struct Pair {
+		mv name = ""
+		var a = 0
+	}
+
+	var p1 = Pair()
+	p1.name = "hello"
+	p1.a = 7
+	var p2 = Pair()
+	p2.name = "world"
+	p2 = p1.copy()
+	Console.write("\{p2.name} \{p2.a} \{p1.name}")
+	t.expect_output("hello 7 hello")
+}
+
+// The same corners through the List/Map/Set library copy (the container
+// mono is an owning value struct; the copy borrows its receiver and
+// returns a fresh container).
+pub func test_container_copy_into_a_displaced_slot_is_audit_clean = (ref Tester t) {
+	var l1 = List<int>()
+	l1.push(1)
+	l1.push(2)
+	var l2 = List<int>()
+	l2.push(9)
+	l2 = l1.copy()
+	Console.write("\{l2.length} \{l1.length}")
+	t.expect_output("2 2")
+}
+
+pub func test_container_self_assignment_copy_is_audit_clean = (ref Tester t) {
+	var l = List<int>()
+	l.push(7)
+	l = l.copy()
+	Console.write("\{l.length}")
+	t.expect_output("1")
+}
+
+pub func test_boxed_recursive_tree_stores_traverses_and_frees_completely = (ref Tester tester) {
+	mv struct TreeNode {
+		mv Box<TreeNode>? left = null
+		mv Box<TreeNode>? right = null
+	}
+
+	func create_tree = (int depth, out TreeNode) {
+		var node = TreeNode()
+		if depth > 0 {
+			node.left = Box<TreeNode>(create_tree(depth - 1))
+			node.right = Box<TreeNode>(create_tree(depth - 1))
+		}
+		return node
+	}
+
+	func check_tree = (ref Box<TreeNode> node, out int) {
+		var sum = 1
+		if node.left != null {
+			sum = sum + check_tree(ref node.left)
+		}
+		if node.right != null {
+			sum = sum + check_tree(ref node.right)
+		}
+		return sum
+	}
+
+	var t = Box<TreeNode>(create_tree(3))
+	Console.write("\{check_tree(ref t)}\n")
+	tester.expect_output("15\n")
+}
+
+pub func test_not_moved_iterations_free_the_loop_local_string = (ref Tester t) {
+	func build_status = (int i, out string) {
+		if i < 3 {
+			return "same".to_string()
+		}
+		return "changed".to_string()
+	}
+
+	func main = () {
+		var prev = ""
+		var i = 0
+		while i < 5 {
+			const string polled = build_status(i)
+			if polled != prev {
+				prev = mv polled
+			}
+			i += 1
+		}
+		Console.write_line("prev=\{prev}")
+	}
+	main()
+	t.expect_output("prev=changed\n")
+}
+
+// A string-returning call used as a RECEIVER (`f().to_lowercase()`) is an
+// owned temp: the C backend strdup's every string return, and the aarch64
+// heap-returning classification marks the pair owned. The call site must
+// free it after the chained method consumes it — the C backend wraps the
+// call in a free-after-use statement expression, the aarch64 backend frees
+// the spilled receiver pair (frees_string_receiver). Before both fixes the
+// temp leaked on every chained call (the allmark sanitizer's per-node
+// tag/attribute checks made this ~44k allocations per suite run).
+pub func test_string_method_on_a_call_result_receiver_is_freed = (ref Tester t) {
+	func make_string = (out string) {
+		return "HELLO"
+	}
+	var string name = make_string().to_lowercase()
+	Console.write_line(name)
+	t.expect_output("hello\n")
+}
+
+pub func test_string_method_on_an_accessor_temp_receiver_is_freed = (ref Tester t) {
+	func make_list = (out List<string>) {
+		var list = List<string>()
+		list.push("HELLO")
+		return list
+	}
+	var list = make_list()
+	var string name = list.at_or_panic(0).to_lowercase()
+	Console.write_line(name)
+	t.expect_output("hello\n")
+}
+
+// A scope holding ANY class-typed local takes the anchor-slot cleanup walk
+// (emit_destroy_for_scope's heap_slots branch) — which was missing the
+// heap_array_vars arm entirely, leaking every hoisted heap `Array<T>`
+// literal (and its owned string elements) in that scope. The no-anchor
+// walk always had the arm, so the leak only fired when a class local
+// shared the scope with an array literal.
+pub func test_array_literal_temp_frees_in_a_scope_with_a_class_anchor = (ref Tester t) {
+	mv struct Holder {
+		mv items = List<string>()
+	}
+
+	func count_of = (Array<string> names, out int) {
+		return names.length
+	}
+
+	var h = Holder()
+	var count = count_of(["a", "b", "c"])
+	Console.write_line(count.to_string())
+	t.expect_output("3\n")
+}
+
+// `arr.at(i)` inside `while i <= arr.length` lets i reach
+// `arr.length` (an out-of-bounds index; valid indices are
+// 0..length-1). The verifier must NOT treat the inclusive
+// `i <= arr.length` bound as satisfying the strict
+// `i < arr.length` constraint.
+pub func test_read_past_the_last_element_is_rejected = (ref Tester t) {
+	t.expect_error(
+		"var arr = Array(10, 20, 30)
+		"var int i = 0
+		"while i <= arr.length {
+		"    Console.write(\"\\{arr.at(i)} \")
+		"    i = i + 1
+		"}
+		"Console.write(\"\\nDONE\")",
+		"parameter_constraint_not_verified",
+		4,
+	)
+}
+
+pub func test_write_past_the_last_element_memory_corruption_is_rejected = (ref Tester t) {
+	t.expect_error(
+		"var arr = Array(10, 20, 30)
+		"var int i = 0
+		"while i <= arr.length {
+		"    arr.set(i, 99)
+		"    i = i + 1
+		"}
+		"Console.write(\"\\nDONE\")",
+		"parameter_constraint_not_verified",
+		4,
+	)
+}
+
+// `for i of 0 .. arr.length + 1` makes the loop's upper bound
+// numerically exceed the container length, so the `i < arr.length`
+// constraint is provably unsatisfiable and the access is rejected.
+pub func test_for_i_of_0_arr_length_1_is_rejected = (ref Tester t) {
+	t.expect_error(
+		"var arr = Array(10, 20, 30)
+		"for i of 0 .. arr.length + 1 {
+		"    Console.write(\"\\{arr.at(i)} \")
+		"}
+		"Console.write(\"\\nDONE\")",
+		"parameter_constraint_not_verified",
+		3,
+	)
+}
+
+// An explicit `if i < arr.length` (or `if n < arr.length`) gives the
+// verifier the strict `i < arr.length` bound it needs, so the access
+// is accepted. These document the intended escape hatch for runtime
+// (unverifiable) loop bounds -- once unverifiable index constraints
+// are themselves rejected (see known gap below), guarding is how the
+// programmer satisfies the check.
+pub func test_if_i_arr_length_inside_the_loop = (ref Tester t) {
+	var arr = Array(10, 20, 30)
+	var n = 10
+	for i of 0 .. n {
+		if i < arr.length {
+			Console.write("\{arr.at(i)} ")
+		}
+	}
+	Console.write("\nDONE")
+	t.expect_output("10 20 30 \nDONE")
+}
+
+pub func test_if_n_arr_length_once_outside_the_loop = (ref Tester t) {
+	var arr = Array(10, 20, 30)
+	var n = 10
+	if n < arr.length {
+		for i of 0 .. n {
+			Console.write("\{arr.at(i)} ")
+		}
+	}
+	Console.write("\nDONE")
+	t.expect_output("\nDONE")
+}
+
+pub func test_length_should_be_rejected_requires_guard = (ref Tester t) {
+	t.expect_error(
+		"var arr = Array(10, 20, 30)
+		"var int n = 10
+		"for i of 0 .. n {
+		"    Console.write(\"\\{arr.at(i)} \")
+		"}
+		"Console.write(\"\\nDONE\")",
+		"parameter_constraint_not_verified",
+		4,
+	)
+}
+
+pub func test_if_else_reassigning_i_to_oob_value_is_rejected = (ref Tester t) {
+	t.expect_error(
+		"var arr = Array(10, 20, 30)
+		"var int i = 0
+		"var int cond = 1
+		"if cond == 1 {
+		"	i = 100
+		"} else {
+		"	i = 0
+		"}
+		"Console.write(\"\\{arr.at(i)}\")",
+		"parameter_constraint_not_satisfied",
+		9,
+	)
+}
+
+pub func test_single_if_reassigning_i_to_oob_value_is_rejected = (ref Tester t) {
+	t.expect_error(
+		"var arr = Array(10, 20, 30)
+		"var int i = 0
+		"var int cond = 1
+		"if cond == 1 {
+		"	i = 100
+		"}
+		"Console.write(\"\\{arr.at(i)}\")",
+		"parameter_constraint_not_satisfied",
+		7,
+	)
+}
+
+pub func test_both_branches_keep_i_in_range_is_accepted = (ref Tester t) {
+	var arr = Array(10, 20, 30)
+	var i = 0
+	var cond = 1
+	if cond == 1 {
+		i = 1
+	} else {
+		i = 2
+	}
+	Console.write("\{arr.at(i)}")
+	t.expect_output("20")
+}
+
+pub func test_switch_case_reassigning_i_to_oob_value_is_rejected = (ref Tester t) {
+	t.expect_error(
+		"var arr = Array(10, 20, 30)
+		"var int i = 0
+		"switch {
+		"	case i < 5 {
+		"		i = 100
+		"	}
+		"	case _ {
+		"		i = 0
+		"	}
+		"}
+		"Console.write(\"\\{arr.at(i)}\")",
+		"parameter_constraint_not_satisfied",
+		11,
+	)
+}
+
+pub func test_direct_field_access_assignment_requires_mv_swap = (ref Tester t) {
+	t.expect_error(
+		"mv struct Box { var int v }
+		"mv struct Holder { mv Box c }
+		"var Holder h = Holder(mv Box(1))
+		"var Box b = Box(0)
+		"b = h.c",
+		"cannot_copy_owning_field",
+		5,
+	)
+}
+
+pub func test_field_extraction_is_a_swap_transfer_moving_it_onward_composes = (ref Tester t) {
+	mv struct Box { var int v }
+	mv struct Pair {
+		mv Box a
+		mv Box b
+	}
+	var stolen = Box(0)
+	if true {
+		var p = Pair(mv Box(1), mv Box(2))
+		var Box tmp = mv p.a swap Box(0)
+		stolen = mv tmp
+	}
+	Console.write("\{stolen.v}\n")
+	t.expect_output("1\n")
+}
+
+pub func test_returning_a_field_read_by_value_is_rejected_copy_of_a_mv_field = (ref Tester t) {
+	t.expect_error(
+		"mv struct Box { var int v }
+		"mv struct Holder { mv Box c }
+		"func getc = (ref Holder h, out Box) {
+		"    return h.c
+		"}
+		"pub func main = () {
+		"    var Box b = Box(0)
+		"    if true {
+		"        var Holder h = Holder(mv Box(5))
+		"        b = getc(ref h)
+		"    }
+		"    Console.write(\"\\{b.v}\\n\")
+		"}",
+		"cannot_copy_owning_field",
+		4,
+	)
+}
+
+pub func test_in_scope_extraction_with_a_swap_is_allowed = (ref Tester t) {
+	mv struct Box { var int v }
+	mv struct Holder { mv Box c }
+	var h = Holder(mv Box(1))
+	var Box b = mv h.c swap Box(0)
+	Console.write("\{b.v}\n")
+	t.expect_output("1\n")
+}
+
+pub func test_container_element_reads_are_owned_copies_escape_is_impossible = (ref Tester t) {
+	mv struct Animal { var char letter }
+	var cur = Animal(' ')
+	if true {
+		var list = List<Animal>()
+		list.push(mv Animal('Z'))
+		if list.length > 0 {
+			cur = list.at_or_panic(0)
+		}
+	}
+	Console.write("\{cur.letter}\n")
+	t.expect_output("Z\n")
+}
+
+pub func test_constructor_and_static_factory_returns_are_owned_escapable = (ref Tester t) {
+	mv struct Box { var int v }
+	func mk = (out Box) {
+		return Box(7)
+	}
+	var Box b
+	if true {
+		b = mk()
+	}
+	Console.write("\{b.v}\n")
+	t.expect_output("7\n")
+}
+
+pub func test_extracted_instance_stays_valid_across_owner_reassignment = (ref Tester t) {
+	mv struct Box { var int v }
+	mv struct Holder { mv Box c }
+	var h = Holder(mv Box(1))
+	var Box b = mv h.c swap Box(0)
+	h = Holder(mv Box(2))
+	Console.write("\{b.v}\n")
+	t.expect_output("1\n")
+}
+
+// The replacement anchors in h's declaration frame, so it isn't freed
+// at each iteration's scope exit; h holds the last value (5), audit
+// balanced (old instances reclaimed at scope exit).
+pub func test_class_reassignment_inside_a_loop_keeps_the_live_instance = (ref Tester t) {
+	mv struct Box { var int v }
+	mv struct Holder { mv Box c }
+	var h = Holder(mv Box(0))
+	var i = 1
+	while i <= 5 {
+		var tmp = Box(i)
+		h = Holder(mv tmp)
+		i = i + 1
+	}
+	Console.write("\{h.c.v}\n")
+	t.expect_output("5\n")
+}
+
+pub func test_member_access_copy_of_a_mv_struct_is_rejected = (ref Tester t) {
+	t.expect_error(
+		"struct Pair {
+		"	mv List<int> first = List<int>()
+		"}
+		"func take = (ref Pair p) {
+		"	var List<int> leak = p.first
+		"}",
+		"copyable_owns_memory",
+		1,
+	)
+}
+
+pub func test_member_access_copy_of_a_mv_struct_buffer_is_rejected = (ref Tester t) {
+	t.expect_error(
+		"mv struct Holder {
+		"	mv Buffer<int> buf = Buffer<int>()
+		"}
+		"func take = (ref Holder h) {
+		"	var Buffer<int> leak = h.buf
+		"}",
+		"cannot_copy_owning_value",
+		5,
+	)
+}
+
+pub func test_mv_out_of_a_field_without_a_swap_is_rejected = (ref Tester t) {
+	t.expect_error(
+		"mv struct Holder {
+		"	mv Buffer<int> buf = Buffer<int>()
+		"}
+		"func take = (ref Holder h) {
+		"	var Buffer<int> leak = mv h.buf
+		"}",
+		"lent_value_moved",
+		4,
+	)
+}
+
+pub func test_mv_out_of_a_field_with_a_swap_is_allowed = (ref Tester t) {
+	t.expect_compiles(
+		"mv struct Holder {
+		"	mv Buffer<int> buf = Buffer<int>()
+		"}
+		"func take = (ref Holder h) {
+		"	var Buffer<int> old = mv h.buf swap Buffer<int>()
+		"}",
+	)
+}
+
+pub func test_using_a_variable_after_it_is_moved_out_is_rejected = (ref Tester t) {
+	t.expect_error(
+		"var List<int> a = List<int>()
+		"a.push(1)
+		"var List<int> b = mv a
+		"a.push(2)",
+		"use_after_mv",
+		4,
+	)
+}
+
+pub func test_a_moved_variable_is_revalidated_by_reassignment = (ref Tester t) {
+	t.expect_compiles(
+		"var List<int> a = List<int>()
+		"a.push(1)
+		"var List<int> b = mv a
+		"a = List<int>()
+		"a.push(2)",
+	)
+}
+
+pub func test_swapping_a_mv_struct_variable_revalidates_the_source = (ref Tester t) {
+	var a = List<int>()
+	a.push(1)
+	var b = List<int>()
+	b = mv a swap List<int>()
+	const int v = b.pop()
+	Console.write("\{v}")
+	t.expect_output("1")
+}
+
+pub func test_moderate_repetition_produces_the_right_length = (ref Tester t) {
+	const string big = "ab" * 50000
+	Console.write("\{big.length}\n")
+	t.expect_output("100000\n")
+}
+
+pub func test_single_char_repetition_length_is_exact = (ref Tester t) {
+	const string big = "x" * 12345
+	Console.write("\{big.length}\n")
+	t.expect_output("12345\n")
+}

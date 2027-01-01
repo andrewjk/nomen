@@ -1,0 +1,1776 @@
+import System
+import System::Test
+import System::Text
+
+pub func test_at_least_zero = (ref Tester t) {
+	t.expect_compiles(
+		"import System
+		"
+		"struct R {
+		"	var int pos: pos >= 0
+		"}
+		"func f = (ref R r, int[] xs, int n, out int) {
+		"
+		"	if r.pos < xs.length { return xs.at(r.pos) }
+		"	return 0
+		"}
+		"
+		"pub func main = () {
+		"}",
+	)
+}
+
+pub func test_the_other_way_round = (ref Tester t) {
+	t.expect_compiles(
+		"import System
+		"
+		"struct R {
+		"	var int pos: 0 <= pos
+		"}
+		"func f = (ref R r, int[] xs, int n, out int) {
+		"
+		"	if r.pos < xs.length { return xs.at(r.pos) }
+		"	return 0
+		"}
+		"
+		"pub func main = () {
+		"}",
+	)
+}
+
+pub func test_one_of_several = (ref Tester t) {
+	t.expect_compiles(
+		"import System
+		"
+		"struct R {
+		"	var int pos: pos < 9 && pos > 0
+		"}
+		"func f = (ref R r, int[] xs, int n, out int) {
+		"
+		"	if r.pos < xs.length { return xs.at(r.pos) }
+		"	return 0
+		"}
+		"
+		"pub func main = () {
+		"}",
+	)
+}
+
+pub func test_a_const_field = (ref Tester t) {
+	t.expect_compiles(
+		"import System
+		"
+		"struct R {
+		"	const int pos: pos >= 0
+		"}
+		"func f = (ref R r, int[] xs, int n, out int) {
+		"
+		"	if r.pos < xs.length { return xs.at(r.pos) }
+		"	return 0
+		"}
+		"
+		"pub func main = () {
+		"}",
+	)
+}
+
+pub func test_less_than_its_least_value = (ref Tester t) {
+	t.expect_compiles(
+		"import System
+		"
+		"struct R {
+		"	var int pos: pos >= 2
+		"}
+		"func f = (R r, int[] xs, out int) {
+		"	if r.pos < xs.length { return xs.at(r.pos - 2) }
+		"	return 0
+		"}
+		"
+		"pub func main = () {
+		"}",
+	)
+}
+
+pub func test_through_a_local = (ref Tester t) {
+	t.expect_compiles(
+		"import System
+		"
+		"struct R {
+		"	var int pos: pos >= 0
+		"}
+		"func f = (ref R r, int[] xs, int n, out int) {
+		"	const p = r.pos
+		"	if p < xs.length { return xs.at(p) }
+		"	return 0
+		"}
+		"
+		"pub func main = () {
+		"}",
+	)
+}
+
+pub func test_after_a_write = (ref Tester t) {
+	t.expect_compiles(
+		"import System
+		"
+		"struct R {
+		"	var int pos: pos >= 0
+		"}
+		"func f = (ref R r, int[] xs, int n, out int) {
+		"	if n >= 0 { r.pos = n }
+		"	if r.pos < xs.length { return xs.at(r.pos) }
+		"	return 0
+		"}
+		"
+		"pub func main = () {
+		"}",
+	)
+}
+
+pub func test_of_a_field_s_field = (ref Tester t) {
+	t.expect_compiles(
+		"import System
+		"
+		"struct R {
+		"	var int pos: pos >= 0
+		"}
+		"func f = (ref R r, int[] xs, int n, out int) {
+		"
+		"	if r.pos < xs.length { return xs.at(r.pos) }
+		"	return 0
+		"}
+		"struct Q {
+		"	var R r
+		"}
+		"func g = (Q q, int[] xs, out int) {
+		"	if q.r.pos < xs.length { return xs.at(q.r.pos) }
+		"	return 0
+		"}
+		"
+		"pub func main = () {
+		"}",
+	)
+}
+
+pub func test_in_its_own_method = (ref Tester t) {
+	t.expect_compiles(
+		"import System
+		"
+		"struct R {
+		"	var int pos: pos >= 0
+		"	func read = (self, int[] xs, out int) {
+		"		if self.pos < xs.length { return xs.at(self.pos) }
+		"		return 0
+		"	}
+		"}
+		"
+		"pub func main = () {
+		"}",
+	)
+}
+
+pub func test_in_a_generic_struct = (ref Tester t) {
+	t.expect_compiles(
+		"import System
+		"
+		"struct R<T> {
+		"	var int pos: pos >= 0
+		"	var T t
+		"}
+		"func f = (R<int> r, int[] xs, out int) {
+		"	if r.pos < xs.length { return xs.at(r.pos) }
+		"	return 0
+		"}
+		"
+		"pub func main = () {
+		"}",
+	)
+}
+
+pub func test_against_another_field = (ref Tester t) {
+	t.expect_compiles(
+		"import System
+		"
+		"struct R {
+		"	var int low: low >= 0
+		"	var int pos: pos >= low
+		"}
+		"func f = (ref R r, int[] xs, int n, out int) {
+		"
+		"	if r.pos < xs.length { return xs.at(r.pos) }
+		"	return 0
+		"}
+		"
+		"pub func main = () {
+		"}",
+	)
+}
+
+pub func test_not_from_no_constraint = (ref Tester t) {
+	t.expect_error(
+		"import System
+		"
+		"struct R {
+		"	var int pos
+		"}
+		"func f = (ref R r, int[] xs, int n, out int) {
+		"
+		"	if r.pos < xs.length { return xs.at(r.pos) }
+		"	return 0
+		"}
+		"
+		"pub func main = () {
+		"}",
+		"parameter_constraint_not_verified",
+		8,
+	)
+}
+
+pub func test_not_from_another_field_s = (ref Tester t) {
+	t.expect_error(
+		"import System
+		"
+		"struct R {
+		"	var int pos
+		"	var int other: other >= 0
+		"}
+		"func f = (ref R r, int[] xs, int n, out int) {
+		"
+		"	if r.pos < xs.length { return xs.at(r.pos) }
+		"	return 0
+		"}
+		"
+		"pub func main = () {
+		"}",
+		"parameter_constraint_not_verified",
+		9,
+	)
+}
+
+pub func test_not_from_one_that_allows_less = (ref Tester t) {
+	t.expect_error(
+		"import System
+		"
+		"struct R {
+		"	var int pos: pos >= -1
+		"}
+		"func f = (ref R r, int[] xs, int n, out int) {
+		"
+		"	if r.pos < xs.length { return xs.at(r.pos) }
+		"	return 0
+		"}
+		"
+		"pub func main = () {
+		"}",
+		"parameter_constraint_not_verified",
+		8,
+	)
+}
+
+pub func test_not_from_less_than_its_least_value = (ref Tester t) {
+	t.expect_error(
+		"import System
+		"
+		"struct R {
+		"	var int pos: pos >= 0
+		"}
+		"func f = (ref R r, int[] xs, int n, out int) {
+		"
+		"	if r.pos - 1 < xs.length { return xs.at(r.pos - 1) }
+		"	return 0
+		"}
+		"
+		"pub func main = () {
+		"}",
+		"parameter_constraint_not_verified",
+		8,
+	)
+}
+
+pub func test_not_from_either_of_two = (ref Tester t) {
+	t.expect_error(
+		"import System
+		"
+		"struct R {
+		"	var int pos: pos >= 0 || pos == -5
+		"}
+		"func f = (ref R r, int[] xs, int n, out int) {
+		"
+		"	if r.pos < xs.length { return xs.at(r.pos) }
+		"	return 0
+		"}
+		"
+		"pub func main = () {
+		"}",
+		"parameter_constraint_not_verified",
+		8,
+	)
+}
+
+pub func test_not_from_against_a_field_that_may_be_less = (ref Tester t) {
+	t.expect_error(
+		"import System
+		"
+		"struct R {
+		"	var int low
+		"	var int pos: pos >= low
+		"}
+		"func f = (ref R r, int[] xs, int n, out int) {
+		"
+		"	if r.pos < xs.length { return xs.at(r.pos) }
+		"	return 0
+		"}
+		"
+		"pub func main = () {
+		"}",
+		"parameter_constraint_not_verified",
+		9,
+	)
+}
+
+pub func test_not_from_negated = (ref Tester t) {
+	t.expect_error(
+		"import System
+		"
+		"struct R {
+		"	var int pos: !(pos >= 0)
+		"}
+		"func f = (ref R r, int[] xs, int n, out int) {
+		"
+		"	if r.pos < xs.length { return xs.at(r.pos) }
+		"	return 0
+		"}
+		"
+		"pub func main = () {
+		"}",
+		"parameter_constraint_not_satisfied",
+		8,
+	)
+}
+
+pub func test_a_callee_s_own_self_doesn_t_lend_its_constraint = (ref Tester t) {
+	t.expect_error(
+		"import System
+		"
+		"struct In {
+		"	var int pos
+		"	func read = (self, int[] xs, out int) {
+		"		if self.pos < xs.length { return xs.at(self.pos) }
+		"		return 0
+		"	}
+		"}
+		"struct Out {
+		"	var int pos: pos >= 0
+		"	var In inner
+		"	func read = (self, int[] xs, out int) => self.inner.read(xs)
+		"}
+		"
+		"pub func main = () {
+		"}",
+		"parameter_constraint_not_verified",
+		6,
+	)
+}
+
+// a callee's own `self` doesn't lend its constraint
+pub func test_a_callee_s_own_self_doesn_t_lend_its_constraint_2 = (ref Tester t) {
+	t.expect_compiles(
+		"import System
+		"
+		"struct In {
+		"	var int pos: pos >= 0
+		"	func read = (self, int[] xs, out int) {
+		"		if self.pos < xs.length { return xs.at(self.pos) }
+		"		return 0
+		"	}
+		"}
+		"struct Out {
+		"	var int pos: pos >= 0
+		"	var In inner
+		"	func read = (self, int[] xs, out int) => self.inner.read(xs)
+		"}
+		"
+		"pub func main = () {
+		"}",
+	)
+}
+
+pub func test_a_divisor = (ref Tester t) {
+	t.expect_compiles(
+		"import System
+		"
+		"struct R {
+		"	var int n: n > 0
+		"	var int m
+		"}
+		"func f = (R r, int k, out int) {
+		"
+		"	return k / r.n
+		"}
+		"
+		"pub func main = () {
+		"}",
+	)
+}
+
+// a divisor
+pub func test_a_divisor_2 = (ref Tester t) {
+	t.expect_compiles(
+		"import System
+		"
+		"struct R {
+		"	var int n: n != 0
+		"	var int m
+		"}
+		"func f = (R r, int k, out int) {
+		"
+		"	return k / r.n
+		"}
+		"
+		"pub func main = () {
+		"}",
+	)
+}
+
+// a divisor
+pub func test_a_divisor_3 = (ref Tester t) {
+	t.expect_compiles(
+		"import System
+		"
+		"struct R {
+		"	var int n: n < 0
+		"	var int m
+		"}
+		"func f = (R r, int k, out int) {
+		"
+		"	return k / r.n
+		"}
+		"
+		"pub func main = () {
+		"}",
+	)
+}
+
+// a divisor
+pub func test_a_divisor_4 = (ref Tester t) {
+	t.expect_compiles(
+		"import System
+		"
+		"struct R {
+		"	var int n: n > 0
+		"	var int m
+		"}
+		"func f = (R r, int k, out int) {
+		"	const n = r.n
+		"	return k / n
+		"}
+		"
+		"pub func main = () {
+		"}",
+	)
+}
+
+// a divisor
+pub func test_a_divisor_5 = (ref Tester t) {
+	t.expect_error(
+		"import System
+		"
+		"struct R {
+		"	var int n: n >= 0
+		"	var int m
+		"}
+		"func f = (R r, int k, out int) {
+		"
+		"	return k / r.n
+		"}
+		"
+		"pub func main = () {
+		"}",
+		"parameter_constraint_not_verified",
+		9,
+	)
+}
+
+// a divisor
+pub func test_a_divisor_6 = (ref Tester t) {
+	t.expect_error(
+		"import System
+		"
+		"struct R {
+		"	var int n: n != 1
+		"	var int m
+		"}
+		"func f = (R r, int k, out int) {
+		"
+		"	return k / r.n
+		"}
+		"
+		"pub func main = () {
+		"}",
+		"parameter_constraint_not_verified",
+		9,
+	)
+}
+
+// a divisor
+pub func test_a_divisor_7 = (ref Tester t) {
+	t.expect_error(
+		"import System
+		"
+		"struct R {
+		"	var int n: n > 0
+		"	var int m
+		"}
+		"func f = (R r, int k, out int) {
+		"
+		"	return k / (r.n - 1)
+		"}
+		"
+		"pub func main = () {
+		"}",
+		"parameter_constraint_not_verified",
+		9,
+	)
+}
+
+// a divisor
+pub func test_a_divisor_8 = (ref Tester t) {
+	t.expect_error(
+		"import System
+		"
+		"struct R {
+		"	var int n: n > 0
+		"	var int m
+		"}
+		"func f = (R r, int k, out int) {
+		"	var n = r.n
+		"	n -= 1
+		"	return k / n
+		"}
+		"
+		"pub func main = () {
+		"}",
+		"parameter_constraint_not_verified",
+		10,
+	)
+}
+
+pub func test_a_guard_on_one_field_says_nothing_of_another = (ref Tester t) {
+	t.expect_compiles(
+		"import System
+		"
+		"struct R {
+		"	var int n
+		"	var int m
+		"}
+		"func f = (R r, int k, out int) {
+		"	if r.n != 0 { return k / r.n }
+		"	return 0
+		"}
+		"
+		"pub func main = () {
+		"}",
+	)
+}
+
+// a guard on one field says nothing of another
+pub func test_a_guard_on_one_field_says_nothing_of_another_2 = (ref Tester t) {
+	t.expect_compiles(
+		"import System
+		"
+		"struct R {
+		"	var int n
+		"	var int m
+		"}
+		"func f = (R r, int k, out int) {
+		"	if r.n > 0 { return k / (r.n) }
+		"	return 0
+		"}
+		"
+		"pub func main = () {
+		"}",
+	)
+}
+
+// a guard on one field says nothing of another
+pub func test_a_guard_on_one_field_says_nothing_of_another_3 = (ref Tester t) {
+	t.expect_error(
+		"import System
+		"
+		"struct R {
+		"	var int n
+		"	var int m
+		"}
+		"func f = (R r, int k, out int) {
+		"	if r.n != 0 { return k / r.m }
+		"	return 0
+		"}
+		"
+		"pub func main = () {
+		"}",
+		"parameter_constraint_not_verified",
+		8,
+	)
+}
+
+// a guard on one field says nothing of another
+pub func test_a_guard_on_one_field_says_nothing_of_another_4 = (ref Tester t) {
+	t.expect_error(
+		"import System
+		"
+		"struct R {
+		"	var int n
+		"	var int m
+		"}
+		"func f = (R r, int k, out int) {
+		"	if r.n > 0 { return k / r.m }
+		"	return 0
+		"}
+		"
+		"pub func main = () {
+		"}",
+		"parameter_constraint_not_verified",
+		8,
+	)
+}
+
+// a guard on one field says nothing of another
+pub func test_a_guard_on_one_field_says_nothing_of_another_5 = (ref Tester t) {
+	t.expect_error(
+		"import System
+		"
+		"struct R {
+		"	var int n
+		"	var int m
+		"}
+		"func f = (R r, int k, out int) {
+		"	if r.n > 0 { return k / (r.m) }
+		"	return 0
+		"}
+		"
+		"pub func main = () {
+		"}",
+		"parameter_constraint_not_verified",
+		8,
+	)
+}
+
+pub func test_a_generic_struct_s_constructor_checks_its_arguments = (ref Tester t) {
+	t.expect_error(
+		"import System
+		"
+		"struct R<T> {
+		"	var int pos: pos >= 0
+		"	var T t
+		"}
+		"func f = (int n) {
+		"	const r = R<int>(n, 1)
+		"}
+		"
+		"pub func main = () {
+		"}",
+		"constraint_not_verified",
+		8,
+	)
+}
+
+// a generic struct's constructor checks its arguments
+pub func test_a_generic_struct_s_constructor_checks_its_arguments_2 = (ref Tester t) {
+	t.expect_error(
+		"import System
+		"
+		"struct R<T> {
+		"	var int pos: pos >= 0
+		"	var T t
+		"}
+		"func f = (int n) {
+		"	const r = R<int>(t = 1, pos = n)
+		"}
+		"
+		"pub func main = () {
+		"}",
+		"constraint_not_verified",
+		8,
+	)
+}
+
+// a generic struct's constructor checks its arguments
+pub func test_a_generic_struct_s_constructor_checks_its_arguments_3 = (ref Tester t) {
+	t.expect_compiles(
+		"import System
+		"
+		"struct R<T> {
+		"	var int pos: pos >= 0
+		"	var T t
+		"}
+		"func f = (int n) {
+		"	if n >= 0 { const r = R<int>(n, 1) }
+		"}
+		"
+		"pub func main = () {
+		"}",
+	)
+}
+
+pub func test_accepted_self_pos_1 = (ref Tester t) {
+	t.expect_compiles(
+		"import System
+		"
+		"struct R {
+		"	var int other
+		"	var int pos: pos > 0
+		"	func show = (self, out int) => self.pos
+		"	func setup = (ref self) {
+		"		self.pos = 1
+		"	}
+		"	func #init = (ref self, int n) {
+		"		self.other = n
+		"		self.pos = 1
+		"	}
+		"}
+		"func look = (R r, out int) => r.pos
+		"func fill = (ref R r) {
+		"	r.pos = 2
+		"}
+		"
+		"pub func main = () {
+		"}",
+	)
+}
+
+pub func test_0_self_pos_n_else_self_pos_1 = (ref Tester t) {
+	t.expect_compiles(
+		"import System
+		"
+		"struct R {
+		"	var int other
+		"	var int pos: pos > 0
+		"	func show = (self, out int) => self.pos
+		"	func setup = (ref self) {
+		"		self.pos = 1
+		"	}
+		"	func #init = (ref self, int n) {
+		"		self.other = n
+		"		if n > 0 { self.pos = n } else { self.pos = 1 }
+		"	}
+		"}
+		"func look = (R r, out int) => r.pos
+		"func fill = (ref R r) {
+		"	r.pos = 2
+		"}
+		"
+		"pub func main = () {
+		"}",
+	)
+}
+
+pub func test_accepted_if_n_0_panic_no_self_pos_n = (ref Tester t) {
+	t.expect_compiles(
+		"import System
+		"
+		"struct R {
+		"	var int other
+		"	var int pos: pos > 0
+		"	func show = (self, out int) => self.pos
+		"	func setup = (ref self) {
+		"		self.pos = 1
+		"	}
+		"	func #init = (ref self, int n) {
+		"		self.other = n
+		"		if n <= 0 { panic(\"no\") }
+		"		self.pos = n
+		"	}
+		"}
+		"func look = (R r, out int) => r.pos
+		"func fill = (ref R r) {
+		"	r.pos = 2
+		"}
+		"
+		"pub func main = () {
+		"}",
+	)
+}
+
+// 5 { self.pos = n } case n < 2 { self.pos = 2 } case _ { self.pos = 3 } }
+pub func test_5_self_pos_n_case_n_2_self_pos_2_case_self_pos_3 = (ref Tester t) {
+	t.expect_compiles(
+		"import System
+		"
+		"struct R {
+		"	var int other
+		"	var int pos: pos > 0
+		"	func show = (self, out int) => self.pos
+		"	func setup = (ref self) {
+		"		self.pos = 1
+		"	}
+		"	func #init = (ref self, int n) {
+		"		self.other = n
+		"		switch { case n > 5 { self.pos = n } case n < 2 { self.pos = 2 } case _ { self.pos = 3 } }
+		"	}
+		"}
+		"func look = (R r, out int) => r.pos
+		"func fill = (ref R r) {
+		"	r.pos = 2
+		"}
+		"
+		"pub func main = () {
+		"}",
+	)
+}
+
+// accepted: match n { case 1 { self.pos = 4 } case _ { self.pos = 2 } }
+pub func test_accepted_match_n_case_1_self_pos_4_case_self_pos_2 = (ref Tester t) {
+	t.expect_compiles(
+		"import System
+		"
+		"struct R {
+		"	var int other
+		"	var int pos: pos > 0
+		"	func show = (self, out int) => self.pos
+		"	func setup = (ref self) {
+		"		self.pos = 1
+		"	}
+		"	func #init = (ref self, int n) {
+		"		self.other = n
+		"		match n { case 1 { self.pos = 4 } case _ { self.pos = 2 } }
+		"	}
+		"}
+		"func look = (R r, out int) => r.pos
+		"func fill = (ref R r) {
+		"	r.pos = 2
+		"}
+		"
+		"pub func main = () {
+		"}",
+	)
+}
+
+pub func test_accepted_self_setup_self_other_self_pos = (ref Tester t) {
+	t.expect_compiles(
+		"import System
+		"
+		"struct R {
+		"	var int other
+		"	var int pos: pos > 0
+		"	func show = (self, out int) => self.pos
+		"	func setup = (ref self) {
+		"		self.pos = 1
+		"	}
+		"	func #init = (ref self, int n) {
+		"		self.other = n
+		"		self.setup()
+		"		self.other = self.pos
+		"	}
+		"}
+		"func look = (R r, out int) => r.pos
+		"func fill = (ref R r) {
+		"	r.pos = 2
+		"}
+		"
+		"pub func main = () {
+		"}",
+	)
+}
+
+pub func test_accepted_fill_ref_self_self_other_look_self = (ref Tester t) {
+	t.expect_compiles(
+		"import System
+		"
+		"struct R {
+		"	var int other
+		"	var int pos: pos > 0
+		"	func show = (self, out int) => self.pos
+		"	func setup = (ref self) {
+		"		self.pos = 1
+		"	}
+		"	func #init = (ref self, int n) {
+		"		self.other = n
+		"		fill(ref self)
+		"		self.other = look(self)
+		"	}
+		"}
+		"func look = (R r, out int) => r.pos
+		"func fill = (ref R r) {
+		"	r.pos = 2
+		"}
+		"
+		"pub func main = () {
+		"}",
+	)
+}
+
+pub func test_0_self_other_else_1 = (ref Tester t) {
+	t.expect_compiles(
+		"import System
+		"
+		"struct R {
+		"	var int other
+		"	var int pos: pos > 0
+		"	func show = (self, out int) => self.pos
+		"	func setup = (ref self) {
+		"		self.pos = 1
+		"	}
+		"	func #init = (ref self, int n) {
+		"		self.other = n
+		"		self.pos = if self.other > 0 -> self.other else -> 1
+		"	}
+		"}
+		"func look = (R r, out int) => r.pos
+		"func fill = (ref R r) {
+		"	r.pos = 2
+		"}
+		"
+		"pub func main = () {
+		"}",
+	)
+}
+
+pub func test_0_self_pos_n = (ref Tester t) {
+	t.expect_error(
+		"import System
+		"
+		"struct R {
+		"	var int other
+		"	var int pos: pos > 0
+		"	func show = (self, out int) => self.pos
+		"	func setup = (ref self) {
+		"		self.pos = 1
+		"	}
+		"	func #init = (ref self, int n) {
+		"		self.other = n
+		"		if n > 0 { self.pos = n }
+		"	}
+		"}
+		"func look = (R r, out int) => r.pos
+		"func fill = (ref R r) {
+		"	r.pos = 2
+		"}
+		"
+		"pub func main = () {
+		"}",
+		"field_not_assigned",
+		10,
+	)
+}
+
+// 0 { self.pos = n }
+pub func test_0_self_pos_n_2 = (ref Tester t) {
+	t.expect_compiles(
+		"import System
+		"
+		"struct R {
+		"	var int other
+		"	var int pos: pos > 0 = 1
+		"	func show = (self, out int) => self.pos
+		"	func setup = (ref self) {
+		"		self.pos = 1
+		"	}
+		"	func #init = (ref self, int n) {
+		"		self.other = n
+		"		if n > 0 { self.pos = n }
+		"	}
+		"}
+		"func look = (R r, out int) => r.pos
+		"func fill = (ref R r) {
+		"	r.pos = 2
+		"}
+		"
+		"pub func main = () {
+		"}",
+	)
+}
+
+pub func test_5_return_self_pos_1 = (ref Tester t) {
+	t.expect_error(
+		"import System
+		"
+		"struct R {
+		"	var int other
+		"	var int pos: pos > 0
+		"	func show = (self, out int) => self.pos
+		"	func setup = (ref self) {
+		"		self.pos = 1
+		"	}
+		"	func #init = (ref self, int n) {
+		"		self.other = n
+		"		if n > 5 { return }
+		"		self.pos = 1
+		"	}
+		"}
+		"func look = (R r, out int) => r.pos
+		"func fill = (ref R r) {
+		"	r.pos = 2
+		"}
+		"
+		"pub func main = () {
+		"}",
+		"field_not_assigned",
+		12,
+	)
+}
+
+pub func test_skipped_on_some_path_for_i_of_0_n_self_pos_1 = (ref Tester t) {
+	t.expect_error(
+		"import System
+		"
+		"struct R {
+		"	var int other
+		"	var int pos: pos > 0
+		"	func show = (self, out int) => self.pos
+		"	func setup = (ref self) {
+		"		self.pos = 1
+		"	}
+		"	func #init = (ref self, int n) {
+		"		self.other = n
+		"		for i of 0..n { self.pos = 1 }
+		"	}
+		"}
+		"func look = (R r, out int) => r.pos
+		"func fill = (ref R r) {
+		"	r.pos = 2
+		"}
+		"
+		"pub func main = () {
+		"}",
+		"field_not_assigned",
+		10,
+	)
+}
+
+// skipped on some path: for i of 0..n { self.pos = 1 }
+pub func test_skipped_on_some_path_for_i_of_0_n_self_pos_1_2 = (ref Tester t) {
+	t.expect_compiles(
+		"import System
+		"
+		"struct R {
+		"	var int other
+		"	var int pos: pos > 0 = 1
+		"	func show = (self, out int) => self.pos
+		"	func setup = (ref self) {
+		"		self.pos = 1
+		"	}
+		"	func #init = (ref self, int n) {
+		"		self.other = n
+		"		for i of 0..n { self.pos = 1 }
+		"	}
+		"}
+		"func look = (R r, out int) => r.pos
+		"func fill = (ref R r) {
+		"	r.pos = 2
+		"}
+		"
+		"pub func main = () {
+		"}",
+	)
+}
+
+pub func test_5_self_pos_n = (ref Tester t) {
+	t.expect_error(
+		"import System
+		"
+		"struct R {
+		"	var int other
+		"	var int pos: pos > 0
+		"	func show = (self, out int) => self.pos
+		"	func setup = (ref self) {
+		"		self.pos = 1
+		"	}
+		"	func #init = (ref self, int n) {
+		"		self.other = n
+		"		switch { case n > 5 { self.pos = n } }
+		"	}
+		"}
+		"func look = (R r, out int) => r.pos
+		"func fill = (ref R r) {
+		"	r.pos = 2
+		"}
+		"
+		"pub func main = () {
+		"}",
+		"field_not_assigned",
+		10,
+	)
+}
+
+// 5 { self.pos = n } }
+pub func test_5_self_pos_n_2 = (ref Tester t) {
+	t.expect_compiles(
+		"import System
+		"
+		"struct R {
+		"	var int other
+		"	var int pos: pos > 0 = 1
+		"	func show = (self, out int) => self.pos
+		"	func setup = (ref self) {
+		"		self.pos = 1
+		"	}
+		"	func #init = (ref self, int n) {
+		"		self.other = n
+		"		switch { case n > 5 { self.pos = n } }
+		"	}
+		"}
+		"func look = (R r, out int) => r.pos
+		"func fill = (ref R r) {
+		"	r.pos = 2
+		"}
+		"
+		"pub func main = () {
+		"}",
+	)
+}
+
+pub func test_5_self_setup = (ref Tester t) {
+	t.expect_error(
+		"import System
+		"
+		"struct R {
+		"	var int other
+		"	var int pos: pos > 0
+		"	func show = (self, out int) => self.pos
+		"	func setup = (ref self) {
+		"		self.pos = 1
+		"	}
+		"	func #init = (ref self, int n) {
+		"		self.other = n
+		"		if n > 5 { self.setup() }
+		"	}
+		"}
+		"func look = (R r, out int) => r.pos
+		"func fill = (ref R r) {
+		"	r.pos = 2
+		"}
+		"
+		"pub func main = () {
+		"}",
+		"field_not_assigned",
+		10,
+	)
+}
+
+// 5 { self.setup() }
+pub func test_5_self_setup_2 = (ref Tester t) {
+	t.expect_compiles(
+		"import System
+		"
+		"struct R {
+		"	var int other
+		"	var int pos: pos > 0 = 1
+		"	func show = (self, out int) => self.pos
+		"	func setup = (ref self) {
+		"		self.pos = 1
+		"	}
+		"	func #init = (ref self, int n) {
+		"		self.other = n
+		"		if n > 5 { self.setup() }
+		"	}
+		"}
+		"func look = (R r, out int) => r.pos
+		"func fill = (ref R r) {
+		"	r.pos = 2
+		"}
+		"
+		"pub func main = () {
+		"}",
+	)
+}
+
+pub func test_read_too_early_self_other_self_pos_self_pos_1 = (ref Tester t) {
+	t.expect_error(
+		"import System
+		"
+		"struct R {
+		"	var int other
+		"	var int pos: pos > 0
+		"	func show = (self, out int) => self.pos
+		"	func setup = (ref self) {
+		"		self.pos = 1
+		"	}
+		"	func #init = (ref self, int n) {
+		"		self.other = n
+		"		self.other = self.pos
+		"		self.pos = 1
+		"	}
+		"}
+		"func look = (R r, out int) => r.pos
+		"func fill = (ref R r) {
+		"	r.pos = 2
+		"}
+		"
+		"pub func main = () {
+		"}",
+		"field_not_assigned",
+		12,
+	)
+}
+
+pub func test_read_too_early_self_other_self_show_self_pos_1 = (ref Tester t) {
+	t.expect_error(
+		"import System
+		"
+		"struct R {
+		"	var int other
+		"	var int pos: pos > 0
+		"	func show = (self, out int) => self.pos
+		"	func setup = (ref self) {
+		"		self.pos = 1
+		"	}
+		"	func #init = (ref self, int n) {
+		"		self.other = n
+		"		self.other = self.show()
+		"		self.pos = 1
+		"	}
+		"}
+		"func look = (R r, out int) => r.pos
+		"func fill = (ref R r) {
+		"	r.pos = 2
+		"}
+		"
+		"pub func main = () {
+		"}",
+		"field_not_assigned",
+		12,
+	)
+}
+
+pub func test_read_too_early_self_other_look_self_self_pos_1 = (ref Tester t) {
+	t.expect_error(
+		"import System
+		"
+		"struct R {
+		"	var int other
+		"	var int pos: pos > 0
+		"	func show = (self, out int) => self.pos
+		"	func setup = (ref self) {
+		"		self.pos = 1
+		"	}
+		"	func #init = (ref self, int n) {
+		"		self.other = n
+		"		self.other = look(self)
+		"		self.pos = 1
+		"	}
+		"}
+		"func look = (R r, out int) => r.pos
+		"func fill = (ref R r) {
+		"	r.pos = 2
+		"}
+		"
+		"pub func main = () {
+		"}",
+		"field_not_assigned",
+		12,
+	)
+}
+
+pub func test_read_too_early_const_copy_self_self_pos_1 = (ref Tester t) {
+	t.expect_error(
+		"import System
+		"
+		"struct R {
+		"	var int other
+		"	var int pos: pos > 0
+		"	func show = (self, out int) => self.pos
+		"	func setup = (ref self) {
+		"		self.pos = 1
+		"	}
+		"	func #init = (ref self, int n) {
+		"		self.other = n
+		"		const copy = self
+		"		self.pos = 1
+		"	}
+		"}
+		"func look = (R r, out int) => r.pos
+		"func fill = (ref R r) {
+		"	r.pos = 2
+		"}
+		"
+		"pub func main = () {
+		"}",
+		"field_not_assigned",
+		12,
+	)
+}
+
+pub func test_read_too_early_self_pos_self_pos_1 = (ref Tester t) {
+	t.expect_error(
+		"import System
+		"
+		"struct R {
+		"	var int other
+		"	var int pos: pos > 0
+		"	func show = (self, out int) => self.pos
+		"	func setup = (ref self) {
+		"		self.pos = 1
+		"	}
+		"	func #init = (ref self, int n) {
+		"		self.other = n
+		"		self.pos = self.pos + 1
+		"	}
+		"}
+		"func look = (R r, out int) => r.pos
+		"func fill = (ref R r) {
+		"	r.pos = 2
+		"}
+		"
+		"pub func main = () {
+		"}",
+		"field_not_assigned",
+		12,
+	)
+}
+
+// in a generic struct
+pub func test_in_a_generic_struct_2 = (ref Tester t) {
+	t.expect_error(
+		"import System
+		"
+		"struct R<T> {
+		"	var int pos: pos > 0
+		"	var T t
+		"	func #init = (ref self, T t, bool b) {
+		"		self.t = t
+		"		if b { self.pos = 4 }
+		"	}
+		"}
+		"func f = (bool b) {
+		"	const r = R<int>(3, b)
+		"}
+		"
+		"pub func main = () {
+		"}",
+		"field_not_assigned",
+		6,
+	)
+}
+
+// in a generic struct
+pub func test_in_a_generic_struct_3 = (ref Tester t) {
+	t.expect_compiles(
+		"import System
+		"
+		"struct R<T> {
+		"	var int pos: pos > 0
+		"	var T t
+		"	func #init = (ref self, T t, bool b) {
+		"		self.t = t
+		"		self.pos = 4
+		"	}
+		"}
+		"func f = (bool b) {
+		"	const r = R<int>(3, b)
+		"}
+		"
+		"pub func main = () {
+		"}",
+	)
+}
+
+pub func test_field_accepts_takes_variables = (ref Tester t) {
+	t.expect_compiles(
+		"import System
+		"
+		"func put<T> = (ref T target, int n) {
+		"	#for field of META.info(T).fields {
+		"		if field.accepts(target, n) { field.set(target, n) }
+		"	}
+		"}
+		"struct R {
+		"	var int pos: pos >= 0
+		"}
+		"func f = (ref R r, int n) {
+		"	put(ref r, n)
+		"}
+		"
+		"pub func main = () {
+		"}",
+	)
+}
+
+// field.accepts takes variables
+pub func test_field_accepts_takes_variables_2 = (ref Tester t) {
+	t.expect_error(
+		"import System
+		"
+		"func put<T> = (ref T target, int n) {
+		"	#for field of META.info(T).fields {
+		"		if field.accepts(target, n + 1) { field.set(target, n) }
+		"	}
+		"}
+		"struct R {
+		"	var int pos: pos >= 0
+		"}
+		"func f = (ref R r, int n) {
+		"	put(ref r, n)
+		"}
+		"
+		"pub func main = () {
+		"}",
+		"missing_arguments",
+		5,
+	)
+}
+
+pub func test_json_that_breaks_a_constraint_is_skipped = (ref Tester t) {
+	mv struct R {
+		var int pos: pos >= 0 = 1
+		mv string name: name.length > 0 = "a"
+		var low = 0
+		var int high: high >= low = 10
+		var float share: share > 0.5 = 1.0
+		var plain = 0
+	}
+
+	func show = (R r) {
+		Console.write_line("\{r.pos} \{r.name} \{r.low} \{r.high} \{r.share} \{r.plain}")
+	}
+
+	func main = () {
+		var r = R()
+		const bad = "{\"pos\":-5,\"name\":\"\",\"low\":3,\"high\":2,\"share\":0.1,\"plain\":-7}"
+		json_decode_into(bad, ref r)
+		show(r)
+		json_decode_into("{\"pos\":5,\"name\":\"bc\",\"high\":20,\"share\":2.5}", ref r)
+		show(r)
+		// low fits once high is set, whichever comes first.
+		json_decode_into("{\"low\":30,\"high\":40}", ref r)
+		show(r)
+		json_decode_into("{\"high\":2,\"low\":1}", ref r)
+		show(r)
+		json_decode_into("{\"low\":9,\"high\":8}", ref r)
+		show(r)
+	}
+	main()
+	t.expect_output("1 a 3 10 1.0 -7
+		"5 bc 3 20 2.5 -7
+		"5 bc 30 40 2.5 -7
+		"5 bc 1 2 2.5 -7
+		"5 bc 1 8 2.5 -7
+	"")
+}
+
+pub func test_kept_if_i_0_i_p_a_p_set_100_return_p_at_i = (ref Tester t) {
+	t.expect_compiles(
+		"import System
+		"
+		"struct P {
+		"	var int a: a >= 0 = 0
+		"	var int b = 0
+		"	readonly int c = 0
+		"	func set = (ref self, int n, out: self.a += 0) {
+		"		if self.a < 9 { self.a += 1 }
+		"		self.b = n
+		"	}
+		"	func at = (self, int i: i >= 0 && i < self.a, out int) => i
+		"	func at_c = (self, int i: i >= 0 && i < self.c, out int) => i
+		"}
+		"func set_b = (ref P p, int n, out: p.a += 0) { p.b = n }
+		"func f = (ref P p, int[] xs, int i, out int) {
+		"	var t = 0
+		"	if i >= 0 && i < p.a { p.set(100)
+		"		return p.at(i) }
+		"	return t
+		"}
+		"
+		"pub func main = () {
+		"}",
+	)
+}
+
+pub func test_kept_if_i_0_i_p_c_p_set_100_return_p_at_c_i = (ref Tester t) {
+	t.expect_compiles(
+		"import System
+		"
+		"struct P {
+		"	var int a: a >= 0 = 0
+		"	var int b = 0
+		"	readonly int c = 0
+		"	func set = (ref self, int n, out: self.a += 0) {
+		"		if self.a < 9 { self.a += 1 }
+		"		self.b = n
+		"	}
+		"	func at = (self, int i: i >= 0 && i < self.a, out int) => i
+		"	func at_c = (self, int i: i >= 0 && i < self.c, out int) => i
+		"}
+		"func set_b = (ref P p, int n, out: p.a += 0) { p.b = n }
+		"func f = (ref P p, int[] xs, int i, out int) {
+		"	var t = 0
+		"	if i >= 0 && i < p.c { p.set(100)
+		"		return p.at_c(i) }
+		"	return t
+		"}
+		"
+		"pub func main = () {
+		"}",
+	)
+}
+
+pub func test_kept_if_p_a_0_p_set_0_return_9_p_a = (ref Tester t) {
+	t.expect_compiles(
+		"import System
+		"
+		"struct P {
+		"	var int a: a >= 0 = 0
+		"	var int b = 0
+		"	readonly int c = 0
+		"	func set = (ref self, int n, out: self.a += 0) {
+		"		if self.a < 9 { self.a += 1 }
+		"		self.b = n
+		"	}
+		"	func at = (self, int i: i >= 0 && i < self.a, out int) => i
+		"	func at_c = (self, int i: i >= 0 && i < self.c, out int) => i
+		"}
+		"func set_b = (ref P p, int n, out: p.a += 0) { p.b = n }
+		"func f = (ref P p, int[] xs, int i, out int) {
+		"	var t = 0
+		"	if p.a != 0 { p.set(0)
+		"		return 9 / p.a }
+		"	return t
+		"}
+		"
+		"pub func main = () {
+		"}",
+	)
+}
+
+pub func test_adding_to_a_field_that_is_at_least_0_may_wrap = (ref Tester t) {
+	t.expect_compiles(
+		"import System
+		"
+		"struct R {
+		"	const int cap: cap > 0
+		"	var int n: n >= 0 = 0
+		"	func add = (ref self) { if self.n < self.cap { self.n += 1 } }
+		"}
+		"
+		"pub func main = () {
+		"}",
+	)
+}
+
+// adding to a field that is at least 0 may wrap
+pub func test_adding_to_a_field_that_is_at_least_0_may_wrap_2 = (ref Tester t) {
+	t.expect_error(
+		"import System
+		"
+		"struct R {
+		"	const int cap: cap > 0
+		"	var int n: n >= 0 = 0
+		"	func add = (ref self) { self.n += 1 }
+		"}
+		"
+		"pub func main = () {
+		"}",
+		"constraint_not_verified",
+		6,
+	)
+}
+
+pub func test_a_call_may_make_a_field_zero_again = (ref Tester t) {
+	t.expect_compiles(
+		"import System
+		"
+		"struct R {
+		"	var int n = 0
+		"	func set = (ref self, int n) { self.n = n }
+		"	func get = (self, out int) => self.n
+		"}
+		"func f = (ref R r, int k, out int) {
+		"	if r.n != 0 {
+		"		r.get()
+		"		return k / r.n
+		"	}
+		"	return 0
+		"}
+		"
+		"pub func main = () {
+		"}",
+	)
+}
+
+// a call may make a field zero again
+pub func test_a_call_may_make_a_field_zero_again_2 = (ref Tester t) {
+	t.expect_error(
+		"import System
+		"
+		"struct R {
+		"	var int n = 0
+		"	func set = (ref self, int n) { self.n = n }
+		"	func get = (self, out int) => self.n
+		"}
+		"func f = (ref R r, int k, out int) {
+		"	if r.n != 0 {
+		"		r.set(0)
+		"		return k / r.n
+		"	}
+		"	return 0
+		"}
+		"
+		"pub func main = () {
+		"}",
+		"parameter_constraint_not_verified",
+		11,
+	)
+}
+
+pub func test_a_divisor_keeps_what_is_known_of_it_through_a_wider_cast_only = (ref Tester t) {
+	t.expect_compiles(
+		"import System
+		"
+		"func f = (int32 n, int k, out int) {
+		"	if n != 0 { return k / (n as int) }
+		"	return 0
+		"}
+		"
+		"pub func main = () {
+		"}",
+	)
+}
+
+// a divisor keeps what is known of it through a wider cast only
+pub func test_a_divisor_keeps_what_is_known_of_it_through_a_wider_cast_only_2 = (ref Tester t) {
+	t.expect_error(
+		"import System
+		"
+		"func f = (int n, int k, out int) {
+		"	if n != 0 { return k / (n as int8) }
+		"	return 0
+		"}
+		"
+		"pub func main = () {
+		"}",
+		"parameter_constraint_not_verified",
+		4,
+	)
+}
+
+pub func test_a_guard_that_returns_says_something_of_both_sides = (ref Tester t) {
+	t.expect_compiles(
+		"import System
+		"
+		"mv struct P {
+		"	var int size: size >= 0 = 0
+		"	mv items = List<int>()
+		"	func drop = (ref self, int i, int n) {
+		"		var k = i
+		"		if k < 0 || k >= self.size { return }
+		"
+		"		self.size -= 1
+		"	}
+		"}
+		"
+		"pub func main = () {
+		"}",
+	)
+}
+
+// a guard that returns says something of both sides
+pub func test_a_guard_that_returns_says_something_of_both_sides_2 = (ref Tester t) {
+	t.expect_compiles(
+		"import System
+		"
+		"mv struct P {
+		"	var int size: size >= 0 = 0
+		"	mv items = List<int>()
+		"	func drop = (ref self, int i, int n) {
+		"		var k = i
+		"		if k < 0 || k >= self.size { return }
+		"		self.items.push(k)
+		"		self.size -= 1
+		"	}
+		"}
+		"
+		"pub func main = () {
+		"}",
+	)
+}
+
+// a guard that returns says something of both sides
+pub func test_a_guard_that_returns_says_something_of_both_sides_3 = (ref Tester t) {
+	t.expect_error(
+		"import System
+		"
+		"mv struct P {
+		"	var int size: size >= 0 = 0
+		"	mv items = List<int>()
+		"	func drop = (ref self, int i, int n) {
+		"		var k = i
+		"		if k < 0 || k >= self.size { return }
+		"
+		"		self.size -= 2
+		"	}
+		"}
+		"
+		"pub func main = () {
+		"}",
+		"constraint_not_verified",
+		10,
+	)
+}
+
+// a guard that returns says something of both sides
+pub func test_a_guard_that_returns_says_something_of_both_sides_4 = (ref Tester t) {
+	t.expect_error(
+		"import System
+		"
+		"mv struct P {
+		"	var int size: size >= 0 = 0
+		"	mv items = List<int>()
+		"	func drop = (ref self, int i, int n) {
+		"		var k = i
+		"		if k < 0 && k >= self.size { return }
+		"
+		"		self.size -= 1
+		"	}
+		"}
+		"
+		"pub func main = () {
+		"}",
+		"constraint_not_verified",
+		10,
+	)
+}
+
+// a guard that returns says something of both sides
+pub func test_a_guard_that_returns_says_something_of_both_sides_5 = (ref Tester t) {
+	t.expect_error(
+		"import System
+		"
+		"mv struct P {
+		"	var int size: size >= 0 = 0
+		"	mv items = List<int>()
+		"	func drop = (ref self, int i, int n) {
+		"		var k = i
+		"		if k < 0 || k > self.size { return }
+		"
+		"		self.size -= 1
+		"	}
+		"}
+		"
+		"pub func main = () {
+		"}",
+		"constraint_not_verified",
+		10,
+	)
+}
+
+// a guard that returns says something of both sides
+pub func test_a_guard_that_returns_says_something_of_both_sides_6 = (ref Tester t) {
+	t.expect_error(
+		"import System
+		"
+		"mv struct P {
+		"	var int size: size >= 0 = 0
+		"	mv items = List<int>()
+		"	func drop = (ref self, int i, int n) {
+		"		var k = i
+		"		if k < 0 || k >= self.size { return }
+		"		self.size = 0
+		"		self.size -= 1
+		"	}
+		"}
+		"
+		"pub func main = () {
+		"}",
+		"constraint_not_satisfied",
+		10,
+	)
+}

@@ -1,0 +1,25 @@
+import System
+import System::Test
+
+pub struct Ids {
+	pub var user = 0
+	pub var order = 0
+}
+
+#for field of META.info(Ids).fields {
+	pub mv struct id_#{field.name}: Equatable {
+		pub var value = 0
+	}
+}
+
+func program = () {
+	var u = id_user()
+	var o = id_order()
+	Console.write_line("\{u == u}")
+	Console.write_line("\{u != u}")
+}
+
+pub func test_prefix_splices_work_on_struct_and_trait_names = (ref Tester t) {
+	t.expect_output("true\nfalse\n")
+	program()
+}

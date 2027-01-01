@@ -1,0 +1,30 @@
+import System
+import System::Test
+
+pub struct Config {
+	pub var http = 3
+	pub var disk = 4
+}
+
+#for field of META.info(Config).fields {
+	pub mv struct #{field.name}: Stringable {
+		pub var int value
+		pub func tag = (self, out string) {
+			return META.info(#self).name
+		}
+	}
+}
+
+func program = () {
+	var h = http(7)
+	var d = disk(9)
+	Console.write_line(h.tag())
+	Console.write_line(h.to_string())
+	Console.write_line("\{d.value == 9}")
+}
+
+// declaration generation: a struct per reflected field, used by name
+pub func test_declaration_generation_a_struct_per_reflected_field_used_by_name = (ref Tester t) {
+	t.expect_output("http\nhttp(value=7)\ntrue\n")
+	program()
+}

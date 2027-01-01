@@ -1,0 +1,362 @@
+import System
+import System::Test
+
+pub func test_switch_single_case = (ref Tester t) {
+	var x = 10
+	switch {
+		case x > 5 {
+			Console.write("big")
+		}
+	}
+	t.expect_output("big")
+}
+
+pub func test_switch_single_case_not_matched = (ref Tester t) {
+	var x = 10
+	var result = 0
+	switch {
+		case x > 20 {
+			result = 1
+		}
+	}
+	Console.write("\{result}")
+	t.expect_output("0")
+}
+
+pub func test_switch_multiple_cases_first_matches = (ref Tester t) {
+	var x = 10
+	switch {
+		case x > 9 {
+			Console.write("big")
+		}
+		case x > 5 {
+			Console.write("medium")
+		}
+		case x > 0 {
+			Console.write("small")
+		}
+	}
+	t.expect_output("big")
+}
+
+pub func test_switch_multiple_cases_second_matches = (ref Tester t) {
+	var x = 7
+	switch {
+		case x > 9 {
+			Console.write("big")
+		}
+		case x > 5 {
+			Console.write("medium")
+		}
+		case x > 0 {
+			Console.write("small")
+		}
+	}
+	t.expect_output("medium")
+}
+
+pub func test_switch_multiple_cases_third_matches = (ref Tester t) {
+	var x = 3
+	switch {
+		case x > 9 {
+			Console.write("big")
+		}
+		case x > 5 {
+			Console.write("medium")
+		}
+		case x > 0 {
+			Console.write("small")
+		}
+	}
+	t.expect_output("small")
+}
+
+pub func test_switch_with_else_branch = (ref Tester t) {
+	const x = 10
+	switch {
+		case x > 20 {
+			Console.write("big")
+		}
+		case _ {
+			Console.write("small")
+		}
+	}
+	t.expect_output("small")
+}
+
+pub func test_switch_expression = (ref Tester t) {
+	var x = 10
+	const y = switch {
+		case x > 9 -> "big"
+		case x > 5 -> "medium"
+		case x > 0 -> "small"
+		case _ -> "nothing"
+	}
+	Console.write(y)
+	t.expect_output("big")
+}
+
+pub func test_switch_expression_else_branch = (ref Tester t) {
+	var x = -1
+	const y = switch {
+		case x > 9 -> "big"
+		case x > 5 -> "medium"
+		case x > 0 -> "small"
+		case _ -> "nothing"
+	}
+	Console.write(y)
+	t.expect_output("nothing")
+}
+
+// switch expression with mixed literal and interpolated string branches
+// Mixed literal + interpolation branches in a switch-expression: the
+// literal branch's static storage must be strdup'd so the join variable
+// owns its result uniformly (the interpolation branch's heap result is
+// freed once at scope exit; freeing the raw literal would crash).
+pub func test_switch_expression_with_mixed_literal_and_interpolated_string = (ref Tester t) {
+	var x = 42
+	const y = switch {
+		case x > 100 -> "huge"
+		case x > 10 -> "big \{x}"
+		case _ -> "small"
+	}
+	Console.write(y)
+	Console.write("\n")
+	x = 7
+	const z = switch {
+		case x > 100 -> "huge"
+		case x > 10 -> "big \{x}"
+		case _ -> "small"
+	}
+	Console.write(z)
+	Console.write("\n")
+	t.expect_output("big 42\nsmall\n")
+}
+
+pub func test_switch_with_variable_assignment = (ref Tester t) {
+	var x = 10
+	var result = 0
+	switch {
+		case x > 15 {
+			result = 3
+		}
+		case x > 5 {
+			result = 2
+		}
+		case x > 0 {
+			result = 1
+		}
+	}
+	Console.write("\{result}")
+	t.expect_output("2")
+}
+
+pub func test_switch_with_comparison_operators = (ref Tester t) {
+	var result = 0
+	const x = 3
+	switch {
+		case x >= 3 {
+			result = result + 1
+		}
+		case x <= 3 {
+			result = result + 10
+		}
+	}
+	switch {
+		case x != 3 {
+			result = result + 10
+		}
+		case x == 3 {
+			result = result + 1
+		}
+	}
+	Console.write("\{result}")
+	t.expect_output("2")
+}
+
+pub func test_switch_with_logical_operators = (ref Tester t) {
+	var result = 0
+	const x = 5
+	switch {
+		case x > 3 && x < 7 {
+			result = 1
+		}
+		case _ {
+			result = 0
+		}
+	}
+	Console.write("\{result}")
+	t.expect_output("1")
+}
+
+pub func test_nested_switch = (ref Tester t) {
+	var x = 5
+	var y = 3
+	var result = 0
+	switch {
+		case x > 3 {
+			switch {
+				case y > 5 {
+					result = 1
+				}
+				case _ {
+					result = 2
+				}
+			}
+		}
+		case _ {
+			result = 0
+		}
+	}
+	Console.write("\{result}")
+	t.expect_output("2")
+}
+
+pub func test_switch_expression_with_int_result = (ref Tester t) {
+	const x = 7
+	const y = switch {
+		case x > 9 -> 1
+		case x > 5 -> 2
+		case _ -> 3
+	}
+	Console.write("\{y}")
+	t.expect_output("2")
+}
+
+pub func test_switch_inside_for_loop = (ref Tester t) {
+	var result = 0
+	for i of 0..5 {
+		switch {
+			case i == 2 {
+				result = result + 10
+			}
+			case i == 3 {
+				result = result + 20
+			}
+			case _ {
+				result = result + 1
+			}
+		}
+	}
+	Console.write("\{result}")
+	t.expect_output("33")
+}
+
+pub func test_switch_with_negation = (ref Tester t) {
+	const x = 5
+	var result = 0
+	switch {
+		case !true {
+			result = 1
+		}
+		case _ {
+			result = 2
+		}
+	}
+	Console.write("\{result}")
+	t.expect_output("2")
+}
+
+// The condition hoister used to split at EVERY semicolon, shredding
+// the `({ ...; ...; })` statement-expression the C backend emits for
+// a string argument borrowed into a `view string` param — the case's
+// `if (` then landed at the END of the condition (invalid C).
+pub func test_case_condition_with_string_view_adapter_arg_c_backend = (ref Tester t) {
+	func is_hi = (view string s, out bool) {
+		return s == "hi"
+	}
+
+	func main = () {
+		const mode = "hi"
+		switch {
+			case is_hi(mode) && mode.contains("i;") == false {
+				Console.write("one")
+			}
+			case _ {
+				Console.write("other")
+			}
+		}
+	}
+	main()
+	t.expect_output("one")
+}
+
+pub func test_a_parenthesized_switch_if_or_match_is_a_value_anywhere = (ref Tester tester) {
+	enum Dir {
+		case up
+		case down
+	}
+
+	func twice = (int v, out int) {
+		return v * 2
+	}
+
+	var a = 3
+	var b = 5
+	var r = 10
+	r -= (switch { case a < b -> a case _ -> b })
+	const bound = (switch { case a > b -> a case _ -> b })
+	const sum = 1 + (switch { case a > b -> a case _ -> b })
+	const arg = twice((switch { case a > b -> a case _ -> b }))
+	const bare = twice(switch { case a > b -> a case _ -> b })
+	const nested = (switch { case (switch { case a < b -> 1 case _ -> 0 }) == 1 -> a case _ -> b })
+	const chosen = 1 + (if a > b -> a else -> b)
+	var d = Dir.down
+	const moved = 10 + (match d { case .up -> 1 case .down -> 2 })
+	Console.write("\{r} \{bound} \{sum} \{arg} \{bare} \{nested} \{chosen} \{moved}\n")
+
+	const s = "it is " + (switch { case a > b -> "big" case _ -> "small" })
+	const t = "<" + (switch { case a > b -> "a=\{a}" case _ -> "b=\{b}" }) + ">"
+	Console.write("\{s} \{t}\n")
+	tester.expect_output("7 5 6 10 10 3 6 12\nit is small <b=5>\n")
+}
+
+pub func test_every_arm_s_value_reaches_the_variable = (ref Tester tester) {
+	func pick = (int x, out int) {
+		return x + 250
+	}
+
+	func run = (int a, int b, out int) {
+		var r = -251
+		r = (switch { case a > 5 -> (r ^ r) case _ -> pick(b) })
+		var s = -1
+		s = (if a > 5 -> (s * 3) else -> pick(b))
+		var t = 7
+		t = (match a > 5 { case true -> (t + t) case false -> pick(b) })
+		return r + s + t
+	}
+
+	Console.write("\{run(2, 5)} \{run(9, 5)}\n")
+	tester.expect_output("765 11\n")
+}
+
+pub func test_every_hoisted_argument_is_emitted = (ref Tester t) {
+	func three = (int a, int b, int c, out int) {
+		return a * 100 + b * 10 + c
+	}
+
+	func one = (int a, out int) {
+		return a
+	}
+
+	func run = (int x, int y, out int) {
+		var total = 0
+		for i of 0..3 {
+			const v = three(
+				(y << 1),
+				(switch { case x == y -> total case _ -> 5 }),
+				(switch { case 250 > i -> i case _ -> 0 }),
+			)
+			total += v
+			total = (switch { case (total & i) == -1 -> three(
+				one(total),
+				(switch { case i <= total -> 1 case _ -> 2 }),
+				3,
+			) case _ -> total })
+		}
+		return total
+	}
+
+	Console.write("\{run(1, 2)}\n")
+	t.expect_output("1353\n")
+}

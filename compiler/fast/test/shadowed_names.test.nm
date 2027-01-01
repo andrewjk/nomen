@@ -1,0 +1,241 @@
+import System
+import System::Test
+
+// A declaration may reuse an outer name that its own value reads
+// (`const x = x.next()`): the value reads the outer variable. The backends
+// declared the new one first, so they read it before it was set
+// (check/utils/shadowed_names.ts).
+pub func test_numbers_in_an_if_body_and_a_nested_block = (ref Tester t) {
+	func twice = (int x, out int) {
+		if x > 0 {
+			var x = x * 2
+			x += 1
+			{
+				const x = x + 100
+				Console.write("\{x} ")
+			}
+			return x
+		}
+		return x
+	}
+	func main = () {
+		Console.write("\{twice(4)}")
+	}
+	main()
+	t.expect_output("109 9")
+}
+
+pub func test_strings = (ref Tester t) {
+	const s = "ab".to_string()
+	{
+		const s = s + "c"
+		Console.write(s)
+		{
+			const s = "\{s}d"
+			Console.write(s)
+		}
+	}
+	Console.write(s)
+	t.expect_output("abcabcdab")
+}
+
+pub func test_structs_in_a_loop_and_an_if_body = (ref Tester t) {
+	struct Move { var int a var int b var int c
+		func next = (self, out Move) { return Move(self.c, self.a, self.b) } }
+	func make = (Move m, out Move) { return Move(m.b, m.c, m.a) }
+	func main = () {
+		const x = Move(1, 2, 3)
+		for i of 0..2 {
+			const x = x.next()
+			Console.write("\{x.a}\{x.b}\{x.c} ")
+		}
+		if x.a == 1 {
+			const x = make(x)
+			Console.write("\{x.a}\{x.b}\{x.c} ")
+		}
+		Console.write("\{x.a}")
+	}
+	main()
+	t.expect_output("312 312 231 1")
+}
+
+pub func test_mv_structs = (ref Tester t) {
+	mv struct Node { var int v
+		func up = (self, out Node) { return Node(self.v + 1) } }
+	func main = () {
+		const n = Node(1)
+		{
+			const n = n.up()
+			Console.write("\{n.v}")
+		}
+		Console.write("\{n.v}")
+	}
+	main()
+	t.expect_output("21")
+}
+
+pub func test_values_that_own_memory_copied_and_moved = (ref Tester t) {
+	mv struct Own { mv string name }
+	func main = () {
+		const o = Own("abc".to_string())
+		var l = List<string>()
+		l.push("q".to_string())
+		{
+			const o = Own(o.name + "x")
+			Console.write(o.name)
+		}
+		{
+			const o = o.copy()
+			Console.write(o.name)
+		}
+		{
+			const o = mv o
+			Console.write(o.name)
+		}
+		{
+			var l = mv l
+			l.push("z")
+			Console.write("\{l.length}")
+		}
+	}
+	main()
+	t.expect_output("abcxabcabc2")
+}
+
+pub func test_lambdas_and_functions = (ref Tester t) {
+	func inc = (int a, out int) { return a + 1 }
+	func main = () {
+		const k = 5
+		const f = (int a, out int) => a + k
+		{
+			const k = (int a, out int) => a + k
+			Console.write("\{k(1)} ")
+		}
+		{
+			const inc = inc(1)
+			Console.write("\{inc} ")
+		}
+		{
+			const inc = inc
+			Console.write("\{inc(3)}")
+		}
+	}
+	main()
+	t.expect_output("6 2 4")
+}
+
+pub func test_a_lambda_that_calls_the_outer_one = (ref Tester t) {
+	func inc = (int a, out int) { return a + 1 }
+	func main = () {
+		const k = 5
+		const f = (int a, out int) => a + k
+		{
+			const f = (int a, out int) => f(a) * 2
+			Console.write("\{f(1)} ")
+		}
+	}
+	main()
+	t.expect_output("12 ")
+}
+
+pub func test_a_lambda_that_calls_itself = (ref Tester t) {
+	const fact = (int n, out int) => if n < 2 { let 1 } else { let n * fact(n - 1) }
+	Console.write("\{fact(4)}")
+	t.expect_output("24")
+}
+
+pub func test_a_loop_item = (ref Tester t) {
+	for x of 0..3 {
+		const x = x + 1
+		Console.write("\{x}") }
+	t.expect_output("123")
+}
+
+pub func test_loop_items_and_match_payloads = (ref Tester t) {
+	enum Shape {
+		case some(int v)
+		case none
+	}
+	func main = () {
+		const x = Shape.some(4)
+		match x {
+			case .some(x) { Console.write("\{x} ") }
+			case .none {}
+		}
+		const l = [1, 2, 3]
+		for l of l { Console.write("\{l}") }
+		const s = [["a"], ["b"]]
+		for s of s { for s of s { Console.write(s) } }
+		const n = 3
+		for n of 0..n { Console.write("\{n}") }
+	}
+	main()
+	t.expect_output("4 123ab012")
+}
+
+pub func test_a_match_payload_read_by_a_new_variable = (ref Tester t) {
+	enum Shape {
+		case some(int v)
+		case none
+	}
+	func main = () {
+		const y = Shape.some(4)
+		match y {
+			case .some(x) {
+				const x = x + 1
+				Console.write("\{x} ") }
+			case .none {}
+		}
+	}
+	main()
+	t.expect_output("5 ")
+}
+
+pub func test_a_parameter = (ref Tester t) {
+	func f = (int x, out int) {
+		const x = x + 1
+		return x
+	}
+	func main = () {
+		Console.write("\{f(2)}")
+	}
+	main()
+	t.expect_output("3")
+}
+
+// Alone: they read file-scope names.
+pub func test_file_scope_constants_and_functions = (ref Tester t) {
+	const g = 5
+	func rec = (int n, out int) { return n }
+	func main = () {
+		const g = g + 1
+		Console.write("\{g}")
+		const rec = (int n, out int) => rec(n) + 1
+		Console.write("\{rec(1)}")
+	}
+	main()
+	t.expect_output("62")
+}
+
+pub func test_errors_show_the_name_as_written = (ref Tester t) {
+	t.expect_error(
+		"const x = 1
+		"{
+		"	const x = x + 1
+		"	x = 4
+		"	Console.write(\"\\{x.nope}\")
+		"}",
+		"assign_to_const",
+		4,
+	)
+}
+
+pub func test_one_scope_still_can_t_declare_a_name_twice = (ref Tester t) {
+	t.expect_error(
+		"const x = 1
+		"const x = x + 1
+		"Console.write(\"\\{x}\")",
+		"variable_already_declared",
+		2,
+	)
+}

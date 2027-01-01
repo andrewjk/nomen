@@ -1,0 +1,336 @@
+import System
+import System::Test
+
+pub func test_returning_the_binding_itself_transfers_the_payload = (ref Tester t) {
+	mv enum Fetch {
+		case ok(string body)
+		case fail
+	}
+	func fetch = (int u, out Fetch) {
+		if u == 0 {
+			return Fetch.fail
+		}
+		return Fetch.ok("body\{u}")
+	}
+
+	func body = (int u, out string) {
+		match fetch(u) {
+			case .ok(v) { return v }
+			case .fail { return "none" }
+		}
+		return "?"
+	}
+	func shout = (int u, out string) {
+		match fetch(u) {
+			case .ok(v) { return v + "!" }
+			case .fail { return "none" }
+		}
+		return "?"
+	}
+	Console.write_line(body(3))
+	t.expect_output("body3\n")
+}
+
+pub func test_returning_an_expression_over_the_binding = (ref Tester t) {
+	mv enum Fetch {
+		case ok(string body)
+		case fail
+	}
+	func fetch = (int u, out Fetch) {
+		if u == 0 {
+			return Fetch.fail
+		}
+		return Fetch.ok("body\{u}")
+	}
+
+	func shout = (int u, out string) {
+		match fetch(u) {
+			case .ok(v) { return v + "!" }
+			case .fail { return "none" }
+		}
+		return "?"
+	}
+	Console.write_line(shout(4))
+	t.expect_output("body4!\n")
+}
+
+pub func test_break_and_continue_out_of_an_arm_in_a_loop = (ref Tester t) {
+	mv enum Fetch {
+		case ok(string body)
+		case fail
+	}
+	func fetch = (int u, out Fetch) {
+		if u == 0 {
+			return Fetch.fail
+		}
+		return Fetch.ok("body\{u}")
+	}
+
+	var n = 0
+	for i of 0..12 {
+		match fetch(i) {
+			case .ok(v) {
+				if v.length > 5 {
+					break
+				}
+				n += 1
+			}
+			case .fail { continue }
+		}
+	}
+	Console.write_line("\{n}")
+	t.expect_output("9\n")
+}
+
+pub func test_return_inside_a_value_match_block_arm_returns_from_the_function = (ref Tester t) {
+	mv enum Fetch {
+		case ok(string body)
+		case fail
+	}
+	func fetch = (int u, out Fetch) {
+		if u == 0 {
+			return Fetch.fail
+		}
+		return Fetch.ok("body\{u}")
+	}
+
+	func len = (int u, out int) {
+		const n = match fetch(u) {
+			case .ok(v) -> v.length
+			case .fail {
+				return -1
+			}
+		}
+		return n * 10
+	}
+	Console.write_line("\{len(3)} \{len(0)}")
+	t.expect_output("50 -1\n")
+}
+
+pub func test_return_inside_a_string_join_branch = (ref Tester t) {
+	mv enum Fetch {
+		case ok(string body)
+		case fail
+	}
+	func fetch = (int u, out Fetch) {
+		if u == 0 {
+			return Fetch.fail
+		}
+		return Fetch.ok("body\{u}")
+	}
+
+	func label = (int n, out string) {
+		const s = if n == 0 {
+			return "zero"
+		} else {
+			let "n\{n}"
+		}
+		return s + "!"
+	}
+	Console.write_line(label(0) + " " + label(4))
+	t.expect_output("zero n4!\n")
+}
+
+pub func test_a_return_in_an_arm_over_a_call_scrutinee_frees_its_payload = (ref Tester t) {
+	mv enum Fetch {
+		case ok(string body)
+		case fail
+	}
+	func fetch = (int u, out Fetch) {
+		if u == 0 {
+			return Fetch.fail
+		}
+		return Fetch.ok("body\{u}")
+	}
+
+	func size = (int u, out int) {
+		match fetch(u) {
+			case .ok(v) { return v.length }
+			case .fail { return -1 }
+		}
+		return 0
+	}
+	Console.write_line("\{size(3)} \{size(0)}")
+	t.expect_output("5 -1\n")
+}
+
+pub func test_a_return_frees_the_arm_s_own_locals = (ref Tester t) {
+	mv enum Fetch {
+		case ok(string body)
+		case fail
+	}
+	func fetch = (int u, out Fetch) {
+		if u == 0 {
+			return Fetch.fail
+		}
+		return Fetch.ok("body\{u}")
+	}
+
+	func size = (int u, out int) {
+		const r = fetch(u)
+		match r {
+			case .ok(v) {
+				const w = v + "!"
+				return w.length
+			}
+			case .fail { return -1 }
+		}
+		return 0
+	}
+	Console.write_line("\{size(3)} \{size(0)}")
+	t.expect_output("6 -1\n")
+}
+
+pub func test_a_payload_moved_out_in_a_fall_through_arm = (ref Tester t) {
+	t.expect_error(
+		"mv enum Fetch {
+		"	case ok(string body)
+		"	case fail
+		"}
+		"func fetch = (int u, out Fetch) {
+		"	if u == 0 {
+		"		return Fetch.fail
+		"	}
+		"	return Fetch.ok(\"body\\{u}\")
+		"}
+		"
+		"func take = (int u, out string) {
+		"	var p = fetch(u)
+		"	var res = \"none\"
+		"	match p {
+		"		case .ok(v) {
+		"			var w = mv v
+		"			res = mv w
+		"		}
+		"		case .fail { res = \"failed\" }
+		"	}
+		"	return res
+		"}
+		"Console.write_line(take(3) + \" \" + take(0))",
+		"borrows_payload_still",
+		17,
+	)
+}
+
+// A `case .ok(res)` binding of an mv-struct payload borrows the matched
+// value: an early return out of the arm (a call or a named scrutinee) frees
+// the payload once, through the value (aarch64 also destroyed the binding).
+pub func test_returning_from_an_arm_frees_a_struct_payload_once = (ref Tester t) {
+	mv struct Out {
+		mv string stdout
+		mv string stderr
+	}
+
+	mv error RunError {
+		case spawn(string why)
+	}
+
+	func run = (int n, out Out ! RunError) {
+		if n > 5 {
+			return .spawn("no \{n}")
+		}
+		return Out(" hi\{n} ", "e")
+	}
+
+	func first = (int n, out string) {
+		match run(n) {
+			case .ok(res) {
+				return res.stdout.trim()
+			}
+			case .fail(_) {
+			}
+		}
+		return "-"
+	}
+
+	func named = (int n, out string) {
+		const x = run(n)
+		match x {
+			case .ok(res) {
+				return res.stderr.copy()
+			}
+			case .fail(e) {
+			}
+		}
+		return "-"
+	}
+
+	func whole = (int n, mv out Out) {
+		match run(n) {
+			case .ok(res) {
+				return res
+			}
+			case .fail(_) {
+			}
+		}
+		return Out("none", "")
+	}
+
+	const w = whole(3)
+	Console.write("\{first(1)} \{first(9)} \{named(2)} \{named(8)} \{w.stdout.trim()} \{whole(7).stdout}")
+	t.expect_output("hi1 - e - hi3 none")
+}
+
+// Returning from an arm of a match on an mv `Result` local inside a loop
+// freed the payload twice on aarch64 (audit: stale frees). distilled-nomen
+// worked around it by assigning in the arms and returning after the match.
+pub func test_match_arm_return_in_loop = (ref Tester t) {
+	mv struct Value {
+		mv text = ""
+		mv items = List<string>()
+
+		func deep_copy = (self, mv out Value) {
+			var v = Value()
+			v.text = self.text.copy()
+			for s of self.items {
+				v.items.push(s.copy())
+			}
+			return v
+		}
+	}
+
+	mv struct Info {
+		mv tag = ""
+	}
+
+	mv error CallError {
+		case failed(Info info)
+	}
+
+	func attempt = (int n, out Value ! CallError) {
+		if n < 2 {
+			var i = Info()
+			i.tag = "retry \{n}"
+			return .failed(mv i)
+		}
+		var v = Value()
+		v.text = "ok \{n}"
+		v.items.push("a".copy())
+		return v
+	}
+
+	func call = (out Value ! CallError) {
+		var n = 0
+		while true {
+			var r = attempt(n)
+			match mv r {
+				case .ok(v) {
+					return v.deep_copy()
+				}
+				case .fail(err) {
+					n += 1
+					if n > 5 {
+						return mv err
+					}
+				}
+			}
+		}
+		return Value()
+	}
+
+	match call() {
+		case .ok(v) -> Console.write(v.text + " \{v.items.length}")
+		case .fail(_) -> Console.write("failed")
+	}
+	t.expect_output("ok 2 1")
+}

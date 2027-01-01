@@ -1,0 +1,20 @@
+import System
+import System::Test
+
+var names = List<string>()
+func add = (string name) { names.push(name.copy()) }
+func run = () {
+	async {
+		Thread(add("a")).start()
+	}
+	Console.write_line("\{names.length}")
+}
+
+func program = () {
+	run()
+}
+
+pub func test_one_task = (ref Tester t) {
+	t.expect_output("1\n")
+	program()
+}

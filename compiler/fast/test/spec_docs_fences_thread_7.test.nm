@@ -1,0 +1,27 @@
+import System
+import System::Test
+
+// Thread
+pub func test_thread_7 = (ref Tester tester) {
+	tester.expect_output("from task\nfrom task\nfrom task\nfrom task\n")
+	func bg = (uint64 arg) {
+		Console.write_line("from task")
+	}
+
+	async {
+		Thread(bg(0)).start()             // statement form
+
+		var t = Thread(bg(0)).start()     // expression form
+		t.wait()
+	}
+	var job = Thread(bg(0))
+	// ...anything may happen here...
+	async {
+		job.start()
+	}
+	var uint64 base = 20
+	async {
+		var t = Thread(() => bg(base)).start()
+		t.wait()
+	}
+}

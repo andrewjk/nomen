@@ -1,0 +1,228 @@
+import System
+import System::Net
+import System::Test
+
+pub func test_switch_only_the_matching_arm_survives_to_the_tree = (ref Tester t) {
+	t.expect_compiles(
+		"import System
+		"
+		"		#switch {
+		"			case META.arch == \"aarch64\" { func target_helper = (out int) { return 1 } }
+		"			case META.arch == \"c\" { func target_helper = (out int) { return 2 } }
+		"			case _ { func target_helper = (out int) { return 3 } }
+		"		}",
+	)
+}
+
+pub func test_no_matching_arm_and_no_else_removes_everything = (ref Tester t) {
+	t.expect_compiles(
+		"import System
+		"
+		"		func keep = () {}
+		"		#if META.platform == \"windows\" {
+		"			func gone = () {}
+		"		}",
+	)
+}
+
+pub func test_dead_arms_are_not_checked_missing_names_are_fine_there = (ref Tester t) {
+	t.expect_error(
+		"import System
+		"
+		"		func f = () {
+		"			#switch {
+		"				case META.arch == \"c\" {
+		"					var x = 1
+		"					Console.write_line(\"{x}\")
+		"				}
+		"				case META.arch == \"aarch64\" {
+		"					// Only reached on aarch64: the name below exists nowhere on
+		"					// the c target — checking it would be a spurious error.
+		"					this_function_does_not_exist(1, 2)
+		"				}
+		"			}
+		"		}",
+		"function_not_found",
+		12,
+	)
+}
+
+pub func test_mutually_exclusive_same_name_declarations_do_not_collide = (ref Tester t) {
+	t.expect_compiles(
+		"import System
+		"
+		"		#switch {
+		"			case META.arch == \"c\" { func hash8 = (int v, out int) { return v & 255 } }
+		"			case META.arch == \"aarch64\" { func hash8 = (int v, out int) { return v } }
+		"		}",
+	)
+}
+
+pub func test_live_code_may_use_a_declaration_selected_by_a_pragma = (ref Tester t) {
+	#if META.platform == "macos" {
+		struct HostInfo {
+			pub var int tag
+		}
+	}
+	#if META.platform == "linux" {
+		struct HostInfo {
+			pub var int tag
+		}
+	}
+	func main = () {
+		var h = HostInfo(7)
+		Console.write_line("{h.tag}")
+	}
+	main()
+	t.expect_output("{h.tag}\n")
+}
+
+pub func test_conditions_compose_with_and_parentheses = (ref Tester t) {
+	t.expect_compiles(
+		"import System
+		"
+		"		func f = () {
+		"			#if (META.arch == \"c\" || META.arch == \"aarch64\") && !(META.platform == \"windows\") {
+		"				var x = 1
+		"				Console.write_line(\"{x}\")
+		"			}
+		"		}",
+	)
+}
+
+pub func test_non_constant_operands_are_rejected_with_the_supported_grammar = (ref Tester t) {
+	t.expect_error(
+		"import System
+		"#if some_const == 2 { }",
+		"unknown_value",
+		2,
+	)
+}
+
+pub func test_comparing_a_string_with_a_bool_is_an_error = (ref Tester t) {
+	t.expect_error(
+		"import System
+		"#if META.arch == true { }",
+		"type_mismatch",
+		2,
+	)
+}
+
+pub func test_elif_no_longer_exists_the_dispatch_rejects_it = (ref Tester t) {
+	t.expect_error(
+		"import System
+		"
+		"		func f = () {
+		"			#if META.arch == \"c\" {
+		"				var x = 1
+		"			} #elif META.arch == \"aarch64\" {
+		"				var y = 2
+		"			}
+		"		}",
+		"unknown_compiler_directive",
+		6,
+	)
+}
+
+pub func test_switch_case_is_selected_when_no_other_arm_matches = (ref Tester t) {
+	t.expect_compiles(
+		"import System
+		"
+		"		#switch {
+		"			case META.arch == \"aarch64\" { func arm = () {} }
+		"			case _ { func other = () {} }
+		"		}",
+	)
+}
+
+pub func test_switch_an_else_arm_is_an_error_inside_or_after_the_braces = (ref Tester t) {
+	t.expect_error(
+		"import System
+		"func f = () { #switch { case META.arch == \"c\" { var x = 1 } } else { var y = 2 } }",
+		"expected_token",
+		2,
+	)
+}
+
+pub func test_switch_case_arms_accept_the_one_line_form = (ref Tester t) {
+	t.expect_compiles(
+		"import System
+		"
+		"		func f = () {
+		"			#switch {
+		"				case META.arch == \"c\" -> Console.write_line(\"c\")
+		"				case META.arch == \"aarch64\" -> Console.write_line(\"arm\")
+		"				case _ -> Console.write_line(\"other\")
+		"			}
+		"		}",
+	)
+}
+
+pub func test_pragmas_nest_inside_pragma_arms = (ref Tester t) {
+	t.expect_compiles(
+		"import System
+		"
+		"		func f = () {
+		"			#if META.arch == \"c\" {
+		"				#if META.platform == \"macos\" {
+		"					var x = \"c/macos\"
+		"					Console.write_line(x)
+		"				} else {
+		"					var y = \"c/other\"
+		"					Console.write_line(y)
+		"				}
+		"			}
+		"		}",
+	)
+}
+
+pub func test_a_pragma_inside_a_struct_body_selects_members_the_stage_3_item = (ref Tester t) {
+	t.expect_error(
+		"import System
+		"
+		"		struct S {
+		"			#if META.arch == \"c\" {
+		"				pub var x = 0
+		"			}
+		"		}
+		"		func probe = (out int) {
+		"			var s = S()
+		"			return s.x
+		"		}",
+		"field_not_found",
+		10,
+	)
+}
+
+pub func test_defaults_mirror_build_the_c_backend_and_the_host_platform = (ref Tester t) {
+	t.expect_compiles(
+		"import System
+		"
+		"		func f = () {
+		"			#if META.arch == \"c\" {
+		"				var x = 1
+		"			}
+		"		}",
+	)
+}
+
+pub func test_both_backends_build_the_folded_tree_per_target = (ref Tester t) {
+	func pick = (out string) {
+		#switch {
+			case META.arch == "c" { return "c side" }
+			case META.arch == "aarch64" { return "arm side" }
+		}
+	}
+	func main = () {
+		Console.write_line(pick())
+	}
+	main()
+	t.expect_output("arm side\n")
+}
+
+// a function inside a file-scope #if belongs to its file's namespace
+pub func test_a_function_inside_a_file_scope_if_belongs_to_its_file_s = (ref Tester t) {
+	func main = () { Console.write(Url.encode("ü")) }
+	main()
+	t.expect_output("%C3%BC")
+}

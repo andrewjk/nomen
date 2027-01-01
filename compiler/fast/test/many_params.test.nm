@@ -1,0 +1,236 @@
+import System
+import System::Test
+
+pub func test_function_with_9_params_one_overflow = (ref Tester t) {
+	func nine = (int a, int b, int c, int d, int e, int f, int g, int h, int i, out int) {
+		return a + b + c + d + e + f + g + h + i
+	}
+	Console.write("\{nine(1, 2, 3, 4, 5, 6, 7, 8, 9)}")
+	t.expect_output("45")
+}
+
+pub func test_function_with_12_params_four_overflow = (ref Tester t) {
+	t.expect_output("12")
+	func twelve = (
+		int a, int b, int c, int d, int e, int f, int g, int h,
+		int i, int j, int k, int l, out int
+	) {
+		return a + b + c + d + e + f + g + h + i + j + k + l
+	}
+	Console.write("\{twelve(1, 1, 1, 1, 1, 1, 1, 1, 1, 1, 1, 1)}")
+}
+
+pub func test_overflow_arg_is_the_discriminant_different_per_slot = (ref Tester t) {
+	t.expect_output("402")
+	func ten = (
+		int a, int b, int c, int d, int e, int f, int g, int h,
+		int ninth, int tenth, out int
+	) {
+		return ninth * 100 + tenth
+	}
+	Console.write("\{ten(0, 0, 0, 0, 0, 0, 0, 0, 4, 2)}")
+}
+
+pub func test_overflow_args_interleave_with_reads_in_the_body = (ref Tester t) {
+	t.expect_output("66")
+	func eleven = (
+		int a, int b, int c, int d, int e, int f, int g, int h,
+		int i, int j, int k, out int
+	) {
+		var int sum = a + b + c + d + e + f + g + h
+		sum = sum + i + j + k
+		return sum
+	}
+	Console.write("\{eleven(1, 2, 3, 4, 5, 6, 7, 8, 9, 10, 11)}")
+}
+
+pub func test_struct_init_with_more_than_7_fields_params_overflow_past_x0 = (ref Tester t) {
+	struct Wide {
+		var int a
+		var int b
+		var int c
+		var int d
+		var int e
+		var int f
+		var int g
+		var int h
+		var int i
+		var int j
+	}
+
+	func sum_wide = (Wide w, out int) {
+		return w.a + w.b + w.c + w.d + w.e + w.f + w.g + w.h + w.i + w.j
+	}
+
+	var x = Wide(1, 2, 3, 4, 5, 6, 7, 8, 9, 10)
+	Console.write("\{sum_wide(x)}")
+	t.expect_output("55")
+}
+
+pub func test_struct_method_with_overflow_params = (ref Tester t) {
+	struct S {
+		var int base
+
+		func nine = (self, int a, int b, int c, int d, int e, int f, int g, int h, int i, out int) {
+			return self.base + a + b + c + d + e + f + g + h + i
+		}
+	}
+
+	var s = S(100)
+	Console.write("\{s.nine(1, 2, 3, 4, 5, 6, 7, 8, 9)}")
+	t.expect_output("145")
+}
+
+pub func test_nested_call_where_inner_call_overflows = (ref Tester t) {
+	t.expect_output("550")
+	func ten = (
+		int a, int b, int c, int d, int e, int f, int g, int h, int i, int j, out int
+	) {
+		return a + b + c + d + e + f + g + h + i + j
+	}
+	func caller = (out int) {
+		return ten(10, 20, 30, 40, 50, 60, 70, 80, 90, 100)
+	}
+	Console.write("\{caller()}")
+}
+
+// Variadic-tuple calls pack the trailing `...T` args into a hidden
+// (count, pointer) slot pair. With enough fixed params that pair (and the
+// fixed params themselves) spill past the 8 register slots into the
+// caller's outgoing stack area — the combination that was the last
+// remaining AAPCS64 gap.
+pub func test_variadic_call_where_the_pointer_slot_overflows = (ref Tester t) {
+	func varsum7 = (int a, int b, int c, int d, int e, int f, int g, ...int nums, out int) {
+		var int total = a + b + c + d + e + f + g
+		var i = 0
+		while i < nums.length {
+			total = total + nums.at(i)
+			i = i + 1
+		}
+		return total
+	}
+	Console.write("\{varsum7(1, 2, 3, 4, 5, 6, 7, 100, 200)}")
+	t.expect_output("328")
+}
+
+pub func test_variadic_call_where_both_count_and_pointer_overflow = (ref Tester t) {
+	t.expect_output("6036")
+	func varsum8 = (
+		int a, int b, int c, int d, int e, int f, int g, int h, ...int nums, out int
+	) {
+		var int total = a + b + c + d + e + f + g + h
+		var i = 0
+		while i < nums.length {
+			total = total + nums.at(i)
+			i = i + 1
+		}
+		return total
+	}
+	Console.write("\{varsum8(1, 2, 3, 4, 5, 6, 7, 8, 1000, 2000, 3000)}")
+}
+
+pub func test_variadic_constructor_init_with_overflow_count_ptr_past_x7 = (ref Tester t) {
+	struct VSum {
+		var int fixed_total
+		var int var_count
+		var var_first = 0
+
+		func #init = (ref self, int a, int b, int c, int d, int e, int f, int g, ...int rest) {
+			self.fixed_total = a + b + c + d + e + f + g
+			self.var_count = rest.length
+			if rest.length > 0 {
+				self.var_first = rest.at(0)
+			}
+		}
+	}
+
+	var v = VSum(1, 2, 3, 4, 5, 6, 7, 100, 200, 300)
+	Console.write("\{v.fixed_total}|\{v.var_count}|\{v.var_first}")
+	t.expect_output("28|3|100")
+}
+
+// The FOLLOWUP.md repro: 11 `ref int` params — 3 overflow slots. The
+// callee prologue must spill each overflow ref slot (the &caller-storage
+// pointer) from the caller's outgoing stack area into its local slot, and
+// reads AND writes through every param must hit the caller's variable —
+// including when a read feeds a method call (interpolation's to_string),
+// which used to format the caller variable's ADDRESS instead of its
+// value.
+// a = 101, k = 100 + 101 = 201; the rest stay 100. Both written
+// params (a: register slot 0, k: overflow slot 10) round-trip.
+pub func test_11_ref_int_params_overflow_spill_plus_reads_and_writes = (ref Tester t) {
+	func wide = (
+		ref int a,
+		ref int b,
+		ref int c,
+		ref int d,
+		ref int e,
+		ref int f,
+		ref int g,
+		ref int h,
+		ref int i,
+		ref int j,
+		ref int k,
+		out string
+	) {
+		a = a + 1
+		k = k + a
+		return "\{a} \{b} \{c} \{d} \{e} \{f} \{g} \{h} \{i} \{j} \{k}"
+	}
+
+	func main = () {
+		var a = 100
+		var b = 100
+		var c = 100
+		var d = 100
+		var e = 100
+		var f = 100
+		var g = 100
+		var h = 100
+		var i = 100
+		var j = 100
+		var k = 100
+		Console.write_line(wide(
+			ref a,
+			ref b,
+			ref c,
+			ref d,
+			ref e,
+			ref f,
+			ref g,
+			ref h,
+			ref i,
+			ref j,
+			ref k,
+		))
+	}
+	main()
+	t.expect_output("101 100 100 100 100 100 100 100 100 100 201\n")
+}
+
+// Fat `string` params consume TWO AAPCS64 slots each (ptr, len pair).
+// With 4 ints + 5 strings (14 slots), the trailing pairs land past x7 —
+// the prologue must spill BOTH halves of each overflow pair, including a
+// pair that straddles the register/overflow boundary.
+pub func test_fat_string_pairs_past_slot_8 = (ref Tester t) {
+	func join5 = (
+		int a,
+		string s1,
+		int b,
+		string s2,
+		int c,
+		string s3,
+		int d,
+		string s4,
+		string s5,
+		out string
+	) {
+		return "\{a} \{s1} \{b} \{s2} \{c} \{s3} \{d} \{s4} \{s5}"
+	}
+
+	func main = () {
+		Console.write_line(join5(1, "aa", 2, "bb", 3, "cc", 4, "dd", "ee"))
+	}
+	main()
+	t.expect_output("1 aa 2 bb 3 cc 4 dd ee\n")
+}

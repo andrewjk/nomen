@@ -1,0 +1,632 @@
+import System
+import System::Test
+
+// a ref self call inside a for body invalidates a use after the loop
+pub func test_a_ref_self_call_inside_a_for_body_invalidates_a_use_after_the = (ref Tester t) {
+	t.expect_error(
+		"var string s = \"hello\"
+		"var view string v = s.slice(0, 3)
+		"for i of 0..2 {
+		"	s.set(0, 'H')
+		"}
+		"Console.write(\"\\{v.length}\")",
+		"borrow_invalidated_mutation",
+		6,
+	)
+}
+
+// a ref self call inside a while body invalidates a use after the loop
+pub func test_a_ref_self_call_inside_a_while_body_invalidates_a_use_after_the = (ref Tester t) {
+	t.expect_error(
+		"var string s = \"hello\"
+		"var view string v = s.slice(0, 3)
+		"var int i = 0
+		"while i < 2 {
+		"	s.set(0, 'H')
+		"	i += 1
+		"}
+		"Console.write(\"\\{v.length}\")",
+		"borrow_invalidated_mutation",
+		8,
+	)
+}
+
+// an invalidation inside an if inside the body persists past the loop
+pub func test_an_invalidation_inside_an_if_inside_the_body_persists_past_the = (ref Tester t) {
+	t.expect_error(
+		"var string s = \"hello\"
+		"var view string v = s.slice(0, 3)
+		"for i of 0..2 {
+		"	if i == 1 {
+		"		s.set(0, 'H')
+		"	}
+		"}
+		"Console.write(\"\\{v.length}\")",
+		"borrow_invalidated_mutation",
+		8,
+	)
+}
+
+pub func test_invalidated_later_in_the_same_body_is_rejected = (ref Tester t) {
+	t.expect_error(
+		"var string s = \"hello\"
+		"for i of 0..2 {
+		"	var view string v = s.slice(0, 3)
+		"	s.set(0, 'H')
+		"	Console.write(\"\\{v.length}\")
+		"}",
+		"borrow_invalidated_mutation",
+		5,
+	)
+}
+
+// used before the invalidating call in the same iteration is accepted
+pub func test_used_before_the_invalidating_call_in_the_same_iteration_is = (ref Tester t) {
+	var s = "hello"
+	for i of 0..2 {
+		var view string v = s.slice(0, 3)
+		Console.write("\{v.length}")
+		s.set(0, 'H')
+	}
+	t.expect_output("33")
+}
+
+// re-fetched after the invalidating call in the same iteration is accepted
+pub func test_re_fetched_after_the_invalidating_call_in_the_same_iteration_is = (ref Tester t) {
+	var s = "hello"
+	for i of 0..2 {
+		s.set(0, 'H')
+		var view string v = s.slice(0, 3)
+		Console.write("\{v.length}")
+	}
+	t.expect_output("33")
+}
+
+pub func test_a_list_element = (ref Tester t) {
+	t.expect_error(
+		"import System
+		"
+		"mv struct Ship {
+		"	var int fuel
+		"}
+		"
+		"pub func main = () {
+		"	var xs = List<Ship>()
+		"	xs.push(Ship(7))
+		"	if xs.length > 0 {
+		"		ref Ship e = xs.at(0)
+		"		for i of 0..5 {
+		"			Console.write_line(\"\\{e.fuel}\")
+		"			for j of 0..500 {
+		"				xs.push(Ship(i * 1000 + j))
+		"			}
+		"		}
+		"	}
+		"}",
+		"borrow_invalidated_mutation",
+		13,
+	)
+}
+
+pub func test_a_view_of_a_string = (ref Tester t) {
+	t.expect_error(
+		"var s = \"entities that are long enough to live on the heap\".copy()
+		"if s.length > 8 {
+		"	view v = s.slice(0, 8)
+		"	for i of 0..4 {
+		"		Console.write_line(v.to_string())
+		"		s = \"replaced \\{i} with something else of a similar size\"
+		"	}
+		"}",
+		"borrow_invalidated_mutation",
+		5,
+	)
+}
+
+pub func test_a_box_field = (ref Tester t) {
+	t.expect_error(
+		"import System
+		"
+		"mv struct Data {
+		"	var int value
+		"}
+		"
+		"mv struct Holder {
+		"	mv Box<Data> data
+		"
+		"	func swap_in = (ref self, int v) {
+		"		self.data = Box<Data>(Data(v))
+		"	}
+		"}
+		"
+		"pub func main = () {
+		"	var h = Holder(Box<Data>(Data(1)))
+		"	ref Box<Data> b = h.data
+		"	for i of 0..4 {
+		"		Console.write_line(\"\\{b.value}\")
+		"		h.swap_in(i + 100)
+		"	}
+		"}",
+		"borrow_invalidated_mutation",
+		19,
+	)
+}
+
+pub func test_while = (ref Tester t) {
+	t.expect_error(
+		"import System
+		"
+		"func f = (bool c) {
+		"	var s = \"entities that are long\".copy()
+		"	if s.length > 8 {
+		"		var view v = s.slice(0, 8)
+		"		while c {
+		"			Console.write_line(v.to_string())
+		"			s = \"replaced \\{s.length} with something\"
+		"		}
+		"	}
+		"}",
+		"borrow_invalidated_mutation",
+		8,
+	)
+}
+
+pub func test_while_condition = (ref Tester t) {
+	t.expect_error(
+		"import System
+		"
+		"func f = (bool c) {
+		"	var s = \"entities that are long\".copy()
+		"	if s.length > 8 {
+		"		var view v = s.slice(0, 8)
+		"		while v.length > 3 {
+		"			s = \"replaced \\{s.length} with something\"
+		"		}
+		"	}
+		"}",
+		"borrow_invalidated_mutation",
+		7,
+	)
+}
+
+pub func test_branch = (ref Tester t) {
+	t.expect_error(
+		"import System
+		"
+		"func f = (bool c) {
+		"	var s = \"entities that are long\".copy()
+		"	if s.length > 8 {
+		"		var view v = s.slice(0, 8)
+		"		for i of 0..4 {
+		"			Console.write_line(v.to_string())
+		"			if c {
+		"			s = \"replaced \\{s.length} with something\"
+		"			}
+		"		}
+		"	}
+		"}",
+		"borrow_invalidated_mutation",
+		8,
+	)
+}
+
+pub func test_continue = (ref Tester t) {
+	t.expect_error(
+		"import System
+		"
+		"func f = (bool c) {
+		"	var s = \"entities that are long\".copy()
+		"	if s.length > 8 {
+		"		var view v = s.slice(0, 8)
+		"		for i of 0..4 {
+		"			Console.write_line(v.to_string())
+		"			if i == 2 {
+		"			s = \"replaced \\{s.length} with something\"
+		"				continue
+		"			}
+		"		}
+		"	}
+		"}",
+		"borrow_invalidated_mutation",
+		8,
+	)
+}
+
+pub func test_nested = (ref Tester t) {
+	t.expect_error(
+		"import System
+		"
+		"func f = (bool c) {
+		"	var s = \"entities that are long\".copy()
+		"	if s.length > 8 {
+		"		var view v = s.slice(0, 8)
+		"		for i of 0..4 {
+		"			for j of 0..2 {
+		"			Console.write_line(v.to_string())
+		"			}
+		"			s = \"replaced \\{s.length} with something\"
+		"		}
+		"	}
+		"}",
+		"borrow_invalidated_mutation",
+		9,
+	)
+}
+
+pub func test_retaken_then_invalid = (ref Tester t) {
+	t.expect_error(
+		"import System
+		"
+		"func f = (bool c) {
+		"	var s = \"entities that are long\".copy()
+		"	if s.length > 8 {
+		"		var view v = s.slice(0, 8)
+		"		for i of 0..4 {
+		"			Console.write_line(v.to_string())
+		"			v = s.slice(0, 0)
+		"			s = \"replaced \\{s.length} with something\"
+		"		}
+		"	}
+		"}",
+		"borrow_invalidated_mutation",
+		8,
+	)
+}
+
+pub func test_retaken_in_one_branch = (ref Tester t) {
+	t.expect_error(
+		"import System
+		"
+		"func f = (bool c) {
+		"	var s = \"entities that are long\".copy()
+		"	if s.length > 8 {
+		"		var view v = s.slice(0, 8)
+		"		for i of 0..4 {
+		"			Console.write_line(v.to_string())
+		"			s = \"replaced \\{s.length} with something\"
+		"			if c {
+		"			v = s.slice(0, 0)
+		"			}
+		"		}
+		"	}
+		"}",
+		"borrow_invalidated_mutation",
+		8,
+	)
+}
+
+pub func test_other_owner_next_pass = (ref Tester t) {
+	t.expect_error(
+		"import System
+		"
+		"func f = () {
+		"	var s = \"entities\".copy()
+		"	var t = \"abc\".copy()
+		"	var view v = t.slice(0, 0)
+		"	for i of 0..4 {
+		"		s = \"new \\{i}\"
+		"		Console.write_line(v.to_string())
+		"		v = s.slice(0, 0)
+		"	}
+		"}",
+		"borrow_invalidated_mutation",
+		9,
+	)
+}
+
+pub func test_view_field = (ref Tester t) {
+	t.expect_error(
+		"import System
+		"
+		"struct Line {
+		"	view string text
+		"	var int n
+		"}
+		"func f = () {
+		"	var s = \"entities\".copy()
+		"	var line = Line(s.slice(0, 0), 1)
+		"	for i of 0..4 {
+		"		Console.write_line(line.text.to_string())
+		"		s = \"new \\{i}\"
+		"	}
+		"}",
+		"borrow_invalidated_mutation",
+		11,
+	)
+}
+
+pub func test_through_global = (ref Tester t) {
+	t.expect_error(
+		"import System
+		"
+		"var names = List<string>()
+		"func wipe = () {
+		"	names.clear()
+		"}
+		"func f = () {
+		"	if names.length > 0 {
+		"		ref s = names.at(0)
+		"		for i of 0..3 {
+		"			Console.write_line(s)
+		"			wipe()
+		"		}
+		"	}
+		"}",
+		"borrow_invalidated_mutation",
+		11,
+	)
+}
+
+pub func test_write_through_ref = (ref Tester t) {
+	t.expect_error(
+		"import System
+		"
+		"mv struct Ship {
+		"	var int fuel
+		"}
+		"func f = () {
+		"	var xs = List<Ship>()
+		"	xs.push(Ship(7))
+		"	if xs.length > 0 {
+		"		ref Ship e = xs.at(0)
+		"		for i of 0..5 {
+		"			e.fuel = i
+		"			xs.push(Ship(i))
+		"		}
+		"	}
+		"}",
+		"borrow_invalidated_mutation",
+		12,
+	)
+}
+
+pub func test_write_through_ref_straight = (ref Tester t) {
+	t.expect_error(
+		"import System
+		"
+		"mv struct Ship {
+		"	var int fuel
+		"}
+		"func f = () {
+		"	var xs = List<Ship>()
+		"	xs.push(Ship(7))
+		"	if xs.length > 0 {
+		"		ref Ship e = xs.at(0)
+		"		xs.push(Ship(8))
+		"		e.fuel = 3
+		"	}
+		"}",
+		"borrow_invalidated_mutation",
+		12,
+	)
+}
+
+pub func test_after_break = (ref Tester t) {
+	t.expect_error(
+		"import System
+		"
+		"func f = (bool c) {
+		"	var s = \"entities that are long\".copy()
+		"	if s.length > 8 {
+		"		var view v = s.slice(0, 8)
+		"		for i of 0..4 {
+		"			if i == 2 {
+		"			s = \"replaced \\{s.length} with something\"
+		"				break
+		"			}
+		"		}
+		"			Console.write_line(v.to_string())
+		"	}
+		"}",
+		"borrow_invalidated_mutation",
+		13,
+	)
+}
+
+pub func test_after_continue = (ref Tester t) {
+	t.expect_error(
+		"import System
+		"
+		"func f = (bool c) {
+		"	var s = \"entities that are long\".copy()
+		"	if s.length > 8 {
+		"		var view v = s.slice(0, 8)
+		"		for i of 0..4 {
+		"			if i == 2 {
+		"			s = \"replaced \\{s.length} with something\"
+		"				continue
+		"			}
+		"		}
+		"			Console.write_line(v.to_string())
+		"	}
+		"}",
+		"borrow_invalidated_mutation",
+		13,
+	)
+}
+
+pub func test_retaken_at_the_end = (ref Tester t) {
+	t.expect_compiles(
+		"import System
+		"
+		"func f = (bool c) {
+		"	var s = \"entities that are long\".copy()
+		"	if s.length > 8 {
+		"		var view v = s.slice(0, 8)
+		"		for i of 0..4 {
+		"			Console.write_line(v.to_string())
+		"			s = \"replaced \\{s.length} with something\"
+		"			v = s.slice(0, 0)
+		"		}
+		"	}
+		"}",
+	)
+}
+
+pub func test_retaken_first = (ref Tester t) {
+	t.expect_compiles(
+		"import System
+		"
+		"func f = (bool c) {
+		"	var s = \"entities that are long\".copy()
+		"	if s.length > 8 {
+		"		var view v = s.slice(0, 8)
+		"		for i of 0..4 {
+		"			v = s.slice(0, 0)
+		"			Console.write_line(v.to_string())
+		"			s = \"replaced \\{s.length} with something\"
+		"		}
+		"	}
+		"}",
+	)
+}
+
+pub func test_ends_with_break = (ref Tester t) {
+	t.expect_compiles(
+		"import System
+		"
+		"func f = (bool c) {
+		"	var s = \"entities that are long\".copy()
+		"	if s.length > 8 {
+		"		var view v = s.slice(0, 8)
+		"		for i of 0..4 {
+		"			Console.write_line(v.to_string())
+		"			s = \"replaced \\{s.length} with something\"
+		"			break
+		"		}
+		"	}
+		"}",
+	)
+}
+
+pub func test_break_in_branch = (ref Tester t) {
+	t.expect_compiles(
+		"import System
+		"
+		"func f = (bool c) {
+		"	var s = \"entities that are long\".copy()
+		"	if s.length > 8 {
+		"		var view v = s.slice(0, 8)
+		"		for i of 0..4 {
+		"			Console.write_line(v.to_string())
+		"			if i == 2 {
+		"			s = \"replaced \\{s.length} with something\"
+		"				break
+		"			}
+		"		}
+		"	}
+		"}",
+	)
+}
+
+pub func test_never_read_again = (ref Tester t) {
+	t.expect_compiles(
+		"import System
+		"
+		"func f = (bool c) {
+		"	var s = \"entities that are long\".copy()
+		"	if s.length > 8 {
+		"		var view v = s.slice(0, 8)
+		"		Console.write_line(v.to_string())
+		"		for i of 0..4 {
+		"			s = \"replaced \\{s.length} with something\"
+		"		}
+		"	}
+		"}",
+	)
+}
+
+pub func test_other_source = (ref Tester t) {
+	t.expect_compiles(
+		"import System
+		"
+		"func f = (bool c) {
+		"	var s = \"entities that are long\".copy()
+		"	if s.length > 8 {
+		"		var view v = s.slice(0, 8)
+		"		var t = \"a\".copy()
+		"		for i of 0..4 {
+		"			Console.write_line(v.to_string())
+		"			t = \"b \\{t.length}\"
+		"		}
+		"	}
+		"}",
+	)
+}
+
+pub func test_view_field_refreshed = (ref Tester t) {
+	t.expect_compiles(
+		"import System
+		"
+		"struct Line {
+		"	view string text
+		"	var int n
+		"}
+		"func f = () {
+		"	var s = \"entities\".copy()
+		"	var line = Line(s.slice(0, 0), 1)
+		"	for i of 0..4 {
+		"		Console.write_line(line.text.to_string())
+		"		s = \"new \\{i}\"
+		"		line.text = s.slice(0, 0)
+		"	}
+		"}",
+	)
+}
+
+pub func test_other_field = (ref Tester t) {
+	t.expect_compiles(
+		"import System
+		"
+		"struct Line {
+		"	view string text
+		"	var int n
+		"}
+		"func f = () {
+		"	var s = \"entities\".copy()
+		"	var line = Line(s.slice(0, 0), 1)
+		"	for i of 0..4 {
+		"		Console.write_line(\"\\{line.n}\")
+		"		s = \"new \\{i}\"
+		"	}
+		"}",
+	)
+}
+
+pub func test_ref_inside = (ref Tester t) {
+	t.expect_compiles(
+		"import System
+		"
+		"func f = () {
+		"	var xs = List<string>()
+		"	xs.push(\"a\")
+		"	for i of 0..4 {
+		"		if xs.length > 0 {
+		"			ref e = xs.at(0)
+		"			Console.write_line(e)
+		"			xs.push(\"b\")
+		"		}
+		"	}
+		"}",
+	)
+}
+
+pub func test_return_in_branch = (ref Tester t) {
+	t.expect_compiles(
+		"import System
+		"
+		"func f = (bool c) {
+		"	var s = \"entities that are long\".copy()
+		"	if s.length > 8 {
+		"		var view v = s.slice(0, 8)
+		"		for i of 0..4 {
+		"			Console.write_line(v.to_string())
+		"			if i == 2 {
+		"			s = \"replaced \\{s.length} with something\"
+		"				return
+		"			}
+		"		}
+		"	}
+		"}",
+	)
+}

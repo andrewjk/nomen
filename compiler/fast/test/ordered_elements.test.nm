@@ -1,0 +1,90 @@
+import System
+import System::Test
+
+// `a < b` on a struct becomes `a.cmp(b) < 0` once its operands are checked, and
+// the index `i - 1` is a temporary by then: it was proved the first time.
+pub func test_elements_at_computed_indexes_compare_with_a_struct_s_own_order = (ref Tester t) {
+	struct Version {
+		var int major
+
+		func #op_cmp = (self, Version other, out int) {
+			return self.major - other.major
+		}
+	}
+
+	func in_order = (List<Version> xs, out bool) {
+		var i = 1
+		while i < xs.length; i += 1 {
+			if xs.at(i) < xs.at(i - 1) {
+				return false
+			}
+		}
+		return true
+	}
+
+	func main = () {
+		var xs = List<Version>()
+		xs.push(Version(1))
+		xs.push(Version(4))
+		Console.write_line("\{in_order(xs)}")
+		xs.push(Version(2))
+		Console.write_line("\{in_order(xs)}")
+	}
+	main()
+	t.expect_output("true\nfalse\n")
+}
+
+// an index out of range is still reported, once: xs.at(i) < xs.at(i + 1)
+pub func test_an_index_out_of_range_is_still_reported_once_xs_at_i_xs_at_i_1 = (ref Tester t) {
+	t.expect_error(
+		"import System
+		"
+		"struct Version {
+		"	var int major
+		"
+		"	func #op_cmp = (self, Version other, out int) {
+		"		return self.major - other.major
+		"	}
+		"}
+		"
+		"func in_order = (List<Version> xs, out bool) {
+		"	var i = 0
+		"	while i < xs.length; i += 1 {
+		"		if xs.at(i) < xs.at(i + 1) {
+		"			return false
+		"		}
+		"	}
+		"	return true
+		"}
+		"pub func main = () {}",
+		"parameter_constraint_not_verified",
+		14,
+	)
+}
+
+pub func test_xs_at_i = (ref Tester t) {
+	t.expect_error(
+		"import System
+		"
+		"struct Version {
+		"	var int major
+		"
+		"	func #op_cmp = (self, Version other, out int) {
+		"		return self.major - other.major
+		"	}
+		"}
+		"
+		"func in_order = (List<Version> xs, out bool) {
+		"	var i = 0
+		"	while i < xs.length; i += 1 {
+		"		if xs.at(i + 1) > xs.at(i) {
+		"			return false
+		"		}
+		"	}
+		"	return true
+		"}
+		"pub func main = () {}",
+		"parameter_constraint_not_verified",
+		14,
+	)
+}

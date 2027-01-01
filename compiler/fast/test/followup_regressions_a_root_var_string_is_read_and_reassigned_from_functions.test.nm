@@ -1,0 +1,26 @@
+import System
+import System::Test
+
+var label = "ab"
+var other = 5.to_string()
+
+func grow = () {
+	label = label + "cd"
+	label = label + "e"
+}
+
+func program = () {
+	Console.write_line("\{label.length} \{label} \{other}")
+	grow()
+	Console.write_line("\{label.length} \{label}")
+	label = "lit"
+	Console.write_line(label)
+}
+
+// aarch64 emitted the global as a read-only .asciz label (bus error on
+// use), and C initialized it at file scope with a call (a clang
+// error).
+pub func test_a_root_var_string_is_read_and_reassigned_from_functions = (ref Tester t) {
+	t.expect_output("2 ab 5\n5 abcde\nlit\n")
+	program()
+}

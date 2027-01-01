@@ -1,0 +1,123 @@
+import System
+import System::Test
+
+pub func test_class_temporary_passed_to_non_mv_param_leaks = (ref Tester t) {
+	mv struct Box {
+		var int v
+	}
+	func take = (Box x) {
+		Console.write_line("\{x.v}")
+	}
+	take(Box(5))
+	t.expect_output("5\n")
+}
+
+pub func test_class_temporary_passed_to_nullable_non_mv_param_leaks = (ref Tester t) {
+	mv struct Box {
+		var int v
+	}
+	func take = (Box? x) {
+		if x != null {
+			Console.write_line("\{x.v}")
+		}
+	}
+	take(Box(5))
+	t.expect_output("5\n")
+}
+
+// forwarding a non-mv param to another non-mv param leaks the temporary
+pub func test_forwarding_a_non_mv_param_to_another_non_mv_param_leaks_the = (ref Tester t) {
+	mv struct Box {
+		var int v
+	}
+	func inner = (Box x) {
+		Console.write_line("\{x.v}")
+	}
+	func outer = (Box y) {
+		inner(y)
+	}
+	outer(Box(5))
+	t.expect_output("5\n")
+}
+
+pub func test_class_temporary_in_a_loop_compounds_leak = (ref Tester t) {
+	mv struct Box {
+		var int v
+	}
+	func take = (Box x) {
+	}
+	func test = () {
+		var i = 0
+		while i < 5 {
+			take(Box(i))
+			i = i + 1
+		}
+	}
+	test()
+	Console.write("done")
+	t.expect_output("done")
+}
+
+pub func test_eagerly_evaluates_fallback_leaking_it_when_unused = (ref Tester t) {
+	mv struct Box {
+		var int v
+	}
+	func make = (Box? x, out Box) {
+		return x ?? Box(99)
+	}
+	func test = () {
+		var Box a = make(Box(5))
+		Console.write_line("\{a.v}")
+	}
+	test()
+	t.expect_output("5\n")
+}
+
+pub func test_class_temporary_field_access_leaks_the_instance = (ref Tester t) {
+	mv struct Box {
+		var int v
+	}
+	func getV = (Box b, out int) {
+		return b.v
+	}
+	Console.write_line("\{getV(Box(5))}")
+	t.expect_output("5\n")
+}
+
+pub func test_multiple_class_temporaries_in_one_call_all_leak = (ref Tester t) {
+	mv struct Box {
+		var int v
+	}
+	func take2 = (Box a, Box b) {
+		Console.write_line("\{a.v + b.v}")
+	}
+	func test = () {
+		take2(Box(1), Box(2))
+	}
+	test()
+	Console.write("done")
+	t.expect_output("3\ndone")
+}
+
+pub func test_class_temporary_stored_via_field_then_owner_leaks_old = (ref Tester t) {
+	mv struct Box {
+		var int v
+		func #destroy = (ref self) {
+			Console.write_line("d\{self.v}")
+		}
+	}
+	mv struct Holder {
+		mv Box c
+	}
+	func make = (int n, out Box) {
+		return Box(n)
+	}
+	func test = () {
+		var h = Holder(mv Box(0))
+		h.c = make(1)
+		h.c = make(2)
+	}
+	test()
+	Console.write("done")
+	t.expect_output("d0\nd1\nd2\ndone")
+}

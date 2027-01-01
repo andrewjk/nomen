@@ -1,0 +1,456 @@
+import System
+import System::Test
+
+// mandelbrot kernel: a 10-trip outer stays a loop around the unrolled inner
+pub func test_mandelbrot_kernel_a_10_trip_outer_stays_a_loop_around_the = (ref Tester t) {
+	t.expect_compiles(
+		"import System
+		"
+		"func kernel = (float cr, float ci, out int) {
+		"	var zr = 0.0
+		"	var zi = 0.0
+		"	var tr = 0.0
+		"	var ti = 0.0
+		"	var outer = 0
+		"	while outer < 10; outer += 1 {
+		"		var inner = 0
+		"		while inner < 5; inner += 1 {
+		"			zi = (zr + zr) * zi + ci
+		"			zr = tr - ti + cr
+		"			tr = zr * zr
+		"			ti = zi * zi
+		"		}
+		"		if tr + ti > 4.0 {
+		"			return 0
+		"		}
+		"	}
+		"	return 1
+		"}
+		"pub func main = () {}",
+	)
+}
+
+pub func test_mandelbrot_kernel_composes_within_the_cap_both_loops_unroll = (ref Tester t) {
+	t.expect_compiles(
+		"import System
+		"
+		"func kernel = (float cr, float ci, out int) {
+		"	var zr = 0.0
+		"	var zi = 0.0
+		"	var tr = 0.0
+		"	var ti = 0.0
+		"	var outer = 0
+		"	while outer < 8; outer += 1 {
+		"		var inner = 0
+		"		while inner < 5; inner += 1 {
+		"			zi = (zr + zr) * zi + ci
+		"			zr = tr - ti + cr
+		"			tr = zr * zr
+		"			ti = zi * zi
+		"		}
+		"		if tr + ti > 4.0 {
+		"			return 0
+		"		}
+		"	}
+		"	return 1
+		"}
+		"pub func main = () {}",
+	)
+}
+
+pub func test_outer_with_a_non_plannable_nested_body_stays_a_loop = (ref Tester t) {
+	t.expect_compiles(
+		"import System
+		"
+		"func kernel = (int n, out int) {
+		"	var zr = 0.0
+		"	var zi = 0.0
+		"	var outer = 0
+		"	while outer < 10; outer += 1 {
+		"		var inner = 0
+		"		while inner < n; inner += 1 {
+		"			zi = (zr + zr) * zi + 1.0
+		"			zr = zr * zr
+		"		}
+		"	}
+		"	return 1
+		"}
+		"pub func main = () {}",
+	)
+}
+
+pub func test_non_literal_bound_keeps_the_loop = (ref Tester t) {
+	t.expect_compiles(
+		"import System
+		"
+		"func f = (int n) {
+		"	if n >= 1 {
+		"		var i = 0
+		"		while i < n; i += 1 {
+		"			var int x = 0
+		"		}
+		"	}
+		"}
+		"pub func main = () {}",
+	)
+}
+
+pub func test_break_at_this_loop_level_keeps_the_loop = (ref Tester t) {
+	t.expect_compiles(
+		"import System
+		"
+		"func f = () {
+		"	var i = 0
+		"	while i < 8; i += 1 {
+		"		if i == 3 {
+		"			break
+		"		}
+		"	}
+		"}
+		"pub func main = () {}",
+	)
+}
+
+pub func test_break_inside_a_nested_loop_keeps_both_loops_looping = (ref Tester t) {
+	t.expect_compiles(
+		"import System
+		"
+		"func f = (out int) {
+		"	var i = 0
+		"	while i < 4; i += 1 {
+		"		var j = 0
+		"		while j < 3; j += 1 {
+		"			if j == 1 {
+		"				break
+		"			}
+		"			j += 1
+		"		}
+		"	}
+		"	return 7
+		"}
+		"pub func main = () {}",
+	)
+}
+
+pub func test_non_scalar_declaration_keeps_the_loop = (ref Tester t) {
+	t.expect_compiles(
+		"import System
+		"
+		"func f = () {
+		"	var i = 0
+		"	while i < 4; i += 1 {
+		"		var string s = \"x\"
+		"	}
+		"}
+		"pub func main = () {}",
+	)
+}
+
+// x = x*2 + 1 five times from x=0 → 31; nested 3×2 grid of the same →
+// deterministic; both shapes ride the unrolled path.
+pub func test_behavioral_unrolled_recurrence_chains_print_exact_results = (ref Tester t) {
+	func chain = (out float) {
+		var x = 0.0
+		var i = 0
+		while i < 5; i += 1 {
+			x = x * 2.0 + 1.0
+		}
+		return x
+	}
+
+	func grid = (out float) {
+		var x = 0.0
+		var outer = 0
+		while outer < 3; outer += 1 {
+			var inner = 0
+			while inner < 2; inner += 1 {
+				x = x + 0.5
+			}
+		}
+		return x
+	}
+	func main = () {
+		Console.write("\{chain()} \{grid()}")
+	}
+	main()
+	t.expect_output("31.0 3.0")
+}
+
+pub func test_comparison_must_be_count_down_shapes_keep_their_loop = (ref Tester t) {
+	t.expect_compiles(
+		"import System
+		"
+		"func f = (out int) {
+		"	var i = 0
+		"	while i > 5; i += 1 {
+		"		var int x = 0
+		"	}
+		"	return 1
+		"}
+		"pub func main = () {}",
+	)
+}
+
+pub func test_non_zero_literal_init_unrolls_with_per_copy_constants = (ref Tester t) {
+	t.expect_compiles(
+		"import System
+		"
+		"func f = (out float) {
+		"	var acc = 0.0
+		"	var i = 2
+		"	while i < 5; i += 1 {
+		"		acc = acc + i as float
+		"	}
+		"	return acc
+		"}
+		"pub func main = () {}",
+	)
+}
+
+pub func test_zero_trip_loop_unrolls_to_the_post_loop_store_only = (ref Tester t) {
+	func f = (out int) {
+		var i = 5
+		while i < 5; i += 1 {
+			var x = 0
+		}
+		return i
+	}
+	func main = () {
+		Console.write("\{f()}")
+	}
+	main()
+	t.expect_output("5")
+}
+
+// composition: outer index-constant unroll constant-folds the inner init
+pub func test_composition_outer_index_constant_unroll_constant_folds_the = (ref Tester t) {
+	t.expect_compiles(
+		"import System
+		"
+		"func kernel = (out float) {
+		"	var acc = 0.0
+		"	var i = 0
+		"	while i < 3; i += 1 {
+		"		var int j = i + 1
+		"		while j < 3; j += 1 {
+		"			acc = acc + i as float * 10.0 + j as float
+		"		}
+		"	}
+		"	return acc
+		"}
+		"pub func main = () {}",
+	)
+}
+
+// behavioral: composed double loop prints exact pair sums (incl. zero-trip copy)
+pub func test_behavioral_composed_double_loop_prints_exact_pair_sums_incl = (ref Tester t) {
+	func pairs = (out float) {
+		var acc = 0.0
+		var i = 0
+		while i < 4; i += 1 {
+			var int j = i + 1
+			while j < 4; j += 1 {
+				acc = acc + i as float * 10.0 + j as float
+			}
+		}
+		return acc
+	}
+	func main = () {
+		Console.write("\{pairs()}")
+	}
+	main()
+	t.expect_output("54.0")
+}
+
+pub func test_composition_gate_non_constant_inner_init_keeps_both_loops = (ref Tester t) {
+	t.expect_compiles(
+		"import System
+		"
+		"func f = (int n, out int) {
+		"	var i = 0
+		"	while i < 3; i += 1 {
+		"		var int j = n + 1
+		"		while j < 3; j += 1 {
+		"			var int x = 0
+		"		}
+		"	}
+		"	return 1
+		"}
+		"pub func main = () {}",
+	)
+}
+
+pub func test_composition_gate_inner_break_at_its_own_level_keeps_both_loops = (ref Tester t) {
+	t.expect_compiles(
+		"import System
+		"
+		"func f = (out int) {
+		"	var i = 0
+		"	while i < 3; i += 1 {
+		"		var int j = i + 1
+		"		while j < 3; j += 1 {
+		"			if j == 1 {
+		"				break
+		"			}
+		"		}
+		"	}
+		"	return 1
+		"}
+		"pub func main = () {}",
+	)
+}
+
+// unrolled induction reads fold inside int-op operands (promoted in-place bypass)
+pub func test_unrolled_induction_reads_fold_inside_int_op_operands_promoted = (ref Tester t) {
+	func mb = (float cr, float ci, out int) {
+		var zr = 0.0
+		var zi = 0.0
+		var outer = 0
+		while outer < 10; outer += 1 {
+			zi = (zr + zr) * zi + ci
+			zr = zr * zr - zi * zi + cr
+		}
+		if zr * zi > 4.0 {
+			return 0
+		}
+		return 1
+	}
+
+	func main = () {
+		var checksum = 0
+		var bit = 0
+		while bit < 8; bit += 1 {
+			const int xi = bit * 3
+			const float cr = (xi as float) * 0.5 - 1.5
+			const int r = mb(cr, 0.5)
+			if r == 1 {
+				checksum = checksum + (128 >> bit)
+			}
+		}
+		Console.write("checksum \{checksum}\n")
+	}
+	main()
+	t.expect_output("checksum 255\n")
+}
+
+// behavioral: a composed pair loop with SLP-hinted declares stays exact
+// nbody's shape: `j = i + 1` composes under the outer copies, and the
+// SLP planner hints (dx, dy) as a lane pair. Inside an unrolled copy the
+// pair declares decline to fuse, so the `dx*dx + dy*dy` square-sum must
+// not read dy from the vector lane (it lives in its slot) — and the
+// duplicate-load pass must not serve copy 2's reload of dy's slot from
+// copy 1's register.
+pub func test_behavioral_a_composed_pair_loop_with_slp_hinted_declares_stays = (ref Tester t) {
+	struct Body {
+		var float x
+		var float y
+		var float z
+		var float vx
+		var float vy
+		var float vz
+	}
+
+	func step = (ref Body[3] bodies) {
+		var i = 0
+		while i < 3; i += 1 {
+			const bi_x = bodies.at(i).x
+			const bi_y = bodies.at(i).y
+			const bi_z = bodies.at(i).z
+			var vx = bodies.at(i).vx
+			var vy = bodies.at(i).vy
+			var j = i + 1
+			while j < 3; j += 1 {
+				const dx = bi_x - bodies.at(j).x
+				const dy = bi_y - bodies.at(j).y
+				const dz = bi_z - bodies.at(j).z
+				const d_sq = dx * dx + dy * dy + dz * dz
+				vx = vx - dx * d_sq
+				vy = vy - dy * d_sq
+			}
+			bodies.at(i).vx = vx
+			bodies.at(i).vy = vy
+		}
+	}
+
+	func main = () {
+		var Body[3] bodies = [
+			Body(1.0, 2.0, 3.0, 0.0, 0.0, 0.0),
+			Body(4.0, 7.0, 5.0, 0.0, 0.0, 0.0),
+			Body(-2.0, 1.0, 0.5, 0.0, 0.0, 0.0),
+		]
+		step(ref bodies)
+		Console.write("\{bodies.at(0).vx} \{bodies.at(0).vy} \{bodies.at(1).vx} \{bodies.at(1).vy}")
+	}
+	main()
+	t.expect_output("65.25 173.75 -553.5 -553.5")
+}
+
+pub func test_an_unrolled_loop_s_pinned_registers_are_saved_by_the_prologue = (ref Tester t) {
+	struct Body {
+		var x = 0.0
+		var y = 0.0
+		var z = 0.0
+		var vx = 0.0
+		var vy = 0.0
+		var vz = 0.0
+		var mass = 0.0
+	}
+	func advance = (ref Body[5] bodies, float dt) {
+		var i = 0
+		while i < 5; i += 1 {
+			const float bi_x = bodies.at(i).x
+			const float bi_y = bodies.at(i).y
+			const float bi_z = bodies.at(i).z
+			var float vx = bodies.at(i).vx
+			var float vy = bodies.at(i).vy
+			var float vz = bodies.at(i).vz
+			const float mass_i = bodies.at(i).mass
+
+			var int j = i + 1
+			while j < 5; j += 1 {
+				const float dx = bi_x - bodies.at(j).x
+				const float dy = bi_y - bodies.at(j).y
+				const float dz = bi_z - bodies.at(j).z
+
+				const float bj_mass = bodies.at(j).mass
+				const float d_sq = dx * dx + dy * dy + dz * dz
+				const float dist = Math.sqrt(d_sq)
+				const float mag = dt / (d_sq * dist)
+
+				const bj_mass_mag = bj_mass * mag
+				vx = vx - dx * bj_mass_mag
+				vy = vy - dy * bj_mass_mag
+				vz = vz - dz * bj_mass_mag
+
+				const bi_mass_mag = mass_i * mag
+				bodies.at(j).vx = bodies.at(j).vx + dx * bi_mass_mag
+				bodies.at(j).vy = bodies.at(j).vy + dy * bi_mass_mag
+				bodies.at(j).vz = bodies.at(j).vz + dz * bi_mass_mag
+			}
+
+			bodies.at(i).vx = vx
+			bodies.at(i).vy = vy
+			bodies.at(i).vz = vz
+
+			bodies.at(i).x = bi_x + dt * vx
+			bodies.at(i).y = bi_y + dt * vy
+			bodies.at(i).z = bi_z + dt * vz
+		}
+	}
+
+	func main = () {
+		var Body[5] bodies = [Body(), Body(), Body(), Body(), Body()]
+		var i = 0
+		while i < 5; i += 1 {
+			bodies.at(i).x = (i as float) * 1.5
+			bodies.at(i).mass = 1.0 + (i as float)
+		}
+		var n = 0
+		while n < 10; n += 1 {
+			advance(ref bodies, 0.01)
+		}
+		Console.write("\{bodies.at(0).vx}\n")
+	}
+	main()
+	t.expect_output("0.155910825303294\n")
+}

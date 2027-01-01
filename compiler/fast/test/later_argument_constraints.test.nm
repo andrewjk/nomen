@@ -1,0 +1,642 @@
+import System
+import System::Test
+
+pub func test_clears_the_list = (ref Tester t) {
+	t.expect_error(
+		"import System
+		"func drop = (ref List<int> x, out int) {
+		"	x.clear()
+		"	return 0
+		"}
+		"func bump = (ref int n, out int) {
+		"	n += 1
+		"	return 0
+		"}
+		"func cut = (ref string s, out int) {
+		"	s = \"\"
+		"	return 0
+		"}
+		"func trim = (ref List<int> x, ref int n, out int) {
+		"	x.clear()
+		"	x.push(1)
+		"	n = 0
+		"	return 0
+		"}
+		"func pure = (int n, out int) { return n }
+		"func item = (List<int> xs, int i: i >= 0 && i < xs.length, int z, out int) { return xs.at(i) + z }
+		"func same = (List<int> xs, List<int> ys: ys.length == xs.length, int z, out int) { return z }
+		"func letter = (string s, int i: i >= 0 && i < s.length, int z, out int) { return i + z }
+		"var List<int> shared = List<int>()
+		"var count = 0
+		"func wipe = (out int) {
+		"	shared.clear()
+		"	return 0
+		"}
+		"func tally = (out int) {
+		"	count += 1
+		"	return count
+		"}
+		"
+		"pub func main = () {
+		"	var a = List<int>()
+		"	a.push(7)
+		"	var b = List<int>()
+		"	b.push(8)
+		"	var i = 0
+		"	var t = \"abc\"
+		"	const r = item(a, 0, drop(ref a))
+		"}",
+		"parameter_constraint_not_verified",
+		42,
+	)
+}
+
+pub func test_clears_the_list_deeper_in = (ref Tester t) {
+	t.expect_error(
+		"import System
+		"func drop = (ref List<int> x, out int) {
+		"	x.clear()
+		"	return 0
+		"}
+		"func bump = (ref int n, out int) {
+		"	n += 1
+		"	return 0
+		"}
+		"func cut = (ref string s, out int) {
+		"	s = \"\"
+		"	return 0
+		"}
+		"func trim = (ref List<int> x, ref int n, out int) {
+		"	x.clear()
+		"	x.push(1)
+		"	n = 0
+		"	return 0
+		"}
+		"func pure = (int n, out int) { return n }
+		"func item = (List<int> xs, int i: i >= 0 && i < xs.length, int z, out int) { return xs.at(i) + z }
+		"func same = (List<int> xs, List<int> ys: ys.length == xs.length, int z, out int) { return z }
+		"func letter = (string s, int i: i >= 0 && i < s.length, int z, out int) { return i + z }
+		"var List<int> shared = List<int>()
+		"var count = 0
+		"func wipe = (out int) {
+		"	shared.clear()
+		"	return 0
+		"}
+		"func tally = (out int) {
+		"	count += 1
+		"	return count
+		"}
+		"
+		"pub func main = () {
+		"	var a = List<int>()
+		"	a.push(7)
+		"	var b = List<int>()
+		"	b.push(8)
+		"	var i = 0
+		"	var t = \"abc\"
+		"	const r = item(a, 0, 1 + pure(drop(ref a)))
+		"}",
+		"parameter_constraint_not_verified",
+		42,
+	)
+}
+
+pub func test_pops_the_list = (ref Tester t) {
+	t.expect_error(
+		"import System
+		"func drop = (ref List<int> x, out int) {
+		"	x.clear()
+		"	return 0
+		"}
+		"func bump = (ref int n, out int) {
+		"	n += 1
+		"	return 0
+		"}
+		"func cut = (ref string s, out int) {
+		"	s = \"\"
+		"	return 0
+		"}
+		"func trim = (ref List<int> x, ref int n, out int) {
+		"	x.clear()
+		"	x.push(1)
+		"	n = 0
+		"	return 0
+		"}
+		"func pure = (int n, out int) { return n }
+		"func item = (List<int> xs, int i: i >= 0 && i < xs.length, int z, out int) { return xs.at(i) + z }
+		"func same = (List<int> xs, List<int> ys: ys.length == xs.length, int z, out int) { return z }
+		"func letter = (string s, int i: i >= 0 && i < s.length, int z, out int) { return i + z }
+		"var List<int> shared = List<int>()
+		"var count = 0
+		"func wipe = (out int) {
+		"	shared.clear()
+		"	return 0
+		"}
+		"func tally = (out int) {
+		"	count += 1
+		"	return count
+		"}
+		"
+		"pub func main = () {
+		"	var a = List<int>()
+		"	a.push(7)
+		"	var b = List<int>()
+		"	b.push(8)
+		"	var i = 0
+		"	var t = \"abc\"
+		"	const r = item(a, 0, a.pop())
+		"}",
+		"parameter_constraint_not_verified",
+		42,
+	)
+}
+
+pub func test_clears_the_list_before_its_last_index_is_used = (ref Tester t) {
+	t.expect_error(
+		"import System
+		"func drop = (ref List<int> x, out int) {
+		"	x.clear()
+		"	return 0
+		"}
+		"func bump = (ref int n, out int) {
+		"	n += 1
+		"	return 0
+		"}
+		"func cut = (ref string s, out int) {
+		"	s = \"\"
+		"	return 0
+		"}
+		"func trim = (ref List<int> x, ref int n, out int) {
+		"	x.clear()
+		"	x.push(1)
+		"	n = 0
+		"	return 0
+		"}
+		"func pure = (int n, out int) { return n }
+		"func item = (List<int> xs, int i: i >= 0 && i < xs.length, int z, out int) { return xs.at(i) + z }
+		"func same = (List<int> xs, List<int> ys: ys.length == xs.length, int z, out int) { return z }
+		"func letter = (string s, int i: i >= 0 && i < s.length, int z, out int) { return i + z }
+		"var List<int> shared = List<int>()
+		"var count = 0
+		"func wipe = (out int) {
+		"	shared.clear()
+		"	return 0
+		"}
+		"func tally = (out int) {
+		"	count += 1
+		"	return count
+		"}
+		"
+		"pub func main = () {
+		"	var a = List<int>()
+		"	a.push(7)
+		"	var b = List<int>()
+		"	b.push(8)
+		"	var i = 0
+		"	var t = \"abc\"
+		"	const r = item(a, a.length - 1, drop(ref a))
+		"}",
+		"parameter_constraint_not_verified",
+		42,
+	)
+}
+
+pub func test_clears_the_list_a_guard_was_about = (ref Tester t) {
+	t.expect_error(
+		"import System
+		"func drop = (ref List<int> x, out int) {
+		"	x.clear()
+		"	return 0
+		"}
+		"func bump = (ref int n, out int) {
+		"	n += 1
+		"	return 0
+		"}
+		"func cut = (ref string s, out int) {
+		"	s = \"\"
+		"	return 0
+		"}
+		"func trim = (ref List<int> x, ref int n, out int) {
+		"	x.clear()
+		"	x.push(1)
+		"	n = 0
+		"	return 0
+		"}
+		"func pure = (int n, out int) { return n }
+		"func item = (List<int> xs, int i: i >= 0 && i < xs.length, int z, out int) { return xs.at(i) + z }
+		"func same = (List<int> xs, List<int> ys: ys.length == xs.length, int z, out int) { return z }
+		"func letter = (string s, int i: i >= 0 && i < s.length, int z, out int) { return i + z }
+		"var List<int> shared = List<int>()
+		"var count = 0
+		"func wipe = (out int) {
+		"	shared.clear()
+		"	return 0
+		"}
+		"func tally = (out int) {
+		"	count += 1
+		"	return count
+		"}
+		"
+		"pub func main = () {
+		"	var a = List<int>()
+		"	a.push(7)
+		"	var b = List<int>()
+		"	b.push(8)
+		"	var i = 0
+		"	var t = \"abc\"
+		"	if i >= 0 && i < a.length { const r = item(a, i, drop(ref a)) }
+		"}",
+		"parameter_constraint_not_verified",
+		42,
+	)
+}
+
+pub func test_changes_both_the_list_and_the_index = (ref Tester t) {
+	t.expect_error(
+		"import System
+		"func drop = (ref List<int> x, out int) {
+		"	x.clear()
+		"	return 0
+		"}
+		"func bump = (ref int n, out int) {
+		"	n += 1
+		"	return 0
+		"}
+		"func cut = (ref string s, out int) {
+		"	s = \"\"
+		"	return 0
+		"}
+		"func trim = (ref List<int> x, ref int n, out int) {
+		"	x.clear()
+		"	x.push(1)
+		"	n = 0
+		"	return 0
+		"}
+		"func pure = (int n, out int) { return n }
+		"func item = (List<int> xs, int i: i >= 0 && i < xs.length, int z, out int) { return xs.at(i) + z }
+		"func same = (List<int> xs, List<int> ys: ys.length == xs.length, int z, out int) { return z }
+		"func letter = (string s, int i: i >= 0 && i < s.length, int z, out int) { return i + z }
+		"var List<int> shared = List<int>()
+		"var count = 0
+		"func wipe = (out int) {
+		"	shared.clear()
+		"	return 0
+		"}
+		"func tally = (out int) {
+		"	count += 1
+		"	return count
+		"}
+		"
+		"pub func main = () {
+		"	var a = List<int>()
+		"	a.push(7)
+		"	var b = List<int>()
+		"	b.push(8)
+		"	var i = 0
+		"	var t = \"abc\"
+		"	if i >= 0 && i < a.length { const r = item(a, i, trim(ref a, ref i)) }
+		"}",
+		"parameter_constraint_not_verified",
+		42,
+	)
+}
+
+pub func test_comes_last_by_name = (ref Tester t) {
+	t.expect_error(
+		"import System
+		"func drop = (ref List<int> x, out int) {
+		"	x.clear()
+		"	return 0
+		"}
+		"func bump = (ref int n, out int) {
+		"	n += 1
+		"	return 0
+		"}
+		"func cut = (ref string s, out int) {
+		"	s = \"\"
+		"	return 0
+		"}
+		"func trim = (ref List<int> x, ref int n, out int) {
+		"	x.clear()
+		"	x.push(1)
+		"	n = 0
+		"	return 0
+		"}
+		"func pure = (int n, out int) { return n }
+		"func item = (List<int> xs, int i: i >= 0 && i < xs.length, int z, out int) { return xs.at(i) + z }
+		"func same = (List<int> xs, List<int> ys: ys.length == xs.length, int z, out int) { return z }
+		"func letter = (string s, int i: i >= 0 && i < s.length, int z, out int) { return i + z }
+		"var List<int> shared = List<int>()
+		"var count = 0
+		"func wipe = (out int) {
+		"	shared.clear()
+		"	return 0
+		"}
+		"func tally = (out int) {
+		"	count += 1
+		"	return count
+		"}
+		"
+		"pub func main = () {
+		"	var a = List<int>()
+		"	a.push(7)
+		"	var b = List<int>()
+		"	b.push(8)
+		"	var i = 0
+		"	var t = \"abc\"
+		"	const r = item(xs = a, i = 0, z = drop(ref a))
+		"}",
+		"parameter_constraint_not_verified",
+		42,
+	)
+}
+
+pub func test_is_a_method_s = (ref Tester t) {
+	t.expect_error(
+		"import System
+		"func drop = (ref List<int> x, out int) {
+		"	x.clear()
+		"	return 0
+		"}
+		"func bump = (ref int n, out int) {
+		"	n += 1
+		"	return 0
+		"}
+		"func cut = (ref string s, out int) {
+		"	s = \"\"
+		"	return 0
+		"}
+		"func trim = (ref List<int> x, ref int n, out int) {
+		"	x.clear()
+		"	x.push(1)
+		"	n = 0
+		"	return 0
+		"}
+		"func pure = (int n, out int) { return n }
+		"func item = (List<int> xs, int i: i >= 0 && i < xs.length, int z, out int) { return xs.at(i) + z }
+		"func same = (List<int> xs, List<int> ys: ys.length == xs.length, int z, out int) { return z }
+		"func letter = (string s, int i: i >= 0 && i < s.length, int z, out int) { return i + z }
+		"var List<int> shared = List<int>()
+		"var count = 0
+		"func wipe = (out int) {
+		"	shared.clear()
+		"	return 0
+		"}
+		"func tally = (out int) {
+		"	count += 1
+		"	return count
+		"}
+		"
+		"pub func main = () {
+		"	var a = List<int>()
+		"	a.push(7)
+		"	var b = List<int>()
+		"	b.push(8)
+		"	var i = 0
+		"	var t = \"abc\"
+		"	a.set(0, drop(ref a))
+		"}",
+		"parameter_constraint_not_verified",
+		42,
+	)
+}
+
+pub func test_changes_one_of_two_equal_lengths = (ref Tester t) {
+	t.expect_error(
+		"import System
+		"func drop = (ref List<int> x, out int) {
+		"	x.clear()
+		"	return 0
+		"}
+		"func bump = (ref int n, out int) {
+		"	n += 1
+		"	return 0
+		"}
+		"func cut = (ref string s, out int) {
+		"	s = \"\"
+		"	return 0
+		"}
+		"func trim = (ref List<int> x, ref int n, out int) {
+		"	x.clear()
+		"	x.push(1)
+		"	n = 0
+		"	return 0
+		"}
+		"func pure = (int n, out int) { return n }
+		"func item = (List<int> xs, int i: i >= 0 && i < xs.length, int z, out int) { return xs.at(i) + z }
+		"func same = (List<int> xs, List<int> ys: ys.length == xs.length, int z, out int) { return z }
+		"func letter = (string s, int i: i >= 0 && i < s.length, int z, out int) { return i + z }
+		"var List<int> shared = List<int>()
+		"var count = 0
+		"func wipe = (out int) {
+		"	shared.clear()
+		"	return 0
+		"}
+		"func tally = (out int) {
+		"	count += 1
+		"	return count
+		"}
+		"
+		"pub func main = () {
+		"	var a = List<int>()
+		"	a.push(7)
+		"	var b = List<int>()
+		"	b.push(8)
+		"	var i = 0
+		"	var t = \"abc\"
+		"	if b.length == a.length { const r = same(a, b, drop(ref a)) }
+		"}",
+		"parameter_constraint_not_verified",
+		42,
+	)
+}
+
+pub func test_changes_the_other = (ref Tester t) {
+	t.expect_error(
+		"import System
+		"func drop = (ref List<int> x, out int) {
+		"	x.clear()
+		"	return 0
+		"}
+		"func bump = (ref int n, out int) {
+		"	n += 1
+		"	return 0
+		"}
+		"func cut = (ref string s, out int) {
+		"	s = \"\"
+		"	return 0
+		"}
+		"func trim = (ref List<int> x, ref int n, out int) {
+		"	x.clear()
+		"	x.push(1)
+		"	n = 0
+		"	return 0
+		"}
+		"func pure = (int n, out int) { return n }
+		"func item = (List<int> xs, int i: i >= 0 && i < xs.length, int z, out int) { return xs.at(i) + z }
+		"func same = (List<int> xs, List<int> ys: ys.length == xs.length, int z, out int) { return z }
+		"func letter = (string s, int i: i >= 0 && i < s.length, int z, out int) { return i + z }
+		"var List<int> shared = List<int>()
+		"var count = 0
+		"func wipe = (out int) {
+		"	shared.clear()
+		"	return 0
+		"}
+		"func tally = (out int) {
+		"	count += 1
+		"	return count
+		"}
+		"
+		"pub func main = () {
+		"	var a = List<int>()
+		"	a.push(7)
+		"	var b = List<int>()
+		"	b.push(8)
+		"	var i = 0
+		"	var t = \"abc\"
+		"	if b.length == a.length { const r = same(a, b, drop(ref b)) }
+		"}",
+		"parameter_constraint_not_verified",
+		42,
+	)
+}
+
+pub func test_clears_a_global = (ref Tester t) {
+	t.expect_error(
+		"import System
+		"func drop = (ref List<int> x, out int) {
+		"	x.clear()
+		"	return 0
+		"}
+		"func bump = (ref int n, out int) {
+		"	n += 1
+		"	return 0
+		"}
+		"func cut = (ref string s, out int) {
+		"	s = \"\"
+		"	return 0
+		"}
+		"func trim = (ref List<int> x, ref int n, out int) {
+		"	x.clear()
+		"	x.push(1)
+		"	n = 0
+		"	return 0
+		"}
+		"func pure = (int n, out int) { return n }
+		"func item = (List<int> xs, int i: i >= 0 && i < xs.length, int z, out int) { return xs.at(i) + z }
+		"func same = (List<int> xs, List<int> ys: ys.length == xs.length, int z, out int) { return z }
+		"func letter = (string s, int i: i >= 0 && i < s.length, int z, out int) { return i + z }
+		"var List<int> shared = List<int>()
+		"var count = 0
+		"func wipe = (out int) {
+		"	shared.clear()
+		"	return 0
+		"}
+		"func tally = (out int) {
+		"	count += 1
+		"	return count
+		"}
+		"
+		"pub func main = () {
+		"	var a = List<int>()
+		"	a.push(7)
+		"	var b = List<int>()
+		"	b.push(8)
+		"	var i = 0
+		"	var t = \"abc\"
+		"	if shared.length > 0 { const r = item(shared, 0, wipe()) }
+		"}",
+		"parameter_constraint_not_verified",
+		42,
+	)
+}
+
+pub func test_replaces_the_string_a_method_was_called_on = (ref Tester t) {
+	t.expect_error(
+		"import System
+		"func drop = (ref List<int> x, out int) {
+		"	x.clear()
+		"	return 0
+		"}
+		"func bump = (ref int n, out int) {
+		"	n += 1
+		"	return 0
+		"}
+		"func cut = (ref string s, out int) {
+		"	s = \"\"
+		"	return 0
+		"}
+		"func trim = (ref List<int> x, ref int n, out int) {
+		"	x.clear()
+		"	x.push(1)
+		"	n = 0
+		"	return 0
+		"}
+		"func pure = (int n, out int) { return n }
+		"func item = (List<int> xs, int i: i >= 0 && i < xs.length, int z, out int) { return xs.at(i) + z }
+		"func same = (List<int> xs, List<int> ys: ys.length == xs.length, int z, out int) { return z }
+		"func letter = (string s, int i: i >= 0 && i < s.length, int z, out int) { return i + z }
+		"
+		"pub func main = () {
+		"	var a = List<int>()
+		"	a.push(7)
+		"	var b = List<int>()
+		"	b.push(8)
+		"	var i = 0
+		"	var t = \"abc\"
+		"	view u = t.slice(0, cut(ref t) + 2)
+		"}",
+		"parameter_constraint_not_verified",
+		32,
+	)
+}
+
+pub func test_a_later_argument_that_leaves_the_proof_alone = (ref Tester tester) {
+	func drop = (ref List<int> x, out int) {
+		x.clear()
+		return 0
+	}
+	func bump = (ref int n, out int) {
+		n += 1
+		return 0
+	}
+	func cut = (ref string s, out int) {
+		s = ""
+		return 0
+	}
+	func trim = (ref List<int> x, ref int n, out int) {
+		x.clear()
+		x.push(1)
+		n = 0
+		return 0
+	}
+	func pure = (int n, out int) { return n }
+	func item = (
+		List<int> xs,
+		int i: i >= 0 && i < xs.length,
+		int z,
+		out int
+	) { return xs.at(i) + z }
+	func same = (List<int> xs, List<int> ys: ys.length == xs.length, int z, out int) { return z }
+	func letter = (string s, int i: i >= 0 && i < s.length, int z, out int) { return i + z }
+
+	func main = () {
+		var a = List<int>()
+		a.push(7)
+		var b = List<int>()
+		b.push(8)
+		var i = 0
+		var t = "abc"
+		Console.write("\{item(a, 0, drop(ref b))} ")
+		Console.write("\{item(a, 0, pure(3))} ")
+		if i >= 0 && i < a.length { Console.write("\{item(a, i, bump(ref i))} ") }
+		a.set(0, a.at(0) + pure(1))
+		a.set(a.length - 1, pure(1) + a.at(0))
+		Console.write("\{a.at(0)} ")
+		b.push(1)
+		if b.length == a.length { Console.write("\{same(a, b, pure(5))} ") }
+		Console.write("\{letter(t, 1, drop(ref b))} ")
+	}
+	main()
+	tester.expect_output("7 10 7 9 5 1 ")
+}

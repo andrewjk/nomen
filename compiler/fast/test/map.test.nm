@@ -1,0 +1,1448 @@
+import System
+import System::Test
+
+pub func test_a_struct_key_with_a_value_built_in_the_call = (ref Tester t) {
+	mv struct Version: Hashable, Equatable {
+		mv string label
+		var int major
+	}
+	mv struct Person {
+		mv string name
+		mv List<int> scores
+	}
+	var people = Map<Version, Person>()
+	for i of 0..4 {
+		people.set(Version("v\{i % 2}", i % 2), Person("p\{i}", List<int>()))
+	}
+	Console.write("\{people.length} \{people.get_or_panic(Version("v1", 1)).name}")
+	t.expect_output("2 p3")
+}
+
+pub func test_power_of_two_strided_keys_set_get_and_remove = (ref Tester t) {
+	// int keys hash to themselves; Map mixes the hash before taking a slot, so
+	// keys that share their low bits still spread over the table.
+	var m = Map<int, int>()
+	for i of 0..3000 {
+		m.set(i * 4096, i)
+	}
+	for i of 0..1500 {
+		m.remove(i * 8192)
+	}
+	var sum = 0
+	for i of 0..3000 {
+		sum += m.get_or(i * 4096, 0)
+	}
+	var s = Set<int>()
+	for i of 0..3000 {
+		s.add(i << 20)
+	}
+	Console.write("\{m.length} \{sum} \{s.length} \{m.has(4096)} \{m.has(0)}")
+	t.expect_output("1500 2250000 3000 true false")
+}
+
+pub func test_set_and_get_single_value = (ref Tester t) {
+	var m = Map<int, int>()
+	m.set(1, 100)
+	const int v = m.get(1)
+	Console.write("\{v}")
+	t.expect_output("100")
+}
+
+pub func test_get_missing_key_returns_0 = (ref Tester t) {
+	var m = Map<int, int>()
+	m.set(1, 100)
+	const int v = m.get(99)
+	Console.write("\{v}")
+	t.expect_output("0")
+}
+
+pub func test_get_on_empty_map_returns_0 = (ref Tester t) {
+	var m = Map<int, int>()
+	const int v = m.get(1)
+	Console.write("\{v}")
+	t.expect_output("0")
+}
+
+pub func test_set_multiple_key_value_pairs = (ref Tester t) {
+	var m = Map<int, int>()
+	m.set(1, 10)
+	m.set(2, 20)
+	m.set(3, 30)
+	const int a = m.get(1)
+	const int b = m.get(2)
+	const int c = m.get(3)
+	Console.write("\{a} \{b} \{c} \{m.length}")
+	t.expect_output("10 20 30 3")
+}
+
+pub func test_set_same_key_updates_value = (ref Tester t) {
+	var m = Map<int, int>()
+	m.set(1, 10)
+	m.set(1, 99)
+	const int v = m.get(1)
+	Console.write("\{v} \{m.length}")
+	t.expect_output("99 1")
+}
+
+pub func test_has_returns_true_for_existing_key = (ref Tester t) {
+	var m = Map<int, int>()
+	m.set(1, 10)
+	Console.write("\{m.has(1)}")
+	t.expect_output("true")
+}
+
+pub func test_has_returns_false_for_missing_key = (ref Tester t) {
+	var m = Map<int, int>()
+	m.set(1, 10)
+	Console.write("\{m.has(99)}")
+	t.expect_output("false")
+}
+
+pub func test_keys_with_same_hash_linear_probing = (ref Tester t) {
+	var m = Map<int, int>()
+	m.set(8, 100)
+	m.set(16, 200)
+	m.set(24, 300)
+	const int a = m.get(8)
+	const int b = m.get(16)
+	const int c = m.get(24)
+	Console.write("\{a} \{b} \{c}")
+	t.expect_output("100 200 300")
+}
+
+pub func test_many_entries_triggers_rehash = (ref Tester t) {
+	var m = Map<int, int>()
+	m.set(1, 100)
+	m.set(2, 200)
+	m.set(3, 300)
+	m.set(4, 400)
+	m.set(5, 500)
+	m.set(6, 600)
+	m.set(7, 700)
+	m.set(8, 800)
+	m.set(9, 900)
+	m.set(10, 1000)
+	m.set(11, 1100)
+	m.set(12, 1200)
+	const int total = m.get(1) + m.get(2) + m.get(3) + m.get(4) + m.get(5) + m.get(6) + m.get(7) + m.get(8) + m.get(9) + m.get(10) + m.get(11) + m.get(12)
+	Console.write("\{total} \{m.length}")
+	t.expect_output("7800 12")
+}
+
+pub func test_negative_keys = (ref Tester t) {
+	var m = Map<int, int>()
+	m.set(-1, 10)
+	m.set(-100, 20)
+	const int a = m.get(-1)
+	const int b = m.get(-100)
+	Console.write("\{a} \{b}")
+	t.expect_output("10 20")
+}
+
+pub func test_no_false_matches_after_rehash = (ref Tester t) {
+	var m = Map<int, int>()
+	m.set(10, 1)
+	m.set(20, 2)
+	m.set(30, 3)
+	m.set(40, 4)
+	m.set(50, 5)
+	m.set(60, 6)
+	m.set(70, 7)
+	m.set(80, 8)
+	m.set(90, 9)
+	m.set(100, 10)
+	const int v15 = m.get(15)
+	const int v25 = m.get(25)
+	const int v99 = m.get(99)
+	Console.write("\{v15} \{v25} \{v99}")
+	t.expect_output("0 0 0")
+}
+
+pub func test_remove_key_from_map = (ref Tester t) {
+	var m = Map<int, int>()
+	m.set(1, 10)
+	m.set(2, 20)
+	m.set(3, 30)
+	m.remove(2)
+	const bool a = m.has(1)
+	const bool b = m.has(2)
+	const bool c = m.has(3)
+	Console.write("\{a} \{b} \{c} \{m.length}")
+	t.expect_output("true false true 2")
+}
+
+pub func test_remove_non_existent_key_is_no_op = (ref Tester t) {
+	var m = Map<int, int>()
+	m.set(1, 10)
+	m.remove(99)
+	Console.write("\{m.has(1)} \{m.length}")
+	t.expect_output("true 1")
+}
+
+pub func test_remove_then_re_add_works = (ref Tester t) {
+	var m = Map<int, int>()
+	m.set(1, 10)
+	m.set(2, 20)
+	m.remove(1)
+	m.set(1, 99)
+	const int v = m.get(1)
+	Console.write("\{v} \{m.length}")
+	t.expect_output("99 2")
+}
+
+// cap 8: key 2 -> slot 2, key 3 -> slot 3, key 10 (home 2) collides and
+// lands at slot 4. Removing key 2 opens a gap at slot 2; key 3 is at its
+// home so it must stay, but the gap has to advance past it and pull key 10
+// forward into slot 2. If remove stops at the first non-moveable entry,
+// key 10 gets stranded behind the empty slot and becomes unfindable.
+pub func test_remove_shifts_a_displaced_entry_past_an_unmoved_neighbor = (ref Tester t) {
+	var m = Map<int, int>()
+	m.set(2, 100)
+	m.set(3, 200)
+	m.set(10, 300)
+	m.remove(2)
+	const int v3 = m.get(3)
+	const int v10 = m.get(10)
+	const bool h2 = m.has(2)
+	Console.write("\{v3} \{v10} \{h2} \{m.length}")
+	t.expect_output("200 300 false 2")
+}
+
+pub func test_set_and_get_with_string_keys = (ref Tester t) {
+	var m = Map<string, int>()
+	m.set("hello", 1)
+	m.set("world", 2)
+	const int a = m.get("hello")
+	const int b = m.get("world")
+	const int c = m.get("missing")
+	Console.write("\{a} \{b} \{c} \{m.length}")
+	t.expect_output("1 2 0 2")
+}
+
+pub func test_has_with_string_keys = (ref Tester t) {
+	var m = Map<string, int>()
+	m.set("alpha", 10)
+	m.set("beta", 20)
+	Console.write("\{m.has("alpha")} \{m.has("beta")} \{m.has("gamma")}")
+	t.expect_output("true true false")
+}
+
+pub func test_update_existing_string_key = (ref Tester t) {
+	var m = Map<string, int>()
+	m.set("key", 100)
+	m.set("key", 200)
+	const int v = m.get("key")
+	Console.write("\{v} \{m.length}")
+	t.expect_output("200 1")
+}
+
+pub func test_many_string_keys_triggers_rehash = (ref Tester t) {
+	var m = Map<string, int>()
+	m.set("one", 1)
+	m.set("two", 2)
+	m.set("three", 3)
+	m.set("four", 4)
+	m.set("five", 5)
+	m.set("six", 6)
+	m.set("seven", 7)
+	m.set("eight", 8)
+	m.set("nine", 9)
+	m.set("ten", 10)
+	m.set("eleven", 11)
+	m.set("twelve", 12)
+	const int total = m.get("one") + m.get("two") + m.get("three") + m.get("four") + m.get("five") + m.get("six") + m.get("seven") + m.get("eight") + m.get("nine") + m.get("ten") + m.get("eleven") + m.get("twelve")
+	Console.write("\{total} \{m.length}")
+	t.expect_output("78 12")
+}
+
+pub func test_remove_string_key = (ref Tester t) {
+	var m = Map<string, int>()
+	m.set("a", 1)
+	m.set("b", 2)
+	m.set("c", 3)
+	m.remove("b")
+	Console.write("\{m.has("a")} \{m.has("b")} \{m.has("c")} \{m.length}")
+	t.expect_output("true false true 2")
+}
+
+pub func test_variadic_tuple_constructor_with_string_keys = (ref Tester t) {
+	var m = Map<string, int>(["x", 10], ["y", 20])
+	const int a = m.get("x")
+	const int b = m.get("y")
+	Console.write("\{a} \{b} \{m.length}")
+	t.expect_output("10 20 2")
+}
+
+pub func test_set_and_get_string_values = (ref Tester t) {
+	var m = Map<int, string>()
+	m.set(1, "one")
+	m.set(2, "two")
+	const string a = m.get(1)
+	const string b = m.get(2)
+	Console.write("\{a} \{b}")
+	t.expect_output("one two")
+}
+
+pub func test_get_or_returns_the_stored_value_for_an_existing_key = (ref Tester t) {
+	var m = Map<int, int>()
+	m.set(3, 30)
+	const int v = m.get_or(3, 7)
+	Console.write("\{v}")
+	t.expect_output("30")
+}
+
+pub func test_get_or_returns_the_fallback_for_a_missing_key = (ref Tester t) {
+	var m = Map<int, int>()
+	m.set(3, 30)
+	const int v = m.get_or(4, 7)
+	Console.write("\{v}")
+	t.expect_output("7")
+}
+
+pub func test_get_or_on_an_empty_map_returns_the_fallback = (ref Tester t) {
+	var m = Map<int, int>()
+	const int v = m.get_or(1, -1)
+	Console.write("\{v}")
+	t.expect_output("-1")
+}
+
+pub func test_get_or_with_string_keys = (ref Tester t) {
+	var m = Map<string, int>()
+	m.set("count", 5)
+	const int hit = m.get_or("count", 0)
+	const int miss = m.get_or("missing", 42)
+	Console.write("\{hit} \{miss}")
+	t.expect_output("5 42")
+}
+
+pub func test_insert_verify_remove_across_several_rehash_boundaries = (ref Tester t) {
+	var m = Map<int, int>()
+	var i = 0
+	while i < 200 {
+		m.set(i * 3, i)
+		i += 1
+	}
+	var sum = 0
+	i = 0
+	while i < 200 {
+		sum += m.get(i * 3)
+		i += 1
+	}
+	i = 0
+	while i < 100 {
+		m.remove(i * 3)
+		i += 1
+	}
+	i = 100
+	var sum2 = 0
+	while i < 200 {
+		sum2 += m.get(i * 3)
+		i += 1
+	}
+	Console.write("\{m.length} \{sum} \{sum2} \{m.has(0)} \{m.has(300)}")
+	t.expect_output("100 19900 14950 false true")
+}
+
+// (Removal with string keys leaks moved slots — a pre-existing
+// backward-shift ownership gap, see FOLLOWUP.md — so this stress
+// covers insert/lookup only.)
+pub func test_string_keys_survive_insert_lookup_across_rehash_boundaries = (ref Tester t) {
+	var m = Map<string, int>()
+	var i = 0
+	while i < 60 {
+		m.set("key-\{i}", i)
+		i += 1
+	}
+	const int hit = m.get_or("key-45", -1)
+	const int miss = m.get_or("missing", -1)
+	Console.write("\{m.length} \{hit} \{miss}")
+	t.expect_output("60 45 -1")
+}
+
+// The port's footnote-renderer shape: a class holding a string field, a
+// Map<string, int>, and a trait-typed List, with the map driven through
+// several rehashes while the neighbours keep growing. A mis-compiled
+// rehash smashed the adjacent heap (the string field's buffer); both
+// backends must keep every value readable and the audit clean.
+// Landed with the B1 backend cutover (uniform-heap mv-struct string
+// fields).
+pub func test_rehashing_map_leaves_neighbouring_class_fields_intact = (ref Tester t) {
+	trait Render {
+		func draw = (self, out string)
+	}
+
+	mv struct Dot: Render {
+		var x = 0
+		func draw = (self, out string) {
+			return "dot"
+		}
+	}
+
+	pub mv struct Holder {
+		pub mv output = ""
+		pub mv refs = Map<string, int>()
+		pub mv renders = List<Render>()
+
+		pub func add = (ref self, mv Render r) {
+			self.renders.push(mv r)
+		}
+	}
+
+	func main = () {
+		var h = Holder()
+		var i = 0
+		while i < 40 {
+			h.refs.set("key\{i}", i)
+			h.output = h.output + "."
+			h.add(Dot())
+			i += 1
+		}
+		var miss = 0
+		var j = 0
+		while j < 40 {
+			if h.refs.get_or("key\{j}", -1) != j {
+				miss += 1
+			}
+			j += 1
+		}
+		Console.write("\{h.output.length} \{h.refs.length} \{h.renders.length} \{miss}")
+	}
+	main()
+	t.expect_output("40 40 40 0")
+}
+
+// `Map.copy()` deep-copies every slot, empty ones included. A zeroed `mv`
+// struct value whose copy allocated (an empty inner map's zero-size `used` /
+// `hashes` slabs) leaked, since the destroy walk skips empty slots.
+pub func test_copying_a_map_of_mv_struct_values_does_not_leak = (ref Tester t) {
+	mv struct S {
+		mv Map<string, int> m
+		var int n
+	}
+
+	func main = () {
+		var inner = Map<string, int>()
+		inner.set("a", 1)
+		var mm = Map<string, S>()
+		mm.set("k", S(inner.copy(), 1))
+		mm.set("j", S(Map<string, int>(), 2))
+		var c = mm.copy()
+		ref v = mm.get_or_panic("k")
+		v.n = 9
+		Console.write_line("\{c.length} \{c.get_or_panic("k").n} \{c.get_or_panic("k").m.get_or_panic("a")} \{c.get_or_panic("j").n}")
+	}
+	main()
+	t.expect_output("2 1 1 2\n")
+}
+
+pub func test_class_trait_values_set_get_and_destroy_soundly = (ref Tester t) {
+	trait Animal {
+		pub func speak = (self, out string)
+	}
+
+	mv struct Dog: Animal {
+		pub func speak = (self, out string) {
+			return "woof"
+		}
+	}
+
+	mv struct Cat: Animal {
+		pub func speak = (self, out string) {
+			return "meow"
+		}
+	}
+
+	func main = () {
+		var m = Map<string, Animal>()
+		m.set("d", Dog())
+		m.set("c", Cat())
+		m.set("d2", Dog())
+		if m.has("d") {
+			var Animal a = m.get_or("d", Dog())
+			Console.write("\{a.speak()}\n")
+		}
+		if m.has("c") {
+			var Animal c = m.get_or("c", Dog())
+			Console.write("\{c.speak()}\n")
+		}
+		Console.write("len=\{m.length}\n")
+		Console.write("done\n")
+	}
+	main()
+	t.expect_output("woof\nmeow\nlen=3\ndone\n")
+}
+
+// value-struct values (allmark's LinkReference shape) set/get/overwrite
+// The allmark port's `Map<string, int>` + parallel `List<LinkReference>`
+// pattern collapses back to `Map<string, LinkReference>` — a value
+// struct of strings works as TV via `Map()` + `set()` (no variadic
+// pairs literal; that form stays gated for reference/aggregate TVs).
+pub func test_value_struct_values_allmark_s_linkreference_shape_set_get = (ref Tester t) {
+	pub mv struct LinkReference {
+		pub mv url = ""
+		pub mv title = ""
+	}
+
+	func main = () {
+		var refs = Map<string, LinkReference>()
+		var a = LinkReference()
+		a.url = "https://one"
+		a.title = "One"
+		refs.set("a", mv a)
+		var b = LinkReference()
+		b.url = "https://two"
+		b.title = "Two"
+		refs.set("b", mv b)
+		// Overwrite an existing key: the displaced value must be reclaimed.
+		refs.set("a", LinkReference())
+		Console.write("has=\{refs.has("b")} len=\{refs.length}\n")
+		Console.write("[\{refs.get_or("b", LinkReference()).url}|\{refs.get_or("b", LinkReference()).title}]\n")
+		Console.write("[\{refs.get_or("a", LinkReference()).url}]\n")
+	}
+	main()
+	t.expect_output("has=true len=2\n[https://two|Two]\n[]\n")
+}
+
+// Regression tests for the FOLLOWUP.md Map/Set `remove` item: backward-shift
+// deletion moved entries with store (which strdups mv elements and
+// leaves the source slot intact), leaking every displaced allocation.
+pub func test_map_string_int_remove_does_not_leak_shifted_keys = (ref Tester t) {
+	var m = Map<string, int>()
+	var i = 0
+	while i < 60 {
+		m.set(i.to_string(), i)
+		i += 1
+	}
+	i = 0
+	while i < 60 {
+		if i % 2 == 0 {
+			m.remove(i.to_string())
+		}
+		i += 1
+	}
+	var string probe = 8.to_string()
+	Console.write_line("\{m.length} \{m.get_or(probe, -1)}")
+	t.expect_output("30 -1\n")
+}
+
+pub func test_set_string_remove_does_not_leak_shifted_slots = (ref Tester t) {
+	var s = Set<string>()
+	var i = 0
+	while i < 60 {
+		s.add(i.to_string())
+		i += 1
+	}
+	i = 0
+	while i < 60 {
+		if i % 2 == 0 {
+			s.remove(i.to_string())
+		}
+		i += 1
+	}
+	var string probe = 8.to_string()
+	Console.write_line("\{s.length} \{s.has(probe)}")
+	t.expect_output("30 false\n")
+}
+
+// Map.get_or_insert: one probe that stores `make()` when the key is absent,
+// calling `make` only on a miss. Bound by `ref`, it borrows the stored value
+// (the checker rewrites the call to the internal `insert_ptr`), so container
+// values, scalars and value structs change in place. On a hit the key is
+// dropped — the audit catches a leak there.
+pub func test_map_get_or_insert = (ref Tester t) {
+	struct Stat {
+		var count = 0
+		var total = 0
+	}
+
+	func new_group = (out List<int>) {
+		Console.write("+")
+		return List<int>()
+	}
+
+	func main = () {
+		const keys = ["a", "b", "a", "c", "b", "a"]
+		var groups = Map<string, List<int>>()
+		var i = 0
+		while i < keys.length {
+			ref g = groups.get_or_insert(keys.at(i).to_string(), new_group)
+			g.push(i)
+			i += 1
+		}
+		ref a = groups.get_or_panic("a")
+		Console.write_line(" \{groups.length} \{a.at_or(0, -1)}\{a.at_or(1, -1)}\{a.at_or(2, -1)} \{groups.get_or_panic("b").length} \{groups.get_or_panic("c").length}")
+
+		var counts = Map<string, int>()
+		i = 0
+		while i < keys.length {
+			ref n = counts.get_or_insert(keys.at(i).to_string(), () => 0)
+			n += 1
+			i += 1
+		}
+		Console.write_line("\{counts.get_or_panic("a")} \{counts.get_or_panic("b")} \{counts.get_or_panic("c")}")
+
+		var stats = Map<int, Stat>()
+		i = 0
+		while i < 10 {
+			ref s = stats.get_or_insert(i % 3, () => Stat())
+			s.count += 1
+			s.total += i
+			i += 1
+		}
+		Console.write_line("\{stats.get_or_panic(0).count} \{stats.get_or_panic(0).total} \{stats.get_or_panic(2).total}")
+
+		var names = Map<int, string>()
+		const one = names.get_or_insert(1, () => "one")
+		Console.write_line("\{one} \{names.get_or_insert(1, () => "uno")} \{names.get_or_insert(2, () => "two")} \{names.length}")
+
+		// Owning keys and capturing lambdas: the key is freed on every hit.
+		var owned = Map<string, List<int>>()
+		var round = 0
+		while round < 3 {
+			const key = "k".to_string()
+			ref g = owned.get_or_insert(mv key, () => List<int>())
+			g.push(round * 10)
+			round += 1
+		}
+		var words = Map<int, string>()
+		round = 0
+		while round < 3 {
+			const tail = round.to_string()
+			const got = words.get_or_insert(1, () => "v" + tail)
+			Console.write(got)
+			round += 1
+		}
+		ref k = owned.get_or_panic("k")
+		Console.write_line(" \{k.length} \{k.at_or(0, -1)} \{k.at_or(2, -1)}")
+	}
+	main()
+	t.expect_output("+++ 3 025 2 1\n3 2 1\n4 18 15\none one two 2\nv0v0v0 3 0 20\n")
+}
+
+// Map.add: one probe for the counting shape `m.set(k, m.get_or(k, 0) + 1)`.
+// It inserts `amount` for a new key and adds to the stored number otherwise.
+// The arithmetic is guarded by `TV_IS_NUMBER`, so a map whose values aren't
+// numbers still builds.
+pub func test_map_add_counts_string_keys = (ref Tester t) {
+	var counts = Map<string, int>()
+	counts.add("a", 1)
+	counts.add("b", 5)
+	counts.add("a", 1)
+	counts.add("a", -3)
+	Console.write("\{counts.get_or("a", 0)} \{counts.get_or("b", 0)} \{counts.length}")
+	t.expect_output("-1 5 2")
+}
+
+// key 5 collects 5, 102, 199, ..., 975: 11 terms summing to 5390.
+pub func test_map_add_grows_through_rehash = (ref Tester t) {
+	var counts = Map<int, int>()
+	var i = 0
+	while i < 1000; i += 1 {
+		counts.add(i % 97, i)
+	}
+	var total = 0
+	var k = 0
+	while k < 97; k += 1 {
+		total += counts.get_or(k, 0)
+	}
+	Console.write("\{counts.length} \{total} \{counts.get_or(5, 0)}")
+	t.expect_output("97 499500 5390")
+}
+
+// Mostly-new string keys: the miss path inserts at the slot `add` already
+// probed, and re-probes only when the table grows under it.
+pub func test_map_add_inserts_new_string_keys_through_growth = (ref Tester t) {
+	var counts = Map<string, int>()
+	var i = 0
+	while i < 300; i += 1 {
+		counts.add("k" + (i % 150).to_string(), 1)
+	}
+	var ok = 0
+	var k = 0
+	while k < 150; k += 1 {
+		if counts.get_or("k" + k.to_string(), 0) == 2 {
+			ok += 1
+		}
+	}
+	Console.write("\{counts.length} \{ok}")
+	t.expect_output("150 150")
+}
+
+pub func test_map_add_with_float_values = (ref Tester t) {
+	var sums = Map<string, float>()
+	sums.add("x", 1.5)
+	sums.add("x", 2.25)
+	Console.write("\{sums.get_or("x", 0.0)}")
+	t.expect_output("3.75")
+}
+
+pub func test_map_add_leaves_non_number_maps_buildable = (ref Tester t) {
+	struct Pt {
+		var x = 0
+	}
+
+	var pts = Map<string, Pt>()
+	pts.set("p", Pt())
+	var counts = Map<string, int>()
+	counts.add("p", 2)
+	Console.write("\{pts.length} \{counts.get_or("p", 0)}")
+	t.expect_output("1 2")
+}
+
+// An empty Map/Set allocates its table on the first insert through rehash
+// (the load test `0 >= 0` passes, and rehash on an empty table allocates the
+// same buffers), not through an inlined alloc block. Every insert entry point
+// starts from an empty table here, with owning string keys so the audit
+// catches a leaked or double-freed first table.
+pub func test_map_and_set_first_inserts_allocate_through_rehash = (ref Tester t) {
+	var a = Map<string, string>()
+	a.set("one", "1")
+	a.set("one", "uno")
+	var b = Map<string, int>()
+	b.add("x", 2)
+	b.add("x", 3)
+	var c = Map<int, List<int>>()
+	ref g = c.get_or_insert(7, () => List<int>())
+	g.push(4)
+	var d = Map<string, string>()
+	d.set("k", 1.to_string())
+	var s = Set<string>()
+	s.add("p")
+	s.add("p")
+	s.add("q")
+	var e = Map<int, int>()
+	var i = 0
+	while i < 100; i += 1 {
+		e.set(i, i * i)
+	}
+	Console.write("\{a.get_or("one", "-")} \{a.length} \{b.get_or("x", 0)} ")
+	Console.write("\{c.get_or_panic(7).length} \{d.get_or("k", "-")} \{s.length} ")
+	Console.write("\{e.length} \{e.get_or(99, 0)}")
+	t.expect_output("uno 1 5 1 1 2 100 9801")
+}
+
+// ref binding aliases the slot: a write through it is visible to get
+pub func test_ref_binding_aliases_the_slot_a_write_through_it_is_visible_to = (ref Tester t) {
+	func main = () {
+		var m = Map<string, int>()
+		m.set("a", 1)
+		m.set("b", 2)
+		ref int v = m.get_or_panic("a")
+		v = 10
+		Console.write("\{m.get("a")} \{m.get("b")}")
+	}
+	main()
+	t.expect_output("10 2")
+}
+
+pub func test_compound_assignment_writes_through_the_borrow = (ref Tester t) {
+	func main = () {
+		var m = Map<string, int>()
+		m.set("a", 1)
+		ref int v = m.get_or_panic("a")
+		v += 5
+		Console.write("\{m.get("a")}")
+	}
+	main()
+	t.expect_output("6")
+}
+
+// A Map<int, Holder> whose value owns a List: an owning read
+// (`get_or_panic` bound to a var) deep-copies the container on every
+// lookup; the ref binding aliases the slot, so a write through the
+// borrow is the slot's own state and no copy is made. Reads go
+// through `at_or` (contract-free) so the bounds verifier is not the
+// thing under test.
+pub func test_struct_value_the_borrow_skips_the_per_read_deep_copy = (ref Tester t) {
+	mv struct Holder {
+		mv vals = List<int>()
+	}
+
+	func main = () {
+		var m = Map<int, Holder>()
+		var h = Holder()
+		h.vals.push(7)
+		m.set(5, mv h)
+		ref Holder slot = m.get_or_panic(5)
+		slot.vals.push(9)
+		var Holder copy = m.get_or_panic(5).copy()
+		Console.write("\{copy.vals.at_or(0, -1)} \{copy.vals.at_or(1, -1)} \{copy.vals.length}")
+	}
+	main()
+	t.expect_output("7 9 2")
+}
+
+// sum = 2 * (0+1+...+99) = 9900.
+pub func test_read_only_alias_reads_see_the_live_slot_without_copying = (ref Tester t) {
+	func main = () {
+		var m = Map<int, int>()
+		var i = 0
+		while i < 100; i += 1 {
+			m.set(i, i * 2)
+		}
+		var sum = 0
+		var j = 0
+		while j < 100; j += 1 {
+			ref int v = m.get_or_panic(j)
+			sum += v
+		}
+		Console.write("\{sum}")
+	}
+	main()
+	t.expect_output("9900")
+}
+
+// string value: the borrow aliases the slot, a write through it is visible to get
+// The slot-store gap, closed: a `ref string` value borrow binds the
+// Map's own value slot (`get_ptr`), so a write through it replaces the
+// slot's pair (temp-first, displaced pair reclaimed — the slot owns
+// its element). The alias read sees the live value and `get` sees the
+// write.
+pub func test_string_value_the_borrow_aliases_the_slot_a_write_through_it_is = (ref Tester t) {
+	func main = () {
+		var m = Map<int, string>()
+		m.set(1, "one")
+		ref string v = m.get_or_panic(1)
+		Console.write(v)
+		v = v + "-uno"
+		Console.write(" ")
+		Console.write(v)
+		Console.write(" ")
+		Console.write(m.get_or(1, "?"))
+	}
+	main()
+	t.expect_output("one one-uno one-uno")
+}
+
+// The literal RHS is non-heap (rodata/adopted bytes), so the store must
+// strdup it into the slot — twice over, to prove the displaced free
+// keeps the slot's ownership invariant (audit on: every pair balances).
+pub func test_string_value_a_literal_store_through_the_borrow_stays_balanced = (ref Tester t) {
+	func main = () {
+		var m = Map<int, string>()
+		m.set(1, "seed")
+		ref string v = m.get_or_panic(1)
+		v = "first"
+		Console.write(v)
+		v = "second"
+		Console.write(" ")
+		Console.write(v)
+		Console.write(" ")
+		Console.write(m.get_or(1, "?"))
+	}
+	main()
+	t.expect_output("first second second")
+}
+
+pub func test_a_set_through_the_map_after_the_lookup_invalidates_the_borrow = (ref Tester t) {
+	t.expect_error(
+		"var m = Map<string, int>()
+		"m.set(\"a\", 1)
+		"ref int v = m.get_or_panic(\"a\")
+		"m.set(\"b\", 2)
+		"Console.write(\"\\{v}\")",
+		"borrow_invalidated_mutation",
+		5,
+	)
+}
+
+pub func test_c_backend_one_probe_no_deep_copy_load = (ref Tester t) {
+	func main = () {
+		var m = Map<int, int>()
+		m.set(1, 2)
+		ref int v = m.get_or_panic(1)
+		Console.write("\{v}")
+	}
+	main()
+	t.expect_output("2")
+}
+
+pub func test_read_back_owns_an_independent_map = (ref Tester t) {
+	t.expect_error(
+		"mv struct Holder {
+		"	mv data = Map<string, int>()
+		"}
+		"
+		"var list = List<Holder>()
+		"var h = Holder()
+		"h.data.set(\"k\", 7)
+		"list.push(mv h)
+		"var loaded = list.at_or_panic(0)
+		"Console.write(\"n=\\{loaded.data.length}\\n\")
+		"loaded.data.remove(\"k\")
+		"var again = list.at_or_panic(0)
+		"Console.write(\"still=\\{again.data.get_or_panic(\"k\")}\\n\")",
+		"cannot_mutate_through",
+		11,
+	)
+}
+
+pub func test_read_back_owns_an_independent_set = (ref Tester t) {
+	t.expect_error(
+		"mv struct Holder {
+		"	mv data = Set<int>()
+		"}
+		"
+		"var list = List<Holder>()
+		"var h = Holder()
+		"h.data.add(7)
+		"list.push(mv h)
+		"var loaded = list.at_or_panic(0)
+		"Console.write(\"n=\\{loaded.data.length}\\n\")
+		"loaded.data.remove(7)
+		"var again = list.at_or_panic(0)
+		"Console.write(\"still=\\{again.data.length}\\n\")",
+		"cannot_mutate_through",
+		11,
+	)
+}
+
+pub func test_is_independent_from_its_source = (ref Tester t) {
+	var m = Map<string, int>()
+	m.set("a", 1)
+	m.set("b", 2)
+	var c = m.copy()
+	c.set("c", 3)
+	c.remove("a")
+	Console.write("c=\{c.length} m=\{m.length}\n")
+	Console.write("m_a=\{m.get_or_panic("a")} c_c=\{c.get_or_panic("c")}\n")
+	t.expect_output("c=2 m=2\nm_a=1 c_c=3\n")
+}
+
+// is independent from its source
+pub func test_is_independent_from_its_source_2 = (ref Tester t) {
+	var s = Set<int>()
+	s.add(1)
+	s.add(2)
+	var c = s.copy()
+	c.add(3)
+	c.remove(1)
+	Console.write("c=\{c.length} s=\{s.length}\n")
+	t.expect_output("c=2 s=2\n")
+}
+
+pub func test_map_with_trait_values_rejects_copy = (ref Tester t) {
+	t.expect_error(
+		"import System
+		"
+		"trait Animal {
+		"	pub func speak = (self, out string)
+		"}
+		"
+		"mv struct Dog : Animal {
+		"	pub func speak = (self, out string) {
+		"		return \"woof\"
+		"	}
+		"}
+		"
+		"pub func main = (Init init) {
+		"	var m = Map<string, Animal>()
+		"	m.set(\"d\", Dog())
+		"	var c = m.copy()
+		"	Console.write(\"\\{c.length}\\n\")
+		"}",
+		"copy_shares_elements",
+		16,
+	)
+}
+
+pub func test_set_get_destroy_soundly_next_to_the_copy_skip = (ref Tester t) {
+	trait Animal {
+		pub func speak = (self, out string)
+	}
+
+	mv struct Dog: Animal {
+		pub func speak = (self, out string) {
+			return "woof"
+		}
+	}
+
+	var m = Map<string, Animal>()
+	m.set("d", Dog())
+	var Animal a = m.get_or_panic("d")
+	Console.write("\{a.speak()} \{m.length}\n")
+	t.expect_output("woof 1\n")
+}
+
+pub func test_owning_struct_value_survives_remove_colliding_re_insert = (ref Tester t) {
+	mv struct Rec {
+		mv name = ""
+		var n = 0
+	}
+
+	var m = Map<int, Rec>()
+	var r1 = Rec()
+	r1.name = "one"
+	m.set(1, mv r1)
+	var r9 = Rec()
+	r9.name = "nine"
+	m.set(9, mv r9)
+	// 1 and 9 home to the same slot at cap 8; 9 sits behind 1, and its
+	// successor slot is empty — remove scans no shifts and strands it.
+	m.remove(9)
+	// the colliding re-insert lands in the stranded hole
+	var r9b = Rec()
+	r9b.name = "nine-b"
+	m.set(9, mv r9b)
+	Console.write("\{m.has(9)}")
+	t.expect_output("true")
+}
+
+pub func test_string_value_survives_remove_colliding_re_insert = (ref Tester t) {
+	var m = Map<int, string>()
+	m.set(1, "one")
+	m.set(9, "nine")
+	m.remove(9)
+	m.set(9, "nine-b")
+	Console.write("\{m.has(9)}")
+	t.expect_output("true")
+}
+
+pub func test_shift_path_still_moves_owning_entries_wholesale = (ref Tester t) {
+	mv struct Rec {
+		mv name = ""
+		var n = 0
+	}
+
+	var m = Map<int, Rec>()
+	var r1 = Rec()
+	r1.name = "one"
+	m.set(1, mv r1)
+	var r9 = Rec()
+	r9.name = "nine-b"
+	m.set(9, mv r9)
+	// remove the cluster head: 9 shifts into the vacated slot
+	m.remove(1)
+	var got = m.get_or(9, Rec())
+	Console.write("\{m.length} \{got.name}")
+	t.expect_output("1 nine-b")
+}
+
+pub func test_remove_then_destroy_stays_leak_clean = (ref Tester t) {
+	mv struct Rec {
+		mv name = ""
+		var n = 0
+	}
+
+	var m = Map<int, Rec>()
+	var r1 = Rec()
+	r1.name = "one"
+	m.set(1, mv r1)
+	var r9 = Rec()
+	r9.name = "nine"
+	m.set(9, mv r9)
+	m.remove(9)
+	Console.write("\{m.length}")
+	t.expect_output("1")
+}
+
+pub func test_string_key_churn_mixed_no_shift_and_shift_removes = (ref Tester t) {
+	var m = Map<string, int>()
+	var i = 0
+	while i < 64 {
+		m.set("k\{i}", i)
+		i += 1
+	}
+	var r = 0
+	while r < 64 {
+		m.remove("k\{r}")
+		r += 2
+	}
+	var i2 = 0
+	while i2 < 64 {
+		m.set("k\{i2}", i2 + 100)
+		i2 += 2
+	}
+	Console.write("\{m.length}")
+	t.expect_output("64")
+}
+
+pub func test_set_string_churn_reclaims_stranded_slots = (ref Tester t) {
+	var s = Set<string>()
+	var i = 0
+	while i < 64 {
+		s.add("s\{i}")
+		i += 1
+	}
+	var r = 0
+	while r < 64 {
+		s.remove("s\{r}")
+		r += 2
+	}
+	Console.write("\{s.length}")
+	t.expect_output("32")
+}
+
+// `find_slot` compares the slot's key with the probe value through the
+// element's `==`. The C backend used to emit `&Buffer_Rec_load(...)` —
+// the address of a BY-VALUE call result, which clang rejects — so a
+// `Set<Rec>` never compiled. The operand is now materialized into a
+// temp before the operator call.
+pub func test_value_struct_key_churn_set_rec_c_address_of_rvalue_fix = (ref Tester t) {
+	mv struct Rec: Hashable, Equatable {
+		var int key
+		mv string name
+	}
+
+	var s = Set<Rec>()
+	var i = 0
+	while i < 16 {
+		s.add(Rec(i, "k\{i}"))
+		i += 1
+	}
+	var r = 0
+	while r < 16 {
+		s.remove(Rec(r, "k\{r}"))
+		r += 2
+	}
+	Console.write("\{s.length} \{s.has(Rec(1, "k\{1}"))} \{s.has(Rec(2, "k\{2}"))}")
+	t.expect_output("8 true false")
+}
+
+pub func test_value_struct_key_churn_map_rec_int = (ref Tester t) {
+	mv struct Rec: Hashable, Equatable {
+		var int key
+		mv string name
+	}
+
+	var m = Map<Rec, int>()
+	var i = 0
+	while i < 8 {
+		m.set(Rec(i, "k\{i}"), i * 10)
+		i += 1
+	}
+	m.remove(Rec(0, "k0"))
+	m.set(Rec(8, "k8"), 80)
+	Console.write("\{m.length} \{m.get_or(Rec(3, "k3"), -1)} \{m.get_or(Rec(8, "k8"), -1)} \{m.has(Rec(0, "k0"))}")
+	t.expect_output("8 30 80 false")
+}
+
+// PERF_PLAN item 9: Map/Set stored hash. Each slot carries its key's hash
+// (truncated to u32) in a parallel buffer; probes short-circuit the key
+// compare on a hash mismatch, rehash re-inserts hash-free (no self.set/add
+// call), and remove's backward shift moves the hash word with the entry.
+// These tests pin the observable contract through the growth, collision,
+// and copy paths on both backends (audit on — the rehash/copy move paths
+// must not leak or double-free mv elements).
+// sum of i*7 for i in [0, 500) = 7 * 124750
+pub func test_map_string_int_survives_rehash_growth_with_all_entries_intact = (ref Tester t) {
+	var m = Map<string, int>()
+	var i = 0
+	while i < 500 {
+		m.set("k\{i}", i * 7)
+		i += 1
+	}
+	var sum = 0
+	i = 0
+	while i < 500; i += 1 {
+		sum += m.get_or("k\{i}", -1)
+	}
+	Console.write("\{m.length} \{sum}")
+	t.expect_output("500 873250")
+}
+
+// Map remove backward-shift moves the stored hash (colliding cluster)
+pub func test_map_remove_backward_shift_moves_the_stored_hash_colliding = (ref Tester t) {
+	// Keys 0, 8, 16, 24 all home to slot 0 at cap 8 — one cluster. Removing 8
+	// shifts 16 and 24 backward; their stored hash words must move with them,
+	// or the hash short-circuit would skip their slots on lookup.
+	var m = Map<int, int>()
+	m.set(0, 100)
+	m.set(8, 800)
+	m.set(16, 1600)
+	m.set(24, 2400)
+	m.remove(8)
+	Console.write("\{m.length} \{m.get_or(16, -1)} \{m.get_or(24, -1)} \{m.get_or(0, -1)} \{m.get_or(8, -1)}")
+	t.expect_output("3 1600 2400 100 -1")
+}
+
+// Map negative int keys round-trip u32 hash truncation across rehash
+pub func test_map_negative_int_keys_round_trip_u32_hash_truncation_across = (ref Tester t) {
+	// hash(-8k) truncates to 0xFFFF... with home slot 7 at cap 8 — all four
+	// keys collide at the same home, and rehash must re-home them from the
+	// stored (truncated) words.
+	var m = Map<int, int>()
+	m.set(-1, 1)
+	m.set(-9, 9)
+	m.set(-17, 17)
+	m.set(-25, 25)
+	m.set(-33, 33)
+	Console.write("\{m.length} \{m.get_or(-1, 0)} \{m.get_or(-9, 0)} \{m.get_or(-17, 0)} \{m.get_or(-25, 0)} \{m.get_or(-33, 0)}")
+	t.expect_output("5 1 9 17 25 33")
+}
+
+pub func test_map_set_same_key_twice_keeps_one_entry_with_the_new_value = (ref Tester t) {
+	var m = Map<string, int>()
+	m.set("a", 1)
+	m.set("b", 2)
+	m.set("a", 99)
+	Console.write("\{m.length} \{m.get_or("a", 0)} \{m.get_or("b", 0)}")
+	t.expect_output("2 99 2")
+}
+
+pub func test_map_copy_carries_used_and_hash_words_lookups_work_on_the_copy = (ref Tester t) {
+	var m = Map<string, int>()
+	var i = 0
+	while i < 100 {
+		m.set("k\{i}", i)
+		i += 1
+	}
+	var Map<string, int> c = m.copy()
+	c.remove("k0")
+	c.set("k1", 111)
+	Console.write("\{c.length} \{m.get_or("k1", 0)} \{c.get_or("k1", 0)} \{c.get_or("k50", -1)} \{c.get_or("k0", -1)} \{m.get_or("k0", -1)}")
+	t.expect_output("99 1 111 50 -1 0")
+}
+
+pub func test_set_string_survives_rehash_growth_remove_and_re_lookup = (ref Tester t) {
+	var s = Set<string>()
+	var i = 0
+	while i < 300 {
+		s.add("s\{i}")
+		i += 1
+	}
+	i = 0
+	while i < 300; i += 3 {
+		s.remove("s\{i}")
+	}
+	var hits = 0
+	i = 0
+	while i < 300; i += 1 {
+		if s.has("s\{i}") {
+			hits += 1
+		}
+	}
+	Console.write("\{s.length} \{hits} \{s.has("s1")} \{s.has("s3")}")
+	t.expect_output("200 200 true false")
+}
+
+pub func test_set_copy_carries_used_and_hash_words = (ref Tester t) {
+	var s = Set<int>()
+	var i = 0
+	while i < 50 {
+		s.add(i)
+		i += 1
+	}
+	var Set<int> c = s.copy()
+	c.remove(7)
+	Console.write("\{c.length} \{s.length} \{c.has(7)} \{s.has(7)} \{c.has(49)}")
+	t.expect_output("49 50 false true true")
+}
+
+// the declaration does not poison ctor calls elsewhere in the program
+pub func test_the_declaration_does_not_poison_ctor_calls_elsewhere_in_the = (ref Tester t) {
+	mv struct Point {
+		var int x
+		var int y
+	}
+
+	func make = (out Point) {
+		return Point(1, 2)
+	}
+
+	func untouched = (out int) {
+		var p = Point(3, 4)
+		return p.x + p.y
+	}
+
+	func main = () {
+		var m = Map<string, Point>()
+		Console.write("\{untouched()}")
+	}
+	main()
+	t.expect_output("7")
+}
+
+pub func test_scalar_and_string_field_values_set_get_and_destroy_soundly = (ref Tester t) {
+	mv struct Config {
+		mv string name
+		var int n
+	}
+
+	func main = () {
+		var m = Map<string, Config>()
+		m.set("k", Config("hello", 7))
+		var Config c = m.get_or_panic("k")
+		Console.write("\{c.name},\{c.n} \{m.length}")
+	}
+	main()
+	t.expect_output("hello,7 1")
+}
+
+pub func test_nested_struct_values_the_swap_synthesizes_nested_empties = (ref Tester t) {
+	mv struct Point {
+		var int x
+		var int y
+	}
+
+	mv struct Outer {
+		mv Point p
+		var int tag
+	}
+
+	func main = () {
+		var m = Map<string, Outer>()
+		m.set("o", Outer(Point(1, 2), 42))
+		var Outer o = m.get_or_panic("o")
+		Console.write("\{o.p.x},\{o.p.y} \{o.tag}")
+	}
+	main()
+	t.expect_output("1,2 42")
+}
+
+pub func test_variadic_pairs_constructor_with_struct_values = (ref Tester t) {
+	mv struct Point {
+		var int x
+		var int y
+	}
+
+	func main = () {
+		var m = Map<string, Point>(["a", Point(5, 6)])
+		var Point pa = m.get_or_panic("a")
+		Console.write("\{pa.x},\{pa.y} \{m.length}")
+	}
+	main()
+	t.expect_output("5,6 1")
+}
+
+pub func test_mixed_field_kinds_bool_char_float_nullable_box_enum = (ref Tester t) {
+	enum Color {
+		case red
+		case green
+	}
+
+	mv struct Count {
+		var int n
+	}
+
+	mv struct Mixed {
+		var bool flag
+		var char letter
+		var float ratio
+		mv Box<Count>? extra
+		mv string label
+		var Color c
+	}
+
+	mv struct Wrap {
+		mv Mixed m
+	}
+
+	func main = () {
+		var m = Map<string, Mixed>()
+		m.set("a", Mixed(true, 'x', 1.5, null, "ok", Color.green))
+		ref Mixed a = m.get_or_panic("a")
+		Console.write("\{a.flag} \{a.letter} \{a.ratio} \{a.label} \{a.c == Color.green}")
+
+		var w = Map<string, Wrap>()
+		w.set("b", Wrap(Mixed(false, 'y', 2.25, Box<Count>(Count(3)), "deep", Color.red)))
+		ref Wrap b = w.get_or_panic("b")
+		Console.write(" \{b.m.label}")
+		var Box<Count>? held = b.m.extra
+		if held != null {
+			Console.write(" \{held.n}")
+		}
+	}
+	main()
+	t.expect_output("true x 1.5 ok true deep 3")
+}
+
+pub func test_a_struct_with_no_synthesizable_empty_value_declares_inertly = (ref Tester t) {
+	mv struct Holds {
+		mv Box<int> b
+		var int n
+	}
+
+	func main = () {
+		var m = Map<string, Holds>()
+		Console.write("\{m.length}")
+	}
+	main()
+	t.expect_output("0")
+}
+
+// The zeroed-slot swap must leave every moved-from pair slot holding
+// NULL heap words — the audit run catches a leak, double-free, or
+// stale free of the boxes on both backends.
+pub func test_required_box_struct_values_set_get_and_destroy_soundly = (ref Tester t) {
+	mv struct Holds {
+		mv Box<int> b
+		var int n
+	}
+
+	func main = () {
+		var m = Map<string, Holds>()
+		m.set("a", Holds(Box<int>(7), 5))
+		m.set("b", Holds(Box<int>(9), 2))
+		ref Holds ha = m.get_or_panic("a")
+		ref Holds hb = m.get_or_panic("b")
+		Console.write("\{ha.b},\{ha.n} \{hb.b},\{hb.n} \{m.length}")
+	}
+	main()
+	t.expect_output("7,5 9,2 2")
+}
+
+// Wrap's required Holds parameter is itself unconstructible-empty, so
+// BOTH levels swap in zeroed slots (a zeroed Wrap zero-fills its
+// Holds field, whose zeroed Box word is NULL).
+pub func test_nested_struct_whose_field_struct_itself_has_no_empty_value = (ref Tester tester) {
+	mv struct Holds {
+		mv Box<int> b
+		var int n
+	}
+
+	mv struct Wrap {
+		mv Holds h
+		mv string tag
+	}
+
+	func main = () {
+		var w = Map<string, Wrap>()
+		w.set("k", Wrap(Holds(Box<int>(4), 1), "t"))
+		ref Wrap v = w.get_or_panic("k")
+		Console.write("\{v.h.b},\{v.h.n},\{v.tag}")
+	}
+	main()
+	tester.expect_output("4,1,t")
+}
+
+// plain get owning reads are sound: carrier and binding (both backends)
+// `get` sat outside the borrow-accessor family, so a `map.get(k)`
+// receiver carrier took the generic owning-struct teardown and freed
+// the slot's aliased string fields (stale frees at the map's
+// teardown), and a `var v = m.get(k)` binding missed the B1 strdup
+// repair its get_or sibling got. Audit on: every load's deep-copied
+// container and strdup'd binding string released exactly once.
+// 0 + 2 + 14 + 20 = 36 (pop is LIFO); r.name = r2; the SLOT's tags
+// still own [0, 0] (the carrier's pop hit its own deep copy) → 0.
+pub func test_plain_get_owning_reads_are_sound_carrier_and_binding_both = (ref Tester t) {
+	t.expect_error(
+		"import System
+		"
+		"mv struct Rec {
+		"	mv name = \"\"
+		"	var n = 0
+		"	mv tags = List<int>()
+		"}
+		"
+		"pub func main = (Init init) {
+		"	var m = Map<int, Rec>()
+		"	var int i = 0
+		"	while i < 3 {
+		"		var src = Rec()
+		"		src.name = \"r\\{i}\"
+		"		src.n = i * 7
+		"		src.tags.push(i)
+		"		src.tags.push(i * 10)
+		"		m.set(i, src.copy())
+		"		i += 1
+		"	}
+		"	var acc = m.get(0).n + m.get(1).name.length
+		"	var Rec r = m.get(2)
+		"	acc = acc + r.n + r.tags.pop()
+		"	Console.write(\"\\{acc},\\{r.name},\\{m.get(0).tags.at_or(1, -1)}\")
+		"}",
+		"cannot_mutate_through",
+		23,
+	)
+}

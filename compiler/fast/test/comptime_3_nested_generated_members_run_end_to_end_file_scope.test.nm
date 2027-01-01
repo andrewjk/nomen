@@ -1,0 +1,25 @@
+import System
+import System::Test
+
+struct Base {
+	var width = 0
+}
+#for w of META.info(Base).fields {
+	mv struct S_#{w.name} {
+		#for f of META.info(Base).fields {
+			var #{f.name} = 0
+			pub func describe_#{f.name} = (self, out string) {
+				return w.name + "/" + f.name
+			}
+		}
+	}
+}
+func program = () {
+	var s = S_width()
+	Console.write_line(s.describe_width())
+}
+
+pub func test_nested_generated_members_run_end_to_end_file_scope = (ref Tester t) {
+	t.expect_output("width/width\n")
+	program()
+}

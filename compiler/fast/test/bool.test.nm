@@ -1,0 +1,135 @@
+import System
+import System::Test
+
+pub func test_const_bool_true_in_if = (ref Tester t) {
+	const flag = true
+	var result = 0
+	if flag {
+		result = 1
+	}
+	Console.write("\{result}")
+	t.expect_output("1")
+}
+
+pub func test_const_bool_false_in_if = (ref Tester t) {
+	const flag = false
+	var result = 0
+	if flag {
+		result = 1
+	}
+	Console.write("\{result}")
+	t.expect_output("0")
+}
+
+pub func test_comparison_result_stored_in_const_bool = (ref Tester t) {
+	const x = 5
+	const bool flag = x > 3
+	var result = 0
+	if flag {
+		result = 1
+	}
+	Console.write("\{result}")
+	t.expect_output("1")
+}
+
+pub func test_comparison_false_stored_in_const_bool = (ref Tester t) {
+	const x = 2
+	const bool flag = x > 3
+	var result = 0
+	if flag {
+		result = 1
+	}
+	Console.write("\{result}")
+	t.expect_output("0")
+}
+
+pub func test_bool_passed_to_function = (ref Tester t) {
+	func check = (bool flag, out int) {
+		if flag {
+			return 1
+		}
+		return 0
+	}
+
+	const flag = true
+	const result = check(flag)
+	Console.write("\{result}")
+	t.expect_output("1")
+}
+
+pub func test_bool_from_comparison_in_function_return = (ref Tester t) {
+	func is_positive = (int x, out bool) {
+		return x > 0
+	}
+
+	const bool result = is_positive(5)
+	var output = 0
+	if result {
+		output = 1
+	}
+	Console.write("\{output}")
+	t.expect_output("1")
+}
+
+pub func test_negated_bool = (ref Tester t) {
+	const flag = true
+	var result = 0
+	if !flag {
+		result = 1
+	}
+	Console.write("\{result}")
+	t.expect_output("0")
+}
+
+pub func test_negated_function_call_result_if_f = (ref Tester t) {
+	func is_even = (int n, out bool) {
+		return n % 2 == 0
+	}
+	var result = 0
+	if !is_even(3) {
+		result = 1
+	}
+	Console.write("\{result}")
+	t.expect_output("1")
+}
+
+pub func test_negated_method_call_result = (ref Tester t) {
+	mv struct Box {
+		var bool on
+
+		func get = (self, out bool) {
+			return self.on
+		}
+	}
+	const b = Box(true)
+	var result = 0
+	if !b.get() {
+		result = 1
+	}
+	Console.write("\{result}")
+	t.expect_output("0")
+}
+
+pub func test_negated_field_access = (ref Tester t) {
+	mv struct Box {
+		var bool on
+	}
+	const b = Box(false)
+	var result = 0
+	if !b.on {
+		result = 1
+	}
+	Console.write("\{result}")
+	t.expect_output("1")
+}
+
+pub func test_bool_equality_comparison = (ref Tester t) {
+	const a = true
+	const b = true
+	var result = 0
+	if a == b {
+		result = 1
+	}
+	Console.write("\{result}")
+	t.expect_output("1")
+}

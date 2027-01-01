@@ -1,0 +1,22 @@
+import System
+import System::Test
+
+var counter = Atomic<int>()
+
+func bump = (ref Atomic<int> c) {
+	c.fetch_add(1)
+}
+
+func program = () {
+	async {
+		var t = Thread(bump(ref counter)).start()
+		t.wait()
+	}
+	Console.write_line("\{counter.load()}")
+}
+
+// fetch_add through a ref-param borrow across tasks (both backends)
+pub func test_fetch_add_through_a_ref_param_borrow_across_tasks_both_backends = (ref Tester tester) {
+	tester.expect_output("1\n")
+	program()
+}

@@ -1,0 +1,124 @@
+import System
+import System::Test
+
+pub func test_a_user_trait_can_t_take_a_marker_s_name = (ref Tester t) {
+	t.expect_error(
+		"import System
+		"
+		"trait BoxReferable<T> {
+		"	mv T __value
+		"}
+		"
+		"struct P {
+		"	var int v
+		"}
+		"
+		"mv struct Cell<T> : BoxReferable<T> {
+		"	mv T __value
+		"}
+		"
+		"pub func main = () {
+		"	const c = Cell<P>(P(4))
+		"	Console.write_line(\"\\{c.__value.v}\")
+		"}",
+		"reserved_trait_name",
+		3,
+	)
+}
+
+pub func test_nor_a_struct_or_an_enum = (ref Tester t) {
+	t.expect_error(
+		"import System
+		"
+		"struct Copyable {
+		"	var int n
+		"}
+		"
+		"enum Spawnable {
+		"	case one
+		"}
+		"
+		"pub func main = () {
+		"}",
+		"reserved_trait_name",
+		3,
+	)
+}
+
+pub func test_nor_a_type_declared_inside_a_function = (ref Tester t) {
+	t.expect_error(
+		"trait Enumerable {
+		"}",
+		"reserved_trait_name",
+		1,
+	)
+}
+
+pub func test_app_stays_free_for_user_code = (ref Tester t) {
+	mv struct App {
+		var n = 0
+	}
+
+	func main = () {
+		const a = App()
+		Console.write_line("\{a.n}")
+	}
+	main()
+	t.expect_output("0\n")
+}
+
+pub func test_a_channel_element_satisfies_the_bound_without_conforming = (ref Tester t) {
+	t.expect_compiles(
+		"import System
+		"
+		"struct P {
+		"	var int v
+		"}
+		"
+		"mv struct Pipe<T> {
+		"	mv Channel<T> ch
+		"}
+		"
+		"pub func main = () {
+		"	const a = Channel<int>()
+		"	const b = Channel<string>()
+		"	const c = Channel<P>()
+		"	const d = Pipe<int>(Channel<int>())
+		"}",
+	)
+}
+
+pub func test_the_bound_holds_through_a_generic_wrapper = (ref Tester t) {
+	t.expect_error(
+		"import System
+		"
+		"trait Speaker {
+		"	func say = (self, out string)
+		"}
+		"
+		"mv struct Pipe<T> {
+		"	mv Channel<T> ch
+		"}
+		"
+		"pub func main = () {
+		"	const p = Pipe<Speaker>(Channel<Speaker>())
+		"}",
+		"type_argument_not_conform",
+		8,
+	)
+}
+
+pub func test_user_code_can_t_name_the_derived_bound = (ref Tester t) {
+	t.expect_error(
+		"import System
+		"
+		"struct Pipe<T: ChannelElement> {
+		"	var int n
+		"}
+		"
+		"pub func main = () {
+		"}",
+		"cannot_access_type",
+		3,
+	)
+}

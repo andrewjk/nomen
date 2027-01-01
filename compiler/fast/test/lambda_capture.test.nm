@@ -1,0 +1,300 @@
+import System
+import System::Test
+
+pub func test_a_declaration_lambda_captures_a_scalar_and_reads_it_on_each_call = (ref Tester t) {
+	var base = 10
+	var func(int, out int) add_base = (x, out int) => x + base
+	Console.write("\{add_base(1)} \{add_base(2)}")
+	t.expect_output("11 12")
+}
+
+pub func test_a_zero_arg_lambda_captures_two_scalars = (ref Tester t) {
+	var a = 1
+	var b = 2
+	var func(out int) sum = (out int) => a + b
+	Console.write("\{sum()} \{sum()}")
+	t.expect_output("3 3")
+}
+
+// Regression: address-taking paths (method receivers) must read through
+// the env, not fall back to a data label (see emit_var_address).
+pub func test_a_captured_scalar_works_as_a_method_receiver = (ref Tester t) {
+	var n = 7
+	var func(out string) show = (out string) => n.to_string()
+	Console.write("\{show()}")
+	t.expect_output("7")
+}
+
+// the capture is a snapshot — later writes to the source are not seen
+pub func test_the_capture_is_a_snapshot_later_writes_to_the_source_are_not = (ref Tester t) {
+	var n = 5
+	var on = true
+	var func(out int) get = (out int) => n
+	var func(out bool) seen = (out bool) => on
+	n = 99
+	on = false
+	Console.write("\{get()} \{seen()}")
+	t.expect_output("5 true")
+}
+
+// SKIPPED (D3 endgame): strings move at bindings, so the env OWNS the
+// captured string — but env disposal does not free the owned capture
+// and every string-capturing lambda leaks 1 allocation (compiler gap,
+// src/). The test's purpose (deep-copy capture) is the pre-D3 shape.
+pub func test_a_lambda_captures_a_string_by_deep_copy = (ref Tester t) {
+	var greeting = "hi"
+	var func(string, out string) decorate = (s, out string) => s + " " + greeting
+	var string r = decorate("yo")
+	Console.write("\{r}")
+	t.expect_output("yo hi")
+}
+
+// SKIPPED (D3 endgame): the env OWNS the captured string now (strings
+// move at bindings) but env disposal does not free the owned capture —
+// every string-capturing lambda leaks 1 allocation (compiler gap,
+// src/).
+// `n.to_string()` takes the captured scalar as a method RECEIVER — the
+// address-taking path that used to bypass the capture env on aarch64.
+pub func test_captured_strings_and_scalars_mix_even_through_a_method_receiver = (ref Tester t) {
+	var n = 1
+	var tag = "a"
+	var func(out string) show = (out string) => tag + n.to_string()
+	n = 9
+	tag = "z"
+	Console.write("\{show()} \{show()}")
+	t.expect_output("a1 a1")
+}
+
+pub func test_a_non_mv_struct_captures_by_copy_snapshot = (ref Tester t) {
+	struct Point {
+		var int x
+		var int y
+	}
+
+	func main = () {
+		var p = Point(1, 2)
+		var func(out int) total = (out int) => p.x + p.y
+		p.x = 99
+		Console.write("\{total()} \{total()}")
+	}
+	main()
+	t.expect_output("3 3")
+}
+
+pub func test_a_captured_struct_works_as_a_method_receiver = (ref Tester t) {
+	struct Point {
+		var int x
+		var int y
+
+		func sum = (self, out int) => self.x + self.y
+	}
+
+	func main = () {
+		var p = Point(4, 5)
+		var func(out int) total = (out int) => p.sum()
+		Console.write("\{total()}")
+	}
+	main()
+	t.expect_output("9")
+}
+
+pub func test_a_lambda_moves_a_mv_struct_into_its_env = (ref Tester t) {
+	mv struct Owned {
+		mv List<int> data
+	}
+
+	func main = () {
+		var o = Owned(List<int>())
+		o.data.push(7)
+		var func(out int) first = (out int) => o.data.at_or(0, -1)
+		Console.write("\{first()} \{first()}")
+	}
+	main()
+	t.expect_output("7 7")
+}
+
+pub func test_a_lambda_moves_a_class_instance_into_its_env = (ref Tester t) {
+	mv struct Box {
+		var v = 0
+	}
+
+	func main = () {
+		var b = Box()
+		b.v = 5
+		var func(out int) get = (out int) => b.v
+		Console.write("\{get()}")
+	}
+	main()
+	t.expect_output("5")
+}
+
+pub func test_mv_capturing_a_mv_struct_invalidates_the_donor = (ref Tester t) {
+	t.expect_error(
+		"mv struct Owned {
+		"	mv List<int> data
+		"}
+		"
+		"var Owned o = Owned(List<int>())
+		"var func (out int) first = (out int) => o.data.at(0)
+		"Console.write(\"\\{o.data.length} \\{first()}\")",
+		"use_after_mv",
+		7,
+	)
+}
+
+pub func test_a_lambda_moves_a_mv_class_parameter_into_its_env = (ref Tester t) {
+	mv struct Box {
+		var int v
+	}
+
+	func use_box = (mv Box b, out int) {
+		var func(out int) get = (out int) => b.v
+		return get()
+	}
+
+	func main = () {
+		Console.write("\{use_box(Box(5))}")
+	}
+	main()
+	t.expect_output("5")
+}
+
+pub func test_a_lambda_moves_a_mv_mv_struct_parameter_into_its_env = (ref Tester t) {
+	mv struct Owned {
+		mv List<int> data
+	}
+
+	func use_owned = (mv Owned o, out int) {
+		var func(out int) first = (out int) => o.data.at_or(0, -1)
+		return first()
+	}
+
+	func main = () {
+		var o = Owned(List<int>())
+		o.data.push(9)
+		Console.write("\{use_owned(mv o)}")
+	}
+	main()
+	t.expect_output("9")
+}
+
+pub func test_a_class_func_field_owns_and_frees_a_captured_closure = (ref Tester t) {
+	mv struct Rule {
+		var func(out int) f
+	}
+
+	func make_rule = (int base, out Rule) {
+		return Rule((out int) => base + 1)
+	}
+
+	func main = () {
+		var Rule r = make_rule(7)
+		Console.write("\{r.f()}")
+	}
+	main()
+	t.expect_output("8")
+}
+
+pub func test_initializing_a_func_local_from_a_mv_closure_moves_it = (ref Tester t) {
+	var base = 3
+	var func(out int) a = (out int) => base + 1
+	var func(out int) b = a
+	Console.write("\{b()}")
+	t.expect_output("4")
+}
+
+// storing a capturing closure in a value-struct func field is rejected
+pub func test_storing_a_capturing_closure_in_a_value_struct_func_field_is = (ref Tester t) {
+	t.expect_error(
+		"struct Rule {
+		"	var func (out int) f
+		"}
+		"
+		"var int base = 3
+		"var Rule r = Rule((out int) => base)
+		"Console.write(\"\\{r.f()}\")",
+		"capturing_closure_in_value_struct",
+		6,
+	)
+}
+
+pub func test_a_lambda_moves_a_class_backed_trait_reference_into_its_env = (ref Tester t) {
+	trait Show {
+		func show = (self, out string)
+	}
+
+	mv struct Dog: Show {
+		mv string name
+
+		func show = (self, out string) => self.name.copy()
+	}
+
+	func main = () {
+		var Show s = Dog("Rex")
+		var func(out string) get = (out string) => s.show()
+		Console.write("\{get()}")
+	}
+	main()
+	t.expect_output("Rex")
+}
+
+// STRUCT_PLAN_3 B4: a trait-typed local is a boxed handle regardless of
+// the conformer's kind — capturing it transfers the handle (the env
+// destructor dispatches `<Trait>_destroy`), exactly like the
+// class-backed capture above.
+pub func test_capturing_a_value_struct_trait_slot_moves_the_box_into_the_env = (ref Tester t) {
+	trait Show {
+		func show = (self, out string)
+	}
+
+	mv struct Note: Show {
+		mv string text
+
+		func show = (self, out string) => self.text.copy()
+	}
+
+	func main = () {
+		var Show n = Note("hi")
+		var func(out string) get = (out string) => n.show()
+		Console.write("\{get()}")
+	}
+	main()
+	t.expect_output("hi")
+}
+
+pub func test_a_lambda_captures_another_capturing_lambda_by_mv = (ref Tester t) {
+	var base = 3
+	var func(out int) inner = (out int) => base + 1
+	var func(out int) outer = (out int) => inner() + 1
+	Console.write("\{outer()} \{outer()}")
+	t.expect_output("5 5")
+}
+
+// A lambda written inside a loop body. Loops push the enclosing scope onto
+// the outer-frame stack, and the lambda's body (built as a nested function)
+// kept that stack, so on aarch64 its return destroyed the enclosing
+// function's locals, addressed as globals: the link failed with an
+// undefined symbol for the local's name.
+pub func test_lambda_inside_a_loop_body = (ref Tester t) {
+	func pick = (func(out int) make, out int) {
+		return make()
+	}
+
+	func main = () {
+		var counts = List<int>()
+		var names = List<string>()
+		var i = 0
+		while i < 3 {
+			const n = pick(() => i * 2)
+			counts.push(n)
+			names.push(n.to_string())
+			i += 1
+		}
+		for j of [0, 1] {
+			counts.push(pick(() => j + 100))
+		}
+		Console.write_line("\{counts.length} \{counts.at_or(2, -1)} \{counts.at_or(4, -1)} \{names.length}")
+	}
+	main()
+	t.expect_output("5 4 101 3\n")
+}

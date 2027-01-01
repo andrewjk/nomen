@@ -15,11 +15,16 @@ struct TestFunc {
 	var int samples
 }
 
-/** Code in a test that has to have an error. **/
+/** Code in a test that has to have an error or a warning, or none. **/
 mv struct WantedError {
 	mv string test
 	mv string source
+	/** What it says, or "" if there has to be none. **/
 	mv string message
+	/** Whether it is about warnings too. **/
+	var bool warns
+	/** The line of the source that it is on, or 0. **/
+	var int line
 }
 
 mv struct TestRun {
@@ -38,6 +43,14 @@ mv struct TestRun {
 	/** The test that says it panics, and what with. **/
 	mv panics_in = ""
 	mv panics_with = ""
+	/** The test that says it ends the program, and how. **/
+	mv exits_in = ""
+	var exits_with = 0
+	/** What the running test printed, and what it says that it prints, as one line, or null. **/
+	mv printed = ""
+	/** Whether the next line goes on where this ends. **/
+	var goes_on = true
+	mv string? wants = null
 	/** The code that had to have an error, each with its test before it. **/
 	mv asked = List<string>()
 }
@@ -123,6 +136,9 @@ pub func run_tests = () {
 	}
 	if for_audit {
 		command += " --audit"
+	}
+	if for_c {
+		command += if for_js -> " --arch js" else -> " --arch c"
 	}
 	if cmd_debug ?? false {
 		command += " --debug"
@@ -243,7 +259,7 @@ func find_tests = () {
 			const close = value_of(i + 3)
 			const second = second_argument(i + 4, close)
 			match name_text(value_of(i + 2)) {
-				case "expect_panic" {
+				case "expect_panic", "expect_exit" {
 					it.panics = true
 				}
 				case "bench", "bench_n" {
@@ -258,12 +274,25 @@ func find_tests = () {
 						}
 					}
 				}
-				case "expect_error" {
+				case "expect_error", "expect_warning" {
 					if second == i + 6 && kind_of(i + 4) == T_STR && kind_of(second) == T_STR {
 						wanted_errors.push(WantedError(
 								name_text(it.name).copy(),
 								string_text(i + 4),
 								string_text(second),
+								name_text(value_of(i + 2)) == "expect_warning",
+								(if kind_of(second + 1) == T_COMMA && kind_of(second + 2) == T_INT -> consts.at(value_of(second + 2)) else -> 0),
+							))
+					}
+				}
+				case "expect_compiles", "expect_no_warnings" {
+					if kind_of(i + 4) == T_STR {
+						wanted_errors.push(WantedError(
+								name_text(it.name).copy(),
+								string_text(i + 4),
+								"",
+								name_text(value_of(i + 2)) == "expect_no_warnings",
+								0,
 							))
 					}
 				}
@@ -298,7 +327,7 @@ func harness = (out string) {
 	}
 	// (A test that doesn't end is ended.)
 	made.append("foreign func alarm = (int32 seconds, out int32)\n")
-	made.append("pub func main = (Init init) {\n\tConsole.unbuffered()\n\tvar _ = alarm(\{TEST_SECONDS})\n\tvar t = Tester()\n\tvar skipped = init.argv.length - 1\n")
+	made.append("pub func main = (Init init) {\n\tConsole.unbuffered()\n\{if for_js -> "" else -> "\tvar _ = alarm(\{TEST_SECONDS})\n"}\tvar t = Tester()\n\tvar skipped = init.argv.length - 1\n")
 	// What each test leaves allocated. (A test that starts puts its name in place of the last one.)
 	const before = if for_audit -> "\t\tconst left_before = Tester.audit_count()\n" else -> ""
 	// (A test that panics takes a program of its own: those come first, and each start leaves out the ones before.)
@@ -355,6 +384,28 @@ func one_line = (
 	out string
 ) => it.replace_all("\n", "\\n").replace_all("\r", "\\r").replace_all("\t", "\\t")
 
+/** What a test printed is over: see whether it is what it should be. **/
+func end_output = (string name, ref TestRun run) {
+	const wants = run.wants.copy()
+	if wants == null {
+		const printed = run.printed.copy()
+		for line of printed.split("\n") {
+			if line.length > 0 {
+				run.other.push(line.to_string())
+			}
+		}
+	} else {
+		const got = one_line(run.printed)
+		if got != wants {
+			run.failed_in.push(name.copy())
+			run.failures.push("\{name} \{dim(">")} printed \"\{got}\", expected \"\{wants}\"")
+		}
+	}
+	run.printed = ""
+	run.goes_on = true
+	run.wants = null
+}
+
 /** The parts of a record: the word, a name, and the rest. **/
 func read_records = (string said, ref TestRun run) {
 	for line_ of said.split("\n") {
@@ -364,9 +415,8 @@ func read_records = (string said, ref TestRun run) {
 				run.wrong_frees.push(mv line)
 				continue
 			}
-			if line.length > 0 {
-				run.other.push(mv line)
-			}
+			run.printed += if run.goes_on -> line else -> "\n\{line}"
+			run.goes_on = false
 			continue
 		}
 		const from = RECORD.length
@@ -379,8 +429,23 @@ func read_records = (string said, ref TestRun run) {
 		const name = if first < 0 -> "" else -> line.substring(first + 1, name_end)
 		const rest = if second < 0 -> "" else -> line.substring(second + 1, line.length)
 		match word {
-			case "start" -> run.started.push(name.copy())
-			case "done" -> run.ended.push(name.copy())
+			case "start" {
+				end_output("", ref run)
+				run.started.push(name.copy())
+			}
+			case "done" {
+				end_output(name, ref run)
+				run.ended.push(name.copy())
+			}
+			case "expect_output" {
+				// (What comes now goes on where the last line ended.)
+				run.wants = rest.copy()
+				run.goes_on = true
+			}
+			case "expect_exit" {
+				run.exits_in = name.copy()
+				run.exits_with = int.parse(rest)
+			}
 			case "fail" {
 				run.failed_in.push(name.copy())
 				run.failures.push("\{name} \{dim(">")} \{rest}")
@@ -420,7 +485,7 @@ func file_text = (string path, out string) {
 func run_all = (string made, string folder, ref TestRun run, out string) {
 	var turns = 0
 	while true {
-		var line = "cd \{shell_word(folder)} && exec \{shell_word(made)}"
+		var line = "cd \{shell_word(folder)} && exec \{if for_js -> "perl -e 'alarm \{TEST_SECONDS}; exec @ARGV' node " else -> ""}\{shell_word(made)}"
 		for _ of 0..turns {
 			line += " done"
 		}
@@ -428,12 +493,29 @@ func run_all = (string made, string folder, ref TestRun run, out string) {
 		const had = run.failures.length
 		const started = run.started.length
 		run.panics_in = ""
+		run.exits_in = ""
 		read_records(file_text("\{made}.out"), ref run)
-		if ended == 0 {
+		const is_over = run.started.length == run.ended.length
+		const running = if is_over -> "" else -> run.started.at_or(
+			run.started.length - 1,
+			"",
+		).copy()
+		end_output(running, ref run)
+		if ended == 0 && is_over {
 			return ""
+		}
+		if !is_over && run.exits_in == running && run.started.length > started {
+			if ended != run.exits_with {
+				run.failed_in.push(running.copy())
+				run.failures.push("\{running} \{dim(">")} ended the program with \{ended}, expected \{run.exits_with}")
+			}
+			run.ended.push(mv running)
+			turns += run.started.length - started
+			continue
 		}
 		const said = file_text("\{made}.err").trim()
 		const wrong = switch {
+			case ended == 0 -> "the program ended in a test"
 			case ended == 128 + 14 -> "test binary timed out after \{TEST_SECONDS}s"
 			case ended > 128 -> "test binary exited abnormally (signal \{signal_name(ended - 128)})"
 			case _ -> "test binary exited abnormally (status \{ended})"
@@ -462,30 +544,90 @@ func end_file = (bool is_good, int passed, int failed) {
 	Process.exit(0)
 }
 
-/** The code that has to have an error, as a function at the end of the file. **/
-func error_body = (string source, out string) => "func _expected_error = () {\n\{source}\n}\n"
+/** The code that has to have an error, as a function of a file with the same imports, and how many lines are before it. **/
+func error_body = (string file, string source, ref int before, out string) {
+	var made = ""
+	before = 1
+	for line of file_text(file).split("\n") {
+		if line.starts_with("import ") {
+			made += "\{line}\n"
+			before += 1
+		}
+	}
+	return "\{made}func _expected_error = () {\n\{source}\n}\n"
+}
+
+func is_program = (string source, out bool) => source.trim().starts_with("import ")
 
 /** See that code that has to have an error has it. Gives what is wrong. **/
 func check_wanted = (WantedError it, int which, string file, out string) {
+	const wants = it.message.copy()
 	var said = ""
-	match Process.shell("\{shell_word(own_path)} test-one --filter \{which} --in \{shell_word(file)} --lib \{shell_word(library_folder)}") {
+	var what = "\{which}"
+	if is_program(it.source) {
+		// (It gets a folder of its own, as the files of a folder belong together.)
+		const folder = "\{build_folder(file)}/\{Path.stem(file)}.\{which}"
+		var _ = Directory.create_all(folder)
+		what = "@\{folder}/main.nm"
+		put_file(what.substring(1, what.length), it.source)
+	}
+	match Process.shell("\{shell_word(own_path)} test-one --filter \{shell_word(what)} --in \{shell_word(file)} --lib \{shell_word(library_folder)}") {
 		case .ok(made) {
 			said = made.stdout.copy()
 		}
 		case .fail(_) {}
 	}
 	var first = ""
-	for line of said.split("\n") {
-		if line.contains(it.message) {
+	// (Its code, its line and what it says.)
+	for line_ of said.split("\n") {
+		const line = line_.to_string()
+		const one = line.index_of("|")
+		const two = line.index_of_from("|", one + 1)
+		if one < 0 || two < 0 {
+			continue
+		}
+		const is_warning = line.starts_with("?")
+		const code_ = line.substring(if is_warning -> 1 else -> 0, one)
+		if is_warning && !it.warns {
+			continue
+		}
+		const at = int.parse(line.substring(one + 1, two))
+		const message = line.substring(two + 1, line.length)
+		if wants != "" && is_warning == it.warns && (code_ == wants || message.contains(wants)) && (it.line == 0 || it.line == at) {
 			return ""
 		}
 		if first == "" {
-			first = line.to_string()
+			first = "\"\{message}\" (\{code_}) on line \{at}"
 		}
 	}
 	const code_ = it.source.trim()
 	const end = code_.index_of("\n")
-	return "'\{if end < 0 -> code_ else -> code_.substring(0, end)}': expected the error \"\{it.message}\", \{if first == "" -> "but it compiled" else -> "got \"\{first}\""}"
+	if wants == "" {
+		return if first == "" -> "" else -> "'\{if end < 0 -> code_ else -> code_.substring(0, end)}': expected nothing wrong, got \{first}"
+	}
+	return "'\{if end < 0 -> code_ else -> code_.substring(0, end)}': expected the \{if it.warns -> "warning" else -> "error"} \"\{wants}\"\{if it.line > 0 -> " on line \{it.line}" else -> ""}, \{if first == "" -> (if it.warns -> "but there is none" else -> "but it compiled") else -> "got \{first}"}"
+}
+
+func show_errors = (int before) {
+	const all_reports_4 = reports.copy()
+	for it of all_reports_4 {
+		if it.is_error || it.at >= 0 && (before == 0) == (file_of(it.at) == 0) {
+			const line = if it.at < 0 || (before == 0) != (file_of(it.at) == 0) -> 0 else -> line_place(it.at).line - before
+			Console.write_line("\{if it.is_error -> "" else -> "?"}\{it.code}|\{if line < 0 -> 0 else -> line}|\{one_line(it.message)}")
+		}
+	}
+}
+
+/** The code that the tests of a file are for: 'src' beside it, or beside its folder if that isn't a package by itself. **/
+pub func find_tested = (string file) {
+	const folder = folder_of(file)
+	var place = "\{folder}src"
+	if !Directory.exists(place) && !File.exists("\{folder}package.jsonc") {
+		place = "\{folder}../src"
+	}
+	if tests_folder == "" && Directory.exists(place) {
+		tests_folder = Path.normalize(place)
+	}
 }
 
 pub func run_test_file = (string file) {
@@ -493,31 +635,34 @@ pub func run_test_file = (string file) {
 	const name = shown_path(file)
 	for_debug = cmd_debug ?? false
 	open_project(file)
-	const folder = folder_of(file)
-	for place of ["\{folder}src", "\{folder}../src"] {
-		if tests_folder == "" && Directory.exists(place) {
-			tests_folder = Path.normalize(place)
-		}
+	if cmd_filter.starts_with("@") {
+		looks_above = false
+		only_checks = true
+		compile_program(cmd_filter.substring(1, cmd_filter.length), "")
+		show_errors(0)
+		return
 	}
+	find_tested(file)
 	start_program(file)
 	find_tests()
 	load_text(file, harness())
 	if cmd_filter != "" {
 		// Only to see what is wrong with code that should be.
-		load_text(file, error_body(wanted_errors.at_or_panic(int.parse(cmd_filter)).source))
+		var before = 0
+		const body = error_body(
+			file,
+			wanted_errors.at_or_panic(int.parse(cmd_filter)).source,
+			ref before,
+		)
+		load_text(file, body)
 		only_checks = true
 		finish_program("")
-		const all_reports_4 = reports.copy()
-		for it of all_reports_4 {
-			if it.is_error {
-				Console.write_line(one_line(it.message))
-			}
-		}
+		show_errors(before)
 		return
 	}
 	const into = build_folder(file)
 	var _ = Directory.create_all(into)
-	const made = "\{into}/\{Path.stem(file)}"
+	const made = "\{into}/\{Path.stem(file)}\{if for_js -> ".mjs" else -> ""}"
 	finish_program(made)
 	if error_count > 0 {
 		Console.write_line(" \{red("✗")} \{name} \{red("(failed to build)")} \{dim("@COUNT@")}")

@@ -1,0 +1,18 @@
+import System
+import System::Test
+
+pub func test_the_known_members_still_parse = (ref Tester t) {
+	struct P {
+		var int v
+		func #op_eq = (self, P other, out bool) {
+			return self.v == other.v
+		}
+	}
+
+	func main = () {
+		const p = P(1)
+		Console.write_line("\{p.v}")
+	}
+	main()
+	t.expect_output("1\n")
+}

@@ -1,0 +1,152 @@
+import System
+import System::Test
+
+pub func test_assignment_to_var = (ref Tester t) {
+	var int x
+	x = 5
+	Console.write("\{x}")
+	t.expect_output("5")
+}
+
+pub func test_single_assignment_to_const = (ref Tester t) {
+	const int x
+	x = 5
+	Console.write("\{x}")
+	t.expect_output("5")
+}
+
+pub func test_conditional_assignment_to_const = (ref Tester t) {
+	const int x
+	if true {
+		x = 5
+	} else {
+		x = 10
+	}
+	Console.write("\{x}")
+	t.expect_output("5")
+}
+
+pub func test_conditional_assignment_to_const_false_branch = (ref Tester t) {
+	const int x
+	if false {
+		x = 5
+	} else {
+		x = 10
+	}
+	Console.write("\{x}")
+	t.expect_output("10")
+}
+
+pub func test_assignment_to_local_var_copied_from_param = (ref Tester t) {
+	func add_five = (int x, out int) {
+		var int y = x
+		y = y + 5
+		return y
+	}
+	const result = add_five(10)
+	Console.write("\{result}")
+	t.expect_output("15")
+}
+
+pub func test_assignment_with_addition = (ref Tester t) {
+	var x = 10
+	x = x + 5
+	Console.write("\{x}")
+	t.expect_output("15")
+}
+
+pub func test_assignment_with_subtraction = (ref Tester t) {
+	var x = 20
+	x = x - 8
+	Console.write("\{x}")
+	t.expect_output("12")
+}
+
+pub func test_assignment_with_multiplication = (ref Tester t) {
+	var x = 6
+	x = x * 7
+	Console.write("\{x}")
+	t.expect_output("42")
+}
+
+pub func test_reassign_var_multiple_times = (ref Tester t) {
+	var x = 1
+	x = 2
+	x = 3
+	Console.write("\{x}")
+	t.expect_output("3")
+}
+
+pub func test_reassign_var_with_expression_from_other_var = (ref Tester t) {
+	var a = 10
+	var b = 20
+	a = b + a
+	Console.write("\{a}")
+	t.expect_output("30")
+}
+
+pub func test_assignment_in_if_block = (ref Tester t) {
+	var x = 5
+	if true {
+		x = 15
+	}
+	Console.write("\{x}")
+	t.expect_output("15")
+}
+
+pub func test_assignment_in_else_block = (ref Tester t) {
+	var x = 5
+	if false {
+		x = 15
+	} else {
+		x = 25
+	}
+	Console.write("\{x}")
+	t.expect_output("25")
+}
+
+pub func test_var_string_assignment = (ref Tester t) {
+	var name = "hello"
+	name = "world"
+	Console.write("\{name}")
+	t.expect_output("world")
+}
+
+pub func test_assignment_with_negative_value = (ref Tester t) {
+	var x = 10
+	x = -3
+	Console.write("\{x}")
+	t.expect_output("-3")
+}
+
+pub func test_const_set_in_both_branches_then_used = (ref Tester t) {
+	const int x
+	if false {
+		x = 100
+	} else {
+		x = 200
+	}
+	Console.write("\{x}")
+	t.expect_output("200")
+}
+
+// `n.children = mv buf` transfers the local's buffer into the field.
+// The plain store shallow-copies the struct, so the source local's
+// scope-exit destroy used to free the buffer the field points at
+// (dangling field, use-after-free at first read).
+pub func test_c_aarch64_keep_the_field_s_buffer_alive = (ref Tester t) {
+	pub mv struct Node {
+		pub mv children = List<int>()
+	}
+
+	func main = () {
+		var n = Node()
+		var buf = List<int>()
+		buf.push(7)
+		buf.push(8)
+		n.children = mv buf
+		Console.write("\{n.children.length} \{n.children.at_or_panic(1)}")
+	}
+	main()
+	t.expect_output("2 8")
+}

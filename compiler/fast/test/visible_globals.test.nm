@@ -1,0 +1,120 @@
+import System
+import System::Test
+
+pub func test_a_contract_can_name_a_global_its_caller_doesn_t = (ref Tester t) {
+	t.expect_error(
+		"import System
+		"var spare_0 = 0
+		"var spare_1 = 1
+		"var spare_2 = 2
+		"var spare_3 = 3
+		"var spare_4 = 4
+		"var spare_5 = 5
+		"var spare_6 = 6
+		"var spare_7 = 7
+		"var spare_8 = 8
+		"var spare_9 = 9
+		"var spare_10 = 10
+		"var spare_11 = 11
+		"var spare_12 = 12
+		"var spare_13 = 13
+		"var spare_14 = 14
+		"var spare_15 = 15
+		"var spare_16 = 16
+		"var spare_17 = 17
+		"var spare_18 = 18
+		"var spare_19 = 19
+		"var spare_20 = 20
+		"var spare_21 = 21
+		"var spare_22 = 22
+		"var spare_23 = 23
+		"var spare_24 = 24
+		"var spare_25 = 25
+		"var spare_26 = 26
+		"var spare_27 = 27
+		"var spare_28 = 28
+		"var spare_29 = 29
+		"var spare_30 = 30
+		"var spare_31 = 31
+		"var spare_32 = 32
+		"var spare_33 = 33
+		"var spare_34 = 34
+		"var spare_35 = 35
+		"var spare_36 = 36
+		"var spare_37 = 37
+		"var spare_38 = 38
+		"var spare_39 = 39
+		"var spare_40 = 40
+		"var spare_41 = 41
+		"var spare_42 = 42
+		"var spare_43 = 43
+		"var spare_44 = 44
+		"var spare_45 = 45
+		"var spare_46 = 46
+		"var spare_47 = 47
+		"var spare_48 = 48
+		"var spare_49 = 49
+		"var spare_50 = 50
+		"var spare_51 = 51
+		"var spare_52 = 52
+		"var spare_53 = 53
+		"var spare_54 = 54
+		"var spare_55 = 55
+		"var spare_56 = 56
+		"var spare_57 = 57
+		"var spare_58 = 58
+		"var spare_59 = 59
+		"var spare_60 = 60
+		"var spare_61 = 61
+		"var spare_62 = 62
+		"var spare_63 = 63
+		"var spare_64 = 64
+		"var spare_65 = 65
+		"var spare_66 = 66
+		"var spare_67 = 67
+		"var spare_68 = 68
+		"var spare_69 = 69
+		"var spare_70 = 70
+		"var spare_71 = 71
+		"var spare_72 = 72
+		"var spare_73 = 73
+		"var spare_74 = 74
+		"var spare_75 = 75
+		"var spare_76 = 76
+		"var spare_77 = 77
+		"var spare_78 = 78
+		"var spare_79 = 79
+		"var spare_80 = 80
+		"var spare_81 = 81
+		"var spare_82 = 82
+		"var spare_83 = 83
+		"var spare_84 = 84
+		"var spare_85 = 85
+		"var spare_86 = 86
+		"var spare_87 = 87
+		"var spare_88 = 88
+		"var spare_89 = 89
+		"var spare_90 = 90
+		"var spare_91 = 91
+		"var spare_92 = 92
+		"var spare_93 = 93
+		"var spare_94 = 94
+		"var spare_95 = 95
+		"var spare_96 = 96
+		"var spare_97 = 97
+		"var spare_98 = 98
+		"var spare_99 = 99
+		"
+		"var limit = 3
+		"
+		"func under = (int n: n < limit, out int) {
+		"	return n
+		"}
+		"
+		"pub func main = (Init init) {
+		"	Console.write_line(\"\\{under(init.argc)}\")
+		"}",
+		"parameter_constraint_not_verified",
+		110,
+	)
+}

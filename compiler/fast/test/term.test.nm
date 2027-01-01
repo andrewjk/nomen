@@ -1,0 +1,1085 @@
+import System
+import System::Term
+import System::Test
+
+pub func test_terminal_cases = (ref Tester tester) {
+	func show = (Terminal t) {
+		var r = 0
+		while r < t.rows(); r += 1 {
+			if r > 0 {
+				Console.write("|")
+			}
+			Console.write(t.row_text(r))
+		}
+		const c = t.cursor()
+		Console.write(" @\{c.row},\{c.col}")
+	}
+
+	func esc = (string s, out string) {
+		return s.replace_all("\x1b", "^[")
+	}
+
+	func case_0 = () {
+		var t = Terminal(10, 3, 0)
+		t.feed("hello\r\nworld")
+		show(t)
+	}
+
+	func case_1 = () {
+		var t = Terminal(5, 3, 0)
+		t.feed("abcdefgh")
+		show(t)
+	}
+
+	func case_2 = () {
+		var t = Terminal(5, 3, 0)
+		t.feed("abcde")
+		const c = t.cursor()
+		Console.write("\{c.row},\{c.col} ")
+		t.feed("\rX")
+		show(t)
+	}
+
+	func case_3 = () {
+		var t = Terminal(5, 2, 0)
+		t.feed("\x1b[?7labcdefg")
+		show(t)
+	}
+
+	func case_4 = () {
+		var t = Terminal(5, 2, 10)
+		t.feed("1\r\n2\r\n3\r\n4")
+		show(t)
+		Console.write(" sb=\{t.scrollback_lines()} \{t.scrollback_text(0)},\{t.scrollback_text(1)}")
+	}
+
+	func case_5 = () {
+		var t = Terminal(5, 1, 2)
+		t.feed("a\r\nb\r\nc\r\nd\r\ne")
+		show(t)
+		Console.write(" sb=\{t.scrollback_lines()} \{t.scrollback_text(0)},\{t.scrollback_text(1)}")
+	}
+
+	func case_6 = () {
+		var t = Terminal(10, 4, 0)
+		t.feed("\x1b[3;4HX\x1b[AY\x1b[2DZ\x1b[BW\x1b[1GV\x1b[4dU")
+		show(t)
+	}
+
+	func case_7 = () {
+		var t = Terminal(5, 3, 0)
+		t.feed("aaaaabbbbbccccc\x1b[2;3H\x1b[J")
+		show(t)
+		Console.write(" / ")
+		t.feed("\x1b[1;1Haaaaabbbbbccccc\x1b[2;3H\x1b[1J")
+		show(t)
+		Console.write(" / ")
+		t.feed("\x1b[2J")
+		show(t)
+	}
+
+	func case_8 = () {
+		var t = Terminal(8, 3, 0)
+		t.feed("abcdef\x1b[1;3H\x1b[K\r\nabcdef\x1b[2;3H\x1b[1K\r\nabcdef\x1b[2K")
+		show(t)
+	}
+
+	func case_9 = () {
+		var t = Terminal(8, 1, 0)
+		t.feed("abcdef\x1b[1;2H\x1b[3X")
+		show(t)
+	}
+
+	func case_10 = () {
+		var t = Terminal(8, 2, 0)
+		t.feed("abcdef\x1b[1;2H\x1b[2@\r\nabcdef\x1b[2;2H\x1b[2P")
+		show(t)
+	}
+
+	func case_11 = () {
+		var t = Terminal(8, 1, 0)
+		t.feed("abc\x1b[1G\x1b[4hXY\x1b[4lZ")
+		show(t)
+	}
+
+	func case_12 = () {
+		var t = Terminal(3, 4, 0)
+		t.feed("a\r\nb\r\nc\r\nd\x1b[2;1H\x1b[L")
+		show(t)
+		Console.write(" / ")
+		t.feed("\x1b[M\x1b[M")
+		show(t)
+	}
+
+	func case_13 = () {
+		var t = Terminal(3, 4, 10)
+		t.feed("a\r\nb\r\nc\r\nd\x1b[2;3r\x1b[3;1H\nX")
+		show(t)
+		Console.write(" sb=\{t.scrollback_lines()} / ")
+		t.feed("\x1b[2;1H\x1bMY")
+		show(t)
+	}
+
+	func case_14 = () {
+		var t = Terminal(3, 3, 0)
+		t.feed("a\r\nb\r\nc\x1b[S")
+		show(t)
+		Console.write(" / ")
+		t.feed("\x1b[2T")
+		show(t)
+	}
+
+	func case_15 = () {
+		var t = Terminal(10, 1, 0)
+		t.feed("\x1b[1;3;4;31;42mA\x1b[22;39mB\x1b[0mC\x1b[7;9;95;104mD")
+		var col = 0
+		while col < 4; col += 1 {
+			const c = t.cell(0, col)
+			Console.write("\{c.attrs}/\{c.fg}/\{c.bg} ")
+		}
+	}
+
+	func case_16 = () {
+		var t = Terminal(10, 1, 0)
+		t.feed("\x1b[38;5;196mA\x1b[38:5:21mB\x1b[38;2;10;20;30mC\x1b[48:2::1:2:3mD\x1b[38:2:4:5:6mE")
+		const a = t.cell(0, 0)
+		const b = t.cell(0, 1)
+		const c = t.cell(0, 2)
+		const d = t.cell(0, 3)
+		const e = t.cell(0, 4)
+		Console.write("\{TermColor.index(a.fg)} \{TermColor.index(b.fg)} ")
+		Console.write("\{TermColor.is_rgb(c.fg)} \{TermColor.rgb(c.fg)} \{TermColor.rgb(d.bg)} \{TermColor.rgb(e.fg)}")
+	}
+
+	func case_17 = () {
+		var t = Terminal(10, 1, 0)
+		t.feed("\x1b[4:3mA\x1b[4:0mB\x1b[58;5;3;1mC")
+		Console.write("\{t.cell(0, 0).attrs} \{t.cell(0, 1).attrs} \{t.cell(0, 2).attrs}")
+	}
+
+	func case_18 = () {
+		Console.write("\{TermColor.palette_rgb(1)} \{TermColor.palette_rgb(16)} \{TermColor.palette_rgb(231)} \{TermColor.palette_rgb(232)} \{TermColor.palette_rgb(255)} \{TermColor.rgb(0, 7)}")
+	}
+
+	func case_19 = () {
+		var t = Terminal(5, 2, 0)
+		t.feed("abcd中x")
+		show(t)
+		Console.write(" \{t.cell(1, 0).width} \{t.cell(1, 1).width} \{t.cell(1, 1).code == WIDE_TAIL}")
+	}
+
+	func case_20 = () {
+		var t = Terminal(6, 1, 0)
+		t.feed("中文\x1b[1;2HX")
+		show(t)
+	}
+
+	func case_21 = () {
+		var t = Terminal(5, 1, 0)
+		t.feed("e\xcc\x81x")
+		show(t)
+		Console.write(" \{t.text(0, 0)} \{t.cell(0, 0).code >= GRAPHEME_BASE} \{t.cell(0, 0).width}")
+	}
+
+	func case_22 = () {
+		var t = Terminal(10, 1, 0)
+		// A ZWJ family, a flag and a skin-toned thumbs-up: one wide cell each.
+		t.feed("\xf0\x9f\x91\xa8\xe2\x80\x8d\xf0\x9f\x91\xa9\xf0\x9f\x87\xb3\xf0\x9f\x87\xbf\xf0\x9f\x91\x8d\xf0\x9f\x8f\xbd.")
+		const c = t.cursor()
+		Console.write("\{c.col} \{t.text(0, 0).length} \{t.text(0, 2).length} \{t.text(0, 4).length} \{t.text(0, 6)}")
+	}
+
+	func case_23 = () {
+		Console.write("\{CharWidth.of(97)} \{CharWidth.of(0x4E2D)} \{CharWidth.of(0x301)} \{CharWidth.of(0x1F600)} \{CharWidth.of(0x200D)} \{CharWidth.of(7)} \{CharWidth.of(0xAC00)} \{CharWidth.of(0x378)}")
+	}
+
+	func case_24 = () {
+		var t = Terminal(5, 1, 0)
+		t.feed("\xe4\xb8")
+		t.feed("\xad\xffA")
+		Console.write("\{t.row_text(0)} \{t.cell(0, 2).code}")
+	}
+
+	func case_25 = () {
+		var t = Terminal(5, 1, 0)
+		t.feed("\x1b[3")
+		t.feed("1mX\x1b")
+		t.feed("[0mY")
+		Console.write("\{t.cell(0, 0).fg} \{t.cell(0, 1).fg} \{t.row_text(0)}")
+	}
+
+	func case_26 = () {
+		var t = Terminal(5, 1, 0)
+		t.feed("\x1b[31\x18X")
+		Console.write("\{t.cell(0, 0).fg} \{t.row_text(0)}")
+	}
+
+	func case_27 = () {
+		var t = Terminal(6, 1, 0)
+		t.feed("\x1b(0lqk\x1b(Bq\x0ex\x0fx")
+		Console.write(t.row_text(0))
+	}
+
+	func case_28 = () {
+		var t = Terminal(6, 1, 0)
+		t.feed("\x1b)0\x0ex\x0fx")
+		Console.write(t.row_text(0))
+	}
+
+	func case_29 = () {
+		var t = Terminal(20, 1, 0)
+		t.feed("a\tb\tc\x1b[3gd")
+		Console.write("\{esc(t.row_text(0))} ")
+		t.feed("\r\x1b[5C\x1bH\r\tX\x1b[2ZY")
+		show(t)
+	}
+
+	func case_30 = () {
+		var t = Terminal(10, 1, 0)
+		t.feed("x\x1b[3b")
+		show(t)
+	}
+
+	func case_31 = () {
+		var t = Terminal(6, 2, 10)
+		t.feed("main\x1b[?1049h")
+		Console.write("\{t.alternate_screen()} ")
+		show(t)
+		t.feed("alt\r\nx\r\ny")
+		Console.write(" / ")
+		show(t)
+		t.feed("\x1b[?1049l")
+		Console.write(" / \{t.alternate_screen()} ")
+		show(t)
+		Console.write(" sb=\{t.scrollback_lines()}")
+	}
+
+	func case_32 = () {
+		var t = Terminal(8, 2, 0)
+		t.feed("ab\x1b7\x1b[31m\x1b[2;5Hxy\x1b8z\x1b[sQ\x1b[2;1H\x1b[uR")
+		show(t)
+		Console.write(" \{t.cell(0, 2).fg}")
+	}
+
+	func case_33 = () {
+		var t = Terminal(4, 4, 0)
+		t.feed("\x1b[2;3r\x1b[?6h\x1b[1;1HA\x1b[9;1HB\x1b[6n")
+		show(t)
+		Console.write(" \{esc(t.take_replies())}")
+	}
+
+	func case_34 = () {
+		var t = Terminal(10, 3, 0)
+		t.feed("\x1b[2;4H\x1b[6n\x1b[5n\x1b[c\x1b[>c")
+		Console.write(esc(t.take_replies()))
+		Console.write(" [\{t.take_replies()}]")
+	}
+
+	func case_35 = () {
+		var t = Terminal(10, 1, 0)
+		t.feed("\x1b]0;first\x07")
+		Console.write("\{t.title()} ")
+		t.feed("\x1b]2;sec")
+		t.feed("ond\x1b\\X")
+		Console.write("\{t.title()} \{t.row_text(0)}")
+	}
+
+	func case_36 = () {
+		var t = Terminal(10, 1, 0)
+		t.feed("\x1bPq#0;2;0;0;0\x1b\\ok\x1b_apc\x1b\\!")
+		Console.write(t.row_text(0))
+	}
+
+	func case_37 = () {
+		var t = Terminal(10, 1, 0)
+		t.feed("\x1b[?1h\x1b[?2004h\x1b[?1002h\x1b[?25l\x1b[5 q\a\a")
+		const c = t.cursor()
+		Console.write("\{t.application_cursor()} \{t.bracketed_paste()} \{t.mouse_mode()} \{c.visible} \{c.style} \{t.take_bells()} \{t.take_bells()}")
+		t.feed("\x1bc")
+		const d = t.cursor()
+		Console.write(" / \{t.application_cursor()} \{t.bracketed_paste()} \{t.mouse_mode()} \{d.visible} \{d.style}")
+	}
+
+	func case_38 = () {
+		var t = Terminal(5, 2, 0)
+		t.feed("ab\x1b[31m\x1b]2;t\x07\x1bcX")
+		show(t)
+		Console.write(" \{t.cell(0, 0).fg} [\{t.title()}]")
+	}
+
+	func case_39 = () {
+		var t = Terminal(3, 2, 0)
+		t.feed("\x1b#8")
+		show(t)
+	}
+
+	func case_40 = () {
+		var t = Terminal(6, 4, 10)
+		t.feed("aaaaaa\r\nbb中\r\ncc\r\ndd")
+		t.resize(3, 2)
+		show(t)
+		Console.write(" sb=\{t.scrollback_lines()} \{t.scrollback_text(0)},\{t.scrollback_text(1)} / ")
+		t.resize(8, 3)
+		show(t)
+		Console.write(" \{t.cols()}x\{t.rows()} \{t.scrollback_text(0)}")
+	}
+
+	func case_41 = () {
+		var t = Terminal(6, 1, 0)
+		t.feed("ab中")
+		t.resize(3, 1)
+		Console.write("[\{t.row_text(0)}]")
+	}
+
+	func case_42 = () {
+		var t = Terminal(5, 5, 0)
+		t.clear_dirty()
+		t.feed("\x1b[3;1Hx")
+		var rows = t.dirty_rows()
+		var i = 0
+		while i < rows.length; i += 1 {
+			Console.write("\{rows.at_or(i, -1)} ")
+		}
+		t.clear_dirty()
+		Console.write("/ \{t.dirty_rows().length} \{t.is_dirty(2)} \{t.is_dirty(0)}")
+	}
+
+	func case_43 = () {
+		var t = Terminal(5, 1, 0)
+		var keys = List<string>()
+		keys.push(t.encode_key(TermKey.up, 0, ""))
+		keys.push(t.encode_key(TermKey.left, MOD_CTRL, ""))
+		keys.push(t.encode_key(TermKey.home, 0, ""))
+		keys.push(t.encode_key(TermKey.text, MOD_CTRL, "c"))
+		keys.push(t.encode_key(TermKey.text, MOD_CTRL, "["))
+		keys.push(t.encode_key(TermKey.text, MOD_ALT, "x"))
+		keys.push(t.encode_key(TermKey.text, 0, "é"))
+		keys.push(t.encode_key(TermKey.tab, MOD_SHIFT, ""))
+		keys.push(t.encode_key(TermKey.backspace, 0, ""))
+		keys.push(t.encode_key(TermKey.delete, 0, ""))
+		keys.push(t.encode_key(TermKey.page_up, MOD_SHIFT, ""))
+		keys.push(t.encode_key(TermKey.function(1), 0, ""))
+		keys.push(t.encode_key(TermKey.function(5), 0, ""))
+		keys.push(t.encode_key(TermKey.function(12), MOD_ALT, ""))
+		keys.push(t.encode_key(TermKey.enter, 0, ""))
+		t.feed("\x1b[?1h")
+		keys.push(t.encode_key(TermKey.up, 0, ""))
+		keys.push(t.encode_key(TermKey.end, 0, ""))
+		var i = 0
+		while i < keys.length; i += 1 {
+			Console.write("\{esc(keys.at_or(i, "").replace_all("\r", "CR").replace_all("\x7f", "DEL"))} ")
+			const k = keys.at_or(i, "")
+			if k.length == 1 && (k.at_or(0, ' ') as int) < 32 {
+				Console.write("(\{k.at_or(0, ' ') as int}) ")
+			}
+		}
+	}
+
+	func case_44 = () {
+		var t = Terminal(5, 1, 0)
+		Console.write("\{esc(t.encode_paste("a\nb\r\nc").replace_all("\r", "CR"))} ")
+		t.feed("\x1b[?2004h")
+		Console.write(esc(t.encode_paste("x\x1b[201~y\n").replace_all("\r", "CR")))
+	}
+
+	func case_45 = () {
+		var t = Terminal(10, 5, 0)
+		Console.write("\{t.encode_mouse(MOUSE_PRESS, 0, 1, 2, 0).length} ")
+		t.feed("\x1b[?1000h")
+		Console.write(esc(t.encode_mouse(MOUSE_PRESS, 1, 3, 4, 0)) + " ")
+		Console.write(esc(t.encode_mouse(MOUSE_RELEASE, 1, 3, 4, 0)) + " ")
+		Console.write("\{t.encode_mouse(MOUSE_DRAG, 0, 3, 4, 0).length} ")
+		t.feed("\x1b[?1002h\x1b[?1006h")
+		Console.write(esc(t.encode_mouse(MOUSE_DRAG, 0, 3, 4, MOD_CTRL)) + " ")
+		Console.write(esc(t.encode_mouse(MOUSE_RELEASE, 2, 3, 4, 0)) + " ")
+		Console.write(esc(t.encode_mouse(MOUSE_PRESS, 64, 0, 0, MOD_SHIFT)) + " ")
+		t.feed("\x1b[?1002l")
+		Console.write("\{t.mouse_mode()}")
+	}
+
+	func main = () {
+		Console.write("[text_and_crlf] ")
+		case_0()
+		Console.write("\n")
+		Console.write("[autowrap] ")
+		case_1()
+		Console.write("\n")
+		Console.write("[deferred_wrap] ")
+		case_2()
+		Console.write("\n")
+		Console.write("[no_autowrap] ")
+		case_3()
+		Console.write("\n")
+		Console.write("[scroll_into_scrollback] ")
+		case_4()
+		Console.write("\n")
+		Console.write("[scrollback_ring] ")
+		case_5()
+		Console.write("\n")
+		Console.write("[cursor_moves] ")
+		case_6()
+		Console.write("\n")
+		Console.write("[erase_display] ")
+		case_7()
+		Console.write("\n")
+		Console.write("[erase_line] ")
+		case_8()
+		Console.write("\n")
+		Console.write("[erase_chars] ")
+		case_9()
+		Console.write("\n")
+		Console.write("[insert_delete_chars] ")
+		case_10()
+		Console.write("\n")
+		Console.write("[insert_mode] ")
+		case_11()
+		Console.write("\n")
+		Console.write("[insert_delete_lines] ")
+		case_12()
+		Console.write("\n")
+		Console.write("[scroll_region] ")
+		case_13()
+		Console.write("\n")
+		Console.write("[scroll_up_down] ")
+		case_14()
+		Console.write("\n")
+		Console.write("[sgr_basic] ")
+		case_15()
+		Console.write("\n")
+		Console.write("[sgr_extended_colours] ")
+		case_16()
+		Console.write("\n")
+		Console.write("[sgr_underline_sub] ")
+		case_17()
+		Console.write("\n")
+		Console.write("[palette] ")
+		case_18()
+		Console.write("\n")
+		Console.write("[wide_chars] ")
+		case_19()
+		Console.write("\n")
+		Console.write("[wide_overwrite] ")
+		case_20()
+		Console.write("\n")
+		Console.write("[combining] ")
+		case_21()
+		Console.write("\n")
+		Console.write("[emoji_sequences] ")
+		case_22()
+		Console.write("\n")
+		Console.write("[char_width] ")
+		case_23()
+		Console.write("\n")
+		Console.write("[utf8_split_and_invalid] ")
+		case_24()
+		Console.write("\n")
+		Console.write("[sequence_split] ")
+		case_25()
+		Console.write("\n")
+		Console.write("[cancel] ")
+		case_26()
+		Console.write("\n")
+		Console.write("[dec_graphics] ")
+		case_27()
+		Console.write("\n")
+		Console.write("[dec_graphics_g1] ")
+		case_28()
+		Console.write("\n")
+		Console.write("[tabs] ")
+		case_29()
+		Console.write("\n")
+		Console.write("[repeat] ")
+		case_30()
+		Console.write("\n")
+		Console.write("[alternate_screen] ")
+		case_31()
+		Console.write("\n")
+		Console.write("[save_restore] ")
+		case_32()
+		Console.write("\n")
+		Console.write("[origin_mode] ")
+		case_33()
+		Console.write("\n")
+		Console.write("[replies] ")
+		case_34()
+		Console.write("\n")
+		Console.write("[title] ")
+		case_35()
+		Console.write("\n")
+		Console.write("[dcs_ignored] ")
+		case_36()
+		Console.write("\n")
+		Console.write("[modes] ")
+		case_37()
+		Console.write("\n")
+		Console.write("[full_reset] ")
+		case_38()
+		Console.write("\n")
+		Console.write("[alignment] ")
+		case_39()
+		Console.write("\n")
+		Console.write("[resize] ")
+		case_40()
+		Console.write("\n")
+		Console.write("[resize_cuts_wide] ")
+		case_41()
+		Console.write("\n")
+		Console.write("[dirty_rows] ")
+		case_42()
+		Console.write("\n")
+		Console.write("[keys] ")
+		case_43()
+		Console.write("\n")
+		Console.write("[paste] ")
+		case_44()
+		Console.write("\n")
+		Console.write("[mouse] ")
+		case_45()
+		Console.write("\n")
+	}
+	main()
+	tester.expect_output("[text_and_crlf] hello|world| @1,5
+		"[autowrap] abcde|fgh| @1,3
+		"[deferred_wrap] 0,4 Xbcde|| @0,1
+		"[no_autowrap] abcdg| @0,4
+		"[scroll_into_scrollback] 3|4 @1,1 sb=2 1,2
+		"[scrollback_ring] e @0,1 sb=2 c,d
+		"[cursor_moves] |   ZY|V  XW| U @3,2
+		"[erase_display] aaaaa|bb| @1,2 / |   bb|ccccc @1,2 / || @1,2
+		"[erase_line] ab|   def| @2,6
+		"[erase_chars] a   ef @0,1
+		"[insert_delete_chars] a  bcdef|adef @1,1
+		"[insert_mode] XYZbc @0,3
+		"[insert_delete_lines] a||b|c @1,0 / a|c|| @1,0
+		"[scroll_region] a|c|X|d @2,1 sb=0 / a|Y|c|d @1,1
+		"[scroll_up_down] b|c| @2,1 / ||b @2,1
+		"[sgr_basic] 13/2/3 12/0/3 0/0/0 160/14/13 
+		"[sgr_extended_colours] 196 21 true 660510 66051 263430
+		"[sgr_underline_sub] 8 0 1
+		"[palette] 13434880 0 16777215 526344 15658734 7
+		"[wide_chars] abcd|中x @1,3 2 0 true
+		"[wide_overwrite]  X文 @0,2
+		"[combining] éx @0,2 é true 1
+		"[emoji_sequences] 7 11 8 8 .
+		"[char_width] 1 2 0 2 0 0 2 1
+		"[utf8_split_and_invalid] 中�A 65533
+		"[sequence_split] 2 0 XY
+		"[cancel] 0 X
+		"[dec_graphics] ┌─┐qxx
+		"[dec_graphics_g1] │x
+		"[tabs] a       b       cd Y    X  b       cd @0,1
+		"[repeat] xxxx @0,4
+		"[alternate_screen] true | @0,4 / x|y @1,1 / false main| @0,4 sb=0
+		"[save_restore] abzR|    xy @0,4 0
+		"[origin_mode] |A|B| @2,1 ^[[2;2R
+		"[replies] ^[[2;4R^[[0n^[[?62;22c^[[>1;10;0c []
+		"[title] first second X
+		"[dcs_ignored] ok!
+		"[modes] true true 1002 false 5 2 0 / false false 0 true 0
+		"[full_reset] X| @0,1 0 []
+		"[alignment] EEE|EEE @0,0
+		"[resize] cc|dd @1,2 sb=2 aaaaaa,bb中 / cc|dd| @1,2 8x3 aaaaaa
+		"[resize_cuts_wide] [ab]
+		"[dirty_rows] 0 2 / 1 true false
+		"[keys] ^[[A ^[[1;5D ^[[H \x03 (3) ^[ (27) ^[x é ^[[Z DEL ^[[3~ ^[[5;2~ ^[OP ^[[15~ ^[[24;3~ CR (13) ^[OA ^[OF 
+		"[paste] aCRbCRc ^[[200~x[201~yCR^[[201~
+		"[mouse] 0 ^[[M!$% ^[[M#$% 0 ^[[<48;4;5M ^[[<2;4;5m ^[[<68;1;1M 0
+	"")
+}
+
+// Terminal cases
+pub func test_terminal_cases_2 = (ref Tester tester) {
+	func show = (Terminal t) {
+		var r = 0
+		while r < t.rows(); r += 1 {
+			if r > 0 {
+				Console.write("|")
+			}
+			Console.write(t.row_text(r))
+		}
+		const c = t.cursor()
+		Console.write(" @\{c.row},\{c.col}")
+	}
+
+	func esc = (string s, out string) {
+		return s.replace_all("\x1b", "^[")
+	}
+
+	func case_0 = () {
+		var t = Terminal(10, 3, 0)
+		t.feed("hello\r\nworld")
+		show(t)
+	}
+
+	func case_1 = () {
+		var t = Terminal(5, 3, 0)
+		t.feed("abcdefgh")
+		show(t)
+	}
+
+	func case_2 = () {
+		var t = Terminal(5, 3, 0)
+		t.feed("abcde")
+		const c = t.cursor()
+		Console.write("\{c.row},\{c.col} ")
+		t.feed("\rX")
+		show(t)
+	}
+
+	func case_3 = () {
+		var t = Terminal(5, 2, 0)
+		t.feed("\x1b[?7labcdefg")
+		show(t)
+	}
+
+	func case_4 = () {
+		var t = Terminal(5, 2, 10)
+		t.feed("1\r\n2\r\n3\r\n4")
+		show(t)
+		Console.write(" sb=\{t.scrollback_lines()} \{t.scrollback_text(0)},\{t.scrollback_text(1)}")
+	}
+
+	func case_5 = () {
+		var t = Terminal(5, 1, 2)
+		t.feed("a\r\nb\r\nc\r\nd\r\ne")
+		show(t)
+		Console.write(" sb=\{t.scrollback_lines()} \{t.scrollback_text(0)},\{t.scrollback_text(1)}")
+	}
+
+	func case_6 = () {
+		var t = Terminal(10, 4, 0)
+		t.feed("\x1b[3;4HX\x1b[AY\x1b[2DZ\x1b[BW\x1b[1GV\x1b[4dU")
+		show(t)
+	}
+
+	func case_7 = () {
+		var t = Terminal(5, 3, 0)
+		t.feed("aaaaabbbbbccccc\x1b[2;3H\x1b[J")
+		show(t)
+		Console.write(" / ")
+		t.feed("\x1b[1;1Haaaaabbbbbccccc\x1b[2;3H\x1b[1J")
+		show(t)
+		Console.write(" / ")
+		t.feed("\x1b[2J")
+		show(t)
+	}
+
+	func case_8 = () {
+		var t = Terminal(8, 3, 0)
+		t.feed("abcdef\x1b[1;3H\x1b[K\r\nabcdef\x1b[2;3H\x1b[1K\r\nabcdef\x1b[2K")
+		show(t)
+	}
+
+	func case_9 = () {
+		var t = Terminal(8, 1, 0)
+		t.feed("abcdef\x1b[1;2H\x1b[3X")
+		show(t)
+	}
+
+	func case_10 = () {
+		var t = Terminal(8, 2, 0)
+		t.feed("abcdef\x1b[1;2H\x1b[2@\r\nabcdef\x1b[2;2H\x1b[2P")
+		show(t)
+	}
+
+	func case_11 = () {
+		var t = Terminal(8, 1, 0)
+		t.feed("abc\x1b[1G\x1b[4hXY\x1b[4lZ")
+		show(t)
+	}
+
+	func case_12 = () {
+		var t = Terminal(3, 4, 0)
+		t.feed("a\r\nb\r\nc\r\nd\x1b[2;1H\x1b[L")
+		show(t)
+		Console.write(" / ")
+		t.feed("\x1b[M\x1b[M")
+		show(t)
+	}
+
+	func case_13 = () {
+		var t = Terminal(3, 4, 10)
+		t.feed("a\r\nb\r\nc\r\nd\x1b[2;3r\x1b[3;1H\nX")
+		show(t)
+		Console.write(" sb=\{t.scrollback_lines()} / ")
+		t.feed("\x1b[2;1H\x1bMY")
+		show(t)
+	}
+
+	func case_14 = () {
+		var t = Terminal(3, 3, 0)
+		t.feed("a\r\nb\r\nc\x1b[S")
+		show(t)
+		Console.write(" / ")
+		t.feed("\x1b[2T")
+		show(t)
+	}
+
+	func case_15 = () {
+		var t = Terminal(10, 1, 0)
+		t.feed("\x1b[1;3;4;31;42mA\x1b[22;39mB\x1b[0mC\x1b[7;9;95;104mD")
+		var col = 0
+		while col < 4; col += 1 {
+			const c = t.cell(0, col)
+			Console.write("\{c.attrs}/\{c.fg}/\{c.bg} ")
+		}
+	}
+
+	func case_16 = () {
+		var t = Terminal(10, 1, 0)
+		t.feed("\x1b[38;5;196mA\x1b[38:5:21mB\x1b[38;2;10;20;30mC\x1b[48:2::1:2:3mD\x1b[38:2:4:5:6mE")
+		const a = t.cell(0, 0)
+		const b = t.cell(0, 1)
+		const c = t.cell(0, 2)
+		const d = t.cell(0, 3)
+		const e = t.cell(0, 4)
+		Console.write("\{TermColor.index(a.fg)} \{TermColor.index(b.fg)} ")
+		Console.write("\{TermColor.is_rgb(c.fg)} \{TermColor.rgb(c.fg)} \{TermColor.rgb(d.bg)} \{TermColor.rgb(e.fg)}")
+	}
+
+	func case_17 = () {
+		var t = Terminal(10, 1, 0)
+		t.feed("\x1b[4:3mA\x1b[4:0mB\x1b[58;5;3;1mC")
+		Console.write("\{t.cell(0, 0).attrs} \{t.cell(0, 1).attrs} \{t.cell(0, 2).attrs}")
+	}
+
+	func case_18 = () {
+		Console.write("\{TermColor.palette_rgb(1)} \{TermColor.palette_rgb(16)} \{TermColor.palette_rgb(231)} \{TermColor.palette_rgb(232)} \{TermColor.palette_rgb(255)} \{TermColor.rgb(0, 7)}")
+	}
+
+	func case_19 = () {
+		var t = Terminal(10, 1, 0)
+		// A ZWJ family, a flag and a skin-toned thumbs-up: one wide cell each.
+		t.feed("\xf0\x9f\x91\xa8\xe2\x80\x8d\xf0\x9f\x91\xa9\xf0\x9f\x87\xb3\xf0\x9f\x87\xbf\xf0\x9f\x91\x8d\xf0\x9f\x8f\xbd.")
+		const c = t.cursor()
+		Console.write("\{c.col} \{t.text(0, 0).length} \{t.text(0, 2).length} \{t.text(0, 4).length} \{t.text(0, 6)}")
+	}
+
+	func case_20 = () {
+		Console.write("\{CharWidth.of(97)} \{CharWidth.of(0x4E2D)} \{CharWidth.of(0x301)} \{CharWidth.of(0x1F600)} \{CharWidth.of(0x200D)} \{CharWidth.of(7)} \{CharWidth.of(0xAC00)} \{CharWidth.of(0x378)}")
+	}
+
+	func case_21 = () {
+		var t = Terminal(5, 1, 0)
+		t.feed("\x1b[3")
+		t.feed("1mX\x1b")
+		t.feed("[0mY")
+		Console.write("\{t.cell(0, 0).fg} \{t.cell(0, 1).fg} \{t.row_text(0)}")
+	}
+
+	func case_22 = () {
+		var t = Terminal(5, 1, 0)
+		t.feed("\x1b[31\x18X")
+		Console.write("\{t.cell(0, 0).fg} \{t.row_text(0)}")
+	}
+
+	func case_23 = () {
+		var t = Terminal(20, 1, 0)
+		t.feed("a\tb\tc\x1b[3gd")
+		Console.write("\{esc(t.row_text(0))} ")
+		t.feed("\r\x1b[5C\x1bH\r\tX\x1b[2ZY")
+		show(t)
+	}
+
+	func case_24 = () {
+		var t = Terminal(10, 1, 0)
+		t.feed("x\x1b[3b")
+		show(t)
+	}
+
+	func case_25 = () {
+		var t = Terminal(6, 2, 10)
+		t.feed("main\x1b[?1049h")
+		Console.write("\{t.alternate_screen()} ")
+		show(t)
+		t.feed("alt\r\nx\r\ny")
+		Console.write(" / ")
+		show(t)
+		t.feed("\x1b[?1049l")
+		Console.write(" / \{t.alternate_screen()} ")
+		show(t)
+		Console.write(" sb=\{t.scrollback_lines()}")
+	}
+
+	func case_26 = () {
+		var t = Terminal(8, 2, 0)
+		t.feed("ab\x1b7\x1b[31m\x1b[2;5Hxy\x1b8z\x1b[sQ\x1b[2;1H\x1b[uR")
+		show(t)
+		Console.write(" \{t.cell(0, 2).fg}")
+	}
+
+	func case_27 = () {
+		var t = Terminal(4, 4, 0)
+		t.feed("\x1b[2;3r\x1b[?6h\x1b[1;1HA\x1b[9;1HB\x1b[6n")
+		show(t)
+		Console.write(" \{esc(t.take_replies())}")
+	}
+
+	func case_28 = () {
+		var t = Terminal(10, 3, 0)
+		t.feed("\x1b[2;4H\x1b[6n\x1b[5n\x1b[c\x1b[>c")
+		Console.write(esc(t.take_replies()))
+		Console.write(" [\{t.take_replies()}]")
+	}
+
+	func case_29 = () {
+		var t = Terminal(10, 1, 0)
+		t.feed("\x1b]0;first\x07")
+		Console.write("\{t.title()} ")
+		t.feed("\x1b]2;sec")
+		t.feed("ond\x1b\\X")
+		Console.write("\{t.title()} \{t.row_text(0)}")
+	}
+
+	func case_30 = () {
+		var t = Terminal(10, 1, 0)
+		t.feed("\x1bPq#0;2;0;0;0\x1b\\ok\x1b_apc\x1b\\!")
+		Console.write(t.row_text(0))
+	}
+
+	func case_31 = () {
+		var t = Terminal(10, 1, 0)
+		t.feed("\x1b[?1h\x1b[?2004h\x1b[?1002h\x1b[?25l\x1b[5 q\a\a")
+		const c = t.cursor()
+		Console.write("\{t.application_cursor()} \{t.bracketed_paste()} \{t.mouse_mode()} \{c.visible} \{c.style} \{t.take_bells()} \{t.take_bells()}")
+		t.feed("\x1bc")
+		const d = t.cursor()
+		Console.write(" / \{t.application_cursor()} \{t.bracketed_paste()} \{t.mouse_mode()} \{d.visible} \{d.style}")
+	}
+
+	func case_32 = () {
+		var t = Terminal(5, 2, 0)
+		t.feed("ab\x1b[31m\x1b]2;t\x07\x1bcX")
+		show(t)
+		Console.write(" \{t.cell(0, 0).fg} [\{t.title()}]")
+	}
+
+	func case_33 = () {
+		var t = Terminal(3, 2, 0)
+		t.feed("\x1b#8")
+		show(t)
+	}
+
+	func case_34 = () {
+		var t = Terminal(5, 5, 0)
+		t.clear_dirty()
+		t.feed("\x1b[3;1Hx")
+		var rows = t.dirty_rows()
+		var i = 0
+		while i < rows.length; i += 1 {
+			Console.write("\{rows.at_or(i, -1)} ")
+		}
+		t.clear_dirty()
+		Console.write("/ \{t.dirty_rows().length} \{t.is_dirty(2)} \{t.is_dirty(0)}")
+	}
+
+	func case_35 = () {
+		var t = Terminal(5, 1, 0)
+		var keys = List<string>()
+		keys.push(t.encode_key(TermKey.up, 0, ""))
+		keys.push(t.encode_key(TermKey.left, MOD_CTRL, ""))
+		keys.push(t.encode_key(TermKey.home, 0, ""))
+		keys.push(t.encode_key(TermKey.text, MOD_CTRL, "c"))
+		keys.push(t.encode_key(TermKey.text, MOD_CTRL, "["))
+		keys.push(t.encode_key(TermKey.text, MOD_ALT, "x"))
+		keys.push(t.encode_key(TermKey.text, 0, "é"))
+		keys.push(t.encode_key(TermKey.tab, MOD_SHIFT, ""))
+		keys.push(t.encode_key(TermKey.backspace, 0, ""))
+		keys.push(t.encode_key(TermKey.delete, 0, ""))
+		keys.push(t.encode_key(TermKey.page_up, MOD_SHIFT, ""))
+		keys.push(t.encode_key(TermKey.function(1), 0, ""))
+		keys.push(t.encode_key(TermKey.function(5), 0, ""))
+		keys.push(t.encode_key(TermKey.function(12), MOD_ALT, ""))
+		keys.push(t.encode_key(TermKey.enter, 0, ""))
+		t.feed("\x1b[?1h")
+		keys.push(t.encode_key(TermKey.up, 0, ""))
+		keys.push(t.encode_key(TermKey.end, 0, ""))
+		var i = 0
+		while i < keys.length; i += 1 {
+			Console.write("\{esc(keys.at_or(i, "").replace_all("\r", "CR").replace_all("\x7f", "DEL"))} ")
+			const k = keys.at_or(i, "")
+			if k.length == 1 && (k.at_or(0, ' ') as int) < 32 {
+				Console.write("(\{k.at_or(0, ' ') as int}) ")
+			}
+		}
+	}
+
+	func case_36 = () {
+		var t = Terminal(5, 1, 0)
+		Console.write("\{esc(t.encode_paste("a\nb\r\nc").replace_all("\r", "CR"))} ")
+		t.feed("\x1b[?2004h")
+		Console.write(esc(t.encode_paste("x\x1b[201~y\n").replace_all("\r", "CR")))
+	}
+
+	func case_37 = () {
+		var t = Terminal(10, 5, 0)
+		Console.write("\{t.encode_mouse(MOUSE_PRESS, 0, 1, 2, 0).length} ")
+		t.feed("\x1b[?1000h")
+		Console.write(esc(t.encode_mouse(MOUSE_PRESS, 1, 3, 4, 0)) + " ")
+		Console.write(esc(t.encode_mouse(MOUSE_RELEASE, 1, 3, 4, 0)) + " ")
+		Console.write("\{t.encode_mouse(MOUSE_DRAG, 0, 3, 4, 0).length} ")
+		t.feed("\x1b[?1002h\x1b[?1006h")
+		Console.write(esc(t.encode_mouse(MOUSE_DRAG, 0, 3, 4, MOD_CTRL)) + " ")
+		Console.write(esc(t.encode_mouse(MOUSE_RELEASE, 2, 3, 4, 0)) + " ")
+		Console.write(esc(t.encode_mouse(MOUSE_PRESS, 64, 0, 0, MOD_SHIFT)) + " ")
+		t.feed("\x1b[?1002l")
+		Console.write("\{t.mouse_mode()}")
+	}
+
+	func main = () {
+		Console.write("[text_and_crlf] ")
+		case_0()
+		Console.write("\n")
+		Console.write("[autowrap] ")
+		case_1()
+		Console.write("\n")
+		Console.write("[deferred_wrap] ")
+		case_2()
+		Console.write("\n")
+		Console.write("[no_autowrap] ")
+		case_3()
+		Console.write("\n")
+		Console.write("[scroll_into_scrollback] ")
+		case_4()
+		Console.write("\n")
+		Console.write("[scrollback_ring] ")
+		case_5()
+		Console.write("\n")
+		Console.write("[cursor_moves] ")
+		case_6()
+		Console.write("\n")
+		Console.write("[erase_display] ")
+		case_7()
+		Console.write("\n")
+		Console.write("[erase_line] ")
+		case_8()
+		Console.write("\n")
+		Console.write("[erase_chars] ")
+		case_9()
+		Console.write("\n")
+		Console.write("[insert_delete_chars] ")
+		case_10()
+		Console.write("\n")
+		Console.write("[insert_mode] ")
+		case_11()
+		Console.write("\n")
+		Console.write("[insert_delete_lines] ")
+		case_12()
+		Console.write("\n")
+		Console.write("[scroll_region] ")
+		case_13()
+		Console.write("\n")
+		Console.write("[scroll_up_down] ")
+		case_14()
+		Console.write("\n")
+		Console.write("[sgr_basic] ")
+		case_15()
+		Console.write("\n")
+		Console.write("[sgr_extended_colours] ")
+		case_16()
+		Console.write("\n")
+		Console.write("[sgr_underline_sub] ")
+		case_17()
+		Console.write("\n")
+		Console.write("[palette] ")
+		case_18()
+		Console.write("\n")
+		Console.write("[emoji_sequences] ")
+		case_19()
+		Console.write("\n")
+		Console.write("[char_width] ")
+		case_20()
+		Console.write("\n")
+		Console.write("[sequence_split] ")
+		case_21()
+		Console.write("\n")
+		Console.write("[cancel] ")
+		case_22()
+		Console.write("\n")
+		Console.write("[tabs] ")
+		case_23()
+		Console.write("\n")
+		Console.write("[repeat] ")
+		case_24()
+		Console.write("\n")
+		Console.write("[alternate_screen] ")
+		case_25()
+		Console.write("\n")
+		Console.write("[save_restore] ")
+		case_26()
+		Console.write("\n")
+		Console.write("[origin_mode] ")
+		case_27()
+		Console.write("\n")
+		Console.write("[replies] ")
+		case_28()
+		Console.write("\n")
+		Console.write("[title] ")
+		case_29()
+		Console.write("\n")
+		Console.write("[dcs_ignored] ")
+		case_30()
+		Console.write("\n")
+		Console.write("[modes] ")
+		case_31()
+		Console.write("\n")
+		Console.write("[full_reset] ")
+		case_32()
+		Console.write("\n")
+		Console.write("[alignment] ")
+		case_33()
+		Console.write("\n")
+		Console.write("[dirty_rows] ")
+		case_34()
+		Console.write("\n")
+		Console.write("[keys] ")
+		case_35()
+		Console.write("\n")
+		Console.write("[paste] ")
+		case_36()
+		Console.write("\n")
+		Console.write("[mouse] ")
+		case_37()
+		Console.write("\n")
+	}
+	main()
+	tester.expect_output("[text_and_crlf] hello|world| @1,5
+		"[autowrap] abcde|fgh| @1,3
+		"[deferred_wrap] 0,4 Xbcde|| @0,1
+		"[no_autowrap] abcdg| @0,4
+		"[scroll_into_scrollback] 3|4 @1,1 sb=2 1,2
+		"[scrollback_ring] e @0,1 sb=2 c,d
+		"[cursor_moves] |   ZY|V  XW| U @3,2
+		"[erase_display] aaaaa|bb| @1,2 / |   bb|ccccc @1,2 / || @1,2
+		"[erase_line] ab|   def| @2,6
+		"[erase_chars] a   ef @0,1
+		"[insert_delete_chars] a  bcdef|adef @1,1
+		"[insert_mode] XYZbc @0,3
+		"[insert_delete_lines] a||b|c @1,0 / a|c|| @1,0
+		"[scroll_region] a|c|X|d @2,1 sb=0 / a|Y|c|d @1,1
+		"[scroll_up_down] b|c| @2,1 / ||b @2,1
+		"[sgr_basic] 13/2/3 12/0/3 0/0/0 160/14/13 
+		"[sgr_extended_colours] 196 21 true 660510 66051 263430
+		"[sgr_underline_sub] 8 0 1
+		"[palette] 13434880 0 16777215 526344 15658734 7
+		"[emoji_sequences] 7 11 8 8 .
+		"[char_width] 1 2 0 2 0 0 2 1
+		"[sequence_split] 2 0 XY
+		"[cancel] 0 X
+		"[tabs] a       b       cd Y    X  b       cd @0,1
+		"[repeat] xxxx @0,4
+		"[alternate_screen] true | @0,4 / x|y @1,1 / false main| @0,4 sb=0
+		"[save_restore] abzR|    xy @0,4 0
+		"[origin_mode] |A|B| @2,1 ^[[2;2R
+		"[replies] ^[[2;4R^[[0n^[[?62;22c^[[>1;10;0c []
+		"[title] first second X
+		"[dcs_ignored] ok!
+		"[modes] true true 1002 false 5 2 0 / false false 0 true 0
+		"[full_reset] X| @0,1 0 []
+		"[alignment] EEE|EEE @0,0
+		"[dirty_rows] 0 2 / 1 true false
+		"[keys] ^[[A ^[[1;5D ^[[H \x03 (3) ^[ (27) ^[x é ^[[Z DEL ^[[3~ ^[[5;2~ ^[OP ^[[15~ ^[[24;3~ CR (13) ^[OA ^[OF 
+		"[paste] aCRbCRc ^[[200~x[201~yCR^[[201~
+		"[mouse] 0 ^[[M!$% ^[[M#$% 0 ^[[<48;4;5M ^[[<2;4;5m ^[[<68;1;1M 0
+	"")
+}

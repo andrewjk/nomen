@@ -1,0 +1,17 @@
+import System
+import System::Test
+
+func nums = (int n, mv out int[]) { return [n, n + 1] }
+var xs = nums(4)
+const ys = nums(6)
+func show = () { Console.write("\{xs.length} \{xs.at_or(1, 0)} \{ys.at_or(0, 0)} ") }
+func program = () {
+	show()
+	xs = nums(8)
+	show()
+}
+
+pub func test_arrays_from_calls = (ref Tester t) {
+	t.expect_output("2 5 6 2 9 6 ")
+	program()
+}

@@ -1,0 +1,331 @@
+import System
+import System::Test
+
+pub func test_for_loop_with_array = (ref Tester t) {
+	const nums = Array(1, 2, 3)
+	for n of nums {
+		Console.write("\{n}")
+	}
+	Console.write("\n")
+	t.expect_output("123\n")
+}
+
+pub func test_for_loop_with_range = (ref Tester t) {
+	for i of 0..3 {
+		Console.write("\{i}")
+	}
+	Console.write("\n")
+	t.expect_output("012\n")
+}
+
+pub func test_for_loop_with_sum_calculation = (ref Tester t) {
+	const nums = Array(1, 2, 3, 4, 5)
+	var sum = 0
+	for n of nums {
+		sum = sum + n
+	}
+	Console.write("\{sum}")
+	t.expect_output("15")
+}
+
+pub func test_for_loop_with_multiplication = (ref Tester t) {
+	const nums = Array(2, 3, 4)
+	var product = 1
+	for n of nums {
+		product = product * n
+	}
+	Console.write("\{product}")
+	t.expect_output("24")
+}
+
+pub func test_for_loop_with_condition_in_body = (ref Tester t) {
+	const nums = Array(1, 2, 3, 4, 5)
+	var count = 0
+	for n of nums {
+		if n > 2 {
+			count = count + 1
+		}
+	}
+	Console.write("\{count}")
+	t.expect_output("3")
+}
+
+pub func test_for_loop_with_single_element = (ref Tester t) {
+	const nums = Array(42)
+	for n of nums {
+		Console.write("\{n}")
+	}
+	t.expect_output("42")
+}
+
+pub func test_for_loop_with_nested_loops = (ref Tester t) {
+	const rows = Array(1, 2)
+	const cols = Array(3, 4)
+	var total = 0
+	for r of rows {
+		for c of cols {
+			total = total + (r * c)
+		}
+	}
+	Console.write("\{total}")
+	t.expect_output("21")
+}
+
+pub func test_for_loop_with_index_calculation = (ref Tester t) {
+	const nums = Array(10, 20, 30)
+	var total = 0
+	for i of 0..3 {
+		total = total + nums.at(i)
+	}
+	Console.write("\{total}")
+	t.expect_output("60")
+}
+
+pub func test_for_loop_with_decrement = (ref Tester t) {
+	var count = 5
+	for i of 0..5 {
+		count = count - 1
+	}
+	Console.write("\{count}")
+	t.expect_output("0")
+}
+
+pub func test_for_loop_with_array_access = (ref Tester t) {
+	const nums = Array(100, 200, 300)
+	var sum = 0
+	for i of 0..3 {
+		sum = sum + nums.at(i)
+	}
+	Console.write("\{sum}")
+	t.expect_output("600")
+}
+
+pub func test_for_loop_with_comparison = (ref Tester t) {
+	const nums = Array(1, 5, 3, 7, 2)
+	var max = 0
+	for n of nums {
+		if n > max {
+			max = n
+		}
+	}
+	Console.write("\{max}")
+	t.expect_output("7")
+}
+
+pub func test_for_loop_with_modulo = (ref Tester t) {
+	const nums = Array(1, 2, 3, 4, 5)
+	var sum = 0
+	for n of nums {
+		if n % 2 == 0 {
+			sum = sum + n
+		}
+	}
+	Console.write("\{sum}")
+	t.expect_output("6")
+}
+
+pub func test_for_loop_with_simple_assignment_in_update = (ref Tester t) {
+	const nums = Array(1, 2, 3)
+	var sum = 0
+	var i = 0
+	for n of nums; i += 1 {
+		sum = sum + n + i
+	}
+	Console.write("\{sum}")
+	t.expect_output("9")
+}
+
+// 0 + 0 + 2 + 4 + 6 + 8
+pub func test_for_loop_with_range_and_update = (ref Tester t) {
+	var sum = 0
+	var i = 0
+	for n of 0..5; i += 2 {
+		sum = sum + i
+	}
+	Console.write("\{sum}")
+	t.expect_output("20")
+}
+
+// 0 + 0 + 0 + 1 + 3 + 2 + 6 + 3 + 9 + 4 + 12
+pub func test_for_loop_with_update_and_condition = (ref Tester t) {
+	const nums = Array(1, 2, 3, 4, 5)
+	var sum = 0
+	var i = 0
+	for n of nums; i += 1 {
+		if n % 2 == 0 {
+			sum = sum + n + i
+		}
+	}
+	Console.write("\{sum}")
+	t.expect_output("10")
+}
+
+// 0 + 1 + 0 + 2 + 2 + 3 + 4
+pub func test_for_loop_with_update_accessing_outer_variable = (ref Tester t) {
+	const nums = Array(1, 2, 3)
+	var multiplier = 2
+	var sum = 0
+	var i = 0
+	for n of nums; i += multiplier {
+		sum = sum + n + i
+	}
+	Console.write("\{sum}")
+	t.expect_output("12")
+}
+
+pub func test_for_loop_with_side_effect_in_update = (ref Tester t) {
+	const nums = Array(1, 2, 3)
+	var counter = 0
+	for n of nums; counter += 1 {
+		Console.write("\{n} ")
+	}
+	Console.write("\n")
+	t.expect_output("1 2 3 \n")
+}
+
+// 0 + 0 + 0 + 1 + 3 + 2 + 6 + 3 + 9 + 4 + 12
+pub func test_update_with_compound_operator_on_range = (ref Tester t) {
+	var sum = 0
+	var i = 0
+	for n of 0..5; i += 3 {
+		sum = sum + n + i
+	}
+	Console.write("\{sum}")
+	t.expect_output("40")
+}
+
+pub func test_for_loop_iterates_list_elements = (ref Tester t) {
+	var xs = List<int>()
+	xs.push(1)
+	xs.push(2)
+	xs.push(3)
+	var sum = 0
+	for x of xs {
+		sum = sum + x
+	}
+	Console.write("\{sum}")
+	t.expect_output("6")
+}
+
+pub func test_for_loop_over_list_of_strings = (ref Tester t) {
+	var words = List<string>()
+	words.push("foo")
+	words.push("bar")
+	var acc = ""
+	for w of words {
+		acc = acc + w
+	}
+	Console.write(acc)
+	t.expect_output("foobar")
+}
+
+pub func test_for_loop_element_type_supports_member_access = (ref Tester t) {
+	pub mv struct Item {
+		mv text = ""
+	}
+	func build = (out List<Item>) {
+		var items = List<Item>()
+		var a = Item()
+		a.text = "one"
+		items.push(mv a)
+		var b = Item()
+		b.text = "two"
+		items.push(mv b)
+		return items
+	}
+	const List<Item> items = build()
+	var acc = ""
+	for it of items {
+		acc = acc + it.text
+	}
+	Console.write(acc)
+	t.expect_output("onetwo")
+}
+
+pub func test_for_loop_over_empty_list_runs_zero_times = (ref Tester t) {
+	var xs = List<int>()
+	var count = 0
+	for x of xs {
+		count = count + 1
+	}
+	Console.write("\{count}")
+	t.expect_output("0")
+}
+
+// (1*10 + 1*20) + (2*10 + 2*20) = 90
+pub func test_nested_for_loops_over_lists = (ref Tester t) {
+	var xs = List<int>()
+	xs.push(1)
+	xs.push(2)
+	var ys = List<int>()
+	ys.push(10)
+	ys.push(20)
+	var total = 0
+	for x of xs {
+		for y of ys {
+			total = total + x * y
+		}
+	}
+	Console.write("\{total}")
+	t.expect_output("90")
+}
+
+pub func test_for_loop_over_list_param = (ref Tester t) {
+	func total = (List<int> xs, out int) {
+		var sum = 0
+		for x of xs {
+			sum = sum + x
+		}
+		return sum
+	}
+	var xs = List<int>()
+	xs.push(4)
+	xs.push(5)
+	Console.write("\{total(xs)}")
+	t.expect_output("9")
+}
+
+pub func test_range_with_expressions = (ref Tester t) {
+	const start = 0
+	const end = 5
+	for x of start..end {
+		Console.write("\{x}")
+	}
+	t.expect_output("01234")
+}
+
+pub func test_for_ref_over_list_binds_each_element_in_place = (ref Tester t) {
+	t.expect_compiles(
+		"var List<int> xs = List<int>()
+		"xs.push(1)
+		"for ref x of xs {
+		"  x = x + 1
+		"}",
+	)
+}
+
+// A for-of over an ACCESS CHAIN (`holder.children`, `arena.get(h).children`)
+// used to be rejected ("For loop list must be an array or Enumerable,
+// not List"): the List/array desugar gates only accepted bare variables, and
+// the general path had no List handling. The desugar now accepts access
+// chains (and the general path desugars chains whose type only resolves once
+// checked), so field-chain iteration compiles and runs on both backends.
+pub func test_for_loop_over_an_access_chain = (ref Tester t) {
+	pub mv struct Holder {
+		pub mv children = List<int>()
+	}
+
+	func main = () {
+		var h = Holder()
+		h.children.push(7)
+		h.children.push(8)
+		var n = 0
+		for c of h.children {
+			Console.write_line("\{c}")
+			n += 1
+		}
+		Console.write_line("\{n}")
+	}
+	main()
+	t.expect_output("7\n8\n2\n")
+}

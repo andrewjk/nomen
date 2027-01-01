@@ -1,0 +1,318 @@
+import System
+import System::Test
+
+pub func test_ref_fixed_size_struct_arrays_write_through_to_the_caller = (ref Tester t) {
+	struct Body {
+		var int x
+		var int vx
+	}
+
+	func advance = (ref Body[2] bodies, int dt) {
+		var i = 0
+		while i < 2; i += 1 {
+			bodies.at(i).x = bodies.at(i).x + dt * bodies.at(i).vx
+		}
+	}
+
+	func forward = (ref Body[2] bodies) {
+		advance(ref bodies, 10)
+	}
+
+	func main = () {
+		var Body[2] bodies = [Body(0, 1), Body(1, 2)]
+		advance(ref bodies, 1)
+		forward(ref bodies)
+		Console.write("\{bodies.at(0).x} \{bodies.at(1).x}")
+	}
+	main()
+	t.expect_output("11 23")
+}
+
+pub func test_ref_array_fields_scalar_elements_and_method_arguments = (ref Tester t) {
+	struct Body {
+		var int x
+		var int vx
+	}
+
+	struct Holder {
+		var Body[2] bodies
+	}
+
+	struct Grid {
+		var int[3] cells
+		func add_into = (self, ref int[3] xs) {
+			var i = 0
+			while i < 3; i += 1 {
+				xs.at(i) = xs.at(i) + self.cells.at(i)
+			}
+		}
+	}
+
+	func advance = (ref Body[2] bodies, int dt) {
+		var i = 0
+		while i < 2; i += 1 {
+			bodies.at(i).x = bodies.at(i).x + dt * bodies.at(i).vx
+		}
+	}
+
+	func bump = (ref int[3] xs) {
+		xs.at(0) = xs.at(0) + 1
+	}
+
+	func main = () {
+		var h = Holder([Body(0, 3), Body(0, 4)])
+		advance(ref h.bodies, 1)
+		var int[3] xs = [1, 2, 3]
+		bump(ref xs)
+		const g = Grid([10, 20, 30])
+		g.add_into(ref xs)
+		Console.write("\{h.bodies.at(1).x} \{xs.at(0)} \{xs.at(2)}")
+	}
+	main()
+	t.expect_output("4 12 33")
+}
+
+pub func test_uint64_constants_above_int64_max = (ref Tester t) {
+	func main = () {
+		const uint64 inv3 = 12297829382473034411
+		var uint64 mask = 9223372036854775808
+		mask = mask >> 1
+		const uint64 max = 18446744073709551615
+		const uint64 hex_max = 0xFFFFFFFFFFFFFFFF
+		const int64 big = 9223372036854775807
+		Console.write("\{inv3 * 3} \{mask} \{max} \{hex_max} \{big}")
+	}
+	main()
+	t.expect_output("1 4611686018427387904 18446744073709551615 18446744073709551615 9223372036854775807")
+}
+
+pub func test_paren_char_literal_conditions = (ref Tester t) {
+	func depth = (string s, out int) {
+		var d = 0
+		var i = 0
+		while i < s.length; i += 1 {
+			const c = s.at(i)
+			if c == '(' {
+				d += 1
+			}
+			if c == ')' {
+				d -= 1
+			}
+			switch {
+				case c == '(' && d > 2 {
+					d += 10
+				}
+			}
+		}
+		return d
+	}
+
+	func either = (char a, char b, out bool) {
+		if a == '(' || b == ')' {
+			return true
+		}
+		return false
+	}
+
+	func main = () {
+		Console.write("\{depth("((a)")} \{depth("(((")} \{either('(', 'x')} \{either('x', 'y')}")
+	}
+	main()
+	t.expect_output("1 13 true false")
+}
+
+pub func test_unread_match_bindings_discards_and_moved_out_locals = (ref Tester t) {
+	enum Status {
+		case ok(int code)
+		case fail(int code)
+	}
+
+	mv struct Tree {
+		mv Box<Tree>? left = null
+	}
+
+	struct Counter {
+		var int n
+		func value = (self, out int) {
+			return self.n
+		}
+	}
+
+	func check = (int x, out Status) {
+		if x > 2 {
+			return .ok(x)
+		}
+		return .fail(x)
+	}
+
+	func grow = (int depth, out Tree) {
+		if depth > 0 {
+			const child = grow(depth - 1)
+			var node = Tree()
+			node.left = Box<Tree>(mv child)
+			return node
+		}
+		var node = Tree()
+		return node
+	}
+
+	func main = () {
+		var oks = 0
+		var i = 0
+		while i < 5; i += 1 {
+			match check(i) {
+				case .ok(code) {
+					oks += 1
+				}
+				case .fail(code) {
+					var _ = check(i + 10)
+				}
+			}
+		}
+		const tree = grow(3)
+		const c = Counter(7)
+		Console.write("\{oks} \{c.value()} \{tree.left == null}")
+	}
+	main()
+	t.expect_output("2 7 false")
+}
+
+pub func test_wextra_shapes = (ref Tester t) {
+	trait Greeter {
+		func greet = (self, out int) {
+			return 7
+		}
+	}
+
+	struct Hi: Greeter {
+		var int n
+		func ignore = (self, int unused, out int) {
+			return 1
+		}
+	}
+
+	enum Shape {
+		case circle(int r)
+		case square(int s)
+	}
+
+	func area = (Shape s, out int) {
+		return match s {
+			case .circle(r) -> r * r * 3
+			case .square(q) -> q * q
+		}
+	}
+
+	func main = () {
+		var int[3] xs = [1, 2, 3]
+		var total = 0
+		var i = 0
+		while i < xs.length; i += 1 {
+			total += xs.at(i)
+		}
+		var names = ["a", "b"]
+		names.set(0, "c")
+		const h = Hi(1)
+		Console.write("\{total} \{h.greet()} \{h.ignore(5)} \{area(Shape.square(2))} \{names.at(0)}")
+	}
+	main()
+	t.expect_output("6 7 1 4 c")
+}
+
+// borrow in one function does not guard a later function's owned variable
+pub func test_borrow_in_one_function_does_not_guard_a_later_function_s_owned = (ref Tester tester) {
+	mv struct R {
+		var int v
+	}
+	func first = (List<R> xs, out int) {
+		if xs.length > 0 {
+			const R t = xs.at(0)
+			return t.v
+		}
+		return 0
+	}
+	func main = () {
+		var xs = List<R>()
+		var a = R(7)
+		xs.push(mv a)
+		var t = R(41)
+		Console.write("\{first(xs)} \{t.v}\n")
+	}
+	main()
+	tester.expect_output("7 41\n")
+}
+
+pub func test_size_boxconstraints_build_and_run_alongside_gui_controls = (ref Tester t) {
+	t.expect_compiles(
+		"import System
+		"import System::Controls
+		"
+		"func links_window = (Window w) {
+		"	w.set_title(\"unused\")
+		"}
+		"
+		"pub func main = () {
+		"	var Size s = Size()
+		"	s.width = 42
+		"	s.height = 7
+		"	var BoxConstraints c = BoxConstraints()
+		"	c = c.tighten_width(10, 500)
+		"	var int clamped = c.clamp_width(s.width)
+		"	Console.write(\"\\{s.width} \\{s.height} \\{clamped}\")
+		"}",
+	)
+}
+
+// Frame struct (also a MacTypes-colliding name) builds with GUI controls
+pub func test_frame_struct_also_a_mactypes_colliding_name_builds_with_gui = (ref Tester t) {
+	t.expect_compiles(
+		"import System
+		"import System::Controls
+		"
+		"func links_window = (Window w) {
+		"	w.set_title(\"unused\")
+		"}
+		"
+		"pub func main = () {
+		"	var Frame f = Frame()
+		"	f.x = 5
+		"	f.y = 9
+		"	f.width = 100
+		"	f.height = 20
+		"	var Insets p = Insets()
+		"	p.top = 1
+		"	p.bottom = 2
+		"	Console.write(\"\\{f.x} \\{f.y} \\{f.width} \\{f.height} \\{p.top} \\{p.bottom}\")
+		"}",
+	)
+}
+
+// LayoutLength enum-with-data dispatches with GUI controls in the unit
+pub func test_layoutlength_enum_with_data_dispatches_with_gui_controls_in_the = (ref Tester t) {
+	t.expect_compiles(
+		"import System
+		"import System::Controls
+		"
+		"func links_window = (Window w) {
+		"	w.set_title(\"unused\")
+		"}
+		"
+		"pub func main = () {
+		"	var LayoutLength w = LayoutLength.fixed(50)
+		"	var LayoutLength h = LayoutLength.percent(25)
+		"	var int wv = match w {
+		"		case .fixed(px) -> px
+		"		case .auto -> 0
+		"		case .percent(n) -> n
+		"		case .fill -> 0
+		"	}
+		"	var int hv = match h {
+		"		case .percent(n) -> n
+		"		case .fixed(px) -> px
+		"		case .auto -> 0
+		"		case .fill -> 0
+		"	}
+		"	Console.write(\"\\{wv} \\{hv}\")
+		"}",
+	)
+}

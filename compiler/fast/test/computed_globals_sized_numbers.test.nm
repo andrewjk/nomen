@@ -1,0 +1,24 @@
+import System
+import System::Test
+
+var int8 a = 1
+var int8 b = 2
+var int8 c = 3
+var int16 d = 4
+var e = true
+func bump = () {
+	a += 1
+	b = -5
+	d = 300
+	e = false
+	a = if b < 0 -> 9 else -> 8
+}
+func program = () {
+	bump()
+	Console.write_line("\{a} \{b} \{c} \{d} \{e}")
+}
+
+pub func test_sized_numbers = (ref Tester t) {
+	t.expect_output("9 -5 3 300 false\n")
+	program()
+}

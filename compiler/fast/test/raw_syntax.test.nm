@@ -1,0 +1,137 @@
+import System
+import System::Test
+
+pub func test_raw_inside_an_if_arm_folds_per_target_and_builds_on_c = (ref Tester t) {
+	func answer = (out int) {
+		#if META.arch == "c" {
+			#raw {
+				return 42;
+			}
+		}
+		return 0
+	}
+
+	func main = () {
+		Console.write("\{answer()}")
+	}
+	main()
+	t.expect_output("0")
+}
+
+// a raw-only function whose every arm folded away has no implementation
+pub func test_a_raw_only_function_whose_every_arm_folded_away_has_no = (ref Tester t) {
+	t.expect_error(
+		"import System
+		"
+		"func answer = (out int) {
+		"	#if META.arch == \"aarch64\" {
+		"		#raw {
+		"			mov x0, #2
+		"			ret
+		"		}
+		"	}
+		"}",
+		"raw_reserved",
+		5,
+	)
+}
+
+pub func test_mixed_statements_with_an_other_target_raw_arm_check_clean = (ref Tester t) {
+	func tagged = (out int) {
+		var base = 40
+		#if META.arch == "c" {
+			#raw {
+				printf("only on C\n");
+			}
+		}
+		return base + 2
+	}
+
+	func main = () {
+		Console.write_line(tagged().to_string())
+	}
+	main()
+	t.expect_output("42\n")
+}
+
+pub func test_an_unsupported_argument_is_rejected = (ref Tester t) {
+	t.expect_error(
+		"import System
+		"
+		"func f = (out int) {
+		"	#raw(\"asm\") {
+		"		return 1;
+		"	}
+		"}",
+		"raw_reserved",
+		4,
+	)
+}
+
+pub func test_the_legacy_fence_is_rejected_with_a_migration_message = (ref Tester t) {
+	t.expect_error(
+		"import System
+		"
+		"func f = (out int) {
+		"	```
+		"	return 1;
+		"	```
+		"}",
+		"unexpected_character",
+		4,
+	)
+}
+
+pub func test_legacy_c_scope_header_lines_are_rejected = (ref Tester t) {
+	t.expect_error(
+		"import System
+		"
+		"func f = (out int) {
+		"	#raw {
+		"		#c
+		"		return 1;
+		"	}
+		"}",
+		"raw_reserved",
+		4,
+	)
+}
+
+pub func test_legacy_arch_tags_are_rejected_inside_a_raw_body = (ref Tester t) {
+	t.expect_error(
+		"import System
+		"
+		"func f = (out int) {
+		"	#raw {
+		"		#arch: c
+		"		return 1;
+		"	}
+		"}",
+		"raw_reserved",
+		4,
+	)
+}
+
+pub func test_variable_field_and_parameter_named_raw = (ref Tester t) {
+	mv struct Box {
+		mv raw = ""
+	}
+
+	func use_raw = (int raw, out int) {
+		return raw + 1
+	}
+
+	var raw = "x"
+	Console.write("var=\{raw}\n")
+	raw = "y"
+	Console.write("re=\{raw}\n")
+
+	var b = Box()
+	b.raw = "field"
+	Console.write("field=\{b.raw}\n")
+	Console.write("param=\{use_raw(4)}\n")
+
+	var raw_count = 2
+	Console.write("count=\{raw_count}\n")
+	t.expect_output("var=x\nre=y\nfield=field\nparam=5\ncount=2\n")
+}

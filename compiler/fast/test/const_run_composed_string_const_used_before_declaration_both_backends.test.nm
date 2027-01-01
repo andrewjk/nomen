@@ -1,0 +1,17 @@
+import System
+import System::Test
+
+func program = () {
+	Console.write_line(LATE_COMPOSED)
+	Console.write_line(FEET)
+}
+
+pub const LATE_A = "hel"
+pub const LATE_COMPOSED = LATE_A + "lo"
+pub const FEET = "two"
+
+// run: composed-string const used before declaration (both backends)
+pub func test_run_composed_string_const_used_before_declaration_both_backends = (ref Tester t) {
+	t.expect_output("hello\ntwo\n")
+	program()
+}

@@ -1,0 +1,718 @@
+import System
+import System::Test
+
+pub func test_borrow_rhs_store_is_recorded_for_the_caller = (ref Tester t) {
+	mv struct Pair {
+		mv a = "default"
+		mv b = "bee"
+	}
+
+	func set = (ref Pair p, string raw) {
+		p.a = raw.copy()
+	}
+
+	func main = () {
+		var p = Pair()
+		set(ref p, "hello")
+		Console.write("a=\{p.a}\n")
+	}
+	main()
+	t.expect_output("a=hello\n")
+}
+
+pub func test_heap_rhs_store_is_recorded_for_the_caller = (ref Tester t) {
+	mv struct Pair {
+		mv a = "default"
+		mv b = "bee"
+	}
+
+	func set = (ref Pair p, string raw) {
+		p.a = raw + "!"
+	}
+
+	func main = () {
+		var p = Pair()
+		set(ref p, "hello")
+		Console.write("a=\{p.a}\n")
+	}
+	main()
+	t.expect_output("a=hello!\n")
+}
+
+// The callee records its param's fields; the caller's local `p` is a
+// DIFFERENT struct holding a RODATA literal. Without per-function
+// isolation the record crossed the build boundary by name and the
+// caller's scope exit freed the literal (SIGABRT).
+pub func test_callee_param_name_colliding_with_an_unrelated_caller_struct = (ref Tester t) {
+	mv struct Pair {
+		mv a = "default"
+		mv b = "bee"
+	}
+
+	mv struct Other {
+		mv a = "lit"
+	}
+
+	func set = (ref Pair p, string raw) {
+		p.a = raw.copy()
+	}
+
+	func main = () {
+		var p = Other()
+		var q = Pair()
+		set(ref q, "hello")
+		Console.write("o=\{p.a}\n")
+		Console.write("q=\{q.a}\n")
+	}
+	main()
+	t.expect_output("o=lit\nq=hello\n")
+}
+
+pub func test_callee_param_name_not_matching_the_caller_variable = (ref Tester t) {
+	mv struct Pair {
+		mv a = "default"
+		mv b = "bee"
+	}
+
+	func set = (ref Pair dst, string raw) {
+		dst.a = raw.copy()
+	}
+
+	func main = () {
+		var p = Pair()
+		set(ref p, "hello")
+		Console.write("a=\{p.a}\n")
+	}
+	main()
+	t.expect_output("a=hello\n")
+}
+
+pub func test_method_with_an_extra_ref_struct_param = (ref Tester t) {
+	mv struct Pair {
+		mv a = "default"
+		mv b = "bee"
+
+		func fill = (ref self, ref Pair other) {
+			other.a = "filled"
+		}
+	}
+
+	func main = () {
+		var p = Pair()
+		var q = Pair()
+		p.fill(ref q)
+		Console.write("a=\{q.a}\n")
+	}
+	main()
+	t.expect_output("a=filled\n")
+}
+
+// main → fill(ref p) → set(ref p): the inner call transfers onto
+// fill's records (dying there), so the scan must follow the
+// forwarding call to attribute the store to main's variable.
+pub func test_forwarded_store_through_a_helper_is_transferred_transitively = (ref Tester t) {
+	mv struct Pair {
+		mv a = "default"
+		mv b = "bee"
+	}
+
+	func set = (ref Pair p, string raw) {
+		p.a = raw.copy()
+	}
+
+	func fill = (ref Pair p) {
+		set(ref p, "via-fill")
+	}
+
+	func main = () {
+		var p = Pair()
+		fill(ref p)
+		Console.write("a=\{p.a}\n")
+	}
+	main()
+	t.expect_output("a=via-fill\n")
+}
+
+// The FINAL stored copy is freed (transferred record). The displaced
+// copy of an EARLIER call ("one") stays a bounded leak: the callee's
+// store cannot know the displaced value's ownership (that knowledge
+// lives in the caller's records), and pre-freeing at the call site
+// would be a use-after-free when the callee reads the field first.
+// Runs with audit off for that accepted remainder.
+pub func test_repeated_calls_keep_the_final_stored_copy_freed = (ref Tester t) {
+	mv struct Pair {
+		mv a = "default"
+		mv b = "bee"
+	}
+
+	func set = (ref Pair p, string raw) {
+		p.a = raw.copy()
+	}
+
+	func main = () {
+		var p = Pair()
+		set(ref p, "one")
+		set(ref p, "two")
+		Console.write("a=\{p.a}\n")
+	}
+	main()
+	t.expect_output("a=two\n")
+}
+
+// The store sits inside an if/else — a CONDITIONAL store, which the
+// plain transfer correctly ignored (a record over the not-taken
+// path's pre-call value would be unsound). The callee now ENTRY
+// DUPS such fields (field = strdup(field) at entry, recorded), so
+// the field is heap-owned on every path out of the call and the
+// call-site record is sound: the taken store frees the displaced
+// dup, the not-taken path keeps it, and the caller frees the final
+// copy. Audit ON — this used to report LEAK: 1 per call.
+pub func test_branch_store_transfers_too_allmark_repro_d = (ref Tester t) {
+	mv struct Pair {
+		mv a = ""
+	}
+
+	func decorated = (string v, mv out string) {
+		return "[" + v + "]"
+	}
+
+	func commit = (ref Pair pair, string raw) {
+		if raw.length > 2 {
+			pair.a = decorated(raw)
+		} else {
+			pair.a = raw.copy()
+		}
+	}
+
+	func main = () {
+		var short = Pair()
+		commit(ref short, "x")
+		Console.write("D short a=\{short.a} (expected x)\n")
+		var long = Pair()
+		commit(ref long, "hello")
+		Console.write("D long a=\{long.a} (expected [hello])\n")
+	}
+	main()
+	t.expect_output("D short a=x (expected x)
+		"D long a=[hello] (expected [hello])
+	"")
+}
+
+pub func test_switch_case_store_transfers = (ref Tester t) {
+	mv struct Pair {
+		mv a = ""
+	}
+
+	func decorated = (string v, mv out string) {
+		return v + "!"
+	}
+
+	func commit = (ref Pair pair, string raw, int mode) {
+		switch {
+			case mode == 0 {
+				pair.a = decorated(raw)
+			}
+			case _ {
+				pair.a = raw.copy()
+			}
+		}
+	}
+
+	func main = () {
+		var p = Pair()
+		commit(ref p, "zero", 0)
+		Console.write("[0]\{p.a}\n")
+		var q = Pair()
+		commit(ref q, "one", 1)
+		Console.write("[1]\{q.a}\n")
+	}
+	main()
+	t.expect_output("[0]zero!\n[1]one\n")
+}
+
+// Each iteration's store frees the previous copy (the dup'd record
+// makes the field tracked from entry), and the caller frees the
+// final one — balanced under audit.
+pub func test_loop_store_transfers = (ref Tester t) {
+	mv struct Pair {
+		mv a = ""
+	}
+
+	func decorated = (string v, int n, mv out string) {
+		var acc = ""
+		var i = 0
+		while i < n; i += 1 {
+			acc = acc + v
+		}
+		return acc
+	}
+
+	func repeat_into = (ref Pair pair, string raw, int n) {
+		var i = 0
+		while i < n; i += 1 {
+			pair.a = decorated(raw, i)
+			i += 1
+		}
+	}
+
+	func main = () {
+		var p = Pair()
+		repeat_into(ref p, "ab", 3)
+		Console.write("a=\{p.a}\n")
+	}
+	main()
+	t.expect_output("a=abab\n")
+}
+
+// fill's nested helper(ref p) call is conditional; the callee's
+// must-store is a may-store from fill's caller's perspective — but a
+// FORWARDED one, so fill does NOT entry-dup the field: the helper
+// builds with its own fresh record set and could not reclaim the
+// displaced dup. The stored copy therefore stays a bounded leak
+// (audit off; sound — never an invalid free).
+pub func test_forwarded_call_nested_in_a_branch_keeps_the_bounded_leak_posture = (ref Tester t) {
+	mv struct Pair {
+		mv a = "default"
+	}
+
+	func set = (ref Pair p, string raw) {
+		p.a = raw + "-set"
+	}
+
+	func fill = (ref Pair p, bool do_fill) {
+		if do_fill {
+			set(ref p, "x")
+		}
+	}
+
+	func main = () {
+		var p = Pair()
+		fill(ref p, true)
+		Console.write("a=\{p.a}\n")
+		var q = Pair()
+		fill(ref q, false)
+		Console.write("b=\{q.a}\n")
+	}
+	main()
+	t.expect_output("a=x-set\nb=default\n")
+}
+
+// ref param -- owned string assigned through a field ref (the serde shape)
+// Assigning an owned string through a `ref` parameter LEAKED the displaced
+// pair: the callee sees only `nomen_string *` and neither freed the old
+// value nor transferred it (the FOLLOWUP repro — the serde decoder assigning
+// `target = Json.deserialize(...)` through `ref p.name` leaked one
+// allocation per call). The fix is at the CALL SITE: the caller knows the
+// slot's ownership, so a vouched slot captures the old pair before the call
+// and frees it after (a C statement-expression / aarch64 frame temp), and
+// slots that hold borrowed or rodata bytes adopt the new value instead
+// (recorded heap-owned so scope exit releases it). Both backends run these
+// binaries under the audit harness — every displaced pair must balance.
+pub func test_ref_param_owned_string_assigned_through_a_field_ref_the_serde = (ref Tester t) {
+	t.expect_error(
+		"mv struct Person {
+		"	mv string name = \"\"
+		"}
+		"
+		"func assign_it<T> = (ref T target) {
+		"	target = Json.deserialize(\"\\\"Ada\\\"\")
+		"}
+		"
+		"var p = Person()
+		"
+		"json_decode_into(\"{\\\"x\\\":1}\", ref p)
+		"assign_it(ref p.name)
+		"Console.write_line(p.name)
+		"assign_it(ref p.name)
+		"Console.write_line(p.name)",
+		"function_not_found",
+		11,
+	)
+}
+
+pub func test_ref_param_owned_string_assigned_through_a_local_ref = (ref Tester t) {
+	func assign_owned<T> = (ref T target) {
+		target = "owned-value".copy()
+	}
+
+	var name = ""
+	assign_owned(ref name)
+	Console.write_line(name)
+	assign_owned(ref name)
+	Console.write_line(name)
+	t.expect_output("owned-value\nowned-value\n")
+}
+
+// ref param -- repeated assignment through a ref in a loop stays balanced
+// Audit on: the literal-initialized slot holds RODATA on iteration 1
+// (its displaced pair must not be freed) and the callee's stored heap
+// pair from iteration 2 on (must be freed). A static record can't see
+// iterations, so the slot carries a runtime owns-flag (set by the first
+// definite store through the ref param); every displaced free and the
+// scope-exit free guard on it — the loop-displaced-rodata leak.
+pub func test_ref_param_repeated_assignment_through_a_ref_in_a_loop_stays = (ref Tester t) {
+	func replace<T> = (ref T target) {
+		target = "x".copy()
+	}
+
+	var s = "seed"
+	var i = 0
+	while i < 5; i += 1 {
+		replace(ref s)
+	}
+	Console.write_line(s)
+	t.expect_output("x\n")
+}
+
+// `target = target + "x"`: the left operand is a `ref string` deref.
+// aarch64 loaded only the ptr half, leaving the len register holding the
+// right operand's length — "seed" became "s", so every bump produced
+// "sx" instead of appending to the full value.
+pub func test_ref_param_concat_read_through_a_ref_param_keeps_both_halves = (ref Tester t) {
+	func bump<T> = (ref T target) {
+		target = target + "x"
+	}
+
+	var s = "seed"
+	bump(ref s)
+	bump(ref s)
+	Console.write_line(s)
+	t.expect_output("seedxx\n")
+}
+
+// ref param -- a may-store callee that never stores leaves the slot intact
+// The conditional store is a MAY-write: the callee may leave the slot's
+// original pair in place. The call-site capture must not treat the slot
+// as heap-owned afterwards (aarch64's adopts-record / C's re-registered
+// scope-exit free used to reclaim the still-live value — audit
+// stale-free). Only a definite wholesale store vouches ownership.
+pub func test_ref_param_a_may_store_callee_that_never_stores_leaves_the_slot = (ref Tester t) {
+	func maybe_set<T> = (ref T target, bool doit) {
+		if doit {
+			target = "w".copy()
+		}
+	}
+
+	var s = "seed"
+	maybe_set(ref s, false)
+	Console.write_line(s)
+	t.expect_output("seed\n")
+}
+
+// ref param -- a may-store callee that stores leaks the new value (bounded)
+// The store path of the pair above. The slot cannot be vouched heap-owned
+// (the store is conditional), so the callee's stored copy has no owner to
+// reclaim it: one allocation per such call leaks. That is the deliberate
+// posture — the alternative (vouching the slot heap) frees the rodata
+// pair when the store is skipped, i.e. an invalid free. Audit off for the
+// documented bounded leak; the output is correct on both backends.
+pub func test_ref_param_a_may_store_callee_that_stores_leaks_the_new_value = (ref Tester t) {
+	func maybe_set<T> = (ref T target, bool doit) {
+		if doit {
+			target = "w".copy()
+		}
+	}
+
+	var s = "seed"
+	maybe_set(ref s, true)
+	Console.write_line(s)
+	t.expect_output("w\n")
+}
+
+pub func test_ref_param_ref_string_plumbing_checks_clean = (ref Tester t) {
+	t.expect_error(
+		"mv struct Person {
+		"	mv string name = \"\"
+		"}
+		"
+		"func assign_it<T> = (ref T target) {
+		"	target = Json.deserialize(\"\\\"Ada\\\"\")
+		"}
+		"
+		"var p = Person()
+		"assign_it(ref p.name)
+		"var local = \"\"
+		"assign_it(ref local)
+		"Console.write_line(p.name + \" \" + local)",
+		"unknown_value",
+		6,
+	)
+}
+
+// ref param -- ref string takes ONE ABI slot (trailing params read their own)
+// `ref string` arrives as one &slot pointer, not a fat (ptr, len) pair.
+// The callee's param walk used to count it as a pair, so every trailing
+// param read one register too high (garbage) — the shape the by-ref
+// json_encode walk exposed (its `ref T value` first param, `ref
+// StringBuilder sb` second). Both trailing shapes are pinned: scalars
+// and a callee-saved struct param.
+pub func test_ref_param_ref_string_takes_one_abi_slot_trailing_params_read = (ref Tester t) {
+	t.expect_error(
+		"func add_into = (ref string r, int n, int m, ref int got) {
+		"	got = r.length + n * m
+		"}
+		"
+		"func stitch = (ref string r, ref StringBuilder sb, ref string dst) {
+		"	sb.append_string(r)
+		"	sb.append_string(\"!\")
+		"	dst = sb.to_string()
+		"}
+		"
+		"var r = \"abcd\"
+		"var int got = 0
+		"add_into(ref r, 3, 5, ref got)
+		"Console.write_line(got.to_string())
+		"var sb = StringBuilder()
+		"var result = \"\"
+		"stitch(ref r, ref sb, ref result)
+		"Console.write_line(result)",
+		"cannot_access_function",
+		6,
+	)
+}
+
+// ref param -- a ref-string call in VALUE position builds and stays balanced
+// The C backend wraps such a call in a GNU statement expression (the
+// displaced-pair reclaim), and used to close it right after the final
+// expression — no semicolon — so clang rejected every value-position
+// use ("expected ';' after expression"): a declaration initializer, an
+// interpolation argument, an operation operand. Statement-position
+// calls were unaffected (a plain call, no wrapper). Pin the value
+// shapes; the audit harness proves the capture stays balanced.
+pub func test_ref_param_a_ref_string_call_in_value_position_builds_and_stays = (ref Tester t) {
+	func f = (ref string r, int n, out int) {
+		return r.length + n
+	}
+
+	var s = "abcd"
+	Console.write_line(f(ref s, 3).to_string())
+	var x = f(ref s, 3)
+	Console.write_line(x.to_string())
+	Console.write_line(s)
+	t.expect_output("7\n7\nabcd\n")
+}
+
+pub func test_field_survives_the_callee_the_local_keeps_its_own_copy = (ref Tester t) {
+	mv struct Box {
+		mv s = ""
+	}
+
+	func fill = (ref Box dst) {
+		var string s = "abc123".substring(0, 3)
+		dst.s = s.copy()
+		Console.write("callee sees [" + s + "]\n")
+	}
+
+	func main = () {
+		var b = Box()
+		fill(ref b)
+		Console.write("caller sees [" + b.s + "]\n")
+	}
+	main()
+	t.expect_output("callee sees [abc]\ncaller sees [abc]\n")
+}
+
+pub func test_reassignment_displaces_the_previous_heap_value = (ref Tester t) {
+	mv struct Box {
+		mv s = ""
+	}
+
+	func fill_two = (ref Box dst) {
+		var string first = "first".to_string()
+		var string second = "second".to_string()
+		dst.s = mv first
+		dst.s = mv second
+	}
+
+	func main = () {
+		var b = Box()
+		fill_two(ref b)
+		Console.write("[" + b.s + "]\n")
+	}
+	main()
+	t.expect_output("[second]\n")
+}
+
+pub func test_a_fresh_call_result_store_through_the_ref_param = (ref Tester t) {
+	mv struct Box {
+		mv s = ""
+	}
+
+	func fill = (ref Box dst, string raw) {
+		dst.s = raw.substring(0, 2)
+	}
+
+	func main = () {
+		var b = Box()
+		fill(ref b, "hello")
+		Console.write("[" + b.s + "]\n")
+	}
+	main()
+	t.expect_output("[he]\n")
+}
+
+pub func test_same_scope_store_is_audit_balanced_end_to_end = (ref Tester t) {
+	mv struct Box {
+		mv s = ""
+	}
+
+	func main = () {
+		var b = Box()
+		var string s = "abc123".substring(0, 3)
+		b.s = mv s
+		Console.write("[" + b.s + "]\n")
+	}
+	main()
+	t.expect_output("[abc]\n")
+}
+
+pub func test_reassign_across_conformers_caller_sees_the_new_conformer = (ref Tester t) {
+	trait Speaker {
+		func speak = (self, out string)
+	}
+
+	mv struct Dog: Speaker {
+		mv string name
+		func speak = (self, out string) {
+			return "woof"
+		}
+	}
+
+	mv struct Cat: Speaker {
+		func speak = (self, out string) {
+			return "meow"
+		}
+	}
+
+	func retype = (ref Speaker sp) {
+		sp = Cat()
+	}
+
+	var Speaker s = Dog("Rex")
+	Console.write(s.speak())
+	retype(ref s)
+	Console.write(s.speak())
+	t.expect_output("woofmeow")
+}
+
+pub func test_reads_through_the_ref_param_on_both_sides_of_the_reassignment = (ref Tester t) {
+	trait Speaker {
+		func speak = (self, out string)
+	}
+
+	mv struct Dog: Speaker {
+		mv string name
+		func speak = (self, out string) {
+			return "woof"
+		}
+	}
+
+	mv struct Cat: Speaker {
+		func speak = (self, out string) {
+			return "meow"
+		}
+	}
+
+	func probe = (ref Speaker sp, out string) {
+		var string before = sp.speak()
+		sp = Cat()
+		var string after = sp.speak()
+		return before + "/" + after
+	}
+
+	var Speaker s = Dog("Rex")
+	Console.write(probe(ref s))
+	Console.write("|")
+	Console.write(s.speak())
+	t.expect_output("woof/meow|meow")
+}
+
+pub func test_boxed_value_struct_conformers_retype_through_the_ref_param = (ref Tester t) {
+	trait Rule {
+		func test = (self, string line, out bool)
+	}
+
+	struct HeadingV: Rule {
+		pub func test = (self, string line, out bool) {
+			return line.at_or(0, ' ') == '#'
+		}
+	}
+
+	struct QuoteV: Rule {
+		pub func test = (self, string line, out bool) {
+			return line.at_or(0, ' ') == '>'
+		}
+	}
+
+	func retype = (ref Rule r) {
+		r = QuoteV()
+	}
+
+	var Rule r = HeadingV()
+	if r.test("# h") {
+		Console.write("heading")
+	} else {
+		Console.write("other")
+	}
+	retype(ref r)
+	if r.test("# h") {
+		Console.write("heading")
+	} else {
+		Console.write("other")
+	}
+	t.expect_output("headingother")
+}
+
+pub func test_reassign_twice_the_displaced_handle_is_reclaimed_each_time = (ref Tester t) {
+	trait Speaker {
+		func speak = (self, out string)
+	}
+
+	mv struct Dog: Speaker {
+		func speak = (self, out string) {
+			return "woof"
+		}
+	}
+
+	mv struct Cat: Speaker {
+		func speak = (self, out string) {
+			return "meow"
+		}
+	}
+
+	func retype = (ref Speaker sp, bool to_cat) {
+		if to_cat {
+			sp = Cat()
+		} else {
+			sp = Dog()
+		}
+	}
+
+	var Speaker s = Dog()
+	retype(ref s, true)
+	Console.write(s.speak())
+	retype(ref s, false)
+	Console.write(s.speak())
+	retype(ref s, true)
+	Console.write(s.speak())
+	t.expect_output("meowwoofmeow")
+}
+
+pub func test_ref_mv_struct_param_reassignment_reclaims_the_displaced_instance = (ref Tester t) {
+	mv struct Dog {
+		mv name = "rex"
+		func speak = (self, out string) {
+			return "woof"
+		}
+	}
+
+	func replace = (ref Dog d) {
+		d = Dog()
+	}
+
+	var s = Dog()
+	Console.write(s.speak())
+	replace(ref s)
+	Console.write(s.speak())
+	t.expect_output("woofwoof")
+}

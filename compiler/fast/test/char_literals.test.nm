@@ -1,0 +1,53 @@
+import System
+import System::Test
+
+// Escapes are two characters in the source: each of these places read the
+// literal its own way on aarch64, and a field default didn't build at all.
+pub func test_escapes_in_field_defaults_arrays_locals_and_returns = (ref Tester tester) {
+	struct CharDefaults {
+		var plain = 'x'
+		var line = '\n'
+		var tab = '\t'
+	}
+
+	func pick_char = (int n, out char) {
+		if n == 1 {
+			return '\n'
+		}
+		return '\\'
+	}
+
+	const defaults = CharDefaults()
+	var char[3] list = ['\n', '\\', 'x']
+	var c = '\n'
+	Console.write("\{defaults.plain as int} \{defaults.line as int} \{defaults.tab as int} ")
+	Console.write("\{list.at(0) as int} \{list.at(1) as int} \{list.at(2) as int} ")
+	Console.write("\{pick_char(1) as int} \{pick_char(2) as int} \{c as int} ")
+	c = '\r'
+	Console.write("\{c as int}")
+	tester.expect_output("120 10 9 10 92 120 10 92 10 13")
+}
+
+pub func test_compares_and_ranges_at_their_ends = (ref Tester tester) {
+	func classify_char = (char c, out int) {
+		if c == '\n' {
+			return 1
+		}
+		if '\t' == c {
+			return 2
+		}
+		if c >= 'a' && c <= 'z' {
+			return 3
+		}
+		if c < '0' || c > '9' {
+			return 4
+		}
+		return 5
+	}
+
+	const text = "\n\taz`09/: ~é"
+	for i of 0..text.length {
+		Console.write("\{classify_char(text.at(i))}")
+	}
+	tester.expect_output("1233455444444")
+}

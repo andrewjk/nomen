@@ -1,0 +1,243 @@
+import System
+import System::Test
+
+// int cannot be cast to a class (null-reference fabrication blocked)
+pub func test_int_cannot_be_cast_to_a_class_null_reference_fabrication_blocked = (ref Tester t) {
+	t.expect_error(
+		"mv struct Box { var int v }
+		"var int zero = 0
+		"var Box b = zero as Box",
+		"type_mismatch",
+		3,
+	)
+}
+
+// array literal cannot be reinterpreted as a struct (fake String blocked)
+pub func test_array_literal_cannot_be_reinterpreted_as_a_struct_fake_string = (ref Tester t) {
+	t.expect_error(
+		"struct FakeString { var int ptr; var int cap; var int len }
+		"var FakeString s = [0, 1024, 0] as FakeString",
+		"type_mismatch",
+		2,
+	)
+}
+
+pub func test_struct_cannot_be_cast_to_a_different_struct_without_op_as = (ref Tester t) {
+	t.expect_error(
+		"struct A { var int x }
+		"struct B { var int y }
+		"var A a = A(1)
+		"var B b = a as B",
+		"type_mismatch",
+		4,
+	)
+}
+
+pub func test_class_cannot_be_cast_to_an_int_raw_pointer_recovery_blocked = (ref Tester t) {
+	t.expect_error(
+		"mv struct Box { var int v }
+		"var Box b = Box(1)
+		"var int p = b as int",
+		"type_mismatch",
+		3,
+	)
+}
+
+pub func test_control_a_legitimate_numeric_cast_is_allowed = (ref Tester t) {
+	var n = 42
+	var float f = n as float
+	Console.write("\{f}")
+	t.expect_output("42.0")
+}
+
+pub func test_zero_as_ref_int_is_rejected_by_the_cast_checker = (ref Tester t) {
+	t.expect_error(
+		"var int zero = 0
+		"var ref int r = zero as ref int",
+		"unknown_type",
+		2,
+	)
+}
+
+// nullable variable used while null is rejected (compile-time null check)
+pub func test_nullable_variable_used_while_null_is_rejected_compile_time_null = (ref Tester t) {
+	t.expect_error(
+		"var int? x = null
+		"const int y = x + 1",
+		"variable_may_be_null",
+		2,
+	)
+}
+
+pub func test_auto_init_instantiation_is_rejected_the_historical_protection = (ref Tester t) {
+	t.expect_error(
+		"struct Bad { var ref int r }
+		"var Bad b = Bad(0)",
+		"type_mismatch",
+		2,
+	)
+}
+
+pub func test_a_ref_field_with_a_default_value_is_rejected_at_the_field_level = (ref Tester t) {
+	t.expect_error(
+		"struct Holder { var ref int r = 0 }
+		"var Holder h = Holder()",
+		"type_mismatch",
+		1,
+	)
+}
+
+pub func test_a_ref_field_with_a_custom_init_is_rejected_at_the_field_level = (ref Tester t) {
+	t.expect_error(
+		"struct Holder { var ref int r; func #init = (ref self, ref int r) { self.r = r } }
+		"var int x = 42
+		"var Holder h = Holder(ref x)",
+		"field_not_found",
+		3,
+	)
+}
+
+pub func test_constant_out_of_bounds_read_is_rejected = (ref Tester t) {
+	t.expect_error(
+		"var arr = Array(10, 20, 30)
+		"const int leaked = arr.at(5)",
+		"parameter_constraint_not_satisfied",
+		2,
+	)
+}
+
+pub func test_constant_out_of_bounds_write_is_rejected = (ref Tester t) {
+	t.expect_error(
+		"var arr = Array(10, 20, 30)
+		"arr.set(99, 0)",
+		"parameter_constraint_not_satisfied",
+		2,
+	)
+}
+
+pub func test_inclusive_length_loop_bound_is_rejected_off_by_one = (ref Tester t) {
+	t.expect_error(
+		"var arr = Array(10, 20, 30)
+		"var int i = 0
+		"while i <= arr.length {
+		"	Console.write(\"\\{arr.at(i)}\")
+		"	i = i + 1
+		"}",
+		"parameter_constraint_not_verified",
+		4,
+	)
+}
+
+// a field read by value across scopes is rejected (copy of a mv field)
+pub func test_a_field_read_by_value_across_scopes_is_rejected_copy_of_a_mv = (ref Tester t) {
+	t.expect_error(
+		"mv struct Box { var int v }
+		"mv struct Holder { mv Box c }
+		"var Box stolen = Box(0)
+		"if true {
+		"	var Holder h = Holder(mv Box(1))
+		"	stolen = h.c
+		"}
+		"Console.write(\"\\{stolen.v}\")",
+		"cannot_copy_owning_field",
+		6,
+	)
+}
+
+pub func test_returning_a_field_read_by_value_is_rejected_copy_of_a_mv_field = (ref Tester t) {
+	t.expect_error(
+		"mv struct Box { var int v }
+		"mv struct Holder { mv Box c }
+		"func getc = (ref Holder h, out Box) {
+		"	return h.c
+		"}",
+		"cannot_copy_owning_field",
+		4,
+	)
+}
+
+// container element value read into an outer binding is a safe copy
+pub func test_container_element_value_read_into_an_outer_binding_is_a_safe = (ref Tester t) {
+	mv struct Animal { var char letter }
+	var Animal cur
+	if true {
+		var list = List<Animal>()
+		list.push(mv Animal('Z'))
+		cur = list.at(0)
+	}
+	Console.write("\{cur.letter}")
+	t.expect_output("Z")
+}
+
+pub func test_aliasing_an_element_out_of_the_container_is_rejected = (ref Tester t) {
+	t.expect_error(
+		"mv struct Animal { var char letter }
+		"var Animal cur
+		"if true {
+		"	var List<Animal> list = List<Animal>()
+		"	list.push(mv Animal('Z'))
+		"	ref Animal r = list.at(0)
+		"	cur = r
+		"}
+		"Console.write(\"\\{cur.letter}\")",
+		"cannot_copy_owning_field",
+		7,
+	)
+}
+
+pub func test_using_a_value_after_it_is_moved_is_rejected = (ref Tester t) {
+	t.expect_error(
+		"mv struct Box { var int v }
+		"var Box a = Box(1)
+		"var Box b = mv a
+		"Console.write(\"\\{a.v}\")",
+		"use_after_mv",
+		4,
+	)
+}
+
+pub func test_ref_cannot_be_used_in_an_enum_payload_field = (ref Tester t) {
+	t.expect_error(
+		"enum E {
+		"	case a(ref int x)
+		"	case b(int y)
+		"}",
+		"unknown_type",
+		2,
+	)
+}
+
+pub func test_overwriting_an_enum_then_reading_by_value_is_safe_no_alias = (ref Tester t) {
+	enum E {
+		case a(int x)
+		case b(int y)
+	}
+	var E e = E.a(42)
+	e = E.b(99)
+	const int n = match e {
+		case .a(x) -> x
+		case .b(y) -> y
+	}
+	Console.write("\{n}")
+	t.expect_output("99")
+}
+
+pub func test_a_list_int_cannot_yield_a_class_reference = (ref Tester t) {
+	t.expect_error(
+		"mv struct Box { var int v }
+		"var List<int> nums = List<int>()
+		"nums.push(1)
+		"var Box b = nums.at(0)",
+		"type_mismatch",
+		4,
+	)
+}
+
+pub func test_two_differently_typed_containers_are_not_interchangeable = (ref Tester t) {
+	t.expect_error(
+		"var List<int> a = List<int>()
+		"var List<string> b = a",
+		"type_mismatch",
+		2,
+	)
+}

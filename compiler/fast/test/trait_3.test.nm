@@ -1,0 +1,932 @@
+import System
+import System::Test
+
+pub func test_marker_generic_trait_conforms_and_round_trips_through_trait_type = (ref Tester t) {
+	trait Greetable<T> {
+	}
+
+	mv struct Users: Greetable<User> {
+		func speak = (out string) {
+			return "ok"
+		}
+	}
+
+	mv struct User {
+		mv name = ""
+	}
+
+	func label = (Greetable v, out string) {
+		return "view"
+	}
+
+	Console.write("\{label(Users())}")
+	t.expect_output("view")
+}
+
+pub func test_generic_trait_abstract_method_dispatches_through_trait_type = (ref Tester t) {
+	trait Greetable<T> {
+		func code = (self, out int)
+	}
+
+	mv struct Users: Greetable<User> {
+		func code = (self, out int) {
+			return 7
+		}
+	}
+
+	mv struct User {
+		mv name = ""
+	}
+
+	func describe = (Greetable v, out int) {
+		return v.code()
+	}
+
+	Console.write("\{describe(Users())}")
+	t.expect_output("7")
+}
+
+pub func test_generic_trait_with_several_type_params = (ref Tester t) {
+	trait Mapper<K, V> {
+		func key = (self, out int)
+	}
+
+	mv struct M: Mapper<User, int> {
+		func key = (self, out int) {
+			return 42
+		}
+	}
+
+	mv struct User {
+		mv name = ""
+	}
+
+	func key_of = (Mapper m, out int) {
+		return m.key()
+	}
+
+	Console.write("\{key_of(M())}")
+	t.expect_output("42")
+}
+
+// heterogeneous HandleBuffer<Greetable> dispatches generic-trait conformers
+// Two classes conform to the generic Greetable<T> with DIFFERENT type
+// args (Bone vs Mouse); both slot into a List<Greetable> and dispatch
+// destroy through the trait vtable. Mirrors cb_trait_multi but with a
+// parameterised trait, proving type args don't affect vtable dispatch.
+pub func test_heterogeneous_handlebuffer_greetable_dispatches_generic_trait = (ref Tester t) {
+	trait Greetable<T> {
+		func code = (self, out int)
+	}
+
+	mv struct Dog: Greetable<Bone> {
+		func code = (self, out int) { return 1 }
+		func #destroy = (ref self) {
+			Console.write("dog")
+		}
+	}
+
+	mv struct Cat: Greetable<Mouse> {
+		func code = (self, out int) { return 2 }
+		func #destroy = (ref self) {
+			Console.write("cat")
+		}
+	}
+
+	struct Bone {}
+	struct Mouse {}
+
+	if true {
+		var list = List<Greetable>()
+		list.push(mv Dog())
+		list.push(mv Cat())
+	}
+	Console.write(" done")
+	t.expect_output("dogcat done")
+}
+
+// A generic trait's default-method body references its type params (e.g.
+// `trait Box<T> { var T item; func get = (self, out T) { return self.item } }`),
+// so the default can't be emitted once at the trait level — `T` is
+// unresolved. Instead each conformer gets a synthesized, monomorphized
+// override (the body cloned with T→concrete, `self` retyped to the struct),
+// and the existing struct-method + vtable machinery emits it. This is the
+// (b) follow-on from the trait-system gap list.
+// The motivating example: the conformer redeclares the field with the
+// concrete type but supplies NO override — the trait's `get` default
+// body is synthesized onto the struct with T→int.
+pub func test_trait_box_t_default_getter_inherited_unmodified_by_a_conformer = (ref Tester t) {
+	trait Box<T> {
+		var T item
+		func get = (self, out T) {
+			return self.item
+		}
+	}
+
+	struct IntBox: Box<int> {
+		var item = 0
+	}
+
+	func go = (out int) {
+		var b = IntBox()
+		b.item = 99
+		return b.get()
+	}
+
+	Console.write("\{go()}")
+	t.expect_output("99")
+}
+
+pub func test_default_body_with_string_t = (ref Tester t) {
+	trait Box<T> {
+		var T item
+		func get = (self, out T) {
+			return self.item
+		}
+	}
+
+	mv struct StrBox: Box<string> {
+		mv item = ""
+	}
+
+	func go = (out string) {
+		var b = StrBox()
+		b.item = "hi"
+		return b.get()
+	}
+
+	Console.write(go())
+	t.expect_output("hi")
+}
+
+// default body with struct-typed T (exercises generic-struct field access)
+// The doc noted this case depends on the generic-struct-storage fix
+// (now landed): `box.item.field` must return correct values.
+pub func test_default_body_with_struct_typed_t_exercises_generic_struct_field = (ref Tester t) {
+	struct Point {
+		var int x
+		var int y
+	}
+
+	trait Box<T> {
+		var T item
+		func get = (self, out T) {
+			return self.item
+		}
+	}
+
+	struct PtBox: Box<Point> {
+		var item = Point(0, 0)
+	}
+
+	func go = (out int) {
+		var b = PtBox()
+		b.item = Point(31, 42)
+		return b.get().x
+	}
+
+	Console.write("\{go()}")
+	t.expect_output("31")
+}
+
+// two conformers with different type args each synthesize their own override
+pub func test_two_conformers_with_different_type_args_each_synthesize_their = (ref Tester t) {
+	trait Box<T> {
+		var T item
+		func get = (self, out T) {
+			return self.item
+		}
+	}
+
+	struct IB: Box<int> {
+		var item = 0
+	}
+
+	mv struct SB: Box<string> {
+		mv item = ""
+	}
+
+	func go = (out int) {
+		var a = IB()
+		a.item = 7
+		var b = SB()
+		b.item = "ignored"
+		return a.get()
+	}
+
+	Console.write("\{go()}")
+	t.expect_output("7")
+}
+
+// default method dispatched through a trait-typed receiver (vtable)
+// Calling the default through a trait-typed class local must route
+// through the vtable and land on the per-conformer synthesized body.
+pub func test_default_method_dispatched_through_a_trait_typed_receiver_vtable = (ref Tester t) {
+	trait Box<T> {
+		var T item
+		func get = (self, out T) {
+			return self.item
+		}
+	}
+
+	mv struct IB: Box<int> {
+		var item = 0
+	}
+
+	func fetch = (Box v, out int) {
+		return v.get()
+	}
+
+	func go = (out int) {
+		var b = IB()
+		b.item = 55
+		return fetch(b)
+	}
+
+	Console.write("\{go()}")
+	t.expect_output("55")
+}
+
+// `replace` consumes a T arg and stores it — exercises param-type
+// substitution in the synthesized signature.
+pub func test_default_method_taking_a_t_typed_parameter_not_just_returning_t = (ref Tester t) {
+	trait Box<T> {
+		var T item
+		func replace = (ref self, T value) {
+			self.item = value
+			return
+		}
+		func get = (self, out T) {
+			return self.item
+		}
+	}
+
+	struct IB: Box<int> {
+		var item = 0
+	}
+
+	func go = (out int) {
+		var b = IB()
+		b.replace(123)
+		return b.get()
+	}
+
+	Console.write("\{go()}")
+	t.expect_output("123")
+}
+
+// conformer's own override still takes precedence over the trait default
+// The synthesizer must skip a default when the struct already provides
+// a same-named method (regression for the abstract+override path).
+pub func test_conformer_s_own_override_still_takes_precedence_over_the_trait = (ref Tester t) {
+	trait Box<T> {
+		var T item
+		func get = (self, out T) {
+			return self.item
+		}
+	}
+
+	struct IB: Box<int> {
+		var item = 0
+		func get = (self, out int) {
+			return self.item + 1
+		}
+	}
+
+	func go = (out int) {
+		var b = IB()
+		b.item = 40
+		return b.get()
+	}
+
+	Console.write("\{go()}")
+	t.expect_output("41")
+}
+
+// `Greetable<Wrap<int>>` lexes as `Greetable < Wrap < int >>` because the
+// tokenizer greedily matches `>>` (the bitwise-shift operator). The parser
+// must split it back into two closing angles at the generic-close sites.
+pub func test_nested_type_args_in_trait_conformance_greetable_wrap_int = (ref Tester t) {
+	t.expect_error(
+		"trait Greetable<T> {
+		"	func code = (self, out int)
+		"}
+		"
+		"struct Wrap {
+		"	var int inner = 0
+		"}
+		"
+		"mv struct W: Greetable<Wrap<int>> {
+		"	func code = (self, out int) {
+		"		return 9
+		"	}
+		"}
+		"
+		"func code_of = (Greetable v, out int) {
+		"	return v.code()
+		"}
+		"
+		"Console.write(\"\\{code_of(W())}\")",
+		"generic_type_needs_arguments",
+		9,
+	)
+}
+
+// nested type args split `>>` in a value/type context (parse-level)
+// The tokenizer emits `>>` for the two abutting closes; the parser
+// must split it on both the type annotation and the constructor
+// literal. Nested generic instantiation (Box<Box<int>>) is now
+// SUPPORTED (the inner mono is materialized and the substitution
+// carries the flattened name) — the clean compile proves the split
+// worked: an unsplit `>>` would surface as a parse error.
+pub func test_nested_type_args_split_in_a_value_type_context_parse_level = (ref Tester t) {
+	struct Box<T> {
+		pub var T value
+	}
+	var inner = Box<int>(7)
+	var Box<Box<int>> outer = Box<Box<int>>(inner)
+	Console.write("\{outer.value.value}")
+	t.expect_output("7")
+}
+
+// `>>>` lexes as `>>` + `>`; three successive close-angle peels must
+// drain both tokens.
+pub func test_triple_nested_type_args_tree_node_node_int = (ref Tester t) {
+	trait Greetable<T> {
+		func code = (self, out int)
+	}
+
+	struct A {}
+	struct B {}
+	struct C {}
+
+	mv struct Triple: Greetable<List<List<int>>> {
+		func code = (self, out int) {
+			return 3
+		}
+	}
+
+	func code_of = (Greetable v, out int) {
+		return v.code()
+	}
+
+	Console.write("\{code_of(Triple())}")
+	t.expect_output("3")
+}
+
+// `Buffer<int>` closes with a single `>`, then `>> 1` is a real shift.
+pub func test_genuine_shift_operator_still_works_after_a_generic_close = (ref Tester t) {
+	var v = 8
+	var int shifted = v >> 1
+	Console.write("\{shifted}")
+	t.expect_output("4")
+}
+
+// devirtualized call splices the inline body — no call, no vtable walk
+pub func test_devirtualized_call_splices_the_inline_body_no_call_no_vtable = (ref Tester tester) {
+	trait Shape {
+		func area = (self, out int)
+	}
+
+	mv struct Tile: Shape {
+		var int side
+		pub inline func area = (self, out int) {
+			return self.side * self.side
+		}
+	}
+
+	mv struct Rect: Shape {
+		var int w
+		var int h
+		pub inline func area = (self, out int) {
+			return self.w * self.h
+		}
+	}
+
+	func main = () {
+		var Shape t = Tile(7)
+		Console.write("\{t.area()}")
+	}
+	main()
+	tester.expect_output("49")
+}
+
+pub func test_runtime_devirtualized_and_vtable_dispatched_inline_calls_agree = (ref Tester tester) {
+	trait Shape {
+		func area = (self, out int)
+	}
+
+	mv struct Tile: Shape {
+		var int side
+		pub inline func area = (self, out int) {
+			return self.side * self.side
+		}
+	}
+
+	mv struct Rect: Shape {
+		var int w
+		var int h
+		pub inline func area = (self, out int) {
+			return self.w * self.h
+		}
+	}
+
+	var Shape t = Tile(7)
+	var Shape u = Tile(9)
+	Console.write("\{t.area()} \{u.area()}")
+	var Shape r = Rect(2, 5)
+	Console.write("\{r.area()}")
+	var Shape p = Tile(3)
+	p = Rect(3, 4)
+	Console.write("\{p.area()}")
+	tester.expect_output("49 811012")
+}
+
+pub func test_runtime_inline_method_through_a_trait_param_dispatches = (ref Tester t) {
+	trait Shape {
+		func area = (self, out int)
+	}
+
+	mv struct Tile: Shape {
+		var int side
+		pub inline func area = (self, out int) {
+			return self.side * self.side
+		}
+	}
+
+	mv struct Rect: Shape {
+		var int w
+		var int h
+		pub inline func area = (self, out int) {
+			return self.w * self.h
+		}
+	}
+
+	func report = (Shape s, out int) {
+		return s.area()
+	}
+	Console.write("\{report(Tile(6))} \{report(Rect(2, 3))}")
+	t.expect_output("36 6")
+}
+
+pub func test_trait_local_initialized_from_a_value_struct_conformer_runs = (ref Tester t) {
+	trait Rule {
+		func test = (self, string line, out bool)
+	}
+	struct HeadingV: Rule {
+		pub func test = (self, string line, out bool) {
+			return line.at_or(0, ' ') == '#'
+		}
+	}
+	struct QuoteV: Rule {
+		pub func test = (self, string line, out bool) {
+			return line.at_or(0, ' ') == '>'
+		}
+	}
+	mv struct HeadingC: Rule {
+		pub func test = (self, string line, out bool) {
+			return line.at_or(0, ' ') == '#'
+		}
+	}
+
+	func test = () {
+		var Rule r = HeadingV()
+		if r.test("# h") {
+			Console.write_line("heading")
+		} else {
+			Console.write_line("other")
+		}
+	}
+	test()
+	t.expect_output("heading\n")
+}
+
+pub func test_same_conformer_reassignment_stays_legal = (ref Tester t) {
+	trait Rule {
+		func test = (self, string line, out bool)
+	}
+	struct HeadingV: Rule {
+		pub func test = (self, string line, out bool) {
+			return line.at_or(0, ' ') == '#'
+		}
+	}
+	struct QuoteV: Rule {
+		pub func test = (self, string line, out bool) {
+			return line.at_or(0, ' ') == '>'
+		}
+	}
+	mv struct HeadingC: Rule {
+		pub func test = (self, string line, out bool) {
+			return line.at_or(0, ' ') == '#'
+		}
+	}
+
+	func test = () {
+		var Rule r = HeadingV()
+		r = HeadingV()
+		if r.test("# h") {
+			Console.write_line("heading")
+		}
+	}
+	test()
+	t.expect_output("heading\n")
+}
+
+pub func test_cross_conformer_reassignment_re_boxes = (ref Tester t) {
+	trait Rule {
+		func test = (self, string line, out bool)
+	}
+	struct HeadingV: Rule {
+		pub func test = (self, string line, out bool) {
+			return line.at_or(0, ' ') == '#'
+		}
+	}
+	struct QuoteV: Rule {
+		pub func test = (self, string line, out bool) {
+			return line.at_or(0, ' ') == '>'
+		}
+	}
+	mv struct HeadingC: Rule {
+		pub func test = (self, string line, out bool) {
+			return line.at_or(0, ' ') == '#'
+		}
+	}
+
+	func test = () {
+		var Rule r = HeadingV()
+		if r.test("# h") {
+			Console.write_line("heading")
+		}
+		r = QuoteV()
+		if r.test("> q") {
+			Console.write_line("quote")
+		}
+	}
+	test()
+	t.expect_output("heading\nquote\n")
+}
+
+pub func test_reassignment_from_an_unknown_conformer_value_stores_the_handle = (ref Tester t) {
+	trait Rule {
+		func test = (self, string line, out bool)
+	}
+	struct HeadingV: Rule {
+		pub func test = (self, string line, out bool) {
+			return line.at_or(0, ' ') == '#'
+		}
+	}
+	struct QuoteV: Rule {
+		pub func test = (self, string line, out bool) {
+			return line.at_or(0, ' ') == '>'
+		}
+	}
+	mv struct HeadingC: Rule {
+		pub func test = (self, string line, out bool) {
+			return line.at_or(0, ' ') == '#'
+		}
+	}
+
+	func pick = (out Rule) {
+		return HeadingC()
+	}
+	func test = () {
+		var Rule r = HeadingV()
+		r = pick()
+		if r.test("# h") {
+			Console.write_line("heading")
+		}
+	}
+	test()
+	t.expect_output("heading\n")
+}
+
+pub func test_a_class_instance_stores_into_a_formerly_value_struct_slot = (ref Tester t) {
+	trait Rule {
+		func test = (self, string line, out bool)
+	}
+	struct HeadingV: Rule {
+		pub func test = (self, string line, out bool) {
+			return line.at_or(0, ' ') == '#'
+		}
+	}
+	struct QuoteV: Rule {
+		pub func test = (self, string line, out bool) {
+			return line.at_or(0, ' ') == '>'
+		}
+	}
+	mv struct HeadingC: Rule {
+		pub func test = (self, string line, out bool) {
+			return line.at_or(0, ' ') == '#'
+		}
+	}
+
+	func test = () {
+		var Rule r = HeadingV()
+		r = HeadingC()
+		if r.test("# h") {
+			Console.write_line("heading")
+		}
+	}
+	test()
+	t.expect_output("heading\n")
+}
+
+// a value-struct conformer crosses a call boundary as a bare parameter
+pub func test_a_value_struct_conformer_crosses_a_call_boundary_as_a_bare = (ref Tester t) {
+	trait Rule {
+		func test = (self, string line, out bool)
+	}
+	struct HeadingV: Rule {
+		pub func test = (self, string line, out bool) {
+			return line.at_or(0, ' ') == '#'
+		}
+	}
+	struct QuoteV: Rule {
+		pub func test = (self, string line, out bool) {
+			return line.at_or(0, ' ') == '>'
+		}
+	}
+	mv struct HeadingC: Rule {
+		pub func test = (self, string line, out bool) {
+			return line.at_or(0, ' ') == '#'
+		}
+	}
+
+	func try_rule = (Rule rule, string line, out bool) => rule.test(line)
+	func test = () {
+		var Rule r = HeadingV()
+		const bool b = try_rule(r, "# h")
+		if b {
+			Console.write_line("heading")
+		}
+		const bool c = try_rule(HeadingV(), "# h")
+		if c {
+			Console.write_line("direct")
+		}
+	}
+	test()
+	t.expect_output("heading\ndirect\n")
+}
+
+pub func test_a_moved_value_struct_local_boxes_into_a_trait_typed_list = (ref Tester t) {
+	trait Rule {
+		func test = (self, string line, out bool)
+	}
+	struct HeadingV: Rule {
+		pub func test = (self, string line, out bool) {
+			return line.at_or(0, ' ') == '#'
+		}
+	}
+	struct QuoteV: Rule {
+		pub func test = (self, string line, out bool) {
+			return line.at_or(0, ' ') == '>'
+		}
+	}
+	mv struct HeadingC: Rule {
+		pub func test = (self, string line, out bool) {
+			return line.at_or(0, ' ') == '#'
+		}
+	}
+
+	func test = () {
+		var rules = List<Rule>()
+		var h = HeadingV()
+		rules.push(mv h)
+		rules.push(QuoteV())
+		var i = 0
+		while i < rules.length {
+			if rules.at(i).test("# h") {
+				Console.write_line("heading")
+			}
+			if rules.at(i).test("> q") {
+				Console.write_line("quote")
+			}
+			i = i + 1
+		}
+	}
+	test()
+	t.expect_output("heading\nquote\n")
+}
+
+pub func test_a_moved_value_struct_local_boxes_into_a_mv_trait_parameter = (ref Tester t) {
+	trait Rule {
+		func test = (self, string line, out bool)
+	}
+	struct HeadingV: Rule {
+		pub func test = (self, string line, out bool) {
+			return line.at_or(0, ' ') == '#'
+		}
+	}
+	struct QuoteV: Rule {
+		pub func test = (self, string line, out bool) {
+			return line.at_or(0, ' ') == '>'
+		}
+	}
+	mv struct HeadingC: Rule {
+		pub func test = (self, string line, out bool) {
+			return line.at_or(0, ' ') == '#'
+		}
+	}
+
+	func take = (mv Rule rule) {
+		if rule.test("# h") {
+			Console.write_line("heading")
+		}
+	}
+	func test = () {
+		var h = HeadingV()
+		take(mv h)
+	}
+	test()
+	t.expect_output("heading\n")
+}
+
+// a value-struct conformer returned from a trait-typed function boxes
+pub func test_a_value_struct_conformer_returned_from_a_trait_typed_function = (ref Tester t) {
+	trait Rule {
+		func test = (self, string line, out bool)
+	}
+	struct HeadingV: Rule {
+		pub func test = (self, string line, out bool) {
+			return line.at_or(0, ' ') == '#'
+		}
+	}
+	struct QuoteV: Rule {
+		pub func test = (self, string line, out bool) {
+			return line.at_or(0, ' ') == '>'
+		}
+	}
+	mv struct HeadingC: Rule {
+		pub func test = (self, string line, out bool) {
+			return line.at_or(0, ' ') == '#'
+		}
+	}
+
+	func pick = (out Rule) {
+		return HeadingV()
+	}
+	func test = () {
+		var Rule r = pick()
+		if r.test("# h") {
+			Console.write_line("heading")
+		}
+	}
+	test()
+	t.expect_output("heading\n")
+}
+
+pub func test_a_trait_handle_cannot_be_copied_spell_the_mv = (ref Tester t) {
+	t.expect_error(
+		"trait Rule {
+		"	func test = (self, string line, out bool)
+		"}
+		"struct HeadingV : Rule {
+		"	pub func test = (self, string line, out bool) {
+		"		return line.at_or(0, ' ') == '#'
+		"	}
+		"}
+		"struct QuoteV : Rule {
+		"	pub func test = (self, string line, out bool) {
+		"		return line.at_or(0, ' ') == '>'
+		"	}
+		"}
+		"mv struct HeadingC : Rule {
+		"	pub func test = (self, string line, out bool) {
+		"		return line.at_or(0, ' ') == '#'
+		"	}
+		"}
+		"
+		"func test = () {
+		"	var Rule a = HeadingV()
+		"	var Rule b = a
+		"}
+		"test()",
+		"cannot_copy_owning_value",
+		22,
+	)
+}
+
+pub func test_a_moved_handle_is_invalid_in_the_donor_afterwards = (ref Tester t) {
+	t.expect_error(
+		"trait Rule {
+		"	func test = (self, string line, out bool)
+		"}
+		"struct HeadingV : Rule {
+		"	pub func test = (self, string line, out bool) {
+		"		return line.at_or(0, ' ') == '#'
+		"	}
+		"}
+		"struct QuoteV : Rule {
+		"	pub func test = (self, string line, out bool) {
+		"		return line.at_or(0, ' ') == '>'
+		"	}
+		"}
+		"mv struct HeadingC : Rule {
+		"	pub func test = (self, string line, out bool) {
+		"		return line.at_or(0, ' ') == '#'
+		"	}
+		"}
+		"
+		"func test = () {
+		"	var Rule a = HeadingV()
+		"	var Rule b = mv a
+		"	if a.test(\"# h\") {
+		"		Console.write_line(\"heading\")
+		"	}
+		"}
+		"test()",
+		"use_after_mv",
+		23,
+	)
+}
+
+pub func test_trait_local_declaration_the_box_owns_the_transferred_string = (ref Tester t) {
+	trait Speaker {
+		func speak = (self, out string)
+	}
+	mv struct Named: Speaker {
+		pub mv string name
+		pub func speak = (self, out string) {
+			return "spoke"
+		}
+	}
+
+	func test = () {
+		var n = Named("hi")
+		var Speaker s = mv n
+		if s.speak() == "spoke" {
+			Console.write_line("ok")
+		}
+	}
+	test()
+	t.expect_output("ok\n")
+}
+
+pub func test_mv_trait_parameter = (ref Tester t) {
+	trait Speaker {
+		func speak = (self, out string)
+	}
+	mv struct Named: Speaker {
+		pub mv string name
+		pub func speak = (self, out string) {
+			return "spoke"
+		}
+	}
+
+	func take = (mv Speaker s) {
+		if s.speak() == "spoke" {
+			Console.write_line("ok")
+		}
+	}
+	func test = () {
+		var n = Named("hi")
+		take(mv n)
+	}
+	test()
+	t.expect_output("ok\n")
+}
+
+pub func test_trait_typed_list_push = (ref Tester t) {
+	trait Speaker {
+		func speak = (self, out string)
+	}
+	mv struct Named: Speaker {
+		pub mv string name
+		pub func speak = (self, out string) {
+			return "spoke"
+		}
+	}
+
+	func test = () {
+		var l = List<Speaker>()
+		var n = Named("hi")
+		l.push(mv n)
+		Console.write_line("ok")
+	}
+	test()
+	t.expect_output("ok\n")
+}
+
+pub func test_trait_typed_return = (ref Tester t) {
+	trait Speaker {
+		func speak = (self, out string)
+	}
+	mv struct Named: Speaker {
+		pub mv string name
+		pub func speak = (self, out string) {
+			return "spoke"
+		}
+	}
+
+	func pick = (out Speaker) {
+		return Named("hi")
+	}
+	func test = () {
+		var Speaker s = pick()
+		if s.speak() == "spoke" {
+			Console.write_line("ok")
+		}
+	}
+	test()
+	t.expect_output("ok\n")
+}

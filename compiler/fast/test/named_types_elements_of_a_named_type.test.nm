@@ -1,0 +1,109 @@
+import System
+import System::Test
+
+type Month = uint8: self >= 1 && self <= 12
+type Name = string: self.length > 0
+type Share = float: self >= 0.0 && self <= 1.0
+
+enum Event {
+	case on(Month m, int k)
+	case off
+}
+mv struct Year {
+	mv List<Month> months
+	var Month[3] fixed
+}
+struct Pair<T> {
+	var T a
+	var T b
+}
+func quarter = (Month m, out int) {
+	return (m as int - 1) / 3 + 1
+}
+func both = (out [Month, int]) {
+	return [7, 2]
+}
+func total = (List<Month> ms, out int) {
+	var t = 0
+	for m of ms {
+		t += quarter(m)
+	}
+	return t
+}
+func first_of<T> = (List<T> xs, T other, out T) {
+	return xs.at_or(0, other)
+}
+func describe = (Event e, out string) {
+	match e {
+		case .on(m, k) {
+			return "on \{quarter(m)} \{k}"
+		}
+		case .off {
+			return "off"
+		}
+	}
+}
+
+func program = () {
+	var ms = List<Month>()
+	for n of [12, 1, 40, 7] {
+		const m = Month.check(n)
+		if m != null {
+			ms.push(m)
+		}
+	}
+	Console.write("\{ms.length} \{total(ms)} \{ms.at_or(0, 1)} ")
+	ms.sort()
+	for m of ms {
+		Console.write("\{m},")
+	}
+	ms.set_or_panic(0, 5)
+	if ms.length > 1 {
+		ms.set(1, 6)
+	}
+	Console.write(" \{ms.at_or_panic(0)} \{ms.contains(6)} \{ms.index_of(12)} \{first_of(ms, 3)} ")
+	const copy = ms.copy()
+	Console.write("\{copy.length} \{copy.at_or_null(9) ?? 2} \{ms.pop()} ")
+	const [m, k] = both()
+	Console.write("\{quarter(m)} \{k} \{describe(.on(4, 9))} \{describe(.off)} ")
+	var by = Map<Month, string>()
+	by.set(3, "mar")
+	Console.write("\{by.get_or(3, "none")} \{by.get_or(4, "none")} ")
+	var hs = Map<string, Month>()
+	hs.set("a", 8)
+	Console.write("\{hs.get_or("a", 1)} \{hs.get_or("b", 1)} ")
+	var set = Set<Month>()
+	set.add(3)
+	set.add(3)
+	Console.write("\{set.length} ")
+	const Month[] arr = [3, 4]
+	var sum = 0
+	for a of arr {
+		sum += quarter(a)
+	}
+	Console.write("\{sum} \{arr.at(1)} ")
+	var ns = List<Name>()
+	ns.push("abc")
+	ns.push("de")
+	for n of ns {
+		Console.write("\{n.length}\{n}")
+	}
+	var os = List<Month?>()
+	os.push(null)
+	os.push(4)
+	for o of os {
+		Console.write(" \{o ?? 9}")
+	}
+	const p = Pair<Month>(3, 4)
+	Console.write(" \{quarter(p.b)} ")
+	const y = Year(mv ms, [1, 2, 3])
+	Console.write("\{y.months.length} \{y.fixed.at(2)} ")
+	var fs = List<Share>()
+	fs.push(0.5)
+	Console.write("\{fs.at_or(0, 1.0)}")
+}
+
+pub func test_elements_of_a_named_type = (ref Tester tester) {
+	tester.expect_output("3 8 12 1,7,12, 5 true 2 5 3 2 12 3 2 on 2 9 off mar none 8 1 1 3 4 3abc2de 9 4 2 2 3 0.5")
+	program()
+}

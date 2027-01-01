@@ -1,0 +1,194 @@
+import System
+import System::Test
+
+pub func test_a_range_over_linkedlist_length_discharges_at_s_bound = (ref Tester t) {
+	var ll = LinkedList<int>()
+	ll.add(1)
+	for i of 0..ll.length() {
+		Console.write(ll.at(i).to_string())
+	}
+	t.expect_output("1")
+}
+
+pub func test_a_guard_on_a_user_method_with_the_contract_discharges_at_s_bound = (ref Tester t) {
+	t.expect_compiles(
+		"mv struct Bag {
+		"	mv List<int> items
+		"	func how_many = (self, out int: out == self.items.length) {
+		"		return self.items.length
+		"	}
+		"	func at = (self, int i: i >= 0 && i < self.items.length, out int) {
+		"		return self.items.at(i)
+		"	}
+		"}
+		"
+		"func show = (Bag b) {
+		"	if b.how_many() > 0 {
+		"		Console.write(b.at(0).to_string())
+		"	}
+		"}",
+	)
+}
+
+pub func test_the_same_method_without_the_contract_proves_nothing = (ref Tester t) {
+	t.expect_error(
+		"mv struct Bag {
+		"	mv List<int> items
+		"	func how_many = (self, out int) {
+		"		return self.items.length
+		"	}
+		"	func at = (self, int i: i >= 0 && i < self.items.length, out int) {
+		"		return self.items.at(i)
+		"	}
+		"}
+		"
+		"func show = (Bag b) {
+		"	if b.how_many() > 0 {
+		"		Console.write(b.at(0).to_string())
+		"	}
+		"}",
+		"parameter_constraint_not_verified",
+		13,
+	)
+}
+
+pub func test_the_body_must_return_the_declared_field = (ref Tester t) {
+	t.expect_error(
+		"struct Pen {
+		"	var count = 0
+		"	var other = 3
+		"	func length = (self, out int: out == self.count) {
+		"		return self.other
+		"	}
+		"}",
+		"return_constraint_not_verified",
+		5,
+	)
+}
+
+pub func test_index_loops_over_length_run = (ref Tester tester) {
+	var ll = LinkedList<int>()
+	ll.add(4)
+	ll.add(5)
+	for i of 0..ll.length() {
+		Console.write("\{ll.at(i)} ")
+	}
+	var t = Tree<int>()
+	t.add(6)
+	for i of 0..t.length() {
+		Console.write("\{t.at(i)}")
+	}
+	tester.expect_output("4 5 6")
+}
+
+pub func test_user_function = (ref Tester t) {
+	mv struct Rec {
+		mv string name
+	}
+
+	func make = (out Array<Rec>) {
+		return [Rec("a" + "1"), Rec("b" + "2")]
+	}
+
+	mv struct Holder {
+		mv Array<Rec> xs
+		func items = (self, out Array<Rec>) {
+			return self.xs.copy()
+		}
+		func items_ref = (self, ref out Array<Rec>) {
+			return self.xs
+		}
+	}
+
+	func main = () {
+		var xs = make()
+		Console.write_line(xs.at_or(1, Rec("-")).name)
+	}
+	main()
+	t.expect_output("b2\n")
+}
+
+pub func test_user_method = (ref Tester t) {
+	mv struct Rec {
+		mv string name
+	}
+
+	func make = (out Array<Rec>) {
+		return [Rec("a" + "1"), Rec("b" + "2")]
+	}
+
+	mv struct Holder {
+		mv Array<Rec> xs
+		func items = (self, out Array<Rec>) {
+			return self.xs.copy()
+		}
+		func items_ref = (self, ref out Array<Rec>) {
+			return self.xs
+		}
+	}
+
+	func main = () {
+		var h = Holder([Rec("c" + "3")])
+		var xs = h.items()
+		Console.write_line(xs.at_or(0, Rec("-")).name)
+	}
+	main()
+	t.expect_output("c3\n")
+}
+
+pub func test_ref_out_borrow = (ref Tester t) {
+	mv struct Rec {
+		mv string name
+	}
+
+	func make = (out Array<Rec>) {
+		return [Rec("a" + "1"), Rec("b" + "2")]
+	}
+
+	mv struct Holder {
+		mv Array<Rec> xs
+		func items = (self, out Array<Rec>) {
+			return self.xs.copy()
+		}
+		func items_ref = (self, ref out Array<Rec>) {
+			return self.xs
+		}
+	}
+
+	func main = () {
+		var h = Holder([Rec("d" + "4")])
+		const ys = h.items_ref()
+		Console.write_line(ys.at_or(0, Rec("-")).name)
+	}
+	main()
+	t.expect_output("d4\n")
+}
+
+pub func test_list_to_array = (ref Tester t) {
+	mv struct Rec {
+		mv string name
+	}
+
+	func make = (out Array<Rec>) {
+		return [Rec("a" + "1"), Rec("b" + "2")]
+	}
+
+	mv struct Holder {
+		mv Array<Rec> xs
+		func items = (self, out Array<Rec>) {
+			return self.xs.copy()
+		}
+		func items_ref = (self, ref out Array<Rec>) {
+			return self.xs
+		}
+	}
+
+	func main = () {
+		var l = List<Rec>()
+		l.push(Rec("e" + "5"))
+		var zs = l.to_array()
+		Console.write_line(zs.at_or(0, Rec("-")).name)
+	}
+	main()
+	t.expect_output("e5\n")
+}

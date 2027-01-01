@@ -1,0 +1,106 @@
+import System
+import System::Test
+
+pub func test_declare_if_fuses_into_cmp_cset_with_no_branch = (ref Tester t) {
+	t.expect_compiles(
+		"import System
+		"
+		"func carries = (uint64 a, uint64 b, out uint64) {
+		"	var uint64 p_mc = 0
+		"	if a < b {
+		"		p_mc = 1
+		"	}
+		"	return p_mc
+		"}
+		"pub func main = () {}",
+	)
+}
+
+pub func test_signed_operands_take_the_signed_condition_code = (ref Tester t) {
+	t.expect_compiles(
+		"import System
+		"
+		"func sc = (int a, int b, out int) {
+		"	var f = 0
+		"	if a < b {
+		"		f = 1
+		"	}
+		"	return f
+		"}
+		"pub func main = () {}",
+	)
+}
+
+pub func test_negated_comparisons_emit_the_inverted_cset = (ref Tester t) {
+	t.expect_compiles(
+		"import System
+		"
+		"func neg = (uint64 a, uint64 b, out uint64) {
+		"	var uint64 f = 0
+		"	if !(a < b) {
+		"		f = 1
+		"	}
+		"	return f
+		"}
+		"pub func main = () {}",
+	)
+}
+
+pub func test_compound_conditions_keep_their_branches = (ref Tester t) {
+	t.expect_compiles(
+		"import System
+		"
+		"func both = (uint64 a, uint64 b, out uint64) {
+		"	var uint64 f = 0
+		"	if a != 0 && b != 0 {
+		"		f = 1
+		"	}
+		"	return f
+		"}
+		"pub func main = () {}",
+	)
+}
+
+pub func test_behavioral_fused_flags_print_exact_results = (ref Tester t) {
+	func carries = (uint64 a, uint64 b, out uint64) {
+		var uint64 p_mc = 0
+		if a < b {
+			p_mc = 1
+		}
+		var uint64 p_lo_c = 0
+		if a == 7 {
+			p_lo_c = 1
+		}
+		return p_mc * 10 + p_lo_c
+	}
+
+	func main = () {
+		Console.write(carries(3, 9).to_string())
+		Console.write("\n")
+		Console.write(carries(9, 3).to_string())
+		Console.write("\n")
+		Console.write(carries(7, 7).to_string())
+		Console.write("\n")
+	}
+	main()
+	t.expect_output("10\n0\n1\n")
+}
+
+// A condition that reads the flag itself is a clamp, not a flag write: the
+// register-home fuse skipped the literal-0 store, so `n < 1` read an
+// uninitialized register. Called through a function value so inlining (which
+// folds the constant) can't hide the out-of-line body.
+pub func test_a_clamp_on_the_flag_itself_keeps_its_initializer = (ref Tester t) {
+	func clamp_div = (out int) {
+		var n = 0
+		if n < 1 { n = 1 }
+		return 10 / n
+	}
+
+	func main = () {
+		var f = clamp_div
+		Console.write("\{f()}")
+	}
+	main()
+	t.expect_output("10")
+}

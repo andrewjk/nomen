@@ -1,0 +1,22 @@
+import System
+import System::Test
+
+func hammer = (Channel<uint64> ch) {
+	while true {
+		ch.send(1)
+		const _ = ch.receive()
+	}
+}
+
+var sink = Channel<uint64>()
+
+func program = () {
+	Thread(hammer(sink)).detach()
+	Time.sleep_ms(5)
+	Console.write_line("main done")
+}
+
+pub func test_main_s_exit_does_not_free_a_global_a_running_daemon_uses = (ref Tester t) {
+	t.expect_output("main done\n")
+	program()
+}

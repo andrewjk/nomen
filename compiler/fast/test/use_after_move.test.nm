@@ -1,0 +1,379 @@
+import System
+import System::Test
+
+pub func test_passing_class_to_two_mv_functions = (ref Tester t) {
+	t.expect_error(
+		"mv struct Box {
+		"	var int value
+		"}
+		"func take = (mv Box b) {
+		"}
+		"var Box a = Box(42)
+		"take(mv a)
+		"take(mv a)",
+		"use_after_mv",
+		8,
+	)
+}
+
+pub func test_use_of_a_variable_moved_before_a_branch_errors_inside_the_branch = (ref Tester t) {
+	t.expect_error(
+		"mv struct Box {
+		"	var int value
+		"}
+		"func take = (mv Box b) {
+		"}
+		"var Box a = Box(42)
+		"take(mv a)
+		"if true {
+		"	take(mv a)
+		"}",
+		"use_after_mv",
+		9,
+	)
+}
+
+// a move under an always-true condition moves the variable after the branch
+pub func test_a_move_under_an_always_true_condition_moves_the_variable_after = (ref Tester t) {
+	t.expect_error(
+		"mv struct Box {
+		"	var int value
+		"}
+		"func take = (mv Box b) {
+		"}
+		"var Box a = Box(42)
+		"if true {
+		"	take(mv a)
+		"}
+		"take(mv a)",
+		"use_after_mv",
+		10,
+	)
+}
+
+pub func test_a_move_on_one_arm_of_a_runtime_branch_rejects_a_later_use = (ref Tester t) {
+	t.expect_error(
+		"mv struct Box {
+		"	var int value
+		"}
+		"func take = (mv Box b) {
+		"}
+		"var Box a = Box(42)
+		"var bool flag = a.value > 0
+		"if flag {
+		"	take(mv a)
+		"}
+		"take(mv a)",
+		"use_after_mv",
+		11,
+	)
+}
+
+pub func test_a_move_in_both_arms_moves_the_variable_after_the_branch = (ref Tester t) {
+	t.expect_error(
+		"mv struct Box {
+		"	var int value
+		"}
+		"func take = (mv Box b) {
+		"}
+		"var Box a = Box(42)
+		"var bool flag = a.value > 0
+		"if flag {
+		"	take(mv a)
+		"} else {
+		"	take(mv a)
+		"}
+		"take(mv a)",
+		"use_after_mv",
+		13,
+	)
+}
+
+// re-initializing in both arms un-moves the variable after the branch
+pub func test_re_initializing_in_both_arms_un_moves_the_variable_after_the = (ref Tester t) {
+	mv struct Box {
+		var int value
+	}
+	func take = (mv Box b) {
+	}
+	var a = Box(42)
+	var bool flag = a.value > 0
+	take(mv a)
+	if flag {
+		a = Box(1)
+	} else {
+		a = Box(2)
+	}
+	Console.write("\{a.value}")
+	t.expect_output("1")
+}
+
+pub func test_a_move_in_a_while_body_moves_the_variable_after_the_loop = (ref Tester t) {
+	t.expect_error(
+		"mv struct Box {
+		"	var int value
+		"}
+		"func take = (mv Box b) {
+		"}
+		"var Box a = Box(42)
+		"var int n = 3
+		"while n > 0 {
+		"	take(mv a)
+		"	n = n - 1
+		"}
+		"Console.write(\"\\{a.value}\")",
+		"use_after_mv",
+		9,
+	)
+}
+
+// re-initializing in a while body keeps the variable valid after the loop
+pub func test_re_initializing_in_a_while_body_keeps_the_variable_valid_after = (ref Tester t) {
+	mv struct Box {
+		var int value
+	}
+	func take = (mv Box b) {
+	}
+	var a = Box(42)
+	var n = 3
+	while n > 0 {
+		take(mv a)
+		a = Box(n)
+		n = n - 1
+	}
+	Console.write("\{a.value}")
+	t.expect_output("1")
+}
+
+pub func test_a_move_in_a_for_body_moves_the_variable_after_the_loop = (ref Tester t) {
+	t.expect_error(
+		"mv struct Box {
+		"	var int value
+		"}
+		"func take = (mv Box b) {
+		"}
+		"var Box a = Box(42)
+		"for i of 0 .. 2 {
+		"	take(mv a)
+		"}
+		"Console.write(\"\\{a.value}\")",
+		"use_after_mv",
+		8,
+	)
+}
+
+pub func test_a_move_in_both_match_arms_moves_the_variable_after_the_match = (ref Tester t) {
+	t.expect_error(
+		"enum State {
+		"	case idle
+		"	case busy
+		"}
+		"mv struct Box {
+		"	var int value
+		"}
+		"func take = (mv Box b) {
+		"}
+		"var Box a = Box(42)
+		"var State s = .idle
+		"match s {
+		"	case .idle { take(mv a) }
+		"	case .busy { take(mv a) }
+		"}
+		"Console.write(\"\\{a.value}\")",
+		"use_after_mv",
+		16,
+	)
+}
+
+pub func test_a_move_in_every_switch_arm_moves_the_variable_after_the_switch = (ref Tester t) {
+	t.expect_error(
+		"mv struct Box {
+		"	var int value
+		"}
+		"func take = (mv Box b) {
+		"}
+		"var Box a = Box(42)
+		"var int n = 1
+		"switch {
+		"	case n > 0 {
+		"		take(mv a)
+		"	}
+		"	case n < 0 {
+		"		take(mv a)
+		"	}
+		"	case _ {
+		"		take(mv a)
+		"	}
+		"}
+		"Console.write(\"\\{a.value}\")",
+		"use_after_mv",
+		19,
+	)
+}
+
+pub func test_a_switch_without_else_rejects_a_use_after_an_arm_s_move = (ref Tester t) {
+	t.expect_error(
+		"mv struct Box {
+		"	var int value
+		"}
+		"func take = (mv Box b) {
+		"}
+		"var Box a = Box(42)
+		"var int n = 1
+		"switch {
+		"	case n > 0 {
+		"		take(mv a)
+		"	}
+		"	case n < 0 {
+		"		take(mv a)
+		"	}
+		"}
+		"Console.write(\"\\{a.value}\")",
+		"use_after_mv",
+		16,
+	)
+}
+
+pub func test_a_body_local_declaration_s_move_does_not_persist_past_the_loop = (ref Tester t) {
+	mv struct Box {
+		var int value
+	}
+	func take = (mv Box b) {
+	}
+	var i = 0
+	while i < 2; i += 1 {
+		var o = Box(i)
+		take(mv o)
+	}
+	for o of 0 .. 2 {
+		Console.write("\{o}")
+	}
+	t.expect_output("01")
+}
+
+pub func test_an_arm_local_shadow_s_move_does_not_move_the_enclosing_variable = (ref Tester t) {
+	mv struct Box {
+		var int value
+	}
+	func take = (mv Box b) {
+	}
+	var o = Box(42)
+	var bool flag = o.value > 0
+	if flag {
+		var o = Box(1)
+		take(mv o)
+	} else {
+		var o = Box(2)
+		take(mv o)
+	}
+	Console.write("\{o.value}")
+	t.expect_output("42")
+}
+
+pub func test_class_field_mutation_after_mv = (ref Tester t) {
+	t.expect_error(
+		"mv struct Box {
+		"	var int value
+		"}
+		"func take = (mv Box b) {
+		"}
+		"var Box a = Box(42)
+		"take(mv a)
+		"a.value = 10",
+		"use_after_mv",
+		8,
+	)
+}
+
+pub func test_class_used_as_struct_init_after_mv = (ref Tester t) {
+	t.expect_error(
+		"mv struct Box {
+		"	var int value
+		"}
+		"mv struct Holder {
+		"	mv Box content
+		"}
+		"func take = (mv Box b) {
+		"}
+		"var Box a = Box(42)
+		"take(mv a)
+		"var Holder h = Holder(mv a)",
+		"use_after_mv",
+		11,
+	)
+}
+
+pub func test_reading_class_after_mv_into_struct = (ref Tester t) {
+	t.expect_error(
+		"mv struct Box {
+		"	var int value
+		"}
+		"mv struct Holder {
+		"	mv Box content
+		"}
+		"var Box a = Box(42)
+		"var Holder h = Holder(mv a)
+		"Console.write(\"\\{a.value}\")",
+		"use_after_mv",
+		9,
+	)
+}
+
+pub func test_reading_class_field_after_mv_to_function = (ref Tester t) {
+	t.expect_error(
+		"mv struct Box {
+		"	var int value
+		"}
+		"func take = (mv Box b) {
+		"}
+		"var Box a = Box(42)
+		"take(mv a)
+		"Console.write(\"\\{a.value}\")",
+		"use_after_mv",
+		8,
+	)
+}
+
+pub func test_mv_then_use_different_variable_still_works = (ref Tester t) {
+	mv struct Box {
+		var int value
+	}
+	var a = Box(1)
+	var b = Box(2)
+	func take = (mv Box x) {
+	}
+	take(mv a)
+	Console.write("\{b.value}")
+	t.expect_output("2")
+}
+
+pub func test_mv_into_struct_then_use_other_fields_still_works = (ref Tester t) {
+	mv struct Box {
+		var int value
+	}
+	mv struct Holder {
+		var int id
+		mv Box content
+	}
+	var b = Box(99)
+	var h = Holder(1, mv b)
+	Console.write("\{h.id}")
+	t.expect_output("1")
+}
+
+pub func test_unused_mv_class_param_with_owned_field_is_reclaimed = (ref Tester t) {
+	mv struct Box {
+		var int value
+	}
+	mv struct Holder {
+		mv Box c
+	}
+	var a = Box(1)
+	var h = Holder(mv Box(2))
+	func take = (mv Holder x) {
+		var z = 1
+	}
+	take(mv h)
+	Console.write("\{a.value}")
+	t.expect_output("1")
+}

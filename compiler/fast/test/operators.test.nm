@@ -1,0 +1,179 @@
+import System
+import System::Test
+
+pub func test_a_method_on_an_operator_s_result = (ref Tester t) {
+	struct Gap: Stringable {
+		var int size
+
+		func #op_add = (self, Gap other, out Gap) => Gap(self.size + other.size)
+
+		func #op_sub = (self, Gap other, out Gap) => Gap(self.size - other.size)
+
+		func #op_sub = (self, int steps, out Gap) => Gap(self.size - steps * 10)
+
+		func doubled = (self, out int) => self.size * 2
+	}
+
+	func main = () {
+		const a = Gap(7)
+		const b = Gap(3)
+		Console.write_line("\{a + b} \{a - b} \{a - 1}")
+		Console.write_line("\{(a + b).doubled()} \{((a - b)).doubled()} \{(a - 1).size}")
+	}
+	main()
+	t.expect_output("Gap(size=10) Gap(size=4) Gap(size=-3)\n20 8 -3\n")
+}
+
+pub func test_add_operator_on_struct = (ref Tester t) {
+	struct Point {
+		var int x
+		var int y
+		pub func #op_add = (self, Point other, out Point) {
+			return Point(self.x + other.x, self.y + other.y)
+		}
+	}
+	const p1 = Point(1, 2)
+	const p2 = Point(3, 4)
+	const p3 = p1 + p2
+	Console.write("\{p3.x} \{p3.y}")
+	t.expect_output("4 6")
+}
+
+pub func test_multiply_operator_on_struct = (ref Tester t) {
+	struct Point {
+		var int x
+		var int y
+		pub func #op_mul = (self, int scalar, out Point) {
+			return Point(self.x * scalar, self.y * scalar)
+		}
+	}
+	const p1 = Point(2, 3)
+	const p2 = p1 * 4
+	Console.write("\{p2.x} \{p2.y}")
+	t.expect_output("8 12")
+}
+
+// A call operand clobbers the ABI's indirect-result register (x8), so
+// the aarch64 operator call must re-establish its own result sret
+// buffer after operand evaluation — otherwise the operator writes its
+// result into the operand call's temp (the `p + mk(...)` corruption).
+pub func test_operator_with_call_operands = (ref Tester t) {
+	struct Point {
+		var int x
+		var int y
+		pub func #op_add = (self, Point other, out Point) {
+			return Point(self.x + other.x, self.y + other.y)
+		}
+	}
+
+	func mk = (int x, int y, out Point) {
+		return Point(x, y)
+	}
+
+	var p = mk(1, 2)
+	var q = p + mk(10, 20)
+	var r = mk(100, 200) + mk(1000, 2000)
+	Console.write("\{q.x} \{q.y} \{r.x} \{r.y}")
+	t.expect_output("11 22 1100 2200")
+}
+
+pub func test_compound_operator_with_a_call_operand = (ref Tester t) {
+	struct Point {
+		var int x
+		var int y
+		pub func #op_add = (self, Point other, out Point) {
+			return Point(self.x + other.x, self.y + other.y)
+		}
+	}
+
+	func mk = (int x, int y, out Point) {
+		return Point(x, y)
+	}
+
+	var p = mk(1, 2)
+	p += mk(10, 20)
+	Console.write("\{p.x} \{p.y}")
+	t.expect_output("11 22")
+}
+
+pub func test_struct_routes_to_op_mod = (ref Tester t) {
+	struct Point {
+		var int x
+		var int y
+		pub func #op_mod = (self, Point other: other.x != 0 && other.y != 0, out Point) {
+			return Point(self.x % other.x, self.y % other.y)
+		}
+	}
+	var p1 = Point(10, 17)
+	var p2 = Point(3, 5)
+	p1 %= p2
+	Console.write("\{p1.x} \{p1.y}")
+	t.expect_output("1 2")
+}
+
+pub func test_struct_routes_to_op_add = (ref Tester t) {
+	struct Point {
+		var int x
+		var int y
+		pub func #op_add = (self, Point other, out Point) {
+			return Point(self.x + other.x, self.y + other.y)
+		}
+	}
+	var p1 = Point(1, 2)
+	var p2 = Point(10, 20)
+	p1 += p2
+	Console.write("\{p1.x} \{p1.y}")
+	t.expect_output("11 22")
+}
+
+pub func test_scalar_and = (ref Tester t) {
+	var x = 10
+	x /= 3
+	Console.write("\{x} ")
+	var y = 17
+	y %= 5
+	Console.write(y.to_string())
+	t.expect_output("3 2")
+}
+
+// The literal initializer's store must not be elided when the
+// assignment reads the slot back (`var float f = 7.5` followed by
+// `f = f / 2.5` / `f /= 2.5` used to divide the uninitialized slot).
+pub func test_scalar_float_after_a_literal_initializer = (ref Tester t) {
+	var f = 7.5
+	f = f / 2.5
+	Console.write("\{f} ")
+	var g = 7.5
+	g /= 2.5
+	Console.write("\{g}")
+	t.expect_output("3.0 3.0")
+}
+
+// AArch64 has no scalar remainder instruction and C has no `%` on
+// doubles, so both backs lower a float remainder to the libm `fmod`
+// (truncated semantics — the sign follows the dividend, like the
+// integer `%`).
+pub func test_scalar_float_and_lower_to_fmod = (ref Tester t) {
+	var float a = 17.5 % 5.0
+	Console.write("\{a} ")
+	var f = 17.5
+	f %= 5.0
+	Console.write("\{f} ")
+	var b = -17.5
+	var c = 5.0
+	Console.write("\{b % c} \{(-b) % c}")
+	t.expect_output("2.5 2.5 -2.5 2.5")
+}
+
+// `fmod` is a call, so it is excluded from the call-free float
+// expression tree; the operand evaluation must still spill safely
+// around call-bearing operands and nested trees.
+pub func test_float_with_call_operands_and_nesting = (ref Tester t) {
+	func half = (float v, out float) { return v / 2.0 }
+	var float a = half(17.5) % 5.0
+	var float b = 17.5 % half(5.0)
+	var float c = (17.5 % 5.0) + 1.0
+	var float d = 10.0 / (17.5 % 5.0)
+	Console.write("\{a} \{b} \{c} \{d}")
+	t.expect_output("3.75 0.0 3.5 4.0")
+}

@@ -1,0 +1,28 @@
+import System
+import System::Test
+
+struct Point {
+	var x = 1
+}
+
+mv struct Pool<T> {
+	mv items = List<T>()
+	var count = 0
+}
+
+func program = () {
+	points.items.push(Point())
+	points.count += 1
+	numbers.push(4)
+	names.set("a", 2)
+	Console.write_line("\{points.items.length} \{points.count} \{numbers.length} \{names.length}")
+}
+
+pub var points = Pool<Point>()
+pub var numbers = List<int>()
+pub var names = Map<string, int>()
+
+pub func test_a_global_of_a_generic_type_is_known_above_its_declaration = (ref Tester t) {
+	t.expect_output("1 1 1 1\n")
+	program()
+}

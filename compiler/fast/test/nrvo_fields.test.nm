@@ -1,0 +1,143 @@
+import System
+import System::Test
+
+pub func test_a_tree_builder_writes_its_node_in_the_caller_s_buffer = (ref Tester t) {
+	mv struct Node {
+		var value = 0
+		var leaf = false
+		mv Box<Node>? left = null
+		mv Box<Node>? right = null
+	}
+
+	func make = (int depth, out Node) {
+		if depth <= 0 {
+			var node = Node()
+			node.value = 1
+			node.leaf = true
+			return node
+		}
+		var node = Node()
+		node.left = Box<Node>(make(depth - 1))
+		node.right = Box<Node>(make(depth - 1))
+		return node
+	}
+
+	func sum = (ref Box<Node>? node, out int) {
+		if node == null {
+			return 0
+		}
+		if node.leaf {
+			return node.value
+		}
+		return sum(ref node.left) + sum(ref node.right)
+	}
+
+	func main = () {
+		var tree = Box<Node>(make(4))
+		Console.write("\{sum(ref tree)}")
+	}
+	main()
+	t.expect_output("16")
+}
+
+pub func test_field_reads_see_the_earlier_field_writes = (ref Tester t) {
+	struct Pair {
+		var a = 0
+		var b = 0
+	}
+
+	func make = (int n, out Pair) {
+		var p = Pair()
+		p.a = n
+		p.b = p.a * 2
+		return p
+	}
+
+	func main = () {
+		const p = make(3)
+		Console.write("\{p.a} \{p.b}")
+	}
+	main()
+	t.expect_output("3 6")
+}
+
+pub func test_a_struct_parameter_keeps_the_copying_return = (ref Tester t) {
+	struct Pair {
+		var a = 0
+		var b = 0
+	}
+
+	func swap = (Pair q, out Pair) {
+		var p = Pair()
+		p.a = q.b
+		p.b = q.a
+		return p
+	}
+
+	func main = () {
+		var p = Pair()
+		p.a = 1
+		p.b = 2
+		p = swap (p)
+		Console.write("\{p.a} \{p.b}")
+	}
+	main()
+	t.expect_output("2 1")
+}
+
+pub func test_a_shadowing_declaration_keeps_the_copying_return = (ref Tester t) {
+	struct Pair {
+		var a = 0
+		var b = 0
+	}
+
+	func make = (bool inner, out Pair) {
+		var p = Pair()
+		p.a = 5
+		if inner {
+			var p = Pair()
+			p.b = 7
+			return p
+		}
+		p.b = 9
+		return p
+	}
+
+	func main = () {
+		const x = make(true)
+		const y = make(false)
+		Console.write("\{x.a}\{x.b} \{y.a}\{y.b}")
+	}
+	main()
+	t.expect_output("07 59")
+}
+
+pub func test_a_loop_that_may_skip_the_return_keeps_the_copying_return = (ref Tester t) {
+	mv struct Holder {
+		var n = 0
+		mv Box<Holder>? next = null
+	}
+
+	func make = (int limit, out Holder) {
+		var i = 0
+		while i < 5; i += 1 {
+			var h = Holder()
+			h.n = i
+			if i < limit {
+				continue
+			}
+			return h
+		}
+		var h = Holder()
+		h.n = 99
+		return h
+	}
+
+	func main = () {
+		const a = make(2)
+		const b = make(9)
+		Console.write("\{a.n} \{b.n}")
+	}
+	main()
+	t.expect_output("2 99")
+}

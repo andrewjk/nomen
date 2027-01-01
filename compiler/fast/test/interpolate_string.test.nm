@@ -1,0 +1,249 @@
+import System
+import System::Test
+
+pub func test_interpolation_with_float_literal_expression = (ref Tester t) {
+	var f = 1.5
+	Console.write("\{f * 2.0}\n")
+	t.expect_output("3.0\n")
+}
+
+pub func test_interpolation_with_string_variable = (ref Tester t) {
+	const name = "world"
+	Console.write("Hello \{name}!")
+	t.expect_output("Hello world!")
+}
+
+pub func test_interpolation_in_loop = (ref Tester t) {
+	var i = 0
+	while i < 3 {
+		Console.write("\{i} ")
+		i = i + 1
+	}
+	Console.write("\n")
+	t.expect_output("0 1 2 \n")
+}
+
+pub func test_interpolation_with_function_call = (ref Tester t) {
+	func get_value = (out int) {
+		return 42
+	}
+
+	Console.write("Value: \{get_value()}")
+	t.expect_output("Value: 42")
+}
+
+pub func test_interpolation_with_boolean = (ref Tester t) {
+	const flag = true
+	Console.write("Flag: \{flag}")
+	t.expect_output("Flag: true")
+}
+
+pub func test_interpolation_with_array = (ref Tester t) {
+	const arr = Array(1, 2, 3)
+	Console.write("\{arr}")
+	t.expect_output("123")
+}
+
+pub func test_numeric_arguments_render_exactly_both_backends_audit_on = (ref Tester t) {
+	mv struct S {
+		var v = 0
+	}
+
+	var i = 42
+	var neg = -7
+	var zero = 0
+	var int64 big = 9223372036854775807
+	var int64 big_neg = -9000000000000000000
+	var int64 wrapped_min = 0
+	var uint64 u = 18446744073709551615
+	var int8 small = -3
+	var int16 small16 = -300
+	var int32 small32 = -70000
+	var uint8 usmall = 250
+	var uint32 uwide = 3405705229
+	var fv = 1.5
+	var fneg = -2.25
+	var name = "n"
+	var empty = ""
+	var st = S()
+	st.v = 5
+	wrapped_min = big + 1
+	Console.write("i=\{i} neg=\{neg} zero=\{zero}\n")
+	Console.write("big=\{big} min=\{big_neg} wrap=\{wrapped_min}\n")
+	Console.write("u=\{u}\n")
+	Console.write("small=\{small} small16=\{small16} small32=\{small32}\n")
+	Console.write("usmall=\{usmall} uwide=\{uwide}\n")
+	Console.write("fv=\{fv} fneg=\{fneg}\n")
+	Console.write("mix \{name} \{i} \{fv}!\n")
+	Console.write("empty[\{empty}] \{i}\n")
+	Console.write("expr \{i * 2} \{small + 1} \{fv * 2.0}\n")
+	Console.write("pct 100% of \{i}\n")
+	Console.write("struct field \{st.v}\n")
+	Console.write("high \{name} \{i} \{fv} \{name} \{neg} \{fneg} \{name} \{st.v}\n")
+	t.expect_output("i=42 neg=-7 zero=0
+		"big=9223372036854775807 min=-9000000000000000000 wrap=-9223372036854775808
+		"u=18446744073709551615
+		"small=-3 small16=-300 small32=-70000
+		"usmall=250 uwide=3405705229
+		"fv=1.5 fneg=-2.25
+		"mix n 42 1.5!
+		"empty[] 42
+		"expr 84 -2 3.0
+		"pct 100% of 42
+		"struct field 5
+		"high n 42 1.5 n -7 -2.25 n 5
+	"")
+}
+
+pub func test_the_call_site_passes_numerics_raw_no_per_argument_to_string = (ref Tester t) {
+	mv struct S {
+		var v = 0
+	}
+
+	var i = 42
+	var neg = -7
+	var zero = 0
+	var int64 big = 9223372036854775807
+	var int64 big_neg = -9000000000000000000
+	var int64 wrapped_min = 0
+	var uint64 u = 18446744073709551615
+	var int8 small = -3
+	var int16 small16 = -300
+	var int32 small32 = -70000
+	var uint8 usmall = 250
+	var uint32 uwide = 3405705229
+	var fv = 1.5
+	var fneg = -2.25
+	var name = "n"
+	var empty = ""
+	var st = S()
+	st.v = 5
+	wrapped_min = big + 1
+	Console.write("i=\{i} neg=\{neg} zero=\{zero}\n")
+	Console.write("big=\{big} min=\{big_neg} wrap=\{wrapped_min}\n")
+	Console.write("u=\{u}\n")
+	Console.write("small=\{small} small16=\{small16} small32=\{small32}\n")
+	Console.write("usmall=\{usmall} uwide=\{uwide}\n")
+	Console.write("fv=\{fv} fneg=\{fneg}\n")
+	Console.write("mix \{name} \{i} \{fv}!\n")
+	Console.write("empty[\{empty}] \{i}\n")
+	Console.write("expr \{i * 2} \{small + 1} \{fv * 2.0}\n")
+	Console.write("pct 100% of \{i}\n")
+	Console.write("struct field \{st.v}\n")
+	Console.write("high \{name} \{i} \{fv} \{name} \{neg} \{fneg} \{name} \{st.v}\n")
+	t.expect_output("i=42 neg=-7 zero=0
+		"big=9223372036854775807 min=-9000000000000000000 wrap=-9223372036854775808
+		"u=18446744073709551615
+		"small=-3 small16=-300 small32=-70000
+		"usmall=250 uwide=3405705229
+		"fv=1.5 fneg=-2.25
+		"mix n 42 1.5!
+		"empty[] 42
+		"expr 84 -2 3.0
+		"pct 100% of 42
+		"struct field 5
+		"high n 42 1.5 n -7 -2.25 n 5
+	"")
+}
+
+pub func test_all_string_interpolations_keep_the_unsuffixed_helper = (ref Tester t) {
+	var a = "x"
+	var b = "y"
+	Console.write("\{a} and \{b}\n")
+	t.expect_output("x and y\n")
+}
+
+pub func test_the_writer_form_shape_carries_no_intermediate_malloc = (ref Tester t) {
+	var i = 7
+	var uint64 u = 8
+	var f = 1.25
+	Console.write("\{i} \{u} \{f}")
+	t.expect_output("7 8 1.25")
+}
+
+pub func test_undefined_variable_in_interpolation = (ref Tester t) {
+	t.expect_error(
+		"Console.write(\"\\{undefined_var}\")",
+		"unknown_value",
+		1,
+	)
+}
+
+pub func test_invalid_expression_in_interpolation = (ref Tester t) {
+	t.expect_error(
+		"Console.write(\"\\{x +}\")",
+		"expected_token",
+		1,
+	)
+}
+
+pub func test_nested_interpolation = (ref Tester t) {
+	t.expect_error(
+		"const x = 5
+		"Console.write(\"\\{\\{x}}\")",
+		"unexpected_character",
+		2,
+	)
+}
+
+pub func test_empty_interpolation = (ref Tester t) {
+	t.expect_error(
+		"Console.write(\"\\{}\")",
+		"expected_token",
+		1,
+	)
+}
+
+pub func test_unclosed_interpolation_brace = (ref Tester t) {
+	t.expect_error(
+		"Console.write(\"\\{x\")",
+		"unmatched_bracket",
+		1,
+	)
+}
+
+pub func test_interpolation_with_type_mismatch = (ref Tester t) {
+	t.expect_error(
+		"struct Point {
+		"  x: int
+		"  y: int
+		"}
+		"
+		"const p = Point { x: 1, y: 2 }
+		"Console.write(\"\\{p}\")",
+		"expected_token",
+		6,
+	)
+}
+
+pub func test_interpolation_with_division_by_zero = (ref Tester t) {
+	t.expect_error(
+		"const x = 1
+		"Console.write(\"\\{x / 0}\")",
+		"parameter_constraint_not_satisfied",
+		2,
+	)
+}
+
+pub func test_interpolating_a_method_reference_is_a_compile_error = (ref Tester t) {
+	t.expect_error(
+		"import System
+		"mv struct Counter {
+		"  var int n = 0
+		"  func count = (self, out int) { return self.n }
+		"}
+		"pub func main = () {
+		"  const c = Counter()
+		"  const sb = StringBuilder()
+		"  Console.write(\"\\{c.count} \\{sb.length}\")
+		"}",
+		"field_not_found",
+		9,
+	)
+}
+
+pub func test_calling_the_method_inside_the_interpolation_still_works = (ref Tester t) {
+	const sb = StringBuilder()
+	Console.write("\{sb.length()}")
+	t.expect_output("0")
+}

@@ -1,0 +1,99 @@
+import System
+import System::Test
+
+pub func test_sleeping_coroutines_share_one_worker = (ref Tester t) {
+	func nap = (out int) {
+		Time.sleep_ms(200)
+		return 1
+	}
+
+	func main = () {
+		Task.set_pool_size(1)
+		const start = Time.now_ms()
+		var total = 0
+		async {
+			var a = Coroutine(nap()).start()
+			var b = Coroutine(nap()).start()
+			var c = Coroutine(nap()).start()
+			var d = Coroutine(nap()).start()
+			total = (a.result() !! 0) + (b.result() !! 0) + (c.result() !! 0) + (d.result() !! 0)
+		}
+		const took = Time.now_ms() - start
+		if took < 600 {
+			Console.write_line("\{total} naps overlapped")
+		}
+		if took >= 600 {
+			Console.write_line("\{total} naps ran one after another (\{took} ms)")
+		}
+	}
+	main()
+	t.expect_output("4 naps overlapped\n")
+}
+
+pub func test_a_nursery_timeout_cuts_a_long_sleep_short = (ref Tester t) {
+	func long_nap = () {
+		Time.sleep_ms(5000)
+	}
+
+	func main = () {
+		const start = Time.now_ms()
+		async(timeout = 50) {
+			Coroutine(long_nap()).start()
+			Thread(long_nap()).start()
+		}
+		const took = Time.now_ms() - start
+		if took < 2000 {
+			Console.write_line("woke early")
+		}
+		if took >= 2000 {
+			Console.write_line("slept \{took} ms")
+		}
+	}
+	main()
+	t.expect_output("woke early\n")
+}
+
+pub func test_many_sleepers_and_timed_receives_woken_early_or_timing_out = (ref Tester t) {
+	func sleeper = (int k, Channel<int> results) {
+		Time.sleep_ms((k * 13 % 40 + 1) as uint64)
+		results.send(3)
+	}
+
+	func waiter = (Channel<int> ch, int ms, Channel<int> results) {
+		match ch.receive_for(ms) {
+			case .ok(v) -> results.send(1)
+			case .fail(e) -> results.send(2)
+		}
+	}
+
+	func main = () {
+		var results = Channel<int>()
+		var pings = Channel<int>()
+		var silent = Channel<int>()
+		async {
+			for k of 0..300 {
+				Coroutine(sleeper(k, results)).start()
+				Coroutine(waiter(pings, 10000, results)).start()
+				Coroutine(waiter(silent, 20 + k % 30, results)).start()
+			}
+			Time.sleep_ms(50)
+			for k of 0..300 {
+				pings.send(k)
+			}
+		}
+		var woken = 0
+		var timed_out = 0
+		var slept = 0
+		for k of 0..900 {
+			const r = results.receive() !! 0
+			switch {
+				case r == 1 -> woken += 1
+				case r == 2 -> timed_out += 1
+				case r == 3 -> slept += 1
+			}
+		}
+		Console.write_line("\{woken} \{timed_out} \{slept}")
+	}
+	main()
+	t.expect_output("300 300 300\n")
+}

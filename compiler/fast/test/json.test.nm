@@ -1,0 +1,205 @@
+import System
+import System::Test
+
+pub func test_serialize_quotes_a_plain_string = (ref Tester t) {
+	t.expect_error(
+		"const string s = Json.serialize(\"hello\")
+		"Console.write(s)",
+		"unknown_value",
+		1,
+	)
+}
+
+pub func test_serialize_escapes_special_characters = (ref Tester t) {
+	t.expect_error(
+		"const string s = Json.serialize(\"a\\\"b\\nc\")
+		"Console.write(s)",
+		"unknown_value",
+		1,
+	)
+}
+
+pub func test_deserialize_a_json_string_literal = (ref Tester t) {
+	t.expect_error(
+		"const string s = Json.deserialize(\"\\\"world\\\"\")
+		"Console.write(s)",
+		"unknown_value",
+		1,
+	)
+}
+
+pub func test_deserialize_unescapes_sequences = (ref Tester t) {
+	t.expect_error(
+		"const string s = Json.deserialize(\"\\\"tab\\there\\\"\")
+		"Console.write(s)",
+		"unknown_value",
+		1,
+	)
+}
+
+pub func test_round_trip_serialize_then_deserialize = (ref Tester t) {
+	t.expect_error(
+		"const string j = Json.serialize(\"nomen\")
+		"const string r = Json.deserialize(j)
+		"Console.write(r)",
+		"unknown_value",
+		1,
+	)
+}
+
+pub func test_int_to_string_and_int_parse_round_trip = (ref Tester t) {
+	var n = 42
+	const string j = n.to_string()
+	const int v = int.parse(j)
+	Console.write(j)
+	Console.write("|")
+	Console.write(v.to_string())
+	t.expect_output("42|42")
+}
+
+pub func test_int_parse_parses_a_number_literal = (ref Tester t) {
+	const int v = int.parse("123")
+	Console.write(v.to_string())
+	t.expect_output("123")
+}
+
+pub func test_parse_and_stringify_an_array = (ref Tester t) {
+	t.expect_error(
+		"var string src = \"[1, true, \\\"hi\\\", null]\"
+		"var JsonTree tree = JsonTree()
+		"var int n = Json.parse(src, ref tree)
+		"Console.write(Json.stringify(ref tree, n))",
+		"unknown_type",
+		2,
+	)
+}
+
+pub func test_parse_and_stringify_an_object = (ref Tester t) {
+	t.expect_error(
+		"var string src = \"{\\\"type\\\": \\\"Feature\\\", \\\"count\\\": 42}\"
+		"var JsonTree tree = JsonTree()
+		"var int n = Json.parse(src, ref tree)
+		"Console.write(Json.stringify(ref tree, n))",
+		"unknown_type",
+		2,
+	)
+}
+
+pub func test_parse_nested_geojson_like_structure = (ref Tester t) {
+	t.expect_error(
+		"var string src = \"{\\\"name\\\": \\\"a\\\", \\\"coords\\\": [[1, 2], [3, 4]]}\"
+		"var JsonTree tree = JsonTree()
+		"var int n = Json.parse(src, ref tree)
+		"Console.write(Json.stringify(ref tree, n))",
+		"unknown_type",
+		2,
+	)
+}
+
+// re-parsing the same tree with a new document replaces its content
+pub func test_re_parsing_the_same_tree_with_a_new_document_replaces_its = (ref Tester t) {
+	t.expect_error(
+		"var string first = \"{\\\"a\\\": 1}\"
+		"var string second = \"[9, \\\"eight\\\"]\"
+		"var JsonTree tree = JsonTree()
+		"var int r1 = Json.parse(first, ref tree)
+		"var string s1 = Json.stringify(ref tree, r1)
+		"var int r2 = Json.parse(second, ref tree)
+		"var string s2 = Json.stringify(ref tree, r2)
+		"Console.write(\"\\{s1}|\\{s2}\")",
+		"unknown_type",
+		3,
+	)
+}
+
+pub func test_take_text_stores_the_builder_s_buffer_the_builder_resets_after = (ref Tester t) {
+	t.expect_error(
+		"var JsonTree tree = JsonTree()
+		"var int n = tree.alloc_node()
+		"tree.set_kind(n, 3)
+		"var sb = StringBuilder()
+		"sb.append_string(\"hello\")
+		"tree.take_text(n, ref sb)
+		"Console.write(tree.get_text(n))
+		"Console.write(\"|\")
+		"sb.append_string(\"more\")
+		"Console.write(sb.to_string())",
+		"unknown_type",
+		1,
+	)
+}
+
+pub func test_get_text_view_reads_the_node_s_text_without_an_owning_copy = (ref Tester t) {
+	t.expect_error(
+		"var JsonTree tree = JsonTree()
+		"var int n = tree.alloc_node()
+		"tree.set_kind(n, 3)
+		"var sb = StringBuilder()
+		"sb.append_string(\"payload\")
+		"tree.take_text(n, ref sb)
+		"view v = tree.get_text_view(n)
+		"var sb2 = StringBuilder()
+		"sb2.append_string_view(v)
+		"Console.write(sb2.to_string())
+		"Console.write(\"|\")
+		"Console.write(v.length.to_string())
+		"Console.write(\"|\")
+		"Console.write(tree.get_text(n))",
+		"unknown_type",
+		1,
+	)
+}
+
+// a node without installed text reads as the empty string (the null seed)
+pub func test_a_node_without_installed_text_reads_as_the_empty_string_the = (ref Tester t) {
+	t.expect_error(
+		"var JsonTree tree = JsonTree()
+		"var int n = tree.alloc_node()
+		"tree.set_kind(n, 2)
+		"Console.write(\"[\"+tree.get_text(n)+\"]\")
+		"var view v = tree.get_text_view(n)
+		"Console.write(\"[\")
+		"Console.write(v.length.to_string())
+		"Console.write(\"]\")
+		"var int s = Json.parse(\"[7]\", ref tree)
+		"tree.set_kind(s, 3)
+		"Console.write(\"[\"+tree.get_text(s)+\"]\")",
+		"unknown_type",
+		1,
+	)
+}
+
+pub func test_stringify_writes_parsed_number_values = (ref Tester t) {
+	t.expect_error(
+		"var tree = JsonTree()
+		"const r = Json.parse(\"[1, -2, 3.50, -12.5e+3, 1e3, 12345678901234567890, -0]\", ref tree)
+		"Console.write(Json.stringify(ref tree, r))
+		"Console.write(\"\\n\")
+		"const first = tree.get_child(r)
+		"const second = tree.get_next(first)
+		"const third = tree.get_next(second)
+		"Console.write(\"\\{tree.is_integer(first)} \\{tree.get_int(second)} \\{tree.get_number(third)} \\{tree.get_text(third)}\\n\")
+		"var built = JsonTree()
+		"const n = built.alloc_node()
+		"built.set_kind(n, 2)
+		"built.set_text(n, \"42\")
+		"Console.write(Json.stringify(ref built, n))
+		"built.set_number(n, 0.25)
+		"Console.write(\" \\{Json.stringify(ref built, n)}\\n\")",
+		"function_not_found",
+		1,
+	)
+}
+
+pub func test_get_member_finds_an_object_s_value_by_key = (ref Tester t) {
+	t.expect_error(
+		"var tree = JsonTree()
+		"const r = Json.parse(\"{\\\"id\\\": 7, \\\"name\\\": \\\"x\\\", \\\"i\\\": [1], \\\"id\\\": 8}\", ref tree)
+		"const id = tree.get_member(r, \"id\")
+		"const arr = tree.get_member(r, \"i\")
+		"Console.write(\"\\{tree.get_int(id)} \\{tree.get_text(tree.get_member(r, \"name\"))} \\{tree.get_kind(arr)}\")
+		"Console.write(\" \\{tree.get_member(r, \"nope\")} \\{tree.get_member(r, \"na\")} \\{tree.get_member(arr, \"id\")}\\n\")",
+		"function_not_found",
+		1,
+	)
+}

@@ -18,6 +18,41 @@ fs.writeFileSync(
 );
 fs.copyFileSync(path.join(here, "core/System/Memory.nm"), path.join(to, "System/Memory.nm"));
 
+// What `nomen test` can expect here, and not in the current compiler.
+{
+	const file = path.join(to, "System/Test/Test.nm");
+	const text = fs.readFileSync(file, "utf8");
+	const place = text.indexOf("	/**\n	 * Expect `source` not to compile");
+	const more = fs.readFileSync(path.join(here, "library/tester.nm"), "utf8");
+	const changed = (text.slice(0, place) + more + text.slice(place))
+		.replace(
+			"	internal var expects_panic = false\n",
+			"	internal var expects_panic = false\n	/**\n	 * Whether the current test said it would end the program (internal).\n	 **/\n	internal var expects_exit = false\n",
+		)
+		.replace(
+			"		self.expects_panic = false\n",
+			"		self.expects_panic = false\n		self.expects_exit = false\n",
+		)
+		.replace(
+			"		if self.passed == 0 && ",
+			'		if self.expects_exit {\n			self.fail("expected the program to end, but the test reached its end")\n		}\n		if self.passed == 0 && ',
+		)
+		.replace('"\\\\nomen|done|"', '"\\n\\\\nomen|done|"')
+		.replace(
+			"expect_error = (ref self {}, string source, string message)",
+			"expect_error = (ref self {}, string source, string message, int line = 0)",
+		)
+		.replace(
+			'	 *	t.expect_error("const n = missing", "unknown_value")\n	 **/',
+			`	 *	t.expect_error("const n = missing", "unknown_value")
+	 *
+	 * A source with imports of its own is a whole file, and is compiled by itself. With \`line\`, the error also has to be
+	 * on that line of the source.
+	 **/`,
+		);
+	fs.writeFileSync(file, changed);
+}
+
 /** The index after the bracket that closes the one before `at`. */
 function close(text, at, open, shut) {
 	let depth = 1;

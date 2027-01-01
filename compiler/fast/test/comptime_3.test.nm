@@ -1,0 +1,938 @@
+import System
+import System::Test
+
+// a member loop nested in a generated struct expands against its own binding
+// Nested `#for` (the stage-6 residual): a member loop inside a generated
+// type's body — or a body loop inside another loop's arm — is left for its
+// OWN expansion. The outer rewrite rewrites only the nested loop's iterable
+// (it may reference the outer binding, `META.info(#t).fields`) and stamps
+// the enclosing bindings on it; the inner expansion folds inner templates
+// against the inner binding and outer references through the stamped stack.
+pub func test_a_member_loop_nested_in_a_generated_struct_expands_against_its = (ref Tester t) {
+	t.expect_error(
+		"struct Base {
+		"	var width = 0
+		"}
+		"#for w of META.info(Base).fields {
+		"	mv struct S_#{w.name} {
+		"		#for f of META.info(Base).fields {
+		"			var #{f.name} = 0
+		"		}
+		"	}
+		"}
+		"pub func main = () {
+		"	var s = S_width()
+		"	Console.write_line(\"ok\")
+		"}",
+		"function_not_found",
+		12,
+	)
+}
+
+pub func test_an_inner_arm_composes_with_the_outer_binding_stack = (ref Tester t) {
+	t.expect_error(
+		"struct Base {
+		"	var width = 0
+		"}
+		"#for w of META.info(Base).fields {
+		"	mv struct S_#{w.name} {
+		"		#for f of META.info(Base).fields {
+		"			var #{f.name} = 0
+		"			pub func describe_#{f.name} = (self, out string) {
+		"				return w.name + \"/\" + f.name
+		"			}
+		"		}
+		"	}
+		"}
+		"pub func main = () {
+		"	var s = S_width()
+		"	Console.write_line(s.describe_width())
+		"}",
+		"function_not_found",
+		15,
+	)
+}
+
+pub func test_a_nested_loop_s_iterable_may_reference_the_outer_binding = (ref Tester t) {
+	t.expect_error(
+		"@entity
+		"struct User {
+		"	var id = 0
+		"}
+		"#for t of META.types_with(\"entity\") {
+		"	mv struct Mirror_#{t.name} {
+		"		#for f of META.info(#t).fields {
+		"			var #{f.name} = 0
+		"		}
+		"	}
+		"}
+		"pub func main = () {
+		"	var m = Mirror_User()
+		"	Console.write_line(\"ok\")
+		"}",
+		"function_not_found",
+		13,
+	)
+}
+
+pub func test_a_generated_enum_s_nested_case_loop_composes_both_bindings = (ref Tester t) {
+	t.expect_error(
+		"enum Shape {
+		"	case line
+		"	case circle
+		"}
+		"#for w of [\"a\", \"b\"] {
+		"	enum E_#{w} {
+		"		#for c of META.info(Shape).cases {
+		"			case #{c.name}_#{w}
+		"		}
+		"	}
+		"}
+		"pub func main = () {
+		"	var e = E_a.line_a
+		"	Console.write_line(\"ok\")
+		"}",
+		"unknown_value",
+		13,
+	)
+}
+
+pub func test_body_scope_nesting_composes_the_value_bindings = (ref Tester t) {
+	#for w of ["a", "b"] {
+		#for i of 0..2 {
+			if #w == "a" && #i == 0 {
+				Console.write_line("first")
+			}
+		}
+	}
+	t.expect_output("first\n")
+}
+
+pub func test_an_interpolated_comptime_if_condition_folds_the_live_arm = (ref Tester t) {
+	t.expect_error(
+		"import System
+		"
+		"		struct Point {
+		"			var int x = 0
+		"		}
+		"		func probe = () {
+		"			#for field of META.info(Point).fields {
+		"				if \"field_\\{field.name}\" == \"field_x\" {
+		"					Console.write_line(field.name)
+		"				} else {
+		"					this_dead_arm_must_not_check()
+		"				}
+		"			}
+		"		}",
+		"function_not_found",
+		11,
+	)
+}
+
+pub func test_error_takes_a_meta_comptime_message_at_file_scope = (ref Tester t) {
+	t.expect_error(
+		"import System
+		"
+		"		#error \"reflecting over \\{META.info(Point).field_count} fields\"
+		"		struct Point {
+		"			var int x = 0
+		"		}",
+		"user_error",
+		3,
+	)
+}
+
+pub func test_error_still_takes_a_plain_literal = (ref Tester t) {
+	t.expect_error(
+		"import System
+		"#error \"plain message\"",
+		"user_error",
+		2,
+	)
+}
+
+// ---------------------------------------------------------------------------
+// Declaration + specialization
+// ---------------------------------------------------------------------------
+pub func test_type_t_over_a_builtin_t_is_the_zero_value = (ref Tester t) {
+	func zero = (type T, out T) {
+		var x = T()
+		return x
+	}
+	func main = () {
+		Console.write_line("\{zero(int)}")
+		Console.write_line("\{zero(bool)}")
+	}
+	main()
+	t.expect_output("0\nfalse\n")
+}
+
+// type T over a struct: the constructor runs, the signature drops the param
+pub func test_type_t_over_a_struct_the_constructor_runs_the_signature_drops = (ref Tester t) {
+	struct Point {
+		var x = 0
+		var y = 0
+	}
+	func zero = (type T, out T) {
+		var x = T()
+		return x
+	}
+	func main = () {
+		var p = zero(Point)
+		Console.write_line("\{p.x},\{p.y}")
+	}
+	main()
+	t.expect_output("0,0\n")
+}
+
+pub func test_the_t_type_spelling_is_retired_naming_the_type_t_fix = (ref Tester t) {
+	t.expect_error(
+		"import System
+		"
+		"		func zero_b = (T: type, out T) {
+		"			var T x = T()
+		"			return x
+		"		}
+		"		pub func main = () {
+		"			Console.write_line(\"\\{zero_b(int)}\")
+		"		}",
+		"expected_type_default",
+		3,
+	)
+}
+
+pub func test_specializations_memoize_one_clone_per_distinct_type = (ref Tester t) {
+	t.expect_compiles(
+		"import System
+		"
+		"		struct Point {
+		"			var int x = 0
+		"		}
+		"		func zero = (type T, out T) {
+		"			var T x = T()
+		"			return x
+		"		}
+		"		pub func main = () {
+		"			var a = zero(Point)
+		"			var b = zero(Point)
+		"			var c = zero(int)
+		"		}",
+	)
+}
+
+pub func test_an_unspecialized_type_param_function_defers_like_any_generic = (ref Tester t) {
+	t.expect_compiles(
+		"import System
+		"
+		"		func never_called = (type T, out int) {
+		"			var T x = T()
+		"			return 0
+		"		}",
+	)
+}
+
+pub func test_a_type_param_composes_with_runtime_params = (ref Tester t) {
+	struct Point {
+		var int x
+		var int y
+	}
+	func scaled = (type T, T base, int k, out T) {
+		var out_v = base
+		#for field of META.info(T).fields {
+			field.set(out_v, field.get(base) * k)
+		}
+		return out_v
+	}
+	func main = () {
+		var p = scaled(Point, Point(2, 5), 3)
+		Console.write_line("\{p.x},\{p.y}")
+	}
+	main()
+	t.expect_output("6,15\n")
+}
+
+// ---------------------------------------------------------------------------
+// Composition with reflection (the point of stage 4)
+// ---------------------------------------------------------------------------
+pub func test_meta_info_t_for_compose_inside_a_type_param_function = (ref Tester t) {
+	mv struct Sample {
+		var count = 0
+		mv label = ""
+	}
+	func sample_value = (type T, mv out T) {
+		var x = T()
+		return x
+	}
+	func describe = (type T, out string) {
+		var s = META.info(T).name + "("
+		var first = true
+		#for field of META.info(T).fields {
+			if !first {
+				s = s + ", "
+			}
+			first = false
+			s = s + field.name + "=" + field.get(sample_value(T)).to_string()
+		}
+		s = s + ")"
+		return s
+	}
+	func main = () {
+		Console.write_line(describe(Sample))
+	}
+	main()
+	t.expect_output("Sample(count=0, label=)\n")
+}
+
+// comptime dispatch on the bound type folds — the dead arm is never checked
+pub func test_comptime_dispatch_on_the_bound_type_folds_the_dead_arm_is_never = (ref Tester t) {
+	func probe = (type T, out string) {
+		if META.is_struct(T) {
+			// Dead for every argument this program passes — a call to a
+			// function that does not exist must never surface.
+			return struct_path(T)
+		} else {
+			return "builtin:" + META.name(T)
+		}
+	}
+	func main = () {
+		Console.write_line(probe(int))
+	}
+	main()
+	t.expect_output("builtin:int\n")
+}
+
+pub func test_forwarding_a_type_param_passes_through_two_generic_levels = (ref Tester t) {
+	func inner = (type U, out string) {
+		return META.info(U).name
+	}
+	func outer<T> = (T value, out string) {
+		return inner(T) + " <- " + META.info(T).name
+	}
+	func main = () {
+		Console.write_line(outer(1))
+	}
+	main()
+	t.expect_output("int <- int\n")
+}
+
+pub func test_forwarding_a_generic_struct_method_passes_its_own_parameter = (ref Tester t) {
+	func forwarder = (type T, out string) {
+		return META.info(T).name
+	}
+	struct Holder<T> {
+		var T value
+		pub func forward = (self, out string) {
+			return forwarder(T)
+		}
+	}
+	func main = () {
+		var h = Holder<int>(5)
+		Console.write_line(h.forward())
+	}
+	main()
+	t.expect_output("int\n")
+}
+
+pub func test_forwarding_through_a_custom_init_of_a_generic_struct = (ref Tester t) {
+	func label_of = (type T, out string) {
+		return "has:" + META.info(T).name
+	}
+	struct Wrap<T> {
+		var T item
+		pub func #init = (ref self, T item) {
+			self.item = item
+		}
+		pub func describe = (self, out string) {
+			return label_of(T)
+		}
+	}
+	func main = () {
+		var w = Wrap<int>(7)
+		Console.write_line(w.describe())
+	}
+	main()
+	t.expect_output("has:int\n")
+}
+
+pub func test_forwarding_an_instantiation_spelling_rides_the_struct_parameter = (ref Tester t) {
+	func size_of = (type T, out string) {
+		return META.info(T).name
+	}
+	struct Box<T> {
+		var T item
+		pub func probe = (self, out string) {
+			return size_of(List<T>)
+		}
+	}
+	func main = () {
+		var b = Box<int>(1)
+		Console.write_line(b.probe())
+	}
+	main()
+	t.expect_output("List<int>\n")
+}
+
+// a type-param function specializes over a concrete struct with containers
+pub func test_a_type_param_function_specializes_over_a_concrete_struct_with = (ref Tester t) {
+	mv struct Holder {
+		mv items = StableList<int>()
+		var n = 0
+	}
+	func describe = (type T, out string) {
+		return META.info(T).name
+	}
+	func main = () {
+		Console.write_line(describe(Holder))
+	}
+	main()
+	t.expect_output("Holder\n")
+}
+
+// ---------------------------------------------------------------------------
+// Generic instantiations as type arguments
+// ---------------------------------------------------------------------------
+pub func test_a_generic_instantiation_names_the_mono_as_a_type_argument = (ref Tester t) {
+	func name_of = (type T, out string) {
+		return META.info(T).name
+	}
+	func main = () {
+		var l = List<int>()
+		Console.write_line(name_of(List<int>))
+		Console.write_line(name_of(Map<string, int>))
+	}
+	main()
+	t.expect_output("List<int>\nMap<string, int>\n")
+}
+
+pub func test_a_nested_instantiation_flattens_in_a_type_argument = (ref Tester t) {
+	func name_of = (type T, out string) {
+		return META.info(T).name
+	}
+	func main = () {
+		var l = List<List<int>>()
+		Console.write_line(name_of(List<List<int>>))
+	}
+	main()
+	t.expect_output("List<List<int>>\n")
+}
+
+// an instantiation argument materializes the mono without another use site
+pub func test_an_instantiation_argument_materializes_the_mono_without_another = (ref Tester t) {
+	struct Wrapper<T> {
+		var T item
+	}
+	func name_of = (type T, out string) {
+		return META.info(T).name
+	}
+	func main = () {
+		Console.write_line(name_of(Wrapper<float>))
+	}
+	main()
+	t.expect_output("Wrapper<float>\n")
+}
+
+pub func test_instantiation_type_arguments_compose_with_for_reflection = (ref Tester t) {
+	func describe = (type T, out string) {
+		var s = META.info(T).name + "("
+		var first = true
+		#for field of META.info(T).fields {
+			if !first {
+				s = s + ", "
+			}
+			first = false
+			s = s + field.name
+		}
+		return s + ")"
+	}
+	func main = () {
+		Console.write_line(describe(List<int>))
+	}
+	main()
+	t.expect_output("List<int>(length, items)\n")
+}
+
+pub func test_lowercase_operands_keep_the_comparison_reading = (ref Tester t) {
+	func both = (bool a, bool b, out string) {
+		var s = ""
+		if a {
+			s = s + "1"
+		} else {
+			s = s + "0"
+		}
+		if b {
+			s = s + "1"
+		} else {
+			s = s + "0"
+		}
+		return s
+	}
+	func main = () {
+		var x = 1
+		var y = 2
+		var z = 3
+		Console.write_line(both(x < y, z > y))
+		Console.write_line(both(y < x, z < y))
+	}
+	main()
+	t.expect_output("11\n00\n")
+}
+
+pub func test_a_non_generic_type_takes_no_type_arguments = (ref Tester t) {
+	t.expect_error(
+		"import System
+		"
+		"		struct Point {
+		"			var int x = 0
+		"		}
+		"		func f = (type T, out int) {
+		"			return 0
+		"		}
+		"		pub func main = () {
+		"			f(Point<int>)
+		"		}",
+		"generic_type_needs_arguments",
+		10,
+	)
+}
+
+pub func test_an_instantiation_arity_mismatch_errors_at_the_call = (ref Tester t) {
+	t.expect_error(
+		"import System
+		"
+		"		func f = (type T, out int) {
+		"			return 0
+		"		}
+		"		pub func main = () {
+		"			f(List<int, string>)
+		"		}",
+		"generic_type_needs_arguments",
+		7,
+	)
+}
+
+// ---------------------------------------------------------------------------
+// Default construction — T() over a struct whose fields lack defaults
+// ---------------------------------------------------------------------------
+pub func test_t_zero_constructs_a_struct_whose_fields_lack_defaults = (ref Tester t) {
+	struct Pair {
+		var int a
+		var int b
+	}
+	func zero = (type T, out T) {
+		var x = T()
+		return x
+	}
+	func main = () {
+		var p = zero(Pair)
+		Console.write_line("\{p.a},\{p.b}")
+	}
+	main()
+	t.expect_output("0,0\n")
+}
+
+pub func test_t_default_construction_recurses_into_nested_structs = (ref Tester t) {
+	struct Inner {
+		var int a
+		var int b
+	}
+	struct Outer {
+		var Inner inner
+		var int n
+	}
+	func zero = (type T, out T) {
+		var x = T()
+		return x
+	}
+	func main = () {
+		var o = zero(Outer)
+		Console.write_line("\{o.n},\{o.inner.a},\{o.inner.b}")
+	}
+	main()
+	t.expect_output("0,0,0\n")
+}
+
+pub func test_t_zero_construction_works_inside_a_generic_struct_method = (ref Tester t) {
+	struct Pair {
+		var int a
+		var int b
+	}
+	struct Maker<T> {
+		var n = 0
+		pub func make = (self, out T) {
+			return T()
+		}
+	}
+	func main = () {
+		var m = Maker<Pair>()
+		var p = m.make()
+		Console.write_line("\{p.a},\{p.b}")
+	}
+	main()
+	t.expect_output("0,0\n")
+}
+
+// ---------------------------------------------------------------------------
+// Errors — loud, never silent
+// ---------------------------------------------------------------------------
+pub func test_a_string_literal_is_not_a_type_argument = (ref Tester t) {
+	t.expect_error(
+		"import System
+		"
+		"		func f = (type T, out int) {
+		"			return 0
+		"		}
+		"		pub func main = () {
+		"			f(\"Point\")
+		"		}",
+		"type_parameter_takes_bare",
+		7,
+	)
+}
+
+pub func test_a_runtime_value_is_not_a_type_argument = (ref Tester t) {
+	t.expect_error(
+		"import System
+		"
+		"		pub func main = () {
+		"			var x = 5
+		"			f(x)
+		"		}
+		"		func f = (type T, out int) {
+		"			return 0
+		"		}",
+		"unknown_type",
+		5,
+	)
+}
+
+pub func test_a_generic_spelling_is_rejected_pass_a_concrete_instantiation = (ref Tester t) {
+	t.expect_error(
+		"import System
+		"
+		"		struct Holder<T> {
+		"			var int n
+		"		}
+		"		func f = (type T, out int) {
+		"			return 0
+		"		}
+		"		pub func main = () {
+		"			f(Holder)
+		"		}",
+		"generic_type_needs_arguments",
+		10,
+	)
+}
+
+pub func test_a_missing_type_argument_errors_at_the_call = (ref Tester t) {
+	t.expect_error(
+		"import System
+		"
+		"		func f = (type T, out int) {
+		"			return 0
+		"		}
+		"		pub func main = () {
+		"			f()
+		"		}",
+		"not_supported_yet",
+		7,
+	)
+}
+
+pub func test_type_parameters_are_not_allowed_on_methods = (ref Tester t) {
+	t.expect_error(
+		"import System
+		"
+		"		struct S {
+		"			var int n
+		"			func m = (type T, out int) {
+		"				return 0
+		"			}
+		"		}",
+		"unknown_type",
+		5,
+	)
+}
+
+pub func test_a_declaration_keyword_on_a_type_parameter_is_an_error = (ref Tester t) {
+	t.expect_error(
+		"import System
+		"
+		"		func f = (mv type T, out int) {
+		"			return 0
+		"		}",
+		"unknown_type",
+		3,
+	)
+}
+
+pub func test_a_constraint_on_a_type_parameter_is_an_error = (ref Tester t) {
+	t.expect_error(
+		"import System
+		"
+		"		func f = (type T: T != int, out int) {
+		"			return 0
+		"		}",
+		"type_parameter_takes_no_constraint",
+		3,
+	)
+}
+
+pub func test_a_default_value_on_a_type_parameter_is_an_error = (ref Tester t) {
+	t.expect_error(
+		"import System
+		"
+		"		func f = (type T = int, out int) {
+		"			return 0
+		"		}",
+		"type_parameter_takes_no_default",
+		3,
+	)
+}
+
+// type bindings expose .name — reflection goes through META.info(#t)
+pub func test_type_bindings_expose_name_reflection_goes_through_meta_info_t = (ref Tester t) {
+	t.expect_error(
+		"import System
+		"
+		"		@entity
+		"		pub struct User {
+		"			pub var x = 0
+		"		}
+		"		#for t of META.types_with(\"entity\") {
+		"			pub func f = (out string) { return t.fields }
+		"		}",
+		"unknown_for_binding_member",
+		8,
+	)
+}
+
+pub func test_an_empty_attribute_set_generates_nothing = (ref Tester t) {
+	t.expect_compiles(
+		"import System
+		"
+		"		pub struct Plain {
+		"			pub var x = 0
+		"		}
+		"		#for t of META.types_with(\"nothing_has_this\") {
+		"			pub func f_#{t.name} = (out int) { return 0 }
+		"		}
+		"		func probe = (out int) {
+		"			return 1
+		"		}",
+	)
+}
+
+pub func test_a_field_s_type_keeps_its_nullability_its_name_drops_it = (ref Tester t) {
+	t.expect_compiles(
+		"import System
+		"
+		"		@row
+		"		pub struct Star {
+		"			pub var int x
+		"			pub var int? tag
+		"		}
+		"		#for t of META.types_with(\"row\") {
+		"
+		"			pub mv struct Copy_#{t.name} {
+		"				#for f of META.info(#t).fields {
+		"					pub var #{f.type} #{f.name}
+		"				}
+		"			}
+		"			pub func make = (mv out Copy_Star) { return Copy_Star(1, null) }
+		"
+		"		}",
+	)
+}
+
+// a field's type keeps its nullability, its name drops it
+pub func test_a_field_s_type_keeps_its_nullability_its_name_drops_it_2 = (ref Tester t) {
+	t.expect_error(
+		"import System
+		"
+		"		@row
+		"		pub struct Star {
+		"			pub var int x
+		"			pub var int? tag
+		"		}
+		"		#for t of META.types_with(\"row\") {
+		"
+		"			pub mv struct Copy_#{t.name} {
+		"				#for f of META.info(#t).fields {
+		"					pub var #{f.type.name} #{f.name}
+		"				}
+		"			}
+		"			pub func make = (mv out Copy_Star) { return Copy_Star(1, null) }
+		"
+		"		}",
+		"type_mismatch",
+		15,
+	)
+}
+
+pub func test_a_field_s_whole_type_takes_no_arguments_of_its_own = (ref Tester t) {
+	t.expect_error(
+		"import System
+		"
+		"		@row
+		"		pub struct Star {
+		"			pub var int x
+		"			pub var int? tag
+		"		}
+		"		#for t of META.types_with(\"row\") {
+		"
+		"			pub mv struct Copy_#{t.name} {
+		"				#for f of META.info(#t).fields {
+		"					pub mv #{f.type}<int> #{f.name}
+		"				}
+		"			}
+		"
+		"		}",
+		"mv_not_allowed_for_type",
+		12,
+	)
+}
+
+pub func test_a_spliced_type_name_isn_t_a_value = (ref Tester t) {
+	t.expect_error(
+		"import System
+		"
+		"		@row
+		"		pub struct Star {
+		"			pub var int x
+		"			pub var int? tag
+		"		}
+		"		#for t of META.types_with(\"row\") {
+		"			pub func name_#{t.name} = (out string) { return #{t.name} }
+		"		}",
+		"type_mismatch",
+		9,
+	)
+}
+
+pub func test_a_splice_that_names_no_binding_or_no_type_is_an_error = (ref Tester t) {
+	t.expect_error(
+		"import System
+		"
+		"		@row
+		"		pub struct Star {
+		"			pub var int x
+		"			pub var int? tag
+		"		}
+		"		#for t of META.types_with(\"row\") {
+		"			pub func f_#{t.name} = (#{u.name} row, out int) { return 1 }
+		"		}",
+		"expected_token",
+		9,
+	)
+}
+
+// a splice that names no binding, or no type, is an error
+pub func test_a_splice_that_names_no_binding_or_no_type_is_an_error_2 = (ref Tester t) {
+	t.expect_error(
+		"import System
+		"
+		"		@row
+		"		pub struct Star {
+		"			pub var int x
+		"			pub var int? tag
+		"		}
+		"		#for t of META.types_with(\"row\") {
+		"			pub func f_#{t.name} = (#{t.name}Missing row, out int) { return 1 }
+		"		}",
+		"unknown_type",
+		9,
+	)
+}
+
+pub func test_a_splice_outside_a_for_is_an_error = (ref Tester t) {
+	t.expect_error(
+		"import System
+		"pub func f = (List<#{t.name}> rows, out int) { return 1 }",
+		"expected_token",
+		2,
+	)
+}
+
+pub func test_comparisons_with_a_comptime_value_still_parse = (ref Tester t) {
+	t.expect_compiles(
+		"import System
+		"
+		"				pub func below = (int n, out int) {
+		"					var count = 0
+		"					#for i of 0..3 {
+		"						if n < #i {
+		"							count += 1
+		"						}
+		"					}
+		"					return count
+		"				}",
+	)
+}
+
+pub func test_a_struct_body_loop_s_copied_fields_can_be_read = (ref Tester t) {
+	pub struct Star {
+		pub var int x
+		pub var float y
+	}
+
+	pub mv struct Mirror {
+		#for f of META.info(Star).fields {
+			pub var #{f.type.name} #{f.name}
+		}
+	}
+
+	func main = () {
+		const m = Mirror(1, 2.5)
+		Console.write_line("\{m.x} \{m.y}")
+	}
+	main()
+	t.expect_output("1 2.5\n")
+}
+
+// Each function sees its own `Star`, under the name it was written with.
+pub func test_same_named_structs_in_two_functions = (ref Tester tester) {
+	func first = () {
+		@row_local
+		pub struct Star {
+			pub var int x
+		}
+		#for t of META.types_with("row_local") {
+			pub func kind_#{t.name} = (List<#{t.name}> rows, out string) {
+				var text = t.name
+				#for f of META.info(#t).fields {
+					text += " " + f.name
+				}
+				return text + " \{rows.length}"
+			}
+		}
+		var rows = List<Star>()
+		rows.push(Star(1))
+		Console.write_line(kind_Star(rows))
+	}
+
+	func second = () {
+		@row_local
+		pub struct Star {
+			pub var int y
+		}
+		#for t of META.types_with("row_local") {
+			pub func kind_#{t.name} = (List<#{t.name}> rows, out string) {
+				var text = t.name
+				#for f of META.info(#t).fields {
+					text += " " + f.name
+				}
+				return text + " \{rows.length}"
+			}
+		}
+		var rows = List<Star>()
+		rows.push(Star(1))
+		Console.write_line(kind_Star(rows))
+	}
+
+	func main = () {
+		first()
+		second()
+	}
+	main()
+	tester.expect_output("Star x 1\nStar y 1\n")
+}

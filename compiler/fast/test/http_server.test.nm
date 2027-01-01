@@ -1,0 +1,666 @@
+import System
+import System::Net
+import System::Test
+
+pub func test_reads_the_request_line_query_headers_and_body = (ref Tester t) {
+	func serve_one = (ref HttpServer server) {
+		var conn = server.accept() !! return
+
+		match conn.read_request() {
+			case .ok(req) {
+				Console.write_line("\{req.method}|\{req.path}|\{req.query}|\{req.version}|\{req.body}")
+				Console.write_line("host=\{req.header("HOST") ?? "none"} missing=\{req.header("x-nope") ?? "none"}")
+				var _ = conn.respond(201, "text/plain", "made")
+			}
+			case .fail(e) {
+				const name = match e {
+					case .closed -> "closed"
+					case .malformed -> "malformed"
+					case .too_large -> "too_large"
+					case .timed_out -> "timed_out"
+					case .cancelled -> "cancelled"
+				}
+				Console.write_line("fail \{name}")
+				var _ = conn.respond_status(400)
+			}
+		}
+	}
+
+	func main = () {
+		var server = HttpServer.listen(18121, 16)
+		if !server.is_open() {
+			Console.write_line("listen failed")
+			return
+		}
+		async {
+			const handler = Coroutine(serve_one(ref server)).start()
+			var c = Tcp.connect("127.0.0.1", 18121)
+			var _ = c.send("POST /items?sort=name HTTP/1.1\r\nHost: example.test\r\nContent-Length: 5\r\n\r\nhello")
+			const reply = c.recv_all()
+			Console.write_line(reply.replace_all("\r\n", "|"))
+			handler.wait()
+		}
+	}
+	main()
+	t.expect_output("POST|/items|sort=name|HTTP/1.1|hello
+		"host=example.test missing=none
+		"HTTP/1.1 201 Created|Content-Type: text/plain|Content-Length: 4|Connection: keep-alive||made
+	"")
+}
+
+pub func test_a_request_with_no_query_or_body_answered_with_respond_status = (ref Tester t) {
+	func serve_one = (ref HttpServer server) {
+		var conn = server.accept() !! return
+
+		match conn.read_request() {
+			case .ok(req) {
+				Console.write_line("\{req.method}|\{req.path}|\{req.query}|\{req.version}|\{req.body}")
+				Console.write_line("host=\{req.header("HOST") ?? "none"} missing=\{req.header("x-nope") ?? "none"}")
+				var _ = conn.respond_status(404)
+			}
+			case .fail(e) {
+				const name = match e {
+					case .closed -> "closed"
+					case .malformed -> "malformed"
+					case .too_large -> "too_large"
+					case .timed_out -> "timed_out"
+					case .cancelled -> "cancelled"
+				}
+				Console.write_line("fail \{name}")
+				var _ = conn.respond_status(400)
+			}
+		}
+	}
+
+	func main = () {
+		var server = HttpServer.listen(18122, 16)
+		if !server.is_open() {
+			Console.write_line("listen failed")
+			return
+		}
+		async {
+			const handler = Coroutine(serve_one(ref server)).start()
+			var c = Tcp.connect("127.0.0.1", 18122)
+			var _ = c.send("GET /missing HTTP/1.1\r\nhost:  spaced  \r\n\r\n")
+			const reply = c.recv_all()
+			Console.write_line(reply.replace_all("\r\n", "|"))
+			handler.wait()
+		}
+	}
+	main()
+	t.expect_output("GET|/missing||HTTP/1.1|
+		"host=spaced missing=none
+		"HTTP/1.1 404 Not Found|Content-Type: text/plain; charset=utf-8|Content-Length: 10|Connection: keep-alive||Not Found
+		"
+	"")
+}
+
+pub func test_a_malformed_request_line_fails_with_malformed = (ref Tester t) {
+	func serve_one = (ref HttpServer server) {
+		var conn = server.accept() !! return
+
+		match conn.read_request() {
+			case .ok(req) {
+				Console.write_line("\{req.method}|\{req.path}|\{req.query}|\{req.version}|\{req.body}")
+				Console.write_line("host=\{req.header("HOST") ?? "none"} missing=\{req.header("x-nope") ?? "none"}")
+				var _ = conn.respond_status(200)
+			}
+			case .fail(e) {
+				const name = match e {
+					case .closed -> "closed"
+					case .malformed -> "malformed"
+					case .too_large -> "too_large"
+					case .timed_out -> "timed_out"
+					case .cancelled -> "cancelled"
+				}
+				Console.write_line("fail \{name}")
+				var _ = conn.respond_status(400)
+			}
+		}
+	}
+
+	func main = () {
+		var server = HttpServer.listen(18123, 16)
+		if !server.is_open() {
+			Console.write_line("listen failed")
+			return
+		}
+		async {
+			const handler = Coroutine(serve_one(ref server)).start()
+			var c = Tcp.connect("127.0.0.1", 18123)
+			var _ = c.send("NONSENSE\r\n\r\n")
+			const reply = c.recv_all()
+			Console.write_line(reply.replace_all("\r\n", "|"))
+			handler.wait()
+		}
+	}
+	main()
+	t.expect_output("fail malformed
+		"HTTP/1.1 400 Bad Request|Content-Type: text/plain; charset=utf-8|Content-Length: 12|Connection: close||Bad Request
+		"
+	"")
+}
+
+// The head never ends; the client keeps the socket open until the
+// server gives up and answers.
+pub func test_a_client_that_stalls_mid_request_fails_with_timed_out = (ref Tester t) {
+	func serve_one = (ref HttpServer server) {
+		var conn = server.accept() !! return
+		conn.timeout_ms = 200
+		match conn.read_request() {
+			case .ok(req) {
+				Console.write_line("\{req.method}|\{req.path}|\{req.query}|\{req.version}|\{req.body}")
+				Console.write_line("host=\{req.header("HOST") ?? "none"} missing=\{req.header("x-nope") ?? "none"}")
+				var _ = conn.respond_status(200)
+			}
+			case .fail(e) {
+				const name = match e {
+					case .closed -> "closed"
+					case .malformed -> "malformed"
+					case .too_large -> "too_large"
+					case .timed_out -> "timed_out"
+					case .cancelled -> "cancelled"
+				}
+				Console.write_line("fail \{name}")
+				var _ = conn.respond_status(400)
+			}
+		}
+	}
+
+	func main = () {
+		var server = HttpServer.listen(18125, 16)
+		if !server.is_open() {
+			Console.write_line("listen failed")
+			return
+		}
+		async {
+			const handler = Coroutine(serve_one(ref server)).start()
+			var c = Tcp.connect("127.0.0.1", 18125)
+			var _ = c.send("GET /slow HTTP/1.1\r\nHost: x\r\n")
+			const reply = c.recv_all()
+			Console.write_line(reply.replace_all("\r\n", "|"))
+			handler.wait()
+		}
+	}
+	main()
+	t.expect_output("fail timed_out
+		"HTTP/1.1 400 Bad Request|Content-Type: text/plain; charset=utf-8|Content-Length: 12|Connection: close||Bad Request
+		"
+	"")
+}
+
+// keep-alive serves pipelined requests and a chunked body until Connection: close
+pub func test_keep_alive_serves_pipelined_requests_and_a_chunked_body_until = (ref Tester t) {
+	func serve = (ref HttpServer server) {
+		var conn = server.accept() !! return
+		conn.timeout_ms = 2000
+		while conn.keep_alive() {
+			match conn.read_request() {
+				case .ok(req) {
+					Console.write_line("\{req.method} \{req.path} \{req.version} [\{req.body}]")
+					var _ = conn.respond(200, "text/plain", "got \{req.path}")
+				}
+				case .fail(e) {
+					const name = match e {
+						case .closed -> "closed"
+						case .malformed -> "malformed"
+						case .too_large -> "too_large"
+						case .timed_out -> "timed_out"
+						case .cancelled -> "cancelled"
+					}
+					Console.write_line("fail \{name}")
+					if name != "closed" {
+						var _ = conn.respond_status(400)
+					}
+				}
+			}
+		}
+		Console.write_line("done")
+	}
+
+	func main = () {
+		var server = HttpServer.listen(18126, 16)
+		async {
+			const handler = Coroutine(serve(ref server)).start()
+			var c = Tcp.connect("127.0.0.1", 18126)
+			var _ = c.send("GET /a HTTP/1.1\r\nHost: x\r\n\r\nPOST /b HTTP/1.1\r\nContent-Length: 3\r\n\r\nabc")
+			var _ = c.send("POST /c HTTP/1.1\r\nTransfer-Encoding: chunked\r\n\r\n4;ext=1\r\nWiki\r\n")
+			var _ = c.send("5\r\npedia\r\n0\r\nX-Trailer: 1\r\n\r\n")
+			var _ = c.send("GET /d HTTP/1.1\r\nConnection: close\r\n\r\n")
+			const reply = c.recv_all()
+			Console.write_line(reply.replace_all("\r\n", "|"))
+			handler.wait()
+		}
+	}
+	main()
+	t.expect_output("GET /a HTTP/1.1 []
+		"POST /b HTTP/1.1 [abc]
+		"POST /c HTTP/1.1 [Wikipedia]
+		"GET /d HTTP/1.1 []
+		"done
+		"HTTP/1.1 200 OK|Content-Type: text/plain|Content-Length: 6|Connection: keep-alive||got /aHTTP/1.1 200 OK|Content-Type: text/plain|Content-Length: 6|Connection: keep-alive||got /bHTTP/1.1 200 OK|Content-Type: text/plain|Content-Length: 6|Connection: keep-alive||got /cHTTP/1.1 200 OK|Content-Type: text/plain|Content-Length: 6|Connection: close||got /d
+	"")
+}
+
+// HTTP/1.0 closes unless it asks for keep-alive; the client closing ends the loop
+pub func test_http_1_0_closes_unless_it_asks_for_keep_alive_the_client = (ref Tester t) {
+	func serve = (ref HttpServer server) {
+		var conn = server.accept() !! return
+		conn.timeout_ms = 2000
+		while conn.keep_alive() {
+			match conn.read_request() {
+				case .ok(req) {
+					Console.write_line("\{req.method} \{req.path} \{req.version} [\{req.body}]")
+					var _ = conn.respond(200, "text/plain", "got \{req.path}")
+				}
+				case .fail(e) {
+					const name = match e {
+						case .closed -> "closed"
+						case .malformed -> "malformed"
+						case .too_large -> "too_large"
+						case .timed_out -> "timed_out"
+						case .cancelled -> "cancelled"
+					}
+					Console.write_line("fail \{name}")
+					if name != "closed" {
+						var _ = conn.respond_status(400)
+					}
+				}
+			}
+		}
+		Console.write_line("done")
+	}
+
+	func main = () {
+		var server = HttpServer.listen(18127, 16)
+		async {
+			const handler = Coroutine(serve(ref server)).start()
+			var c = Tcp.connect("127.0.0.1", 18127)
+			var _ = c.send("GET /a HTTP/1.0\r\nConnection: Keep-Alive\r\n\r\nGET /b HTTP/1.0\r\n\r\n")
+			const reply = c.recv_all()
+			Console.write_line(reply.replace_all("\r\n", "|"))
+			handler.wait()
+		}
+	}
+	main()
+	t.expect_output("GET /a HTTP/1.0 []
+		"GET /b HTTP/1.0 []
+		"done
+		"HTTP/1.1 200 OK|Content-Type: text/plain|Content-Length: 6|Connection: keep-alive||got /aHTTP/1.1 200 OK|Content-Type: text/plain|Content-Length: 6|Connection: close||got /b
+	"")
+}
+
+// Content-Length with Transfer-Encoding, or a bad chunk size, is .malformed (http_server_smuggle)
+pub func test_content_length_with_transfer_encoding_or_a_bad_chunk_size_is = (ref Tester t) {
+	func serve = (ref HttpServer server) {
+		var conn = server.accept() !! return
+		conn.timeout_ms = 2000
+		while conn.keep_alive() {
+			match conn.read_request() {
+				case .ok(req) {
+					Console.write_line("\{req.method} \{req.path} \{req.version} [\{req.body}]")
+					var _ = conn.respond(200, "text/plain", "got \{req.path}")
+				}
+				case .fail(e) {
+					const name = match e {
+						case .closed -> "closed"
+						case .malformed -> "malformed"
+						case .too_large -> "too_large"
+						case .timed_out -> "timed_out"
+						case .cancelled -> "cancelled"
+					}
+					Console.write_line("fail \{name}")
+					if name != "closed" {
+						var _ = conn.respond_status(400)
+					}
+				}
+			}
+		}
+		Console.write_line("done")
+	}
+
+	func main = () {
+		var server = HttpServer.listen(18128, 16)
+		async {
+			const handler = Coroutine(serve(ref server)).start()
+			var c = Tcp.connect("127.0.0.1", 18128)
+			var _ = c.send("POST /a HTTP/1.1\r\nContent-Length: 3\r\nTransfer-Encoding: chunked\r\n\r\n0\r\n\r\n")
+			const reply = c.recv_all()
+			Console.write_line(reply.replace_all("\r\n", "|"))
+			handler.wait()
+		}
+	}
+	main()
+	t.expect_output("fail malformed
+		"done
+		"HTTP/1.1 400 Bad Request|Content-Type: text/plain; charset=utf-8|Content-Length: 12|Connection: close||Bad Request
+		"
+	"")
+}
+
+// Content-Length with Transfer-Encoding, or a bad chunk size, is .malformed (http_server_bad_chunk)
+pub func test_content_length_with_transfer_encoding_or_a_bad_chunk_size_is_2 = (ref Tester t) {
+	func serve = (ref HttpServer server) {
+		var conn = server.accept() !! return
+		conn.timeout_ms = 2000
+		while conn.keep_alive() {
+			match conn.read_request() {
+				case .ok(req) {
+					Console.write_line("\{req.method} \{req.path} \{req.version} [\{req.body}]")
+					var _ = conn.respond(200, "text/plain", "got \{req.path}")
+				}
+				case .fail(e) {
+					const name = match e {
+						case .closed -> "closed"
+						case .malformed -> "malformed"
+						case .too_large -> "too_large"
+						case .timed_out -> "timed_out"
+						case .cancelled -> "cancelled"
+					}
+					Console.write_line("fail \{name}")
+					if name != "closed" {
+						var _ = conn.respond_status(400)
+					}
+				}
+			}
+		}
+		Console.write_line("done")
+	}
+
+	func main = () {
+		var server = HttpServer.listen(18129, 16)
+		async {
+			const handler = Coroutine(serve(ref server)).start()
+			var c = Tcp.connect("127.0.0.1", 18129)
+			var _ = c.send("POST /a HTTP/1.1\r\nTransfer-Encoding: chunked\r\n\r\nzz\r\nhi\r\n0\r\n\r\n")
+			const reply = c.recv_all()
+			Console.write_line(reply.replace_all("\r\n", "|"))
+			handler.wait()
+		}
+	}
+	main()
+	t.expect_output("fail malformed
+		"done
+		"HTTP/1.1 400 Bad Request|Content-Type: text/plain; charset=utf-8|Content-Length: 12|Connection: close||Bad Request
+		"
+	"")
+}
+
+// The client sends the head, waits for the interim response, and only
+// then the body.
+pub func test_expect_100_continue_gets_a_100_continue_before_the_body_is_read = (ref Tester t) {
+	func serve = (ref HttpServer server) {
+		var conn = server.accept() !! return
+		match conn.read_request() {
+			case .ok(req) {
+				Console.write_line("body [\{req.body}]")
+				var _ = conn.respond(200, "text/plain", "thanks")
+			}
+			case .fail(e) -> Console.write_line("fail")
+		}
+	}
+
+	func main = () {
+		var server = HttpServer.listen(18130, 16)
+		async {
+			const handler = Coroutine(serve(ref server)).start()
+			var c = Tcp.connect("127.0.0.1", 18130)
+			var _ = c.send("PUT /up HTTP/1.1\r\nContent-Length: 5\r\nExpect: 100-continue\r\n\r\n")
+			const interim = c.recv(64)
+			Console.write_line(interim.replace_all("\r\n", "|"))
+			var _ = c.send("hello")
+			handler.wait()
+		}
+	}
+	main()
+	t.expect_output("HTTP/1.1 100 Continue||\nbody [hello]\n")
+}
+
+pub func test_serve_file_serves_a_file_refuses_and_404s_a_missing_one = (ref Tester t) {
+	func serve_one = (ref HttpServer server, string path) {
+		var conn = server.accept() !! return
+		match conn.read_request() {
+			case .ok(req) {
+				const status = conn.serve_file(
+					"/Users/andrewjk/Source/nomen/.claude/worktrees/fast-compiler/test/fixtures/http_server",
+					req.path,
+				)
+				Console.write_line("\{path} -> \{status}")
+			}
+			case .fail(e) -> Console.write_line("fail")
+		}
+	}
+
+	func fetch = (ref HttpServer server, string path) {
+		async {
+			const handler = Coroutine(serve_one(ref server, path)).start()
+			var c = Tcp.connect("127.0.0.1", 18124)
+			var _ = c.send("GET \{path} HTTP/1.1\r\n\r\n")
+			const reply = c.recv_all()
+			const head_end = reply.index_of("\r\n\r\n")
+			const type_at = reply.index_of("Content-Type: ")
+			const type_end = reply.index_of_from("\r\n", type_at)
+			Console.write_line(reply.substring(type_at, type_end))
+			Console.write_line(reply.substring(head_end + 4, reply.length).trim())
+			handler.wait()
+		}
+	}
+
+	func main = () {
+		var server = HttpServer.listen(18124, 16)
+		fetch(ref server, "/")
+		fetch(ref server, "/../secret")
+		fetch(ref server, "/nope.css")
+	}
+	main()
+	t.expect_output("/ -> 200
+		"Content-Type: text/html; charset=utf-8
+		"<p>hello</p>
+		"/../secret -> 403
+		"Content-Type: text/plain; charset=utf-8
+		"Forbidden
+		"/nope.css -> 404
+		"Content-Type: text/plain; charset=utf-8
+		"Not Found
+	"")
+}
+
+pub func test_reason_phrase_and_mime_type = (ref Tester t) {
+	Console.write_line("\{HttpServer.reason_phrase(200)}|\{HttpServer.reason_phrase(418)}|\{HttpServer.reason_phrase(503)}")
+	Console.write_line(HttpServer.mime_type("/a/B.PNG"))
+	Console.write_line(HttpServer.mime_type("site.css"))
+	Console.write_line(HttpServer.mime_type("data.bin"))
+	t.expect_output("OK||Service Unavailable
+		"image/png
+		"text/css; charset=utf-8
+		"application/octet-stream
+	"")
+}
+
+pub func test_listen_tls_serves_https_with_an_ec_pkcs_8_key = (ref Tester tester) {
+	func serve = (ref HttpServer server, int count) {
+		var n = 0
+		while n < count {
+			var conn = server.accept() !! return
+			match conn.read_request() {
+				case .ok(req) {
+					var _ = conn.respond(
+						200,
+						"text/plain",
+						"\{conn.is_secure()} \{req.method} \{req.path} \{req.body}",
+					)
+				}
+				case .fail(e) {
+					var _ = 0
+				}
+			}
+			n += 1
+		}
+	}
+
+	func curl = (Array<string> args) {
+		match Process.run("curl", args) {
+			case .ok(res) -> Console.write_line("[\{res.stdout}] \{res.exit_code}")
+			case .fail(e) -> Console.write_line("no curl")
+		}
+	}
+
+	func main = () {
+		var server = HttpServer.listen_tls(
+			18131,
+			16,
+			"/Users/andrewjk/Source/nomen/.claude/worktrees/fast-compiler/test/fixtures/http_server/ec_cert.pem",
+			"/Users/andrewjk/Source/nomen/.claude/worktrees/fast-compiler/test/fixtures/http_server/ec_key.pem",
+		)
+		Console.write_line("open \{server.is_open()} secure \{server.is_secure()}")
+		if !server.is_open() {
+			return
+		}
+		async {
+			const t = Thread(serve(ref server, 3)).start()
+			curl(["-sk", "--max-time", "10", "https://127.0.0.1:18131/a"])
+			curl(["-sk", "--max-time", "10", "-d", "hello", "https://127.0.0.1:18131/b"])
+			match Process.run("curl", ["-s", "--max-time", "10", "http://127.0.0.1:18131/plain"]) {
+				case .ok(res) -> Console.write_line("plain refused \{res.exit_code == 52 || res.exit_code == 56}")
+				case .fail(e) -> Console.write_line("no curl")
+			}
+			t.wait()
+		}
+	}
+	main()
+	tester.expect_output("open true secure true
+		"[true GET /a ] 0
+		"[true POST /b hello] 0
+		"plain refused true
+	"")
+}
+
+pub func test_listen_tls_serves_https_with_an_rsa_key = (ref Tester tester) {
+	func serve = (ref HttpServer server, int count) {
+		var n = 0
+		while n < count {
+			var conn = server.accept() !! return
+			match conn.read_request() {
+				case .ok(req) {
+					var _ = conn.respond(
+						200,
+						"text/plain",
+						"\{conn.is_secure()} \{req.method} \{req.path} \{req.body}",
+					)
+				}
+				case .fail(e) {
+					var _ = 0
+				}
+			}
+			n += 1
+		}
+	}
+
+	func curl = (Array<string> args) {
+		match Process.run("curl", args) {
+			case .ok(res) -> Console.write_line("[\{res.stdout}] \{res.exit_code}")
+			case .fail(e) -> Console.write_line("no curl")
+		}
+	}
+
+	func main = () {
+		var server = HttpServer.listen_tls(
+			18132,
+			16,
+			"/Users/andrewjk/Source/nomen/.claude/worktrees/fast-compiler/test/fixtures/http_server/rsa_cert.pem",
+			"/Users/andrewjk/Source/nomen/.claude/worktrees/fast-compiler/test/fixtures/http_server/rsa_key.pem",
+		)
+		Console.write_line("open \{server.is_open()} secure \{server.is_secure()}")
+		if !server.is_open() {
+			return
+		}
+		async {
+			const t = Thread(serve(ref server, 3)).start()
+			curl(["-sk", "--max-time", "10", "https://127.0.0.1:18132/a"])
+			curl(["-sk", "--max-time", "10", "-d", "hello", "https://127.0.0.1:18132/b"])
+			match Process.run("curl", ["-s", "--max-time", "10", "http://127.0.0.1:18132/plain"]) {
+				case .ok(res) -> Console.write_line("plain refused \{res.exit_code == 52 || res.exit_code == 56}")
+				case .fail(e) -> Console.write_line("no curl")
+			}
+			t.wait()
+		}
+	}
+	main()
+	tester.expect_output("open true secure true
+		"[true GET /a ] 0
+		"[true POST /b hello] 0
+		"plain refused true
+	"")
+}
+
+pub func test_a_tls_client_that_never_finishes_its_handshake_times_out = (ref Tester t) {
+	func serve = (ref HttpServer server, int count) {
+		var n = 0
+		while n < count {
+			var conn = server.accept() !! return
+			conn.timeout_ms = 200
+			match conn.read_request() {
+				case .ok(req) -> Console.write_line("ok")
+				case .fail(e) {
+					const timed_out = match e {
+						case .timed_out -> true
+						case _ -> false
+					}
+					Console.write_line("timed out \{timed_out}")
+				}
+			}
+			n += 1
+		}
+	}
+
+	func main = () {
+		var server = HttpServer.listen_tls(
+			18134,
+			16,
+			"/Users/andrewjk/Source/nomen/.claude/worktrees/fast-compiler/test/fixtures/http_server/ec_cert.pem",
+			"/Users/andrewjk/Source/nomen/.claude/worktrees/fast-compiler/test/fixtures/http_server/ec_key.pem",
+		)
+		if !server.is_open() {
+			Console.write_line("listen failed")
+			return
+		}
+		async {
+			const handler = Coroutine(serve(ref server, 2)).start()
+			var silent = Tcp.connect("127.0.0.1", 18134)
+			const first = silent.recv(16)
+			Console.write_line("silent closed \{first.length == 0}")
+			var partial = Tcp.connect("127.0.0.1", 18134)
+			var _ = partial.send("\x16")
+			const second = partial.recv(16)
+			Console.write_line("partial closed \{second.length == 0}")
+			handler.wait()
+		}
+	}
+	main()
+	t.expect_output("timed out true
+		"silent closed true
+		"timed out true
+		"partial closed true
+	"")
+}
+
+// listen_tls fails with last_error 7 for a missing file or a key that doesn't match
+pub func test_listen_tls_fails_with_last_error_7_for_a_missing_file_or_a_key = (ref Tester t) {
+	const missing = HttpServer.listen_tls(
+		18133,
+		16,
+		"/Users/andrewjk/Source/nomen/.claude/worktrees/fast-compiler/test/fixtures/http_server/nope.pem",
+		"/Users/andrewjk/Source/nomen/.claude/worktrees/fast-compiler/test/fixtures/http_server/ec_key.pem",
+	)
+	Console.write_line("missing \{missing.is_open()} \{missing.last_error}")
+	const mismatched = HttpServer.listen_tls(
+		18133,
+		16,
+		"/Users/andrewjk/Source/nomen/.claude/worktrees/fast-compiler/test/fixtures/http_server/ec_cert.pem",
+		"/Users/andrewjk/Source/nomen/.claude/worktrees/fast-compiler/test/fixtures/http_server/rsa_key.pem",
+	)
+	Console.write_line("mismatched \{mismatched.is_open()} \{mismatched.last_error}")
+	const plain = HttpServer.listen(18133, 16)
+	Console.write_line("plain \{plain.is_open()} \{plain.is_secure()} \{plain.last_error}")
+	t.expect_output("missing false 7\nmismatched false 7\nplain true false 0\n")
+}

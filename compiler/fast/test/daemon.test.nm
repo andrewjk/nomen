@@ -1,0 +1,22 @@
+import System
+import System::Test
+
+// detach freed the task's future while the daemon still had its result to
+// write: a use-after-free, and a crash once the result owned memory.
+pub func test_daemons_that_finish_write_their_unread_result_safely = (ref Tester t) {
+	func rows = (int n, out Array<int>) {
+		return [n, 2]
+	}
+
+	func name = (int n, out string) {
+		return "name \{n}"
+	}
+
+	for i of 0..50 {
+		Thread(rows(i)).detach()
+		Thread(name(i)).detach()
+	}
+	Time.sleep_ms(20)
+	Console.write("done")
+	t.expect_output("done")
+}

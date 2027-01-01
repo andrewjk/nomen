@@ -1,0 +1,141 @@
+import System
+import System::Test
+
+pub func test_a_ref_argument_can_t_be_a_container_accessor_call = (ref Tester t) {
+	t.expect_error(
+		"import System
+		"
+		"func bump = (ref int v) {
+		"	v += 1
+		"}
+		"
+		"pub func main = () {
+		"	var xs = List<int>()
+		"	xs.push(1)
+		"	var buf = Buffer<int>()
+		"	buf.alloc(1)
+		"	if xs.length == 1 {
+		"		bump(ref xs.at(0))
+		"	}
+		"	bump(ref buf.load(0))
+		"}",
+		"cannot_pass_ref",
+		13,
+	)
+}
+
+pub func test_a_store_into_a_container_with_no_matching_set_is_an_error = (ref Tester t) {
+	t.expect_error(
+		"import System
+		"
+		"struct Fixed {
+		"	var int a
+		"
+		"	func at = (self, int i, ref out int) {
+		"		return self.a
+		"	}
+		"}
+		"
+		"pub func main = () {
+		"	var f = Fixed(1)
+		"	f.at(0) = 5
+		"}",
+		"cannot_assign_returns",
+		13,
+	)
+}
+
+pub func test_a_store_into_a_call_s_result_is_an_error = (ref Tester t) {
+	t.expect_error(
+		"import System
+		"
+		"struct Point {
+		"	var n = 1
+		"}
+		"
+		"struct Shape {
+		"	var point = Point()
+		"
+		"	func spot = (self, out Point) => self.point
+		"	func count = (self, out int) => self.point.n
+		"}
+		"
+		"func five = (out int) => 5
+		"
+		"pub func main = () {
+		"	var shape = Shape()
+		"	shape.count() = 4
+		"	shape.count() += 4
+		"	shape.spot().n = 5
+		"	five() = 6
+		"}",
+		"cannot_assign_returns",
+		18,
+	)
+}
+
+pub func test_an_array_s_own_at_stays_writable_by_ref = (ref Tester t) {
+	t.expect_compiles(
+		"import System
+		"
+		"func bump = (ref int v) {
+		"	v += 1
+		"}
+		"
+		"pub func main = () {
+		"	var int[] arr = [1, 2]
+		"	bump(ref arr.at(0))
+		"}",
+	)
+}
+
+pub func test_list_buffer_and_map_stores_go_through_set = (ref Tester t) {
+	struct P {
+		var int x
+	}
+
+	func main = () {
+		var xs = List<int>()
+		xs.push(1)
+		xs.push(2)
+		xs.push(3)
+		if xs.length == 3 {
+			xs.at(1) = 40
+		}
+		if xs.length == 3 {
+			xs.at(2) += 100
+		}
+		if xs.length == 3 {
+			Console.write_line("list \{xs.at(0)} \{xs.at(1)} \{xs.at(2)}")
+		}
+
+		var n = Buffer<int>()
+		n.alloc(3)
+		n.set(0, 7)
+		n.set(1, -8)
+		n.set(2, 9)
+		n.load(1) = 40
+		n.load(2) *= 3
+		var i = 0
+		n.load(i) -= 1
+		Console.write_line("buf \{n.load(0)} \{n.load(1)} \{n.load(2)}")
+
+		var ps = Buffer<P>()
+		ps.alloc(1)
+		ps.load(0) = P(5)
+		Console.write_line("struct \{ps.load(0).x}")
+
+		var f = Buffer<float>()
+		f.alloc(2)
+		f.load(0) = 1.5
+		f.load(1) = f.load(0) * 2.0
+		Console.write_line("float \{f.load(0) + f.load(1)}")
+
+		var m = Map<string, int>()
+		m.set("a", 1)
+		m.get("a") = 7
+		Console.write_line("map \{m.get_or("a", 0)}")
+	}
+	main()
+	t.expect_output("list 1 40 103\nbuf 6 40 27\nstruct 5\nfloat 4.5\nmap 7\n")
+}

@@ -1,0 +1,12 @@
+import System
+import System::Test
+
+pub func test_time_now_ms_returns_a_positive_value = (ref Tester tester) {
+	tester.expect_output("ok")
+	const uint64 t = Time.now_ms()
+	if t > 0 {
+		Console.write("ok")
+	} else {
+		Console.write("bad")
+	}
+}

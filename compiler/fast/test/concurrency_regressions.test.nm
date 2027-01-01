@@ -1,0 +1,275 @@
+import System
+import System::Test
+
+// The aarch64 companion renames `log` / `sqrt` (names libc defines) to
+// `_nomen_log` for its C declaration, but the assembly defines the plain
+// symbol: the trampoline's call failed to link.
+pub func test_thread_and_coroutine_of_functions_named_log_and_sqrt = (ref Tester tester) {
+	func log = (string line) {
+		Console.write_line(line)
+	}
+
+	func sqrt = (int n, out int) {
+		return n * n
+	}
+
+	func main = () {
+		async {
+			Thread(log("in block")).start()
+		}
+		async {
+			var t = Coroutine(sqrt(6)).start()
+			Console.write_line((t.result() !! 0).to_string())
+		}
+	}
+	main()
+	tester.expect_output("in block\n36\n")
+}
+
+pub func test_zero_arg_thread_and_coroutine_inside_a_nursery_both_backends = (ref Tester tester) {
+	func tick = (out uint64) {
+		return 7
+	}
+
+	func greet = (out string) {
+		return "hi"
+	}
+
+	func main = () {
+		async {
+			var t = Thread(tick()).start()
+			var u = Coroutine(greet()).start()
+			Console.write_line(t.result_uint64().to_string())
+			Console.write_line(u.result() !! "")
+		}
+	}
+	main()
+	tester.expect_output("7\nhi\n")
+}
+
+pub func test_zero_arg_constructions_outside_a_nursery_regression = (ref Tester tester) {
+	func tick = (out uint64) {
+		return 7
+	}
+
+	func main = () {
+		async {
+			var t = Coroutine(tick()).start()
+			Console.write_line(t.result_uint64().to_string())
+		}
+	}
+	main()
+	tester.expect_output("7\n")
+}
+
+pub func test_zero_arg_capture_free_closure_inside_a_nursery_both_backends = (ref Tester t) {
+	func greet = (out string) {
+		return "hi"
+	}
+
+	func main = () {
+		async {
+			var u = Coroutine(() => greet()).start()
+			Console.write_line(u.result() !! "")
+		}
+	}
+	main()
+	t.expect_output("hi\n")
+}
+
+pub func test_a_race_s_loser_and_unbound_spawns = (ref Tester t) {
+	func shout = (string key, out string) {
+		Time.sleep_ms(30)
+		return key + "!"
+	}
+
+	func main = () {
+		const won = async {
+			let Task.race(Thread(shout("a")).start(), Thread(shout("b")).start())
+		} !! ""
+		async {
+			Thread(shout("c")).start()
+		}
+		if won == "a!" || won == "b!" {
+			Console.write_line("joined")
+		}
+	}
+	main()
+	t.expect_output("joined\n")
+}
+
+// consumed, bound-unconsumed, closure-form, and escaped-handle shapes stay balanced
+pub func test_consumed_bound_unconsumed_closure_form_and_escaped_handle = (ref Tester t) {
+	func shout = (string key, out string) {
+		Time.sleep_ms(30)
+		return key + "!"
+	}
+
+	func num = (uint64 n, out uint64) {
+		Time.sleep_ms(10)
+		return n * 2
+	}
+
+	func main = () {
+		async {
+			var w = Thread(shout("d")).start()
+			var u = Thread(num(20)).start()
+			Console.write_line(w.result() !! "")
+			Console.write_line(u.result_uint64().to_string())
+		}
+		async {
+			var z = Thread(shout("e")).start()
+		}
+		async {
+			Coroutine(() => shout("f")).start()
+			var g = Coroutine(() => shout("g")).start()
+			Console.write_line(g.result() !! "")
+		}
+		async {
+			var esc = Thread(num(50)).start()
+			async {
+				Thread(shout("h")).start()
+			}
+			Console.write_line(esc.result_uint64().to_string())
+		}
+		Console.write_line("end")
+	}
+	main()
+	t.expect_output("d!\n40\ng!\n100\nend\n")
+}
+
+// no false positive: a busy Thread task is the waker, the graph is not stuck
+pub func test_no_false_positive_a_busy_thread_task_is_the_waker_the_graph_is = (ref Tester t) {
+	func late_sender = (Channel<uint64> ch) {
+		Time.sleep_ms(100)
+		ch.send(42)
+	}
+
+	func waiter = (Channel<uint64> ch, out uint64) {
+		return ch.receive() !! 0
+	}
+
+	func main = () {
+		var ch = Channel<uint64>()
+		async {
+			Thread(late_sender(ch)).start()
+			var f = Coroutine(waiter(ch)).start()
+			var uint64 v = f.result() !! 0
+			if v == 42 {
+				Console.write_line("rescued")
+			}
+		}
+	}
+	main()
+	t.expect_output("rescued\n")
+}
+
+// Regression: a string accumulator assigned inside a loop inside an
+// `async { }` block. The nursery body is a hard scoped_declarations
+// boundary, so the OUTER `s` was invisible to the loop's register
+// promotion — and the shared force-heap scan did not descend into async
+// blocks — so the literal initializer stayed a borrowed rodata pointer and
+// `s` promoted as an 8-byte scalar: only its ptr half round-tripped, the
+// len half never updated, and the function returned "" (leaking every
+// concat result). Both backends now agree with the plain-loop shapes.
+pub func test_string_accumulation_in_a_loop_inside_async = (ref Tester t) {
+	func in_async = (out string) {
+		var s = ""
+		async {
+			var i = 0
+			while i < 3 {
+				s = s + "y"
+				i += 1
+			}
+		}
+		return s
+	}
+
+	func main = () {
+		var string r = in_async()
+		Console.write_line(r)
+		Console.write_line("done")
+	}
+	main()
+	t.expect_output("yyy\ndone\n")
+}
+
+// A read-only outer string (never reassigned, so never force-heap) read
+// several times in a loop inside async: the same mis-promotion — the fat
+// pair's ptr half cached in a scalar register, the len half read from an
+// unrelated register. Correct only when the loop promotion's declare-type
+// lookup rejects `string` outright.
+pub func test_read_only_outer_string_read_repeatedly_in_a_loop_inside_async = (ref Tester tester) {
+	func probe = (out string) {
+		var s = "abcd"
+		var t = ""
+		async {
+			var i = 0
+			while i < 3 {
+				t = s + s + s
+				i += 1
+			}
+		}
+		return t
+	}
+
+	func main = () {
+		var string r = probe()
+		Console.write_line(r)
+		Console.write_line("done")
+	}
+	main()
+	tester.expect_output("abcdabcdabcd\ndone\n")
+}
+
+pub func test_string_accumulation_in_a_nested_loop_control = (ref Tester t) {
+	func in_nested = (out string) {
+		var s = ""
+		var i = 0
+		while i < 3 {
+			var j = 0
+			while j < 2 {
+				s = s + "y"
+				j += 1
+			}
+			i += 1
+		}
+		return s
+	}
+
+	func main = () {
+		var string r = in_nested()
+		Console.write_line(r)
+		Console.write_line("done")
+	}
+	main()
+	t.expect_output("yyyyyy\ndone\n")
+}
+
+pub func test_receiver_parked_on_a_channel_outlives_its_cancelled_producer = (ref Tester t) {
+	func never_sends = (Channel<uint64> ch) {
+		// A well-behaved task polls cancellation; the sleep slices keep the
+		// flag observable. (A task that ignores cancellation — one long
+		// unobservable sleep, a tight loop — hangs the join by design; that is
+		// the documented kill-trampoline gap, not a soundness hole.)
+		while !Task.current_cancelled() {
+			Time.sleep_ms(50)
+		}
+	}
+
+	func receiver = (Channel<uint64> ch) {
+		var uint64 v = ch.receive() !! 0 // parks here; returns the zero value once cancelled
+		Console.write_line("receiver done")
+	}
+
+	func main = () {
+		var ch = Channel<uint64>()
+		async(timeout = 300) {
+			Thread(never_sends(ch)).start()
+			Thread(receiver(ch)).start()
+		}
+		Console.write_line("survived")
+	}
+	main()
+	t.expect_output("receiver done\nsurvived\n")
+}

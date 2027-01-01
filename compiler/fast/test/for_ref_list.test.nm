@@ -1,0 +1,300 @@
+import System
+import System::Test
+
+pub func test_writes_and_ref_self_calls_through_the_item_are_allowed = (ref Tester t) {
+	t.expect_compiles(
+		"struct Point {
+		"	var int x
+		"	func bump = (ref self) {
+		"		self.x = self.x + 10
+		"	}
+		"}
+		"
+		"pub func main = () {
+		"	var ps = List<Point>()
+		"	ps.push(Point(0))
+		"	for ref p of ps {
+		"		p.x = p.x + 1
+		"		p.bump()
+		"	}
+		"}",
+	)
+}
+
+pub func test_the_loop_still_freezes_the_list = (ref Tester t) {
+	t.expect_error(
+		"struct Point {
+		"	var int x
+		"	func bump = (ref self) {
+		"		self.x = self.x + 10
+		"	}
+		"}
+		"
+		"pub func main = () {
+		"	var ps = List<Point>()
+		"	for ref p of ps {
+		"		ps.push(Point(1))
+		"	}
+		"}",
+		"mutated_while_iterating",
+		10,
+	)
+}
+
+pub func test_a_const_list_can_t_be_written_through = (ref Tester t) {
+	t.expect_error(
+		"struct Point {
+		"	var int x
+		"	func bump = (ref self) {
+		"		self.x = self.x + 10
+		"	}
+		"}
+		"
+		"pub func main = () {
+		"	const ps = List<Point>()
+		"	for ref p of ps {
+		"		p.x = 1
+		"	}
+		"}",
+		"update_const",
+		10,
+	)
+}
+
+pub func test_a_plain_for_x_of_item_stays_read_only = (ref Tester t) {
+	t.expect_error(
+		"struct Point {
+		"	var int x
+		"	func bump = (ref self) {
+		"		self.x = self.x + 10
+		"	}
+		"}
+		"
+		"pub func main = () {
+		"	var ps = List<Point>()
+		"	for p of ps {
+		"		p.x = 1
+		"	}
+		"}",
+		"cannot_mutate_field",
+		11,
+	)
+}
+
+pub func test_a_user_enumerable_rejects_for_ref = (ref Tester t) {
+	t.expect_error(
+		"struct Point {
+		"	var int x
+		"	func bump = (ref self) {
+		"		self.x = self.x + 10
+		"	}
+		"}
+		"
+		"mv struct Bag: Enumerable<Point> {
+		"	mv List<Point> items
+		"	func at = (self, int i: i >= 0 && i < self.items.length, ref out Point) {
+		"		return self.items.at(i)
+		"	}
+		"}
+		"pub func main = () {
+		"	var l = List<Point>()
+		"	var b = Bag(mv l)
+		"	for ref p of b {
+		"		p.x = 1
+		"	}
+		"}",
+		"for_not_iterable",
+		17,
+	)
+}
+
+pub func test_a_user_container_can_t_conform_to_slotborrowable = (ref Tester t) {
+	t.expect_error(
+		"import System
+		"mv struct Bag: SlotBorrowable<int> {
+		"	mv List<int> items
+		"}
+		"pub func main = () {
+		"}",
+		"cannot_access_type",
+		2,
+	)
+}
+
+pub func test_for_ref_writes_land_in_list_and_stablelist_slots = (ref Tester t) {
+	struct Point {
+		var int x
+		func bump = (ref self) {
+			self.x = self.x + 10
+		}
+	}
+
+	func main = () {
+		var ps = List<Point>()
+		ps.push(Point(1))
+		ps.push(Point(2))
+		for ref p of ps {
+			p.x = p.x * 2
+			p.bump()
+		}
+		var xs = List<int>()
+		xs.push(3)
+		xs.push(4)
+		for ref x of xs {
+			x = x + 100
+		}
+		var names = StableList<string>()
+		names.push("a".copy())
+		names.push("b".copy())
+		for ref n of names {
+			n = n + "!"
+		}
+		Console.write("\{ps.at(0).x} \{ps.at(1).x} \{xs.at(0)} \{xs.at(1)} \{names.at(0)}\{names.at(1)}")
+	}
+	main()
+	t.expect_output("12 14 103 104 a!b!")
+}
+
+pub func test_for_ref_and_ref_bindings_over_linkedlist_tree_and_graph = (ref Tester tester) {
+	struct Point {
+		var int x
+		func bump = (ref self) {
+			self.x = self.x + 10
+		}
+	}
+
+	func main = () {
+		var ll = LinkedList<Point>()
+		ll.add(Point(1))
+		ll.add(Point(2))
+		for ref p of ll {
+			p.bump()
+		}
+		var t = Tree<string>()
+		t.add("a".copy())
+		t.add("b".copy())
+		for ref s of t {
+			s = s + "!"
+		}
+		var g = Graph<int>()
+		g.add_node(5)
+		for ref n of g {
+			n = n * 3
+		}
+		if ll.length() > 0 {
+			ref first = ll.at(0)
+			first.x = first.x + 1
+		}
+		for p of ll {
+			Console.write("\{p.x} ")
+		}
+		for s of t {
+			Console.write(s)
+		}
+		for n of g {
+			Console.write(" \{n}")
+		}
+	}
+	main()
+	tester.expect_output("12 12 a!b! 15")
+}
+
+pub func test_assigning_a_string_item_names_for_ref = (ref Tester t) {
+	t.expect_error(
+		"mv struct Tag {
+		"	mv name = \"\"
+		"}
+		"var strings = List<string>()
+		"var tags = List<Tag>()
+		"var lists = List<List<int>>()
+		"var ints = List<int>()
+		"for x of strings {
+		"	x = \"z\"
+		"}",
+		"update_const",
+		9,
+	)
+}
+
+pub func test_assigning_a_struct_item_names_for_ref = (ref Tester t) {
+	t.expect_error(
+		"mv struct Tag {
+		"	mv name = \"\"
+		"}
+		"var strings = List<string>()
+		"var tags = List<Tag>()
+		"var lists = List<List<int>>()
+		"var ints = List<int>()
+		"for x of tags {
+		"	x = Tag()
+		"}",
+		"update_const",
+		9,
+	)
+}
+
+pub func test_assigning_a_list_item_names_for_ref = (ref Tester t) {
+	t.expect_error(
+		"mv struct Tag {
+		"	mv name = \"\"
+		"}
+		"var strings = List<string>()
+		"var tags = List<Tag>()
+		"var lists = List<List<int>>()
+		"var ints = List<int>()
+		"for x of lists {
+		"	x = List<int>()
+		"}",
+		"update_const",
+		9,
+	)
+}
+
+pub func test_assigning_an_int_item_names_for_ref = (ref Tester t) {
+	t.expect_error(
+		"mv struct Tag {
+		"	mv name = \"\"
+		"}
+		"var strings = List<string>()
+		"var tags = List<Tag>()
+		"var lists = List<List<int>>()
+		"var ints = List<int>()
+		"for x of ints {
+		"	x = 1
+		"}",
+		"update_const",
+		9,
+	)
+}
+
+pub func test_for_var_names_the_other_forms = (ref Tester t) {
+	t.expect_error(
+		"mv struct Tag {
+		"	mv name = \"\"
+		"}
+		"var strings = List<string>()
+		"var tags = List<Tag>()
+		"var lists = List<List<int>>()
+		"var ints = List<int>()
+		"for var x of ints {
+		"}",
+		"expected_token",
+		8,
+	)
+}
+
+pub func test_for_const_is_redundant = (ref Tester t) {
+	t.expect_error(
+		"mv struct Tag {
+		"	mv name = \"\"
+		"}
+		"var strings = List<string>()
+		"var tags = List<Tag>()
+		"var lists = List<List<int>>()
+		"var ints = List<int>()
+		"for const x of ints {
+		"}",
+		"expected_token",
+		8,
+	)
+}

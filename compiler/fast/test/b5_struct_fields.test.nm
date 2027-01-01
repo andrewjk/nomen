@@ -1,0 +1,226 @@
+import System
+import System::Test
+
+pub func test_construct_read_and_scope_exit_destroy_runtime_both_backends = (ref Tester t) {
+	mv struct Dog {
+		mv string name
+	}
+	mv struct Holder {
+		mv Dog d
+	}
+	func probe = () {
+		var h = Holder(Dog("Rex"))
+		Console.write_line(h.d.name)
+	}
+	probe()
+	Console.write_line("done")
+	t.expect_output("Rex\ndone\n")
+}
+
+// Landed with the B1 backend cutover: the ctor strdups string params on
+// both backends and the displaced-store reclaim frees the instance.
+pub func test_field_store_reclaims_the_displaced_instance = (ref Tester t) {
+	mv struct Dog {
+		mv string name
+	}
+	mv struct Holder {
+		mv Dog d
+	}
+	func probe = () {
+		var h = Holder(Dog("Rex"))
+		h.d = Dog("Fido")
+		Console.write_line(h.d.name)
+	}
+	probe()
+	Console.write_line("done")
+	t.expect_output("Fido\ndone\n")
+}
+
+pub func test_mv_binding_transfers_the_field_donor_not_destroyed = (ref Tester t) {
+	mv struct Dog {
+		mv string name
+	}
+	mv struct Holder {
+		mv Dog d
+	}
+	func probe = () {
+		var h = Holder(Dog("Rex"))
+		mv Holder h2 = h
+		Console.write_line(h2.d.name)
+	}
+	probe()
+	Console.write_line("done")
+	t.expect_output("Rex\ndone\n")
+}
+
+pub func test_nullable_class_field = (ref Tester t) {
+	mv struct Dog {
+		mv string name
+	}
+	mv struct Holder {
+		mv Dog? d
+	}
+	func probe = () {
+		var h = Holder(Dog("Rex"))
+		Console.write_line(h.d.name)
+		h.d = Dog("Fido")
+		Console.write_line(h.d.name)
+	}
+	probe()
+	Console.write_line("done")
+	t.expect_output("Rex\nFido\ndone\n")
+}
+
+pub func test_class_field_with_a_user_destroy_runs_it = (ref Tester t) {
+	mv struct Dog {
+		mv string name
+		func #destroy = (ref self) {
+			Console.write_line("destroyed a dog")
+		}
+	}
+	mv struct Holder {
+		mv Dog d
+	}
+	func probe = () {
+		var h = Holder(Dog("Rex"))
+		Console.write_line("alive")
+	}
+	probe()
+	Console.write_line("done")
+	t.expect_output("alive\ndestroyed a dog\ndone\n")
+}
+
+pub func test_a_method_on_the_mv_struct_mutates_the_class_field = (ref Tester t) {
+	mv struct Dog {
+		mv string name
+	}
+	mv struct Holder {
+		mv Dog d
+		func rename = (ref self, string n) {
+			self.d.name = n.copy()
+		}
+	}
+	func probe = () {
+		var h = Holder(Dog("Rex"))
+		h.rename("Fido")
+		Console.write_line(h.d.name)
+	}
+	probe()
+	Console.write_line("done")
+	t.expect_output("Fido\ndone\n")
+}
+
+pub func test_nested_mv_structs_with_class_fields = (ref Tester t) {
+	mv struct Dog {
+		mv string name
+	}
+	mv struct Inner {
+		mv Dog d
+	}
+	mv struct Outer {
+		mv Inner inner
+	}
+	func probe = () {
+		var o = Outer(Inner(Dog("Rex")))
+		Console.write_line(o.inner.d.name)
+	}
+	probe()
+	Console.write_line("done")
+	t.expect_output("Rex\ndone\n")
+}
+
+pub func test_list_push_mv_pop_of_mv_structs_with_class_fields = (ref Tester t) {
+	mv struct Dog {
+		mv string name
+	}
+	mv struct Holder {
+		mv Dog d
+	}
+	func probe = () {
+		var ls = List<Holder>()
+		var h = Holder(Dog("Rex"))
+		ls.push(mv h)
+		var Holder h2 = ls.pop()
+		Console.write_line(h2.d.name)
+	}
+	probe()
+	Console.write_line("done")
+	t.expect_output("Rex\ndone\n")
+}
+
+pub func test_return_a_mv_struct_with_a_class_field = (ref Tester t) {
+	mv struct Dog {
+		mv string name
+	}
+	mv struct Holder {
+		mv Dog d
+	}
+	func make = (string n, out Holder) {
+		return Holder(Dog(n.copy()))
+	}
+	func probe = () {
+		var Holder h = make("Rex")
+		Console.write_line(h.d.name)
+	}
+	probe()
+	Console.write_line("done")
+	t.expect_output("Rex\ndone\n")
+}
+
+pub func test_mv_param_of_a_mv_struct_with_a_class_field = (ref Tester t) {
+	mv struct Dog {
+		mv string name
+	}
+	mv struct Holder {
+		mv Dog d
+	}
+	func use = (mv Holder h) {
+		Console.write_line(h.d.name)
+	}
+	func probe = () {
+		var h = Holder(Dog("Rex"))
+		use(mv h)
+		Console.write_line("moved")
+	}
+	probe()
+	Console.write_line("done")
+	t.expect_output("Rex\nmoved\ndone\n")
+}
+
+// a METHOD taking a mv struct param reclaims it (runtime, both backends)
+// The method path registered the mv param's save slot but never
+// seeded its heap-string records (and missed the string-only owning
+// gate), so the free-function shape reclaimed the param's fields
+// while the method shape leaked them on aarch64. Audit on: the
+// callee's teardown releases the param's string exactly once on both
+// backends.
+pub func test_a_method_taking_a_mv_struct_param_reclaims_it_runtime_both = (ref Tester t) {
+	mv struct Rec {
+		mv name = ""
+		var n = 0
+	}
+
+	mv struct Util {
+		var tag = 0
+		func eat = (ref self, mv Rec r, out int) {
+			return r.n + self.tag
+		}
+	}
+
+	func main = () {
+		var u = Util()
+		u.tag = 100
+		var acc = 0
+		var i = 0
+		while i < 4 {
+			var src = Rec()
+			src.name = "r\{i}"
+			src.n = i
+			acc = acc + u.eat(mv src)
+			i += 1
+		}
+		Console.write("\{acc}")
+	}
+	main()
+	t.expect_output("406")
+}

@@ -1,0 +1,219 @@
+import System
+import System::Test
+
+// slow ignores cancellation for 300ms, so the waiter's wait is still
+// open when the 50ms timeout cancels it — a parked coroutine and a
+// blocked thread both stop waiting.
+pub func test_a_waiter_cancelled_by_its_nursery_s_timeout_gets_cancelled = (ref Tester tester) {
+	func slow = (out int) {
+		const start = Time.now_ms()
+		while Time.now_ms() < start + 300 {
+		}
+		return 7
+	}
+
+	func waiter = () {
+		async {
+			var t = Thread(slow()).start()
+			match t.result() {
+				case .ok(v) -> Console.write_line("ok \{v}")
+				case .fail(e) -> Console.write_line("cancelled")
+			}
+		}
+	}
+
+	func main = () {
+		async(timeout = 50) {
+			Coroutine(waiter()).start()
+		}
+		async(timeout = 50) {
+			Thread(waiter()).start()
+		}
+		Console.write_line("done")
+	}
+	main()
+	tester.expect_output("cancelled\ncancelled\ndone\n")
+}
+
+pub func test_an_uncancelled_wait_is_ok = (ref Tester tester) {
+	func slow = (out int) {
+		Time.sleep_ms(20)
+		return 7
+	}
+
+	func main = () {
+		async {
+			var t = Thread(slow()).start()
+			match t.result() {
+				case .ok(v) -> Console.write_line("ok \{v}")
+				case .fail(e) -> Console.write_line("cancelled")
+			}
+		}
+	}
+	main()
+	tester.expect_output("ok 7\n")
+}
+
+pub func test_a_fallible_task_s_errors_flatten_with_cancelled = (ref Tester tester) {
+	error FetchError {
+		case notfound
+	}
+
+	func fetch = (int n, out int ! FetchError) {
+		if n == 0 {
+			return .notfound
+		}
+		return n * 10
+	}
+
+	func load = (int n, out int ! FetchError, Cancelled) {
+		async {
+			var t = Coroutine(fetch(n)).start()
+			return t.result()!
+		}
+	}
+
+	func show = (int n) {
+		async {
+			var t = Thread(fetch(n)).start()
+			match t.result() {
+				case .ok(v) -> Console.write_line("ok \{v}")
+				case .fail(e) {
+					match e {
+						case .FetchError(f) -> Console.write_line("fetch failed")
+						case .Cancelled(c) -> Console.write_line("cancelled")
+					}
+				}
+			}
+		}
+	}
+
+	func main = () {
+		Console.write_line("\{load(4) !! -1}")
+		Console.write_line("\{load(0) !! -1}")
+		show(2)
+		show(0)
+	}
+	main()
+	tester.expect_output("40\n-1\nok 20\nfetch failed\n")
+}
+
+// `!` can't widen one set into a larger one, so the specialized
+// result() unpacks the task's set by hand.
+pub func test_a_composed_task_error_re_tags_into_the_flattened_set = (ref Tester tester) {
+	error AError {
+		case a
+	}
+
+	error BError {
+		case b
+	}
+
+	func work = (int n, out int ! AError, BError) {
+		if n == 1 {
+			return AError.a
+		}
+		if n == 2 {
+			return BError.b
+		}
+		return n
+	}
+
+	func show = (int n) {
+		async {
+			var t = Thread(work(n)).start()
+			match t.result() {
+				case .ok(v) -> Console.write_line("ok \{v}")
+				case .fail(e) {
+					match e {
+						case .AError(x) -> Console.write_line("a")
+						case .BError(x) -> Console.write_line("b")
+						case .Cancelled(x) -> Console.write_line("cancelled")
+					}
+				}
+			}
+		}
+	}
+
+	func run = (int n, out int ! AError, BError, Cancelled) {
+		async {
+			var t = Coroutine(work(n)).start()
+			return t.result()!
+		}
+	}
+
+	func save = (int n, out ! AError, BError) {
+		if n == 1 {
+			return AError.a
+		}
+		if n == 2 {
+			return BError.b
+		}
+	}
+
+	func name = (int n, out string ! AError, BError) {
+		if n == 1 {
+			return AError.a
+		}
+		return "name \{n}"
+	}
+
+	func main = () {
+		async {
+			var s = Thread(save(2)).start()
+			match s.result() {
+				case .ok {
+					Console.write_line("saved")
+				}
+				case .fail(e) {
+					match e {
+						case .AError(x) -> Console.write_line("save a")
+						case .BError(x) -> Console.write_line("save b")
+						case .Cancelled(x) -> Console.write_line("save cancelled")
+					}
+				}
+			}
+			var w = Thread(name(3)).start()
+			Console.write_line(w.result() !! "none")
+			var w2 = Thread(name(1)).start()
+			Console.write_line(w2.result() !! "none")
+			show(0)
+			show(1)
+			show(2)
+			Console.write_line("\{run(5) !! -1}")
+			Console.write_line("\{run(2) !! -1}")
+		}
+	}
+	main()
+	tester.expect_output("save b
+		"name 3
+		"none
+		"ok 0
+		"a
+		"b
+		"5
+		"-1
+	"")
+}
+
+pub func test_an_anonymous_error_set_stays_whole_inside_the_value = (ref Tester tester) {
+	func pick = (int n, out int ! [.low, .high]) {
+		if n < 0 {
+			return .low
+		}
+		return n
+	}
+
+	func main = () {
+		async {
+			var t = Thread(pick(-1)).start()
+			const inner = t.result() !! return
+			Console.write_line("\{inner !! 99}")
+			var u = Thread(pick(5)).start()
+			const v = u.result() !! return
+			Console.write_line("\{v !! 99}")
+		}
+	}
+	main()
+	tester.expect_output("99\n5\n")
+}

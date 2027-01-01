@@ -1,0 +1,423 @@
+import System
+import System::Test
+
+// a test can expect a panic or a compile error, and one that checks nothing fails
+pub func test_a_test_can_expect_a_panic_or_a_compile_error_and_one_that = (ref Tester t) {
+	t.expect_error(
+		"// file:///Users/andrewjk/Source/nomen/.claude/worktrees/fast-compiler/test/fixtures/expectations.test.nm
+		"import System
+		"import System::Test
+		"
+		"func set_age = (int age: age >= 0, out int) => age
+		"
+		"func check_age = (int age) {
+		"	if age < 0 {
+		"		panic(\"negative age\")
+		"	}
+		"}
+		"
+		"pub func test_panics = (ref Tester t) {
+		"	t.equal(1 + 1, 2)
+		"	t.expect_panic(\"negative age\")
+		"	check_age(-1)
+		"}
+		"
+		"pub func test_after_panic = (ref Tester t) {
+		"	t.equal(2 + 2, 4)
+		"}
+		"
+		"pub func test_wrong_panic = (ref Tester t) {
+		"	t.expect_panic(\"too old\")
+		"	check_age(-1)
+		"}
+		"
+		"pub func test_no_panic = (ref Tester t) {
+		"	t.expect_panic(\"negative age\")
+		"	check_age(1)
+		"}
+		"
+		"pub func test_no_compile = (ref Tester t) {
+		"	t.expect_error(\"set_age(-1)\", \"constraint not satisfied\")
+		"	t.expect_error(\"const n = 1
+		"		\"n = \\\"two\\\"\", \"const\")
+		"	t.expect_error(\"const = 5\", \"\")
+		"}
+		"
+		"pub func test_compiles = (ref Tester t) {
+		"	t.expect_error(\"const n = set_age(1)\", \"constraint not satisfied\")
+		"}
+		"
+		"pub func test_other_error = (ref Tester t) {
+		"	t.expect_error(\"set_age(-1)\", \"no such message\")
+		"}
+		"
+		"pub func test_not_literal = (ref Tester t) {
+		"	const code = \"set_age(-1)\"
+		"	t.expect_error(code, \"constraint not satisfied\")
+		"}
+		"
+		"pub func test_empty = (ref Tester t) {
+		"	check_age(5)
+		"}
+		"
+		"pub func test_last = (ref Tester t) {
+		"	t.expect(set_age(3) == 3, \"keeps the age\")
+		"}
+		"
+		"
+		"// file:///Users/andrewjk/Source/nomen/.claude/worktrees/fast-compiler/test/fixtures/expectations.test.nm
+		"
+		"import System
+		"import System::Test
+		"
+		"pub func main = (Init init) {
+		"	Console.unbuffered()
+		"	var Tester t = Tester()
+		"	var int64 audit_mark = 0
+		"	var int64 audit_leaked = 0
+		"	var skipped = init.argv.length - 1
+		"	if skipped > 0 {
+		"		skipped -= 1
+		"	} else {
+		"	audit_mark = Tester.audit_count()
+		"	t.begin_test(\"test_panics\")
+		"	test_panics(ref t)
+		"	audit_leaked = Tester.audit_count() - audit_mark
+		"	if audit_leaked > 0 {
+		"		Console.write_line(\"\\\\nomen|leaks|\" + \"test_panics\" + \"|\\{audit_leaked}\")
+		"	}
+		"	t.end_test()
+		"	}
+		"	if skipped > 0 {
+		"		skipped -= 1
+		"	} else {
+		"	audit_mark = Tester.audit_count()
+		"	t.begin_test(\"test_wrong_panic\")
+		"	test_wrong_panic(ref t)
+		"	audit_leaked = Tester.audit_count() - audit_mark
+		"	if audit_leaked > 0 {
+		"		Console.write_line(\"\\\\nomen|leaks|\" + \"test_wrong_panic\" + \"|\\{audit_leaked}\")
+		"	}
+		"	t.end_test()
+		"	}
+		"	if skipped > 0 {
+		"		skipped -= 1
+		"	} else {
+		"	audit_mark = Tester.audit_count()
+		"	t.begin_test(\"test_no_panic\")
+		"	test_no_panic(ref t)
+		"	audit_leaked = Tester.audit_count() - audit_mark
+		"	if audit_leaked > 0 {
+		"		Console.write_line(\"\\\\nomen|leaks|\" + \"test_no_panic\" + \"|\\{audit_leaked}\")
+		"	}
+		"	t.end_test()
+		"	}
+		"	if skipped > 0 {
+		"		skipped -= 1
+		"	} else {
+		"	audit_mark = Tester.audit_count()
+		"	t.begin_test(\"test_after_panic\")
+		"	test_after_panic(ref t)
+		"	audit_leaked = Tester.audit_count() - audit_mark
+		"	if audit_leaked > 0 {
+		"		Console.write_line(\"\\\\nomen|leaks|\" + \"test_after_panic\" + \"|\\{audit_leaked}\")
+		"	}
+		"	t.end_test()
+		"	}
+		"	if skipped > 0 {
+		"		skipped -= 1
+		"	} else {
+		"	audit_mark = Tester.audit_count()
+		"	t.begin_test(\"test_no_compile\")
+		"	test_no_compile(ref t)
+		"	audit_leaked = Tester.audit_count() - audit_mark
+		"	if audit_leaked > 0 {
+		"		Console.write_line(\"\\\\nomen|leaks|\" + \"test_no_compile\" + \"|\\{audit_leaked}\")
+		"	}
+		"	t.end_test()
+		"	}
+		"	if skipped > 0 {
+		"		skipped -= 1
+		"	} else {
+		"	audit_mark = Tester.audit_count()
+		"	t.begin_test(\"test_compiles\")
+		"	test_compiles(ref t)
+		"	audit_leaked = Tester.audit_count() - audit_mark
+		"	if audit_leaked > 0 {
+		"		Console.write_line(\"\\\\nomen|leaks|\" + \"test_compiles\" + \"|\\{audit_leaked}\")
+		"	}
+		"	t.end_test()
+		"	}
+		"	if skipped > 0 {
+		"		skipped -= 1
+		"	} else {
+		"	audit_mark = Tester.audit_count()
+		"	t.begin_test(\"test_other_error\")
+		"	test_other_error(ref t)
+		"	audit_leaked = Tester.audit_count() - audit_mark
+		"	if audit_leaked > 0 {
+		"		Console.write_line(\"\\\\nomen|leaks|\" + \"test_other_error\" + \"|\\{audit_leaked}\")
+		"	}
+		"	t.end_test()
+		"	}
+		"	if skipped > 0 {
+		"		skipped -= 1
+		"	} else {
+		"	audit_mark = Tester.audit_count()
+		"	t.begin_test(\"test_not_literal\")
+		"	test_not_literal(ref t)
+		"	audit_leaked = Tester.audit_count() - audit_mark
+		"	if audit_leaked > 0 {
+		"		Console.write_line(\"\\\\nomen|leaks|\" + \"test_not_literal\" + \"|\\{audit_leaked}\")
+		"	}
+		"	t.end_test()
+		"	}
+		"	if skipped > 0 {
+		"		skipped -= 1
+		"	} else {
+		"	audit_mark = Tester.audit_count()
+		"	t.begin_test(\"test_empty\")
+		"	test_empty(ref t)
+		"	audit_leaked = Tester.audit_count() - audit_mark
+		"	if audit_leaked > 0 {
+		"		Console.write_line(\"\\\\nomen|leaks|\" + \"test_empty\" + \"|\\{audit_leaked}\")
+		"	}
+		"	t.end_test()
+		"	}
+		"	if skipped > 0 {
+		"		skipped -= 1
+		"	} else {
+		"	audit_mark = Tester.audit_count()
+		"	t.begin_test(\"test_last\")
+		"	test_last(ref t)
+		"	audit_leaked = Tester.audit_count() - audit_mark
+		"	if audit_leaked > 0 {
+		"		Console.write_line(\"\\\\nomen|leaks|\" + \"test_last\" + \"|\\{audit_leaked}\")
+		"	}
+		"	t.end_test()
+		"	}
+		"}
+		"func _expected_error_0 = () {
+		"set_age(-1)
+		"}
+		"func _expected_error_1 = () {
+		"const n = 1
+		"n = \"two\"
+		"}
+		"func _expected_error_2 = () {
+		"const = 5
+		"}
+		"func _expected_error_3 = () {
+		"const n = set_age(1)
+		"}
+		"func _expected_error_4 = () {
+		"set_age(-1)
+		"}",
+		"parameter_constraint_not_satisfied",
+		195,
+	)
+}
+
+// a test can expect a panic or a compile error, and one that checks nothing fails
+pub func test_a_test_can_expect_a_panic_or_a_compile_error_and_one_that_2 = (ref Tester t) {
+	t.expect_error(
+		"// file:///Users/andrewjk/Source/nomen/.claude/worktrees/fast-compiler/test/fixtures/expectations.test.nm
+		"import System
+		"import System::Test
+		"
+		"func set_age = (int age: age >= 0, out int) => age
+		"
+		"func check_age = (int age) {
+		"	if age < 0 {
+		"		panic(\"negative age\")
+		"	}
+		"}
+		"
+		"pub func test_panics = (ref Tester t) {
+		"	t.equal(1 + 1, 2)
+		"	t.expect_panic(\"negative age\")
+		"	check_age(-1)
+		"}
+		"
+		"pub func test_after_panic = (ref Tester t) {
+		"	t.equal(2 + 2, 4)
+		"}
+		"
+		"pub func test_wrong_panic = (ref Tester t) {
+		"	t.expect_panic(\"too old\")
+		"	check_age(-1)
+		"}
+		"
+		"pub func test_no_panic = (ref Tester t) {
+		"	t.expect_panic(\"negative age\")
+		"	check_age(1)
+		"}
+		"
+		"pub func test_no_compile = (ref Tester t) {
+		"	t.expect_error(\"set_age(-1)\", \"constraint not satisfied\")
+		"	t.expect_error(\"const n = 1
+		"		\"n = \\\"two\\\"\", \"const\")
+		"	t.expect_error(\"const = 5\", \"\")
+		"}
+		"
+		"pub func test_compiles = (ref Tester t) {
+		"	t.expect_error(\"const n = set_age(1)\", \"constraint not satisfied\")
+		"}
+		"
+		"pub func test_other_error = (ref Tester t) {
+		"	t.expect_error(\"set_age(-1)\", \"no such message\")
+		"}
+		"
+		"pub func test_not_literal = (ref Tester t) {
+		"	const code = \"set_age(-1)\"
+		"	t.expect_error(code, \"constraint not satisfied\")
+		"}
+		"
+		"pub func test_empty = (ref Tester t) {
+		"	check_age(5)
+		"}
+		"
+		"pub func test_last = (ref Tester t) {
+		"	t.expect(set_age(3) == 3, \"keeps the age\")
+		"}
+		"
+		"
+		"// file:///Users/andrewjk/Source/nomen/.claude/worktrees/fast-compiler/test/fixtures/expectations.test.nm
+		"
+		"import System
+		"import System::Test
+		"
+		"pub func main = (Init init) {
+		"	Console.unbuffered()
+		"	var Tester t = Tester()
+		"	var int64 audit_mark = 0
+		"	var int64 audit_leaked = 0
+		"	var skipped = init.argv.length - 1
+		"	if skipped > 0 {
+		"		skipped -= 1
+		"	} else {
+		"	audit_mark = Tester.audit_count()
+		"	t.begin_test(\"test_panics\")
+		"	test_panics(ref t)
+		"	audit_leaked = Tester.audit_count() - audit_mark
+		"	if audit_leaked > 0 {
+		"		Console.write_line(\"\\\\nomen|leaks|\" + \"test_panics\" + \"|\\{audit_leaked}\")
+		"	}
+		"	t.end_test()
+		"	}
+		"	if skipped > 0 {
+		"		skipped -= 1
+		"	} else {
+		"	audit_mark = Tester.audit_count()
+		"	t.begin_test(\"test_wrong_panic\")
+		"	test_wrong_panic(ref t)
+		"	audit_leaked = Tester.audit_count() - audit_mark
+		"	if audit_leaked > 0 {
+		"		Console.write_line(\"\\\\nomen|leaks|\" + \"test_wrong_panic\" + \"|\\{audit_leaked}\")
+		"	}
+		"	t.end_test()
+		"	}
+		"	if skipped > 0 {
+		"		skipped -= 1
+		"	} else {
+		"	audit_mark = Tester.audit_count()
+		"	t.begin_test(\"test_no_panic\")
+		"	test_no_panic(ref t)
+		"	audit_leaked = Tester.audit_count() - audit_mark
+		"	if audit_leaked > 0 {
+		"		Console.write_line(\"\\\\nomen|leaks|\" + \"test_no_panic\" + \"|\\{audit_leaked}\")
+		"	}
+		"	t.end_test()
+		"	}
+		"	if skipped > 0 {
+		"		skipped -= 1
+		"	} else {
+		"	audit_mark = Tester.audit_count()
+		"	t.begin_test(\"test_after_panic\")
+		"	test_after_panic(ref t)
+		"	audit_leaked = Tester.audit_count() - audit_mark
+		"	if audit_leaked > 0 {
+		"		Console.write_line(\"\\\\nomen|leaks|\" + \"test_after_panic\" + \"|\\{audit_leaked}\")
+		"	}
+		"	t.end_test()
+		"	}
+		"	if skipped > 0 {
+		"		skipped -= 1
+		"	} else {
+		"	audit_mark = Tester.audit_count()
+		"	t.begin_test(\"test_no_compile\")
+		"	test_no_compile(ref t)
+		"	audit_leaked = Tester.audit_count() - audit_mark
+		"	if audit_leaked > 0 {
+		"		Console.write_line(\"\\\\nomen|leaks|\" + \"test_no_compile\" + \"|\\{audit_leaked}\")
+		"	}
+		"	t.end_test()
+		"	}
+		"	if skipped > 0 {
+		"		skipped -= 1
+		"	} else {
+		"	audit_mark = Tester.audit_count()
+		"	t.begin_test(\"test_compiles\")
+		"	test_compiles(ref t)
+		"	audit_leaked = Tester.audit_count() - audit_mark
+		"	if audit_leaked > 0 {
+		"		Console.write_line(\"\\\\nomen|leaks|\" + \"test_compiles\" + \"|\\{audit_leaked}\")
+		"	}
+		"	t.end_test()
+		"	}
+		"	if skipped > 0 {
+		"		skipped -= 1
+		"	} else {
+		"	audit_mark = Tester.audit_count()
+		"	t.begin_test(\"test_other_error\")
+		"	test_other_error(ref t)
+		"	audit_leaked = Tester.audit_count() - audit_mark
+		"	if audit_leaked > 0 {
+		"		Console.write_line(\"\\\\nomen|leaks|\" + \"test_other_error\" + \"|\\{audit_leaked}\")
+		"	}
+		"	t.end_test()
+		"	}
+		"	if skipped > 0 {
+		"		skipped -= 1
+		"	} else {
+		"	audit_mark = Tester.audit_count()
+		"	t.begin_test(\"test_not_literal\")
+		"	test_not_literal(ref t)
+		"	audit_leaked = Tester.audit_count() - audit_mark
+		"	if audit_leaked > 0 {
+		"		Console.write_line(\"\\\\nomen|leaks|\" + \"test_not_literal\" + \"|\\{audit_leaked}\")
+		"	}
+		"	t.end_test()
+		"	}
+		"	if skipped > 0 {
+		"		skipped -= 1
+		"	} else {
+		"	audit_mark = Tester.audit_count()
+		"	t.begin_test(\"test_empty\")
+		"	test_empty(ref t)
+		"	audit_leaked = Tester.audit_count() - audit_mark
+		"	if audit_leaked > 0 {
+		"		Console.write_line(\"\\\\nomen|leaks|\" + \"test_empty\" + \"|\\{audit_leaked}\")
+		"	}
+		"	t.end_test()
+		"	}
+		"	if skipped > 0 {
+		"		skipped -= 1
+		"	} else {
+		"	audit_mark = Tester.audit_count()
+		"	t.begin_test(\"test_last\")
+		"	test_last(ref t)
+		"	audit_leaked = Tester.audit_count() - audit_mark
+		"	if audit_leaked > 0 {
+		"		Console.write_line(\"\\\\nomen|leaks|\" + \"test_last\" + \"|\\{audit_leaked}\")
+		"	}
+		"	t.end_test()
+		"	}
+		"}
+		"func _expected_error_4 = () {
+		"set_age(-1)
+		"}",
+		"parameter_constraint_not_satisfied",
+		195,
+	)
+}

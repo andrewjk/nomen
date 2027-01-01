@@ -1,0 +1,308 @@
+import System
+import System::Test
+
+// Ordinary values are rendered in Nomen, the rest by snprintf; either way
+// the digits are the exact ones, rounded to the nearest and a tie to even.
+pub func test_fixed_decimals_are_exact_on_both_sides_of_the_limits = (ref Tester t) {
+	const third = 1.0 / 3.0
+	Console.write("\{2.675:.2} \{0.125:.2} \{0.375:.2} \{0.5:.0} \{1.5:.0} \{2.5:.0}|")
+	Console.write("\{999.995:.2} \{0.9999:.2} \{9.5:.0} \{0.05:.4} \{1.0:.3}|")
+	Console.write("\{0.0 - 0.001:.2} [\{0.0 - 9.996:>8.2}] [\{12.5:<8.1}] \{0.0 - 12.5:08.2}|")
+	Console.write("\{third:.17} \{third:.18} \{third:.0}|")
+	// 2^-11 and just below it, then either side of 2^63.
+	Console.write("\{0.00048828125:.11} \{0.00048828125:.4} \{0.0004:.4}|")
+	Console.write("\{9223372036854774784.0:.1} \{9223372036854775808.0:.1} \{4503599627370497.5:.1}")
+	t.expect_output("2.67 0.12 0.38 0 2 2|1000.00 1.00 10 0.0500 1.000|-0.00 [  -10.00] [12.5    ] -0012.50|0.33333333333333331 0.333333333333333315 0|0.00048828125 0.0005 0.0004|9223372036854774784.0 9223372036854775808.0 4503599627370498.0")
+}
+
+pub func test_left_aligned_fixed_decimals_on_every_backend = (ref Tester t) {
+	Console.write("[\{2.5:<8.1}|\{2.5:>8.1}|\{0.0 - 2.5:<8.2}]")
+	t.expect_output("[2.5     |     2.5|-2.50   ]")
+}
+
+// float precision, integer base, padding, and plain args render exactly (both backends)
+pub func test_float_precision_integer_base_padding_and_plain_args_render = (ref Tester t) {
+	var i = 42
+	var neg = -7
+	var uint64 u = 18446744073709551615
+	var int8 small = -3
+	var uint8 usmall = 250
+	var f = 1.5
+	var name = "Gojo"
+	var flag = true
+	var grade = 'A'
+	var big = 1234567
+	var neg_big = -9876543
+	var total = 1234567.891
+	var speed = 0.00025
+	Console.write("fixed \{f:.2}\n")
+	Console.write("width \{f:>10.3}\n")
+	Console.write("zero \{f:08.2}\n")
+	Console.write("left \{f:<8.1}|\n")
+	Console.write("pad \{name:>8}|\n")
+	Console.write("padl \{name:<8}|\n")
+	Console.write("hex \{i:x} \{i:X}\n")
+	Console.write("bin \{i:b} oct \{i:o}\n")
+	Console.write("zint \{i:03} \{neg:03}\n")
+	Console.write("neghex \{neg:x}\n")
+	Console.write("u64 \{u:x}\n")
+	Console.write("small \{small:03} \{usmall:02}\n")
+	Console.write("flag \{flag:>4}| \{grade:>2}|\n")
+	Console.write("expr \{i * 2:04}\n")
+	Console.write("mix \{name}: \{i:04} (\{f:.2})\n")
+	Console.write("plain \{i} stays \{name}\n")
+	Console.write("group \{big:n} \{neg_big:n}\n")
+	Console.write("u64g \{u:n}\n")
+	Console.write("gf \{total:.2n} \{f:n}\n")
+	Console.write("gw [\{big:>12n}] [\{big:<12n}]\n")
+	Console.write("exp \{f:e} \{f:.2E}\n")
+	Console.write("expb \{speed:e} \{speed:.1e}\n")
+	Console.write("expw [\{f:12.2e}] [\{f:<12.2e}]\n")
+	var ratio = 0.125
+	var zero_i = 0
+	Console.write("pat \{big:#,##0} \{neg_big:#,##0}\n")
+	Console.write("patf \{total:#,##0.00} \{f:.##} \{f:0.00}\n")
+	Console.write("patp \{ratio:0.0%} \{ratio:#.#%}\n")
+	Console.write("patn \{neg_big:#,##0.00;(#,##0.00)}\n")
+	Console.write("patw [\{total:>14#,##0.00}] [\{zero_i:#,##0}]\n")
+	t.expect_output("fixed 1.50
+		"width      1.500
+		"zero 00001.50
+		"left 1.5     |
+		"pad     Gojo|
+		"padl Gojo    |
+		"hex 2a 2A
+		"bin 101010 oct 52
+		"zint 042 -07
+		"neghex -7
+		"u64 ffffffffffffffff
+		"small -03 250
+		"flag true|  A|
+		"expr 0084
+		"mix Gojo: 0042 (1.50)
+		"plain 42 stays Gojo
+		"group 1,234,567 -9,876,543
+		"u64g 18,446,744,073,709,551,615
+		"gf 1,234,567.89 1.50
+		"gw [   1,234,567] [1,234,567   ]
+		"exp 1.500000e+00 1.50E+00
+		"expb 2.500000e-04 2.5e-04
+		"expw [    1.50e+00] [1.50e+00    ]
+		"pat 1,234,567 -9,876,543
+		"patf 1,234,567.89 1.5 1.50
+		"patp 12.5% 12.5%
+		"patn (9,876,543.00)
+		"patw [  1,234,567.89] [0]
+	"")
+}
+
+// spec'd arguments lower to Format calls under an all-string helper
+pub func test_spec_d_arguments_lower_to_format_calls_under_an_all_string = (ref Tester t) {
+	var i = 42
+	var neg = -7
+	var uint64 u = 18446744073709551615
+	var int8 small = -3
+	var uint8 usmall = 250
+	var f = 1.5
+	var name = "Gojo"
+	var flag = true
+	var grade = 'A'
+	var big = 1234567
+	var neg_big = -9876543
+	var total = 1234567.891
+	var speed = 0.00025
+	Console.write("fixed \{f:.2}\n")
+	Console.write("width \{f:>10.3}\n")
+	Console.write("zero \{f:08.2}\n")
+	Console.write("left \{f:<8.1}|\n")
+	Console.write("pad \{name:>8}|\n")
+	Console.write("padl \{name:<8}|\n")
+	Console.write("hex \{i:x} \{i:X}\n")
+	Console.write("bin \{i:b} oct \{i:o}\n")
+	Console.write("zint \{i:03} \{neg:03}\n")
+	Console.write("neghex \{neg:x}\n")
+	Console.write("u64 \{u:x}\n")
+	Console.write("small \{small:03} \{usmall:02}\n")
+	Console.write("flag \{flag:>4}| \{grade:>2}|\n")
+	Console.write("expr \{i * 2:04}\n")
+	Console.write("mix \{name}: \{i:04} (\{f:.2})\n")
+	Console.write("plain \{i} stays \{name}\n")
+	Console.write("group \{big:n} \{neg_big:n}\n")
+	Console.write("u64g \{u:n}\n")
+	Console.write("gf \{total:.2n} \{f:n}\n")
+	Console.write("gw [\{big:>12n}] [\{big:<12n}]\n")
+	Console.write("exp \{f:e} \{f:.2E}\n")
+	Console.write("expb \{speed:e} \{speed:.1e}\n")
+	Console.write("expw [\{f:12.2e}] [\{f:<12.2e}]\n")
+	var ratio = 0.125
+	var zero_i = 0
+	Console.write("pat \{big:#,##0} \{neg_big:#,##0}\n")
+	Console.write("patf \{total:#,##0.00} \{f:.##} \{f:0.00}\n")
+	Console.write("patp \{ratio:0.0%} \{ratio:#.#%}\n")
+	Console.write("patn \{neg_big:#,##0.00;(#,##0.00)}\n")
+	Console.write("patw [\{total:>14#,##0.00}] [\{zero_i:#,##0}]\n")
+	t.expect_output("fixed 1.50
+		"width      1.500
+		"zero 00001.50
+		"left 1.5     |
+		"pad     Gojo|
+		"padl Gojo    |
+		"hex 2a 2A
+		"bin 101010 oct 52
+		"zint 042 -07
+		"neghex -7
+		"u64 ffffffffffffffff
+		"small -03 250
+		"flag true|  A|
+		"expr 0084
+		"mix Gojo: 0042 (1.50)
+		"plain 42 stays Gojo
+		"group 1,234,567 -9,876,543
+		"u64g 18,446,744,073,709,551,615
+		"gf 1,234,567.89 1.50
+		"gw [   1,234,567] [1,234,567   ]
+		"exp 1.500000e+00 1.50E+00
+		"expb 2.500000e-04 2.5e-04
+		"expw [    1.50e+00] [1.50e+00    ]
+		"pat 1,234,567 -9,876,543
+		"patf 1,234,567.89 1.5 1.50
+		"patp 12.5% 12.5%
+		"patn (9,876,543.00)
+		"patw [  1,234,567.89] [0]
+	"")
+}
+
+pub func test_precision_requires_a_float = (ref Tester t) {
+	t.expect_error(
+		"var int i = 5
+		"Console.write(\"\\{i:.2}\")",
+		"format_spec_precision",
+		2,
+	)
+}
+
+pub func test_base_requires_an_integer = (ref Tester t) {
+	t.expect_error(
+		"var float f = 1.5
+		"Console.write(\"\\{f:x}\")",
+		"format_spec_base",
+		2,
+	)
+}
+
+pub func test_base_requires_an_integer_strings_included = (ref Tester t) {
+	t.expect_error(
+		"var string s = \"x\"
+		"Console.write(\"\\{s:b}\")",
+		"format_spec_base",
+		2,
+	)
+}
+
+pub func test_zero_padding_requires_an_integer_or_float = (ref Tester t) {
+	t.expect_error(
+		"var string s = \"x\"
+		"Console.write(\"\\{s:03}\")",
+		"format_spec_zero",
+		2,
+	)
+}
+
+pub func test_exponential_requires_a_float = (ref Tester t) {
+	t.expect_error(
+		"var int i = 5
+		"Console.write(\"\\{i:e}\")",
+		"format_spec_exponential",
+		2,
+	)
+}
+
+pub func test_zero_padding_cannot_combine_with_grouping = (ref Tester t) {
+	t.expect_error(
+		"var int i = 5
+		"Console.write(\"\\{i:08n}\")",
+		"invalid_format_spec",
+		2,
+	)
+}
+
+pub func test_pattern_syntax_exponential_inside_a_pattern_is_rejected = (ref Tester t) {
+	t.expect_error(
+		"var int i = 5
+		"Console.write(\"\\{i:0.00E0}\")",
+		"invalid_format_spec",
+		2,
+	)
+}
+
+pub func test_pattern_syntax_trailing_group_comma_is_rejected = (ref Tester t) {
+	t.expect_error(
+		"var int i = 5
+		"Console.write(\"\\{i:#,##0,}\")",
+		"invalid_format_spec",
+		2,
+	)
+}
+
+pub func test_pattern_syntax_three_sections_are_rejected = (ref Tester t) {
+	t.expect_error(
+		"var int i = 5
+		"Console.write(\"\\{i:0;-0;-0}\")",
+		"invalid_format_spec",
+		2,
+	)
+}
+
+pub func test_pattern_syntax_unbalanced_quotes_are_rejected = (ref Tester t) {
+	t.expect_error(
+		"var int i = 5
+		"Console.write(\"\\{i:'#0}\")",
+		"invalid_format_spec",
+		2,
+	)
+}
+
+pub func test_syntax_empty_alignment = (ref Tester t) {
+	t.expect_error(
+		"var int i = 5
+		"Console.write(\"\\{i:<}\")",
+		"invalid_format_spec",
+		2,
+	)
+}
+
+pub func test_syntax_zero_width_is_rejected = (ref Tester t) {
+	t.expect_error(
+		"var int i = 5
+		"Console.write(\"\\{i:00}\")",
+		"invalid_format_spec",
+		2,
+	)
+}
+
+pub func test_syntax_unexpected_character = (ref Tester t) {
+	t.expect_error(
+		"var int i = 5
+		"Console.write(\"\\{i:3q}\")",
+		"invalid_format_spec",
+		2,
+	)
+}
+
+pub func test_syntax_precision_and_base_cannot_combine = (ref Tester t) {
+	t.expect_error(
+		"var int i = 5
+		"Console.write(\"\\{i:8.2x}\")",
+		"invalid_format_spec",
+		2,
+	)
+}
+
+pub func test_syntax_spec_without_an_expression = (ref Tester t) {
+	t.expect_error(
+		"var int i = 5
+		"Console.write(\"\\{:8}\")",
+		"expected_token",
+		2,
+	)
+}

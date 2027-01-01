@@ -1,0 +1,31 @@
+import System
+import System::Test
+
+var y1 = 5
+var free = 2
+var strlen = 7
+const gamma = 1.5
+var environ = "env"
+var index = List<int>()
+var int? puts = null
+func bump = () {
+	y1 += 1
+	free += y1
+	strlen = free
+	index.push(strlen)
+	environ = "x\{y1}"
+	puts = 4
+}
+func shadow = (int abs, out int) => abs * 2
+func program = () {
+	bump()
+	Console.write_line("\{y1} \{free} \{strlen} \{gamma} \{environ} \{index.length} \{puts ?? 0}")
+	var names = List<string>()
+	names.push("a\{free}")
+	Console.write_line("\{names.length} \{"abc".contains("c")} \{shadow(4)}")
+}
+
+pub func test_named_like_libc_functions_and_variables = (ref Tester t) {
+	t.expect_output("6 8 8 1.5 x6 1 4\n1 true 8\n")
+	program()
+}

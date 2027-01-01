@@ -1,0 +1,1299 @@
+import System
+import System::Test
+
+pub func test_hello_world = (ref Tester t) {
+	Console.write("hello\n")
+	t.expect_output("hello\n")
+}
+
+pub func test_variables_and_int_arithmetic = (ref Tester t) {
+	var x = 7
+	var y = 3
+	Console.write("\{x + y} \{x - y} \{x * y} \{x / y} \{x % y}\n")
+	t.expect_output("10 4 21 2 1\n")
+}
+
+pub func test_interpolation_string_int_float = (ref Tester t) {
+	var name = "nomen"
+	var n = 42
+	var f = 1.5
+	Console.write("\{name} \{n} \{f}\n")
+	t.expect_output("nomen 42 1.5\n")
+}
+
+pub func test_if_else = (ref Tester t) {
+	var n = 5
+	if n > 3 {
+		Console.write("big\n")
+	} else {
+		Console.write("small\n")
+	}
+	t.expect_output("big\n")
+}
+
+pub func test_while_with_update_break_and_continue = (ref Tester t) {
+	var i = 0
+	while i < 6; i += 1 {
+		if i == 4 {
+			break
+		}
+		if i == 1 {
+			continue
+		}
+		Console.write("\{i}")
+	}
+	Console.write("\n")
+	t.expect_output("023\n")
+}
+
+pub func test_for_over_a_range = (ref Tester t) {
+	for i of 0 .. 3 {
+		Console.write("\{i}")
+	}
+	Console.write("\n")
+	t.expect_output("012\n")
+}
+
+pub func test_for_over_an_array = (ref Tester t) {
+	var int[] xs = [3, 8, 1]
+	for v of xs {
+		Console.write("\{v},")
+	}
+	Console.write("\n")
+	t.expect_output("3,8,1,\n")
+}
+
+pub func test_functions_including_a_nested_one = (ref Tester t) {
+	func add = (int a, int b, out int) {
+		return a + b
+	}
+	func outer = (int n, out int) {
+		func twice = (int x, out int) {
+			return x * 2
+		}
+		return twice(n)
+	}
+	Console.write("\{add(1, 2)} \{outer(21)}\n")
+	t.expect_output("3 42\n")
+}
+
+pub func test_structs_constructor_fields_methods_defaults = (ref Tester t) {
+	struct Options {
+		var port = 8080
+		var verbose = false
+	}
+
+	mv struct P {
+		var int x
+		pub func bump = (ref self, int by) {
+			self.x = self.x + by
+		}
+	}
+
+	var o = Options()
+	var p = P(1)
+	p.bump(2)
+	Console.write("\{o.port} \{o.verbose} \{p.x}\n")
+	t.expect_output("8080 false 3\n")
+}
+
+pub func test_casts_between_int_and_float = (ref Tester t) {
+	var f = 3.9
+	var int i = f as int
+	var float back = i as float
+	Console.write("\{i} \{back}\n")
+	t.expect_output("3 3.0\n")
+}
+
+pub func test_format_specs_fixed_zero_pad_hex = (ref Tester t) {
+	var f = 1.5
+	var i = 42
+	Console.write("\{f:.2} \{i:03} \{i:x} \{i:08X}\n")
+	t.expect_output("1.50 042 2a 0000002A\n")
+}
+
+pub func test_arrays_literal_length_at_set_push = (ref Tester t) {
+	var int[] xs = [10, 20, 30]
+	xs.set(1, 99)
+	Console.write("\{xs.length} \{xs.at(1)}\n")
+	t.expect_output("3 99\n")
+}
+
+pub func test_string_methods_length_at_slice = (ref Tester t) {
+	var s = "hello"
+	Console.write("\{s.length} \{s.at(1)} \{s.slice(1, 3)}\n")
+	t.expect_output("5 e el\n")
+}
+
+pub func test_build_and_check_output_s_js_override_runs_all_three_backends = (ref Tester t) {
+	Console.write("hi\n")
+	t.expect_output("hi\n")
+}
+
+pub func test_enums_tagged_values_and_match = (ref Tester t) {
+	enum Dir {
+		case north
+		case south
+	}
+	var Dir d = Dir.north
+	match d {
+		case .north -> Console.write("N")
+		case .south -> Console.write("S")
+	}
+	Console.write("\n")
+	t.expect_output("N\n")
+}
+
+pub func test_enums_payload_binding_in_match = (ref Tester t) {
+	enum Res {
+		case ok(int v)
+		case err
+	}
+	func get = (bool good, out Res) {
+		if good {
+			return Res.ok(5)
+		}
+		return Res.err
+	}
+	var Res r = get(true)
+	match r {
+		case .ok(v) -> Console.write("ok \{v}")
+		case .err -> Console.write("err")
+	}
+	Console.write("\n")
+	t.expect_output("ok 5\n")
+}
+
+pub func test_match_with_an_else_arm = (ref Tester t) {
+	var x = 3
+	match x {
+		case 1 -> Console.write("one")
+		case 2 -> Console.write("two")
+		case _ -> Console.write("other")
+	}
+	Console.write("\n")
+	t.expect_output("other\n")
+}
+
+pub func test_match_as_an_expression = (ref Tester t) {
+	var x = 2
+	const string label = match x {
+		case 1 -> "one"
+		case 2 -> "two"
+		case _ -> "many"
+	}
+	Console.write("\{label}\n")
+	t.expect_output("two\n")
+}
+
+pub func test_switch_statement_and_expression = (ref Tester t) {
+	var x = 2
+	switch {
+		case x == 1 {
+			Console.write("one")
+		}
+		case x == 2 {
+			Console.write("two")
+		}
+		case _ {
+			Console.write("other")
+		}
+	}
+	Console.write("\n")
+	t.expect_output("two\n")
+}
+
+// switch statement and expression
+pub func test_switch_statement_and_expression_2 = (ref Tester t) {
+	var x = 1
+	const string label = switch {
+		case x == 1 -> "one"
+		case x == 2 -> "two"
+		case _ -> "many"
+	}
+	Console.write("\{label}\n")
+	t.expect_output("one\n")
+}
+
+pub func test_if_as_an_expression = (ref Tester t) {
+	var x = -2
+	const string label = if x > 0 -> "pos" else -> "neg"
+	Console.write("\{label}\n")
+	t.expect_output("neg\n")
+}
+
+pub func test_enum_equality_compares_tag_and_payload = (ref Tester t) {
+	enum Flag {
+		case on
+		case off
+	}
+	var Flag a = Flag.on
+	var Flag b = Flag.on
+	var Flag c = Flag.off
+	Console.write("\{a == b} \{a == c}\n")
+	t.expect_output("true false\n")
+}
+
+pub func test_generic_structs = (ref Tester t) {
+	mv struct Box2<T> {
+		var T value
+	}
+	var b = Box2<int>(5)
+	Console.write("\{b.value}\n")
+	t.expect_output("5\n")
+}
+
+pub func test_generic_free_functions_specialize_on_a_generic_struct_argument = (ref Tester t) {
+	mv struct Box3<T> {
+		var T value
+	}
+	func unwrap<T> = (Box3<T> box, out T) {
+		return box.value
+	}
+	var b = Box3<int>(5)
+	Console.write("\{unwrap(b)}\n")
+	t.expect_output("5\n")
+}
+
+pub func test_lambdas_function_values_and_capture = (ref Tester t) {
+	func apply = (func(int, out int) f, int x, out int) {
+		return f(x)
+	}
+	var func(int, out int) doubler = (x) => x * 2
+	func plus1 = (int x, out int) => x + 1
+	func make = (int n, out func(out int)) {
+		return () => n
+	}
+	var func(out int) seven = make(7)
+	Console.write("\{doubler(2)} \{apply(plus1, 4)} \{seven()}\n")
+	t.expect_output("4 5 7\n")
+}
+
+pub func test_list_push_at_length_set_pop_iteration = (ref Tester t) {
+	var xs = List<int>()
+	xs.push(1)
+	xs.push(2)
+	xs.push(3)
+	xs.set(1, 99)
+	Console.write("\{xs.length} \{xs.at(0)} \{xs.at(1)}\n")
+	Console.write("\{xs.pop()} \{xs.length}\n")
+	for v of xs {
+		Console.write("\{v},")
+	}
+	Console.write("\n")
+	t.expect_output("3 1 99\n3 2\n1,99,\n")
+}
+
+pub func test_map_set_get_has_remove_get_or = (ref Tester t) {
+	var m = Map<string, int>()
+	m.set("a", 1)
+	m.set("b", 2)
+	Console.write("\{m.get("a")} \{m.has("b")} \{m.has("z")}\n")
+	m.remove("a")
+	Console.write("\{m.has("a")} \{m.get_or("z", 42)}\n")
+	t.expect_output("1 true false\nfalse 42\n")
+}
+
+pub func test_stringbuilder_append_overloads_length_to_string = (ref Tester t) {
+	var sb = StringBuilder()
+	sb.append("hi")
+	sb.append(3)
+	sb.append("!")
+	Console.write("\{sb.length()}: \{sb.to_string()}\n")
+	t.expect_output("4: hi3!\n")
+}
+
+pub func test_box_construction_and_transparent_field_access = (ref Tester t) {
+	mv struct P {
+		var int x
+	}
+	var b = Box<P>(P(5))
+	Console.write("\{b.x}\n")
+	var n = Box<int>(7)
+	Console.write("\{n.__value}\n")
+	t.expect_output("5\n7\n")
+}
+
+pub func test_option_and_result_generic_library_enums_with_match = (ref Tester t) {
+	func find = (int[] xs, int want, out Option<int>) {
+		for x of xs {
+			if x == want {
+				return Option.some(x)
+			}
+		}
+		return Option.none
+	}
+	func half = (int n, out Result<int, string>) {
+		if n % 2 == 0 {
+			return Result.ok(n / 2)
+		}
+		return Result.fail("odd")
+	}
+	var int[] xs = [3, 8, 1]
+	match find(xs, 8) {
+		case .some(v) -> Console.write("some \{v}")
+		case .none -> Console.write("none")
+	}
+	Console.write(" ")
+	match half(8) {
+		case .ok(v) -> Console.write("ok \{v}")
+		case .fail(e) -> Console.write("err \{e}")
+	}
+	Console.write("\n")
+	t.expect_output("some 8 ok 4\n")
+}
+
+pub func test_anonymous_structs_and_tuples = (ref Tester t) {
+	var x = [a = 1, b = 2]
+	func divmod = (int a, out [int, int]) {
+		return [a / 5, a % 5]
+	}
+	var [q, r] = divmod(17)
+	Console.write("\{x.a} \{x.b} \{q} \{r}\n")
+	t.expect_output("1 2 3 2\n")
+}
+
+pub func test_string_methods = (ref Tester t) {
+	var s = "Hello, World"
+	Console.write("\{s.contains("World")} \{s.starts_with("Hell")} \{s.index_of("World")}\n")
+	Console.write("\{s.to_lowercase()} \{s.to_uppercase()}\n")
+	t.expect_output("true true 7\nhello, world HELLO, WORLD\n")
+}
+
+pub func test_math_power = (ref Tester t) {
+	Console.write("\{Math.power(2, 10)}\n")
+	t.expect_output("1024\n")
+}
+
+pub func test_swap_assignment_revalidates_the_source = (ref Tester t) {
+	var a = 1
+	var b = 2
+	a = b swap 3
+	Console.write("\{a} \{b}\n")
+	t.expect_output("2 3\n")
+}
+
+pub func test_custom_format_patterns_grouping_sections_percent_literals = (ref Tester t) {
+	var big = 1234567
+	var neg = -9876543
+	var zero = 0
+	var total = 1234567.891
+	var ratio = 0.125
+	Console.write("\{big:#,##0} \{neg:#,##0}\n")
+	Console.write("\{zero:0.00} \{big:0.00}\n")
+	Console.write("\{total:#,##0.00} \{ratio:0.0%}\n")
+	Console.write("\{neg:#,##0.00;(#,##0.00)}\n")
+	Console.write("\{big:$#,##0.00} \{big:'#'0}\n")
+	Console.write("\{total:>14#,##0.00}\n")
+	t.expect_output("1,234,567 -9,876,543
+		"0.00 1234567.00
+		"1,234,567.89 12.5%
+		"(9,876,543.00)
+		"$1,234,567.00 #1234567
+		"  1,234,567.89
+	"")
+}
+
+pub func test_ref_parameters_write_back_to_the_caller = (ref Tester t) {
+	func makeFive = (ref int x) {
+		x = 5
+	}
+	func inner = (ref int x) {
+		x = x + 1
+	}
+	func outer = (ref int x) {
+		x = x + 1
+		inner(ref x)
+	}
+	var a = 0
+	makeFive(ref a)
+	var b = 0
+	outer(ref b)
+	Console.write("\{a} \{b}\n")
+	t.expect_output("5 2\n")
+}
+
+pub func test_for_ref_element_write_back = (ref Tester t) {
+	struct P {
+		var int n
+	}
+	var int[] xs = [1, 2, 3]
+	for ref x of xs {
+		x = x * 10
+	}
+	for x of xs {
+		Console.write("\{x},")
+	}
+	Console.write("\n")
+	var P[] ps = [P(1), P(2)]
+	for ref p of ps {
+		p.n = p.n * 10
+	}
+	Console.write("\{ps.at(0).n} \{ps.at(1).n}\n")
+	t.expect_output("10,20,30,\n10 20\n")
+}
+
+pub func test_ref_array_parameter_and_ref_operand_on_a_struct_method = (ref Tester t) {
+	t.expect_error(
+		"func fill = (var ref int[] xs, int v) {
+		"	for ref x of xs {
+		"		x = v
+		"	}
+		"}
+		"struct Counter {
+		"	var int n
+		"	pub func bump = (ref self, ref int amount) {
+		"		self.n = self.n + amount
+		"		amount = amount * 2
+		"	}
+		"}
+		"var int[] a = [1, 2, 3]
+		"fill(ref a, 7)
+		"for x of a {
+		"	Console.write(\"\\{x},\")
+		"}
+		"Console.write(\"\\n\")
+		"var Counter c = Counter(0)
+		"var int step = 3
+		"c.bump(ref step)
+		"Console.write(\"\\{c.n} \\{step}\\n\")",
+		"unknown_type",
+		1,
+	)
+}
+
+pub func test_bitsets_case_constants_and_bitwise_combination = (ref Tester t) {
+	pub bitset Permissions {
+		case read
+		case write
+		case execute
+	}
+	var flags = Permissions.read
+	flags = flags | Permissions.write
+	const can_write = flags & Permissions.write == Permissions.write
+	flags = flags ^ Permissions.execute
+	Console.write("\{can_write} \{flags}\n")
+	t.expect_output("true 7\n")
+}
+
+pub func test_bitsets_nested_declarations_and_struct_fields = (ref Tester t) {
+	func f = (out int) {
+		pub bitset Mode {
+			case a
+			case b
+		}
+		var m = Mode.a | Mode.b
+		if (m & Mode.b) == Mode.b {
+			return 1
+		}
+		return 0
+	}
+	pub bitset Flags {
+		case on
+		case loud
+	}
+	struct Dev {
+		var Flags flags
+	}
+	var d = Dev(Flags.on)
+	d.flags = d.flags | Flags.loud
+	Console.write("\{f()} \{d.flags == (Flags.on | Flags.loud)}\n")
+	t.expect_output("1 true\n")
+}
+
+pub func test_traits_devirtualized_trait_variable = (ref Tester t) {
+	pub trait Printable {
+		func to_string = (self, out string)
+	}
+	pub struct Point: Printable {
+		pub var int x
+		pub var int y
+		pub func to_string = (self, out string) {
+			return "Point(\{self.x}, \{self.y})"
+		}
+	}
+	const Printable pt = Point(1, 2)
+	const string s = pt.to_string()
+	Console.write("\{s}\n")
+	t.expect_output("Point(1, 2)\n")
+}
+
+pub func test_traits_dynamic_dispatch_on_trait_typed_parameters_and_returns = (ref Tester t) {
+	pub trait Shape {
+		func area = (self, out int)
+	}
+	struct Sq: Shape {
+		var int side
+		pub func area = (self, out int) {
+			return self.side * self.side
+		}
+	}
+	struct Rect: Shape {
+		var int w
+		var int h
+		pub func area = (self, out int) {
+			return self.w * self.h
+		}
+	}
+	func total = (Shape a, Shape b, out int) {
+		return a.area() + b.area()
+	}
+	func make = (out Shape) {
+		return Sq(3)
+	}
+	var shapes = List<Shape>()
+	shapes.push(Sq(2))
+	shapes.push(Rect(2, 5))
+	var sum = 0
+	for s of shapes {
+		sum = sum + s.area()
+	}
+	Console.write("\{total(Sq(3), Rect(2, 5))} \{make().area()} \{sum}\n")
+	t.expect_output("19 9 14\n")
+}
+
+pub func test_auto_derived_equatable_and_stringable_methods = (ref Tester t) {
+	pub struct Point: Equatable, Stringable {
+		pub var int x
+		pub var int y
+	}
+	const a = Point(1, 2)
+	const b = Point(1, 2)
+	const c = Point(1, 3)
+	const bool same = a == b
+	const bool diff = a != c
+	const string s = a.to_string()
+	Console.write("\{same} \{diff} \{s}\n")
+	t.expect_output("true true Point(x=1, y=2)\n")
+}
+
+pub func test_set_add_has_get_or_remove_copy_length = (ref Tester tester) {
+	var s = Set<int>()
+	s.add(1)
+	s.add(2)
+	s.add(2)
+	Console.write("\{s.length} \{s.has(1)} \{s.has(9)}\n")
+	s.remove(1)
+	var Set<int> t = s.copy()
+	t.add(7)
+	Console.write("\{s.length} \{s.get_or(9, 42)} \{t.length}\n")
+	tester.expect_output("2 true false\n1 42 2\n")
+}
+
+pub func test_array_t_constructor_and_array_with = (ref Tester t) {
+	const ints = Array<int>(1, 2, 3)
+	const zeros = Array.with(0, 3)
+	Console.write("\{ints.length} \{zeros.at(2)} \{zeros.length}\n")
+	t.expect_output("3 0 3\n")
+}
+
+pub func test_nullable_scalars_and_int_valued_length_comparisons = (ref Tester t) {
+	var int? x = null
+	var string? name = null
+	if x == null {
+		Console.write("none")
+	}
+	if name == null {
+		Console.write("!")
+	}
+	Console.write("\n")
+	x = 5
+	var int[] xs = [1, 2, 3]
+	if xs.length == 3 {
+		Console.write("\{x}\n")
+	}
+	t.expect_output("none!\n5\n")
+}
+
+pub func test_system_library_code_is_lowered_on_demand_text_regex = (ref Tester t) {
+	t.expect_error(
+		"Console.write(\"\\{Regex.test(\"a+b\", \"xaaab\")} \\{Regex.test(\"^[0-9]+$\", \"12345\")} \\{Regex.test(\"^[0-9]+$\", \"12a45\")}\\n\")
+		"Console.write(\"\\{Regex.match(\"[0-9]+\", \"abc123def\")}\\n\")
+		"Console.write(\"\\{Regex.count(\"[aeiou]\", \"programming\")}\\n\")
+		"Console.write(\"\\{Regex.replace_all(\"[0-9]+\", \"a1b22c333\", \"#\")}\\n\")",
+		"unknown_value",
+		1,
+	)
+}
+
+pub func test_system_library_code_is_lowered_on_demand_text_json = (ref Tester t) {
+	t.expect_error(
+		"import System
+		"pub func main = () {
+		"
+		"Console.write(\"\\{Json.serialize(\"hi \\\"there\\\"\")}\\n\")
+		"Console.write(\"\\{Json.deserialize(\"\\\"a\\\\\\\"b\\\"\")}\\n\")
+		"
+		"}",
+		"unknown_value",
+		4,
+	)
+}
+
+pub func test_char_literal_quoting_and_library_utf_8_iteration = (ref Tester t) {
+	t.expect_error(
+		"var Chars cs = Chars(\"héllo\")
+		"var int n = 0
+		"while cs.has_next() {
+		"	var int cp = cs.next()
+		"	n = n + 1
+		"}
+		"var StringBuilder sb = StringBuilder()
+		"sb.append_char('\"')
+		"sb.append(\"x\")
+		"Console.write(\"\\{n} \\{sb.to_string()}\\n\")",
+		"unknown_type",
+		1,
+	)
+}
+
+pub func test_int_parse_and_the_parse_int_helper = (ref Tester t) {
+	const int n = int.parse("42")
+	const int neg = int.parse("-7")
+	const int via_init = parse_int("12")
+	Console.write("\{n + neg + via_init}\n")
+	t.expect_output("47\n")
+}
+
+// Tasks run inline, but a timeout is still a deadline: once it passes, the
+// cancellation polls report it and a sleep stops at it.
+pub func test_an_async_timeout_cancels_the_code_inside_it = (ref Tester t) {
+	func spin = (out int) {
+		var n = 0
+		while !Task.current_cancelled() {
+			n += 1
+		}
+		return n
+	}
+
+	func polite = (out int ! Cancelled) {
+		var n = 0
+		while true {
+			Task.check_cancelled()!
+			n += 1
+		}
+		return n
+	}
+
+	func napper = (out string) {
+		var said = "slept"
+		match Task.sleep_ms(60000) {
+			case .ok {
+				said = "slept"
+			}
+			case .fail(_) {
+				said = "woken"
+			}
+		}
+		return said
+	}
+
+	async(timeout = 20) {
+		const a = Thread(spin()).start().result() !! -1
+		Console.write("spin stopped \{a > 0}\n")
+	}
+	async(timeout = 20) {
+		const b = Thread(polite()).start().result() !! -1
+		Console.write("polite \{b}\n")
+	}
+	async(timeout = 20) {
+		Console.write("\{napper()}\n")
+	}
+	Console.write("after \{Task.current_cancelled()}\n")
+	t.expect_output("spin stopped true\npolite -1\nwoken\nafter false\n")
+}
+
+pub func test_random_seeded_and_time = (ref Tester t) {
+	var rng = Random(42)
+	const int a = rng.below(100) as int
+	const int b = rng.range(10, 20) as int
+	if a >= 0 && a < 100 && b >= 10 && b <= 20 {
+		Console.write("range ok")
+	}
+	const int ms = Time.now_ms() as int
+	if ms > 0 {
+		Console.write(" clock ok")
+	}
+	Time.sleep_ms(1)
+	Console.write("\n")
+	t.expect_output("range ok clock ok\n")
+}
+
+pub func test_custom_struct_casts_op_as_and_enum_case_casts = (ref Tester t) {
+	struct Dog {
+		var int value
+		func #op_as = (self, out int) {
+			return self.value * 2
+		}
+	}
+	enum Res {
+		case ok(int v)
+		case err
+	}
+	var d = Dog(21)
+	const int v = d as int
+	var Res r = Res.ok(7)
+	var Res.ok ok = r as Res.ok
+	var Res back = ok as Res
+	match back {
+		case .ok(payload) -> Console.write("ok \{payload}")
+		case .err -> Console.write("err")
+	}
+	Console.write(" \{v}\n")
+	t.expect_output("ok 7 42\n")
+}
+
+pub func test_struct_array_and_tuple_destructuring = (ref Tester t) {
+	struct Point {
+		var int x
+		var int y
+	}
+	const p = Point(3, 4)
+	var [x, y] = p
+	const int[] arr = [5, 6, 7]
+	var [a, _, c] = arr
+	var [t1, t2] = [11, 22]
+	Console.write("\{x} \{y} \{a} \{c} \{t1} \{t2}\n")
+	t.expect_output("3 4 5 7 11 22\n")
+}
+
+pub func test_variadic_params_default_params_func_fields_recursion = (ref Tester t) {
+	func count = (...string items, out int) => items.length
+	func greet = (string name, string suffix = "!") {
+		Console.write("\{name}\{suffix}\n")
+	}
+	struct Handler {
+		var func(int, out int) f
+	}
+	func fact = (int n, out int) {
+		if n <= 1 {
+			return 1
+		}
+		return n * fact(n - 1)
+	}
+	greet("hi")
+	greet("bye", "?")
+	var h = Handler((x) => x * 3)
+	Console.write("\{count("a", "b", "c")} \{h.f(4)} \{fact(5)}\n")
+	t.expect_output("hi!\nbye?\n3 12 120\n")
+}
+
+pub func test_custom_op_add_on_a_struct = (ref Tester t) {
+	struct Vec {
+		var int x
+		pub func #op_add = (self, Vec other, out Vec) {
+			return Vec(self.x + other.x)
+		}
+	}
+	const Vec a = Vec(2) + Vec(5)
+	Console.write("\{a.x}\n")
+	t.expect_output("7\n")
+}
+
+pub func test_user_init_constructor_bodies_run = (ref Tester t) {
+	struct P {
+		var int x
+		var int y
+		func #init = (ref self, int v) {
+			self.x = v * 2
+			self.y = v + 1
+		}
+	}
+	var p = P(5)
+	Console.write("\{p.x} \{p.y}\n")
+	t.expect_output("10 6\n")
+}
+
+pub func test_library_init_bodies_run_random_seeding = (ref Tester t) {
+	var seeded = Random(7)
+	const int b = seeded.below(1000000) as int
+	var again = Random(7)
+	const int c = again.below(1000000) as int
+	if b >= 0 && b == c {
+		Console.write("ok\n")
+	}
+	t.expect_output("ok\n")
+}
+
+// value-struct copy semantics: binding, assignment, fields, returns
+pub func test_value_struct_copy_semantics_binding_assignment_fields_returns = (ref Tester t) {
+	struct Nested {
+		var int n
+	}
+	struct Wrapper {
+		var Nested inner
+	}
+	struct P {
+		var int x
+		var int y
+	}
+	var a = P(1, 2)
+	var P b = a
+	b.x = 99
+	var c = P(3, 4)
+	var d = P(4, 5)
+	d = c
+	d.x = 7
+	var i = Nested(1)
+	var o = Wrapper(i)
+	i.n = 7
+	Console.write("\{a.x} \{b.x} \{c.x} \{d.x} \{o.inner.n} \{i.n}\n")
+	t.expect_output("1 99 3 7 1 7\n")
+}
+
+pub func test_value_struct_copies_on_return_and_closure_capture = (ref Tester t) {
+	struct P {
+		var int x
+	}
+	struct Box2 {
+		var P p
+	}
+	func get = (Box2 b, out P) {
+		return b.p
+	}
+	var box = Box2(P(3))
+	var P got = get(box)
+	got.x = 8
+	var src = P(1)
+	var func(out int) captured = () => src.x
+	src.x = 2
+	Console.write("\{box.p.x} \{got.x} \{captured()}\n")
+	t.expect_output("3 8 1\n")
+}
+
+pub func test_container_stores_copy_value_structs = (ref Tester t) {
+	struct P {
+		var int x
+	}
+	var p = P(1)
+	var xs = List<P>()
+	xs.push(p)
+	p.x = 9
+	var m = Map<string, P>()
+	m.set("a", p)
+	p.x = 10
+	var s = Set<int>()
+	s.add(1)
+	Console.write("\{xs.at(0).x} \{m.get("a").x} \{s.has(1)}\n")
+	t.expect_output("1 9 true\n")
+}
+
+pub func test_array_concatenation_hashable_and_utf8_helpers = (ref Tester t) {
+	t.expect_error(
+		"pub struct P: Hashable {
+		"	pub var int n
+		"}
+		"const int[] a = [1, 2]
+		"const int[] b = [3, 4]
+		"const int[] c = a + b
+		"const string e = Utf8.encode(233)
+		"Console.write(\"\\{c.length} \\{Utf8.char_count(\"héllo\")} \\{e} \\{P(7).hash() == P(7).hash()}\\n\")",
+		"unknown_value",
+		7,
+	)
+}
+
+pub func test_views_string_and_array_slices_generic_and_anonymous_enums = (ref Tester t) {
+	enum Pair<T> {
+		case both(T a, T b)
+		case none
+	}
+	const str = "hello world"
+	view v = str.slice(0, 5)
+	const int[] nums = [10, 20, 30, 40, 50]
+	view s = nums.slice(1, 4)
+	var Pair<int> p = Pair.both(1, 2)
+	match p {
+		case .both(a, b) -> Console.write("\{a} \{b} ")
+		case .none -> Console.write("none ")
+	}
+	Console.write("\{v.to_string()} \{v.length} \{s.length} \{s.at(2)}\n")
+	t.expect_output("1 2 hello 5 3 40\n")
+}
+
+pub func test_split_and_lines_looped_over_and_parsed = (ref Tester t) {
+	for line of "a=1\nb=2".lines() {
+		var parts = line.split("=")
+		view name = parts.next()
+		Console.write("\{name.to_string()}\{parse_int(parts.next()) + 1} ")
+	}
+	Console.write("\{"x,y,".split(",").to_list().length}\n")
+	t.expect_output("a2 b3 3\n")
+}
+
+pub func test_enum_values_render_as_their_tag = (ref Tester t) {
+	enum Dir {
+		case north
+		case south
+	}
+	pub bitset F {
+		case a
+		case b
+	}
+	var Dir d = Dir.south
+	var f = F.a | F.b
+	Console.write("\{d} \{f}\n")
+	t.expect_output("1 3\n")
+}
+
+pub func test_for_update_clause_and_char_arithmetic = (ref Tester t) {
+	var total = 0
+	for i of 0 .. 5; total += i {
+	}
+	var int[] xs = [10, 20, 30]
+	var acc = 0
+	for x of xs; acc += x {
+	}
+	var c = 'a'
+	var int n = c as int
+	Console.write("\{total} \{acc} \{n + 1 as char}\n")
+	t.expect_output("10 60 98\n")
+}
+
+pub func test_64_bit_wrapping_arithmetic_and_sized_int_stores = (ref Tester t) {
+	var int64 big = 9223372036854775807
+	big = big + 1
+	var uint64 u = 18446744073709551615
+	u = u + 1
+	var int8 b = 100
+	b = b + 100
+	Console.write("\{big} \{u} \{b} \{u >> 60}\n")
+	t.expect_output("-9223372036854775808 0 -56 0\n")
+}
+
+pub func test_call_arguments_in_match_if_switch_conditions = (ref Tester t) {
+	func find = (Array<int> xs, int want, out Option<int>) {
+		for x of xs {
+			if x == want {
+				return Option.some(x)
+			}
+		}
+		return Option.none
+	}
+	func is_big = (Array<int> xs, out bool) {
+		return xs.length > 2
+	}
+	const int v = match find([1, 2, 3], 2) {
+		case .some(x) -> x
+		case .none -> -1
+	}
+	match find(Array<int>(1), 9) {
+		case .some(x) -> Console.write("some")
+		case .none -> Console.write("none")
+	}
+	const string s = if is_big([1, 2, 3]) -> "big" else -> "small"
+	Console.write(" \{v} \{s}\n")
+	t.expect_output("none 2 big\n")
+}
+
+pub func test_list_of_structs_iterates_by_slot_and_refs_to_fields = (ref Tester t) {
+	struct P {
+		var int x
+		pub func get = (self, out int) {
+			return self.x
+		}
+	}
+	struct Holder {
+		var int n
+	}
+	func bump = (ref int x) {
+		x = x + 10
+	}
+	var xs = List<P>()
+	xs.push(P(1))
+	xs.push(P(2))
+	var sum = 0
+	for p of xs {
+		sum = sum + p.get()
+	}
+	var h = Holder(5)
+	bump(ref h.n)
+	var int[] arr = [1, 2]
+	bump(ref arr.at(0))
+	Console.write("\{sum} \{h.n} \{arr.at(0)}\n")
+	t.expect_output("3 15 11\n")
+}
+
+pub func test_primitive_hash_and_owning_structs_with_box = (ref Tester t) {
+	mv struct Cell {
+		pub var int v
+	}
+	mv struct Holder {
+		pub mv Box<Cell> b
+	}
+	const a = "abc"
+	const b = "abd"
+	var h = Holder(Box<Cell>(Cell(5)))
+	h.b.v = 7
+	Console.write("\{a.hash() == a.hash()} \{a.hash() == b.hash()} \{h.b.v}\n")
+	t.expect_output("true false 7\n")
+}
+
+// enum payloads copy struct values on construction, and a match changes them in place
+pub func test_enum_payloads_copy_struct_values_on_construction_and_a_match = (ref Tester t) {
+	struct P {
+		var int x
+	}
+	enum E {
+		case has(P p)
+	}
+	var p = P(1)
+	var E e = E.has(p)
+	p.x = 9
+	match e {
+		case .has(q) -> Console.write("\{q.x} ")
+	}
+	match e {
+		case .has(q) -> q.x = 5
+	}
+	match e {
+		case .has(q) -> Console.write("\{q.x}")
+	}
+	Console.write("\n")
+	t.expect_output("1 5\n")
+}
+
+pub func test_hoisted_temps_are_inlined_at_their_use_site_loop_conditions = (ref Tester t) {
+	var int[] xs = [5, 2, 9, 1, 5, 6]
+	for i of 1 .. xs.length {
+		var int j = i
+		while j > 0 && xs.at(j - 1) > xs.at(j) {
+			const int tmp = xs.at(j)
+			xs.set(j, xs.at(j - 1))
+			xs.set(j - 1, tmp)
+			j -= 1
+		}
+	}
+	for x of xs {
+		Console.write("\{x} ")
+	}
+	Console.write("\n")
+	t.expect_output("1 2 5 5 6 9 \n")
+}
+
+pub func test_browser_runtime_no_imports_and_host_captured_console_output = (ref Tester t) {
+	Console.write("hi ")
+	var x = 1
+	while x < 3 {
+		Console.write("\{x}")
+		x += 1
+	}
+	Console.write("\n")
+	t.expect_output("hi 12\n")
+}
+
+pub func test_the_panicking_list_writes_check_the_index = (ref Tester t) {
+	t.expect_panic("index out of range")
+	t.expect_output("")
+	var xs = List<int>()
+	xs.push(1)
+	xs.set_or_panic(5, 9)
+}
+
+// the panicking List writes check the index
+pub func test_the_panicking_list_writes_check_the_index_2 = (ref Tester t) {
+	t.expect_panic("index out of range")
+	t.expect_output("")
+	var xs = List<int>()
+	xs.push(1)
+	const _ = xs.remove_at_or_panic(-1)
+}
+
+pub func test_a_cast_to_a_case_the_value_isn_t_panics = (ref Tester t) {
+	t.expect_error(
+		"enum Res {
+		"	case ok(int v)
+		"	case err
+		"}
+		"var Res r = Res.err
+		"const ok = r as Res.ok
+		"Console.write(\"\\{ok.v}\")",
+		"field_not_found",
+		7,
+	)
+}
+
+pub func test_browser_runtime_panic_writes_then_exits_by_throwing = (ref Tester t) {
+	t.expect_panic("boom")
+	t.expect_output("before")
+	Console.write("before")
+	panic("boom")
+}
+
+// linking Controls does not crash at module load (library enum defaults)
+pub func test_linking_controls_does_not_crash_at_module_load_library_enum = (ref Tester t) {
+	t.expect_error(
+		"import System::Controls
+		"
+		"pub func main = () {
+		"	Console.write_line(\"ok\")
+		"}",
+		"unknown_value",
+		4,
+	)
+}
+
+pub func test_linkedlist_keeps_its_values_in_the_buffers = (ref Tester t) {
+	var xs = LinkedList<int>()
+	xs.add(1)
+	xs.add(2)
+	Console.write("len=\{xs.length()} at=\{xs.at(1)}\n")
+	t.expect_output("len=2 at=2\n")
+}
+
+pub func test_graph_nodes_and_edges = (ref Tester t) {
+	var g = Graph<int>()
+	var int a = g.node_count
+	g.add_node(1)
+	var int b = g.node_count
+	g.add_node(2)
+	g.add_edge(a, b)
+	var total = 0
+	var int e = g.edges_of(a)
+	while e != -1 {
+		var int target = g.edge_target(e)
+		total = total + g.at(target)
+		e = g.next_edge(e)
+	}
+	Console.write("nodes=\{g.node_length()} total=\{total}\n")
+	t.expect_output("nodes=2 total=2\n")
+}
+
+pub func test_tree_node_pool = (ref Tester tester) {
+	var t = Tree<int>()
+	t.add(1)
+	t.add(2)
+	t.set_left(0, 1)
+	Console.write("count=\{t.count} left=\{t.left(0)} nodes=\{t.count_nodes(0)}\n")
+	tester.expect_output("count=2 left=1 nodes=2\n")
+}
+
+pub func test_stablelist_push_and_element_reads = (ref Tester t) {
+	var s = StableList<int>()
+	s.push(4)
+	s.push(5)
+	Console.write("len=\{s.length} at=\{s.at_or(1, -1)}\n")
+	t.expect_output("len=2 at=5\n")
+}
+
+pub func test_json_parse_and_stringify = (ref Tester t) {
+	t.expect_error(
+		"var string src = \"{\\\"type\\\": \\\"Feature\\\", \\\"count\\\": 42}\"
+		"var JsonTree tree = JsonTree()
+		"var int n = Json.parse(src, ref tree)
+		"Console.write(Json.stringify(ref tree, n))
+		"Console.write(\"\\n\")",
+		"unknown_type",
+		2,
+	)
+}
+
+pub func test_bigint_division_through_its_limb_buffer = (ref Tester t) {
+	var a = BigInt(100)
+	var b = BigInt(10)
+	var q = BigInt()
+	var r = BigInt()
+	q.div_to(a, b, ref r)
+	Console.write("q=\{q.to_digit()} r=\{r.to_digit()}\n")
+	t.expect_output("q=10 r=0\n")
+}
+
+pub func test_bigint_arithmetic_past_one_limb = (ref Tester t) {
+	var a = BigInt(1)
+	var i = 0
+	while i < 100; i += 1 {
+		a = a + a
+	}
+	const b = a * a - BigInt(1)
+	Console.write("\{a} \{b / a} \{b % a} \{b > a} \{BigInt() - a}\n")
+	t.expect_output("1267650600228229401496703205376 1267650600228229401496703205375 1267650600228229401496703205375 true -1267650600228229401496703205376\n")
+}
+
+pub func test_async_blocks_run_inline_in_order = (ref Tester t) {
+	Console.write("before ")
+	async {
+		Console.write("inside ")
+	}
+	Console.write("after\n")
+	t.expect_output("before inside after\n")
+}
+
+pub func test_a_thread_defers_its_call_until_start_result_is_done_read_it = (ref Tester t) {
+	func work = (out uint64) {
+		Console.write("ran ")
+		return 42
+	}
+	var thread = Thread(work())
+	Console.write("before-start ")
+	async {
+		var task = thread.start()
+		Console.write("result=\{task.result_uint64()} done=\{task.is_done()} again=\{task.result_uint64()}\n")
+	}
+	t.expect_output("before-start ran result=42 done=true again=0\n")
+}
+
+pub func test_a_nursery_runs_its_started_tasks_before_the_block_exits = (ref Tester t) {
+	func work = (int n, out uint64) {
+		Console.write("task \{n} ")
+		return n as uint64
+	}
+	async pool {
+		var task = pool.start(Thread(work(1)))
+		Console.write("got \{task.result_uint64()} ")
+		pool.start(Thread(work(2)))
+	}
+	Console.write("after\n")
+	t.expect_output("task 1 got 1 task 2 after\n")
+}
+
+pub func test_atomic_and_mutex_are_plain_single_threaded_state = (ref Tester t) {
+	var counter = Atomic<int>()
+	counter.store(3)
+	var int previous = counter.fetch_add(2)
+	var int swapped = counter.swap(9)
+	var m = Mutex()
+	m.lock()
+	m.unlock()
+	Console.write("load=\{counter.load()} previous=\{previous} swapped=\{swapped}\n")
+	t.expect_output("load=9 previous=3 swapped=5\n")
+}
+
+pub func test_awaitable_dispatches_wait_on_a_task = (ref Tester t) {
+	func work = (uint64 n, out uint64) {
+		return n * 2
+	}
+	func join_it = (Awaitable a) {
+		a.wait()
+	}
+	async {
+		var task = Thread(work(21)).start()
+		join_it(task)
+		Console.write("\{task.result_uint64()}\n")
+	}
+	t.expect_output("42\n")
+}
+
+// On JS, `m.copy()` lowered to `new __VMap(m)`, a shallow copy: struct
+// values were shared between the two maps (Set.copy the same). A `ref`
+// binding of a value-struct element (`ref v = c.get_or_panic(k)`) also
+// took a copy, so writes through it were lost.
+pub func test_map_and_set_copies_are_deep_and_ref_element_borrows_alias = (ref Tester tester) {
+	struct P {
+		var int n
+	}
+
+	func main = () {
+		var mm = Map<string, P>()
+		mm.set("k", P(1))
+		var c = mm.copy()
+		ref v = c.get_or_panic("k")
+		v.n = 5
+		var s = Set<string>()
+		s.add("a")
+		var t = s.copy()
+		t.add("b")
+		Console.write_line("\{c.get_or_panic("k").n} \{mm.get_or_panic("k").n} \{s.length} \{t.length}")
+	}
+	main()
+	tester.expect_output("5 1 1 2\n")
+}

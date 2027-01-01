@@ -1,0 +1,175 @@
+import System
+import System::Test
+
+pub func test_declarations_die_at_the_closing_brace = (ref Tester t) {
+	var outer_alive = "still here"
+	{
+		var inner = "block-local"
+		Console.write(inner)
+		Console.write("|")
+	}
+	Console.write(outer_alive)
+	t.expect_output("block-local|still here")
+}
+
+// The heap string is created and consumed inside the block; its
+// scope-exit free must fire at the closing brace, not the function's.
+pub func test_a_mv_value_is_released_at_the_block_s_end_audit_clean = (ref Tester t) {
+	var before = "before"
+	{
+		var string temp = "heap value".to_string()
+		Console.write(temp)
+		Console.write("|")
+	}
+	Console.write(before)
+	t.expect_output("heap value|before")
+}
+
+pub func test_a_block_local_is_invisible_after_the_block_checker = (ref Tester t) {
+	t.expect_error(
+		"{
+		"	var int hidden = 5
+		"	Console.write(\"\\{hidden}\")
+		"}
+		"var int z = hidden",
+		"unknown_value",
+		5,
+	)
+}
+
+pub func test_a_block_shadows_an_outer_binding = (ref Tester t) {
+	var x = "outer"
+	{
+		var x = "inner"
+		Console.write(x)
+		Console.write("|")
+	}
+	Console.write(x)
+	t.expect_output("inner|outer")
+}
+
+pub func test_return_inside_a_block_returns_from_the_function = (ref Tester t) {
+	func pick = (int k, out string) {
+		{
+			if k == 0 {
+				return "seven"
+			}
+		}
+		return "nine"
+	}
+	Console.write(pick(0))
+	Console.write("|")
+	Console.write(pick(1))
+	t.expect_output("seven|nine")
+}
+
+pub func test_nested_blocks_nest = (ref Tester t) {
+	{
+		var a = "a"
+		{
+			var b = "b"
+			Console.write(b)
+			Console.write("|")
+		}
+		Console.write(a)
+	}
+	Console.write("done")
+	t.expect_output("b|adone")
+}
+
+pub func test_a_destructuring_declaration_inside_a_block = (ref Tester t) {
+	func pair = (out [int, int]) {
+		return [7, 8]
+	}
+	{
+		const [a, b] = pair()
+		Console.write("\{a} \{b}")
+	}
+	Console.write("|done")
+	t.expect_output("7 8|done")
+}
+
+// Each backend takes a different arm; both destructure and print 7.
+pub func test_a_destructuring_declaration_inside_a_if_arm = (ref Tester t) {
+	func pair = (out [int, int]) {
+		return [3, 4]
+	}
+	#if META.arch == "c" {
+		const [a, b] = pair()
+		Console.write("\{a + b}")
+	} else {
+		const [a, b] = pair()
+		Console.write("\{b + a}")
+	}
+	t.expect_output("7")
+}
+
+// Each block's `m` is destroyed by its own type: the second block's
+// List must not be freed as the first block's string.
+pub func test_sibling_blocks_reuse_a_name_with_a_different_type_audit_clean = (ref Tester t) {
+	{
+		const string m = "a".to_string()
+		Console.write(m)
+	}
+	{
+		var m = List<int>()
+		m.push(1)
+		Console.write("\{m.length}")
+	}
+	Console.write("|done")
+	t.expect_output("a1|done")
+}
+
+pub func test_an_inner_block_shadows_an_outer_name_with_a_different_type = (ref Tester t) {
+	var string x = "outer".to_string()
+	{
+		var x = List<int>()
+		x.push(5)
+		Console.write("\{x.length}|")
+	}
+	Console.write(x)
+	t.expect_output("1|outer")
+}
+
+pub func test_discarded_owned_values_are_destroyed_immediately = (ref Tester t) {
+	mv struct Res {
+		var int id
+		func #destroy = (self) {
+			Console.write("~\{self.id} ")
+		}
+	}
+
+	func make = (int id, out Res) {
+		return Res(id)
+	}
+
+	func early = (bool stop, out int) {
+		_ = make(7)
+		if stop {
+			return 1
+		}
+		return 0
+	}
+
+	var list = List<Res>()
+	list.push(Res(1))
+	list.push(Res(2))
+	_ = list.remove_at_or_panic(0)
+	Console.write("a ")
+	var _ = make(3)
+	Console.write("b ")
+	var r = Res(4)
+	_ = mv r
+	Console.write("c ")
+	make(5)
+	Console.write("d ")
+	for i of 0..2 {
+		_ = make(10 + i)
+	}
+	Console.write("e ")
+	const n = early(true)
+	Console.write("f\{n} ")
+	_ = 5
+	Console.write("end ")
+	t.expect_output("~1 a ~3 b ~4 c ~5 d ~10 ~11 e ~7 f1 end ~2 ")
+}

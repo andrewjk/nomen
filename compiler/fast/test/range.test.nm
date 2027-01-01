@@ -1,0 +1,95 @@
+import System
+import System::Test
+
+pub func test_exclusive_range_in_for_loop = (ref Tester t) {
+	for i of 1..4 {
+		Console.write("\{i}")
+	}
+	t.expect_output("123")
+}
+
+pub func test_inclusive_range_with_expression = (ref Tester t) {
+	for i of 1..(4 + 1) {
+		Console.write("\{i}")
+	}
+	t.expect_output("1234")
+}
+
+pub func test_range_with_negative_start = (ref Tester t) {
+	for i of -2..2 {
+		Console.write("\{i} ")
+	}
+	t.expect_output("-2 -1 0 1 ")
+}
+
+pub func test_range_starting_from_zero = (ref Tester t) {
+	for i of 0..3 {
+		Console.write("\{i}")
+	}
+	t.expect_output("012")
+}
+
+pub func test_range_with_sum_in_for_loop = (ref Tester t) {
+	var total = 0
+	for i of 1..5 {
+		total = total + i
+	}
+	Console.write("\{total}")
+	t.expect_output("10")
+}
+
+pub func test_nested_range_loops = (ref Tester t) {
+	var total = 0
+	for i of 0..3 {
+		for j of 0..2 {
+			total = total + 1
+		}
+	}
+	Console.write("\{total}")
+	t.expect_output("6")
+}
+
+pub func test_range_with_single_element = (ref Tester t) {
+	for i of 0..1 {
+		Console.write("\{i}")
+	}
+	t.expect_output("0")
+}
+
+pub func test_range_with_large_bounds = (ref Tester t) {
+	var total = 0
+	for i of 0..5 {
+		total = total + i
+	}
+	Console.write("\{total}")
+	t.expect_output("10")
+}
+
+pub func test_range_as_array_literal = (ref Tester t) {
+	const x = 1..4
+	Console.write("\{x.at(0)}\{x.at(1)}\{x.at(2)}")
+	t.expect_output("123")
+}
+
+pub func test_same_named_local_ranges_in_two_functions_keep_their_own_values = (ref Tester t) {
+	func first = () {
+		const x = 1..4
+		Console.write("\{x.at(0)}\{x.at(1)}\{x.at(2)} ")
+	}
+	func second = () {
+		const x = 7..10
+		Console.write("\{x.at(0)}\{x.at(1)}\{x.at(2)}")
+	}
+	first()
+	second()
+	t.expect_output("123 789")
+}
+
+pub func test_constant_range_bounds_divide_toward_zero = (ref Tester t) {
+	const x = (-7 / 2)..(7 / -2 + 5)
+	Console.write("\{x.length} ")
+	for v of x {
+		Console.write("\{v} ")
+	}
+	t.expect_output("5 -3 -2 -1 0 1 ")
+}

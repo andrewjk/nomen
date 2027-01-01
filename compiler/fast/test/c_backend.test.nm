@@ -1,0 +1,104 @@
+import System
+import System::Test
+
+// A local named after a C keyword is mangled in C (`long` → `_nomen_long`).
+// The C build registered a string stack array for scope-exit cleanup under
+// the mangled name, but looked it up by the Nomen name, so its elements
+// leaked. The registry is now keyed by the Nomen name throughout.
+pub func test_string_arrays_named_after_c_keywords_free_their_elements = (ref Tester t) {
+	func ids = (string x, out string) => x.copy()
+
+	func main = () {
+		const long = [ids("a"), ids("b")]
+		const int = mv long
+		const char = [ids("c"), ids("d"), ids("e")]
+		Console.write("\{int} \{char.length} \{char}\n")
+	}
+	main()
+	t.expect_output("ab 3 cde\n")
+}
+
+pub func test_release_c_builds_declare_user_functions_nomen_local = (ref Tester t) {
+	t.expect_error(
+		"import System
+		"
+		"func twice = (int x, out int) {
+		"	return x * 2
+		"}
+		"
+		"func work = (int n, out int) {
+		"	return n + 1
+		"}
+		"
+		"pub func main = () {
+		"	const f = spawn work(1)
+		"	Console.write(\"\\{twice(21)} \\{await f}\")
+		"}",
+		"expected_token",
+		13,
+	)
+}
+
+pub func test_behavioral_hinted_loops_compute_the_same_result = (ref Tester t) {
+	func small = (ref int[5] a, out int) {
+		var total = 0
+		var i = 0
+		while i < 5; i += 1 {
+			var j = i + 1
+			while j < 5; j += 1 {
+				total += a.at(i) * a.at(j)
+			}
+		}
+		return total
+	}
+
+	func big = (ref int[5] a, int n, out int) {
+		var total = 0
+		var i = 0
+		while i < n; i += 1 {
+			total += i
+		}
+		var k = 0
+		while k < 100; k += 1 {
+			total += k
+		}
+		var m = 0
+		while m < 4; m += 2 {
+			total += m
+		}
+		return total + a.at(0)
+	}
+
+	func main = () {
+		var int[5] a = [1, 2, 3, 4, 5]
+		Console.write("\{small(ref a)} \{big(ref a, 3)}\n")
+	}
+	main()
+	t.expect_output("85 4956\n")
+}
+
+pub func test_behavioral_the_no_interleave_walk_computes_the_same_result = (ref Tester t) {
+	func walk = (ref int[8] a, int step: step > 0 && step < 100, out int) {
+		var j = 0
+		while j < 8; j += step {
+			a.set(j, 0)
+		}
+		var total = 0
+		var k = 0
+		while k < 8; k += step {
+			total += a.at(k)
+		}
+		var m = 0
+		while m < 8; m += 3 {
+			a.set(m, 1)
+		}
+		return total + a.at(3)
+	}
+
+	func main = () {
+		var int[8] a = [1, 2, 3, 4, 5, 6, 7, 8]
+		Console.write("\{walk(ref a, 2)}\n")
+	}
+	main()
+	t.expect_output("1\n")
+}

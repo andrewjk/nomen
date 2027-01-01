@@ -1,0 +1,92 @@
+import System
+import System::Test
+
+pub func test_mv_donor_keeps_its_transfer_semantics_audit_clean = (ref Tester t) {
+	mv struct Inner {
+		mv text = ""
+	}
+
+	mv struct Mid {
+		mv Inner inner
+	}
+
+	func main = () {
+		var i = Inner()
+		i.text = "abc"
+		var m = Mid(mv i)
+		m.inner.text = "changed"
+		Console.write("m: \{m.inner.text}\n")
+	}
+	main()
+	t.expect_output("m: changed\n")
+}
+
+// copy() of a struct with a required struct field is independent (audit clean)
+// The copy's `inner` seed comes from the body's owned `.copy()` temp,
+// so mutating m2's field must not touch m's.
+pub func test_copy_of_a_struct_with_a_required_struct_field_is_independent = (ref Tester t) {
+	mv struct Inner {
+		mv text = ""
+	}
+
+	mv struct Mid {
+		mv Inner inner
+	}
+
+	func main = () {
+		var i = Inner()
+		i.text = "abc"
+		var m = Mid(mv i)
+		var m2 = m.copy()
+		m2.inner.text = "xyz"
+		Console.write("m: \{m.inner.text}\n")
+		Console.write("m2: \{m2.inner.text}\n")
+	}
+	main()
+	t.expect_output("m: abc\nm2: xyz\n")
+}
+
+pub func test_container_field_mv_keeps_the_transfer_convention_audit_clean = (ref Tester t) {
+	mv struct Holder {
+		mv List<string> items
+	}
+
+	func main = () {
+		var l = List<string>()
+		l.push("a")
+		var h = Holder(mv l)
+		h.items.push("b")
+		Console.write("h: \{h.items.length} \{h.items.at_or_panic(0)}\n")
+	}
+	main()
+	t.expect_output("h: 2 a\n")
+}
+
+// nested in a loop: repeated construction + teardown stays audit clean
+// "t0".."t7" are 2 chars each: (2 + 2) * 8 = 32
+pub func test_nested_in_a_loop_repeated_construction_teardown_stays_audit = (ref Tester tester) {
+	mv struct Inner {
+		mv text = ""
+	}
+
+	mv struct Mid {
+		mv Inner inner
+	}
+
+	func main = () {
+		var total = 0
+		var n = 0
+		while n < 8 {
+			var i = Inner()
+			i.text = "t\{n}"
+			var m = Mid(mv i)
+			total = total + m.inner.text.length
+			var m2 = m.copy()
+			total = total + m2.inner.text.length
+			n += 1
+		}
+		Console.write("\{total}\n")
+	}
+	main()
+	tester.expect_output("32\n")
+}

@@ -1,0 +1,20 @@
+import System
+import System::Test
+
+func b1 = (int n, out bool) { return n > 1 }
+func text = (int n, mv out string) { return "t\{n}" }
+var string? s = if b1(2) -> text(1) else -> null
+const string? s2 = if b1(0) -> text(1) else -> null
+var string e = (if b1(2) -> text(3) else -> "x") + "k"
+const upper = text(9)
+func show = () { Console.write("\{s ?? "none"} \{s2 ?? "none"} \{e} \{upper} ") }
+func program = () {
+	show()
+	s = null
+	show()
+}
+
+pub func test_nullable_strings_chosen_by_an_if = (ref Tester tester) {
+	tester.expect_output("t1 none t3k t9 none none t3k t9 ")
+	program()
+}

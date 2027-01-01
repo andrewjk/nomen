@@ -1,0 +1,263 @@
+import System
+import System::Test
+
+pub func test_held_arguments = (ref Tester t) {
+	error Bad {
+		case low
+	}
+
+	mv struct Kid {
+		pub mv string name
+
+		pub func #destroy = (ref self) {
+			Console.write("end \{self.name}")
+		}
+	}
+
+	mv struct Two {
+		pub mv Box<Kid> a
+		pub mv string s
+		pub int n = 4
+	}
+
+	func say = (int n, out int: out == n) {
+		Console.write("say \{n}")
+		return n
+	}
+
+	func kid = (string name, out Box<Kid>) {
+		Console.write("kid \{name}")
+		return Box(Kid(name.copy()))
+	}
+
+	func word = (string s, out string) {
+		Console.write("word \{s}")
+		return s + "!"
+	}
+
+	func longer = (view string a, view string b, out view string) {
+		return if a.length > b.length -> a else -> b
+	}
+
+	func part = (view string s, int n: n >= 0 && n <= s.length, out view string) {
+		Console.write("part \{n}")
+		return s.slice(0, n)
+	}
+
+	func risky = (int a, int b, out int ! Bad) {
+		if a > b {
+			return .low
+		}
+		return a * 10 + b
+	}
+
+	func keep = (mv Box<Kid> a, int n, mv Box<Kid> b, out string) {
+		return a.name + b.name + n.to_string()
+	}
+
+	func add = (int a, int b, out int) => a * 10 + b
+
+	func run = () {
+		const two = Two(s = word("x"), n = say(3), a = kid("k"))
+		Console.write("\{two.s + two.a.name + two.n.to_string()}")
+		Console.write(keep(b = kid("b"), a = kid("a"), n = say(7)))
+		const text = "hello there"
+		view v = longer(b = part(text, say(3)), a = part(text, say(2)))
+		Console.write("\{v}")
+		const r1 = try risky(b = say(1), a = say(2)) catch {
+			case _ -> -1
+		}
+		Console.write("\{r1}")
+		const r2 = try risky(b = say(3), a = say(2)) catch {
+			case _ -> -1
+		}
+		Console.write("\{r2}")
+		async pool {
+			var u = pool.start(Thread(add(b = say(1), a = say(2))))
+			const t = u.result() !! 0
+			Console.write("\{t}")
+		}
+		Console.write("\{add(b = say(5), a = say(6)) + add(b = say(8), a = say(9))}")
+		var i = 0
+		while add(b = say(1), a = i) < 21; i += 1 {
+			if add(b = say(0), a = say(i)) == 10 {
+				continue
+			}
+		}
+		add(b = say(1), a = say(2))
+		Console.write("\{i}")
+	}
+	run()
+	t.expect_output("word xsay 3kid kx!k3kid bkid asay 7end aend bab7say 3part 3say 2part 2helsay 1say 2-1say 3say 223say 1say 221say 5say 6say 8say 9163say 1say 0say 0say 1say 0say 1say 1say 1say 22end k")
+}
+
+pub func test_lent_as_they_are = (ref Tester t) {
+	struct Pt {
+		pub var x = 1
+		pub var y = 2
+	}
+
+	func move = (ref Pt p, out int) {
+		p.x += 10
+		return p.x
+	}
+
+	func grow = (ref string s, out int) {
+		s += "!"
+		return s.length
+	}
+
+	func both = (Pt p, int n, out int) => p.x * 100 + n
+	func text = (string s, int n, out string) => "\{s}\{n}"
+
+	func pick = (int a, Pt p, out int) => p.x * 100 + a
+
+	func run = () {
+		var p = Pt()
+		Console.write_line("\{both(p, move(ref p))}")
+		Console.write_line("\{pick(p = p, a = move(ref p))}")
+		var s = "a"
+		Console.write_line(text(s, grow(ref s)))
+		Console.write_line(text(n = grow(ref s), s = s))
+		Console.write_line("\{s}\{grow(ref s)}\{s}")
+		const pair = [s.copy(), "\{grow(ref s)}", s.copy()]
+		Console.write_line("\{pair.at(0)} \{pair.at(1)} \{pair.at(2)}")
+		var xs = [1, 2]
+		const n = xs.length + move(ref p) + p.x
+		Console.write_line("\{n}")
+	}
+	run()
+	t.expect_output("1111\n2121\na2\na!!3\na!!4a!!!\na!!! 5 a!!!!\n64\n")
+}
+
+pub func test_changes_within_sums = (ref Tester t) {
+	t.expect_compiles(
+		"import System
+		"
+		"struct Pt {
+		"	pub var x = 1
+		"}
+		"
+		"var total = 5
+		"
+		"func bump = (ref int p, out int) {
+		"	p += 10
+		"	return p
+		"}
+		"
+		"func grow = (ref Pt p, out int) {
+		"	p.x += 10
+		"	return p.x
+		"}
+		"
+		"func more = (out int) {
+		"	total += 100
+		"	return 1
+		"}
+		"
+		"pub func main = () {
+		"	var x = 1
+		"	x += bump(ref x)
+		"	Console.write_line(\"\\{x}\")
+		"	x = x + bump(ref x)
+		"	Console.write_line(\"\\{x}\")
+		"	var p = Pt()
+		"	p.x += grow(ref p)
+		"	Console.write_line(\"\\{p.x}\")
+		"	p.x = p.x * grow(ref p)
+		"	Console.write_line(\"\\{p.x}\")
+		"	total += more()
+		"	Console.write_line(\"\\{total}\")
+		"	total = total + more()
+		"	Console.write_line(\"\\{total}\")
+		"}",
+	)
+}
+
+pub func test_let_within_if = (ref Tester t) {
+	func pick = (bool c, out int) {
+		const a = async {
+			if c {
+				let 1
+			} else {
+				let 2
+			}
+		} !! 0
+		return a + 10
+	}
+
+	func early = (int n, out int) {
+		const a = async {
+			if n > 5 { let 5 }
+			for i of 0..10 {
+				if i == n { let i * 100 }
+			}
+			let 7
+		} !! 0
+		return a
+	}
+
+	func run = () {
+		Console.write_line("\{pick(true)} \{pick(false)}")
+		Console.write_line("\{early(8)} \{early(3)}")
+	}
+	run()
+	t.expect_output("11 12\n5 300\n")
+}
+
+pub func test_or_patterns_bind = (ref Tester t) {
+	enum Shape {
+		case circle(int radius)
+		case rect(int w, int h)
+		case dot
+	}
+	enum Slot {
+		case empty
+		case full(Shape shape, bool on)
+	}
+	mv enum Res { case ok(string text) case fail(string why, int n) case none }
+	func text = (mv Res r, out string) {
+		return match r {
+			case .ok(s), .fail(s, _) -> s
+			case .none -> "none"
+		}
+	}
+	func all = (Slot s, out int) {
+		return match s {
+			case .full(.circle(r), _), .full(.rect(r, _), true) && r > 3 -> r
+			case .full(.rect, true) -> 1
+			case .full(.rect, false), .full(.dot, _) -> 2
+			case .full(.circle(5), _) -> 3
+			case .full(.circle, _) -> 4
+			case .empty -> 0
+		}
+	}
+	func both = (bool a, bool? b, out int) {
+		return match b {
+			case null -> 1
+			case true -> 2
+			case false -> 3
+		}
+	}
+	func run = () {
+		Console.write_line("\{all(.full(.circle(4), true))} \{all(.full(.rect(7, 1), true))} \{all(.full(.rect(1, 1), true))} \{all(.full(.dot, true))} \{all(.full(.circle(2), true))} \{all(.empty)} \{both(true, null)}")
+		Console.write_line(text(.ok("yes")) + text(.fail("no", 2)) + text(.none))
+	}
+	run()
+	t.expect_output("4 7 1 2 4 0 1\nyesnonone\n")
+}
+
+pub func test_let_within_if_2 = (ref Tester t) {
+	func early = (int n, out int) {
+		const a = async {
+			if n > 5 { let 5 }
+			let 7
+		} !! 0
+		return a
+	}
+	func run = () {
+		Console.write_line("\{early(8)} \{early(3)}")
+	}
+	run()
+	t.expect_output("5 7\n")
+}

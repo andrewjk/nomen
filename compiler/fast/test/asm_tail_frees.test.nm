@@ -1,0 +1,25 @@
+import System
+import System::Test
+
+pub func test_trees_lists_and_boxes_free_every_node_once = (ref Tester t) {
+	mv struct Tree {
+		var value = 0
+		mv Box<Tree>? left = null
+		mv Box<Tree>? right = null
+	}
+	func grow = (int depth, out Tree) {
+		var node = Tree()
+		node.value = depth
+		if depth > 0 {
+			node.left = Box<Tree>(grow(depth - 1))
+			node.right = Box<Tree>(grow(depth - 1))
+		}
+		return node
+	}
+	for depth of 0 .. 8 {
+		const tree = grow(depth)
+		Console.write("\{tree.value} ")
+	}
+	Console.write("\n")
+	t.expect_output("0 1 2 3 4 5 6 7 \n")
+}

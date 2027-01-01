@@ -1,0 +1,11 @@
+import System
+import System::Test
+
+pub func test_sending_on_a_closed_channel_aborts_with_an_explanation = (ref Tester t) {
+	t.expect_exit(134)
+	t.expect_output("closed\n")
+	var ch = Channel<int>()
+	ch.close()
+	Console.write_line("closed")
+	ch.send(1)
+}

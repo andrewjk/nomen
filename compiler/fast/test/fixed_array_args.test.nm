@@ -1,0 +1,449 @@
+import System
+import System::Test
+
+pub func test_copies_of_arrays_passed_to_array_params = (ref Tester t) {
+	struct Grid {
+		var int[3] cells
+		func dot = (self, int[3] xs, out int) {
+			return self.cells.at(0) * xs.at(0) + self.cells.at(1) * xs.at(1) + self.cells.at(2) * xs.at(2)
+		}
+		func add_into = (self, ref int[3] xs) {
+			var i = 0
+			while i < 3; i += 1 {
+				xs.set(i, xs.at(i) + self.cells.at(i))
+			}
+		}
+	}
+
+	func bump_row = (ref int[3] xs) {
+		xs.set(0, xs.at(0) + 100)
+	}
+
+	func total = (int[3] xs, out int) {
+		return xs.at(0) + xs.at(1) + xs.at(2)
+	}
+
+	func run = (int[3] row, out int) {
+		var int[3] copy = row
+		bump_row(ref copy)
+		const g = Grid([10, 20, 30])
+		g.add_into(ref copy)
+		return total(copy) * 1000 + total(row) + g.dot(copy) * 1000000 + g.dot(row) * 1000000000
+	}
+
+	func main = () {
+		var int[3] a = [1, 2, 3]
+		var b = a
+		bump_row(ref b)
+		Console.write("\{run(a)} \{total(b)} \{a.at(0)}")
+	}
+	main()
+	t.expect_output("142540166006 106 1")
+}
+
+pub func test_struct_array_fields_passed_by_value = (ref Tester t) {
+	struct P {
+		var int v
+	}
+
+	mv struct Inner {
+		var int[2] ns
+		mv string[2] names
+	}
+
+	mv struct H {
+		var P[2] ps
+		mv Inner inner
+	}
+
+	struct Calc {
+		var int k
+		func weigh = (self, int[2] ns, out int) {
+			return self.k * (ns.at(0) + ns.at(1))
+		}
+		func weigh_ps = (self, P[2] ps, out int) {
+			return self.k * (ps.at(0).v + ps.at(1).v)
+		}
+	}
+
+	func sum_ns = (int[2] ns, out int) {
+		return ns.at(0) + ns.at(1)
+	}
+
+	func join = (string[2] names, out string) {
+		return names.at(0) + names.at(1)
+	}
+
+	func main = () {
+		const h = H([P(3), P(4)], Inner([5, 6], ["ab", "cd"]))
+		const c = Calc(10)
+		Console.write("\{sum_ns(h.inner.ns)} \{c.weigh(h.inner.ns)} \{c.weigh_ps(h.ps)} \{join(h.inner.names)}")
+	}
+	main()
+	t.expect_output("11 110 70 abcd")
+}
+
+pub func test_trait_arrays_index_iterate_pass = (ref Tester t) {
+	trait Shape {
+		func area = (self, out int)
+	}
+
+	struct Sq: Shape {
+		var int s
+		func area = (self, out int) {
+			return self.s * self.s
+		}
+	}
+
+	struct Rect: Shape {
+		var int w
+		var int h
+		func area = (self, out int) {
+			return self.w * self.h
+		}
+	}
+
+	func sum_areas = (Shape[2] shapes, out int) {
+		var total = 0
+		for s of shapes {
+			total += s.area()
+		}
+		return total
+	}
+
+	func second_area = (Shape[2] shapes, out int) {
+		return shapes.at(1).area()
+	}
+
+	func main = () {
+		var Shape[2] shapes = [Sq(3), Rect(2, 5)]
+		var total = 0
+		var i = 0
+		while i < 2; i += 1 {
+			total += shapes.at(i).area()
+		}
+		var looped = 0
+		for s of shapes {
+			looped += s.area()
+		}
+		const e = shapes.at(0)
+		Console.write("\{total} \{looped} \{sum_areas(shapes)} \{second_area(shapes)} \{e.area()}")
+	}
+	main()
+	t.expect_output("19 19 19 10 9")
+}
+
+pub func test_trait_arrays_set = (ref Tester tester) {
+	trait Shape {
+		func area = (self, out int)
+		func label = (self, out string)
+	}
+
+	struct Sq: Shape {
+		var int s
+		func area = (self, out int) {
+			return self.s * self.s
+		}
+		func label = (self, out string) {
+			return "sq"
+		}
+	}
+
+	mv struct Tag: Shape {
+		mv string name
+		var int n
+		func area = (self, out int) {
+			return self.n
+		}
+		func label = (self, out string) {
+			return self.name.copy()
+		}
+	}
+
+	func replace_first = (ref Shape[2] shapes, int n) {
+		shapes.set(0, Tag("t\{n}", n))
+	}
+
+	func main = () {
+		var Shape[2] shapes = [Sq(3), Tag("a", 7)]
+		var i = 0
+		while i < 3; i += 1 {
+			shapes.set(1, Tag("loop\{i}", i * 10))
+		}
+		replace_first(ref shapes, 5)
+		const q = Sq(4)
+		var total = 0
+		for s of shapes {
+			total += s.area()
+		}
+		Console.write("\{total} \{shapes.at(0).label()} \{shapes.at(1).label()}")
+		shapes.set(0, q)
+		Console.write(" \{shapes.at(0).area()}")
+		var t = Tag("moved", 8)
+		shapes.set(1, t)
+		Console.write(" \{shapes.at(1).label()}")
+	}
+	main()
+	tester.expect_output("25 t5 loop2 16 moved")
+}
+
+pub func test_trait_default_methods_with_array_params = (ref Tester t) {
+	func total = (int[3] xs, out int) {
+		return xs.at(0) + xs.at(1) + xs.at(2)
+	}
+
+	trait Weigher {
+		func k = (self, out int)
+		func weigh = (self, int[3] xs, out int) {
+			return self.k() * (xs.at(0) + xs.at(1) + xs.at(2))
+		}
+		func weigh_fwd = (self, int[3] xs, out int) {
+			return self.k() * total(xs)
+		}
+		func bump = (self, ref int[3] xs) {
+			xs.set(2, xs.at(2) + self.k())
+		}
+	}
+
+	struct W: Weigher {
+		var int n
+		func k = (self, out int) {
+			return self.n
+		}
+	}
+
+	func main = () {
+		const w = W(10)
+		var int[3] a = [1, 2, 3]
+		w.bump(ref a)
+		var int[3] b = a
+		w.bump(ref b)
+		Console.write("\{w.weigh(a)} \{w.weigh(b)} \{w.weigh_fwd(a)} \{w.weigh_fwd(b)} \{a.at(2)} \{b.at(2)}")
+	}
+	main()
+	t.expect_output("160 260 160 260 13 23")
+}
+
+pub func test_element_field_writes_and_differently_named_returned_locals = (ref Tester t) {
+	mv struct N {
+		var int v
+		mv string s
+	}
+
+	struct P {
+		var int x
+		var int y
+	}
+
+	struct Tree {
+		var int v
+		var int w
+	}
+
+	func make = (int depth, out Tree) {
+		if depth > 0 {
+			var node = Tree(0, 1)
+			node.v = depth
+			return node
+		}
+		var leaf = Tree(0, 2)
+		leaf.v = 99
+		return leaf
+	}
+
+	func main = () {
+		var N[2] ns = [N(1, "a"), N(2, "b")]
+		ns.at(0).v = 5
+		ns.at(1).s = "zz"
+		ns.at(0).v += 10
+		var i = 0
+		while i < 2; i += 1 {
+			ns.at(i).v = ns.at(i).v * 2
+		}
+		var P[2] ps = [P(1, 2), P(3, 4)]
+		ps.at(1).y = 40
+		const a = make(3)
+		const b = make(0)
+		Console.write("\{ns.at(0).v} \{ns.at(1).v}\{ns.at(1).s} \{ps.at(1).y} \{a.v}\{a.w} \{b.v}\{b.w}")
+	}
+	main()
+	t.expect_output("30 4zz 40 31 992")
+}
+
+// `a + b` / `a.add(b)` of fixed-size arrays has a known length (the sum), so
+// indexing the result verifies. The operands are hoisted into temps typed
+// without a length, which used to fail with "Parameter constraint cannot be
+// verified".
+pub func test_adding_fixed_size_arrays_keeps_the_summed_length = (ref Tester t) {
+	const a = [1, 2, 3]
+	const b = [4, 5]
+	const c = a + b
+	const d = a.add(b)
+	Console.write_line("\{c.length} \{c.at(4)} \{d.at(3)} \{(a + a).at(5)}")
+	t.expect_output("5 5 4 3\n")
+}
+
+// `var b = a.copy()` of a fixed-size array (a local or an inline field) used
+// to type `b` with no known length, so `b.at(2)` failed "Parameter
+// constraint cannot be verified" despite `copy`'s `out.length ==
+// self.length` contract.
+pub func test_copy_of_a_fixed_size_array_keeps_its_length = (ref Tester t) {
+	struct H {
+		var int[3] xs
+	}
+
+	func main = () {
+		const a = [1, 2, 3]
+		var b = a.copy()
+		b.set(2, 7)
+		const h = H([4, 5, 6])
+		const c = h.xs.copy()
+		Console.write_line("\{a.at(2)} \{b.at(2)} \{b.length} \{c.at(2)}")
+	}
+	main()
+	t.expect_output("3 7 3 6\n")
+}
+
+// A fixed-size local with no initializer starts with zeroed elements. It used
+// to be an uninitialized pointer on C (a crash on the first store), stale
+// stack on aarch64, and an empty array on JS.
+pub func test_an_uninitialized_fixed_size_array_starts_zeroed = (ref Tester t) {
+	var int[3] a
+	var bool[2] flags
+	var string[2] names
+	a.set(1, 5)
+	names.set(1, "x")
+	Console.write_line("\{a.at(0)} \{a.at(1)} \{a.at(2)} \{flags.at(1)} [\{names.at(0)}] \{names.at(1)}")
+	t.expect_output("0 5 0 false [] x\n")
+}
+
+pub func test_element_writes_through_a_ref_param_and_a_local = (ref Tester t) {
+	func bump = (ref int[3] xs, int k) {
+		xs.at(0) = xs.at(0) + 100
+		var i = 0
+		while i < 3; i += 1 {
+			xs.at(i) += k
+		}
+		xs.at(2) *= 2
+	}
+
+	func main = () {
+		var int[3] xs = [1, 2, 3]
+		bump(ref xs, 10)
+		var i = 0
+		var s = 0
+		while i < 3; i += 1 {
+			xs.at(i) = xs.at(i) + 1
+			s = s + xs.at(i)
+		}
+		Console.write("\{xs.at(0)} \{xs.at(1)} \{xs.at(2)} \{s}")
+	}
+	main()
+	t.expect_output("112 13 27 152")
+}
+
+pub func test_struct_array_fields_keep_their_neighbours = (ref Tester t) {
+	struct Body {
+		var int x
+		var int vx
+	}
+
+	struct Holder {
+		var Body[3] bodies
+		var int tag
+		var int[2] ns
+		var int tail
+	}
+
+	func advance = (ref Body[3] bodies, int dt) {
+		var i = 0
+		while i < 3; i += 1 {
+			bodies.at(i).x = bodies.at(i).x + dt * bodies.at(i).vx
+		}
+	}
+
+	func main = () {
+		var h = Holder([Body(0, 3), Body(0, 4), Body(0, 5)], 7, [8, 9], 10)
+		advance(ref h.bodies, 1)
+		advance(ref h.bodies, 2)
+		const b = h.bodies.at(1)
+		Console.write("\{h.bodies.at(0).x} \{b.x} \{h.bodies.at(2).x} \{h.tag} \{h.ns.at(1)} \{h.tail}")
+	}
+	main()
+	t.expect_output("9 12 15 7 9 10")
+}
+
+// A `ref T[N]` parameter forwarded to a by-value `T[N]` one: aarch64 passed
+// the address of the param's slot, and C dereferenced it (`first(*p)`).
+pub func test_forwarding_a_ref_fixed_array_param_by_value = (ref Tester t) {
+	func gf = (out int[4]) {
+		return [0, 0, 0, 0]
+	}
+
+	func first = (int[4] a, out int) {
+		return a.at(0) * 10 + a.at(3)
+	}
+
+	func bump = (ref int[4] o) {
+		o.set(0, o.at(0) + 1)
+	}
+
+	func through_ref = (ref int[4] p, out int) {
+		bump(ref p)
+		return first(p)
+	}
+
+	func through_value = (int[4] p, out int) {
+		return first(p)
+	}
+
+	func main = () {
+		var x = gf()
+		x.set(0, 5)
+		x.set(3, 2)
+		var int[4] y = [7, 0, 0, 3]
+		Console.write_line("\{through_ref(ref x)} \{through_value(x)} \{through_ref(ref y)} \{x.at(0)}")
+	}
+	main()
+	t.expect_output("62 62 83 6\n")
+}
+
+// A whole-array store into a `ref T[N]` parameter must copy the elements
+// into the caller's array: aarch64 wrote a pointer into element 0 (and
+// leaked a call's buffer, or emitted unparseable asm for a literal), and C
+// didn't compile (`*o = gf()`).
+pub func test_assigning_a_whole_array_to_a_ref_fixed_array_param = (ref Tester t) {
+	func gf = (out int[4]) {
+		return [1, 2, 3, 4]
+	}
+
+	func reset = (ref int[4] o) {
+		o = gf()
+	}
+
+	func reset_lit = (ref int[4] o) {
+		o = [5, 6, 7, 8]
+	}
+
+	func reset_from = (ref int[4] o, int[4] src) {
+		o = src
+	}
+
+	func main = () {
+		var int[4] x = [9, 9, 9, 9]
+		reset(ref x)
+		Console.write("\{x.at(0)} \{x.at(3)} ")
+		reset_lit(ref x)
+		Console.write("\{x.at(0)} \{x.at(3)} ")
+		var y = gf()
+		reset_lit(ref y)
+		Console.write("\{y.at(0)} \{y.at(3)} ")
+		reset(ref y)
+		Console.write("\{y.at(0)} \{y.at(3)} ")
+		const z = [10, 0, 0, 40]
+		reset_from(ref x, z)
+		Console.write_line("\{x.at(0)} \{x.at(3)}")
+	}
+	main()
+	t.expect_output("1 4 5 8 5 8 1 4 10 40\n")
+}

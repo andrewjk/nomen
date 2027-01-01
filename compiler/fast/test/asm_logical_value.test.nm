@@ -1,0 +1,67 @@
+import System
+import System::Test
+
+// Every byte through each chain, so a wrong flag or condition shows.
+pub func test_every_shape_gives_the_value_the_branches_did = (ref Tester tester) {
+	func or2 = (int c, out bool) => c >= 9 && c <= 13 || c == 32
+	func or3 = (int c, out bool) => c == 45 || c == 95 || c > 200
+	func and3 = (int c, out bool) => c > 10 && c != 20 && c < 60
+	func letter = (int c, out bool) => (c >= 65 && c <= 90) || (c >= 97 && c <= 122)
+	func flag = (bool a, bool b, out bool) => a && !b
+	func signed = (int a, int b, out bool) => a < b || a == 7
+	func big = (int c, out bool) => c < 100 && c > 40
+
+	func main = () {
+		var totals = Array<int>.with(0, 7)
+		for c of 0..256 {
+			if or2(c) { totals.set(0, totals.at(0) + c) }
+			if or3(c) { totals.set(1, totals.at(1) + c) }
+			if and3(c) { totals.set(2, totals.at(2) + c) }
+			if letter(c) { totals.set(3, totals.at(3) + c) }
+			if flag(c > 9, c > 99) { totals.set(4, totals.at(4) + c) }
+			if signed(c - 128, 0 - 3) { totals.set(5, totals.at(5) + c) }
+			if big(c) { totals.set(6, totals.at(6) + c) }
+		}
+		for t of totals {
+			Console.write("\{t} ")
+		}
+	}
+	main()
+	tester.expect_output("87 12680 1695 4862 4905 7885 4130 ")
+}
+
+// writes it straight into the local, receiver and arguments included
+pub func test_writes_it_straight_into_the_local_receiver_and_arguments = (ref Tester t) {
+	struct Move {
+		var int a
+		var int b
+		var int c
+		func next = (self, int n, out Move) {
+			return Move(self.c + n, self.a, self.b)
+		}
+	}
+
+	mv struct Named {
+		mv string name
+		func longer = (self, string more, mv out Named) {
+			return Named(self.name + more)
+		}
+	}
+
+	func main = () {
+		var total = 0
+		const first = Move(1, 2, 3)
+		for i of 0..3 {
+			var second = first.next(i)
+			var third = second.next(second.a)
+			third.b += 10
+			total = total * 100 + third.a + third.b + second.c
+		}
+		const start = Named("a")
+		const longer = start.longer("b")
+		const longest = longer.longer("c")
+		Console.write("\{total} \{start.name} \{longer.name} \{longest.name}")
+	}
+	main()
+	t.expect_output("202224 a ab abc")
+}

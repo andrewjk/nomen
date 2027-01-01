@@ -1,0 +1,438 @@
+import System
+import System::Test
+
+// `for x of y` iterates the ELEMENTS of any `Enumerable<T>` conformer: the
+// loop counts up to the field that bounds the conformer's `at` contract and
+// binds `.at(i)`. LinkedList/Tree/Graph conform alongside List/StableList
+// (they used to be rejected: the old index-yielding Enumerable arm couldn't
+// lower their `length()` method). Set and Map loop without conforming
+// (test/map_set_loops.test.ts).
+pub func test_other_structs_keep_the_must_be_array_or_enumerable_rejection = (ref Tester t) {
+	t.expect_error(
+		"var s = StringBuilder()
+		"s.append(\"a\")
+		"for x of s {
+		"	Console.write_line(x.to_string())
+		"}",
+		"for_not_iterable",
+		3,
+	)
+}
+
+pub func test_working_shapes_stay_admitted_array_range_list_stablelist = (ref Tester t) {
+	var arr = [1, 2, 3]
+	for x of arr {
+		Console.write_line(x.to_string())
+	}
+	for i of 0..2 {
+		Console.write_line(i.to_string())
+	}
+	var xs = List<int>()
+	xs.push(1)
+	for x of xs {
+		Console.write_line(x.to_string())
+	}
+	var ss = StableList<int>()
+	ss.push(1)
+	for x of ss {
+		Console.write_line(x.to_string())
+	}
+	t.expect_output("1
+		"2
+		"3
+		"0
+		"1
+		"1
+		"1
+	"")
+}
+
+pub func test_for_of_over_the_count_containers_still_runs_both_backends = (ref Tester t) {
+	func main = () {
+		var arr = [3, 4]
+		for x of arr {
+			Console.write_line(x.to_string())
+		}
+		var xs = List<int>()
+		xs.push(1)
+		xs.push(2)
+		for x of xs {
+			Console.write_line(x.to_string())
+		}
+	}
+	main()
+	t.expect_output("3\n4\n1\n2\n")
+}
+
+pub func test_for_of_over_linkedlist_tree_and_graph_yields_elements = (ref Tester tester) {
+	func main = () {
+		var ll = LinkedList<int>()
+		ll.add(11)
+		ll.add(12)
+		for x of ll {
+			Console.write("\{x} ")
+		}
+		var t = Tree<int>()
+		t.add(21)
+		t.add(22)
+		for x of t {
+			Console.write("\{x} ")
+		}
+		var g = Graph<int>()
+		g.add_node(31)
+		g.add_node(32)
+		for x of g {
+			Console.write("\{x} ")
+		}
+	}
+	main()
+	tester.expect_output("11 12 21 22 31 32 ")
+}
+
+// `for x of f(Pick.one)`: the call's hoisted enum argument landed inside the
+// C loop's list-temp initializer (`struct Array_int* _list_6 = Pick _param_0
+// = Pick_one;`). The loop now binds an array-returning call to a hidden
+// declaration first, which hoists the argument ahead of it.
+pub func test_for_of_over_a_call_with_an_enum_case_argument = (ref Tester t) {
+	enum Pick {
+		case one
+		case two
+	}
+
+	func nums = (Pick p, out int[]) {
+		const a = match p {
+			case .one -> [1, 2]
+			case .two -> [3]
+		}
+		return a
+	}
+
+	func main = () {
+		for x of nums(Pick.one) {
+			Console.write("\{x} ")
+		}
+		for x of nums(Pick.two) {
+			Console.write("\{x} ")
+		}
+	}
+	main()
+	t.expect_output("1 2 3 ")
+}
+
+// `for v of make_list()` / `for v of l.copy()`: a List returned by a call is
+// bound to a hidden local before the loop, so the call runs once, the loop
+// owns the result (freed when it ends), and nothing else names it — the body
+// may change the list it was copied from.
+pub func test_for_of_over_a_list_a_call_returns = (ref Tester t) {
+	mv struct S {
+		mv Map<string, int> m
+		var int n
+	}
+
+	func make = (int count, mv out List<int>) {
+		var l = List<int>()
+		for i of 0..count {
+			l.push(i * 10)
+		}
+		return l
+	}
+
+	func names = (mv out List<string>) {
+		var l = List<string>()
+		l.push("a")
+		l.push("bc")
+		return l
+	}
+
+	func structs = (mv out List<S>) {
+		var l = List<S>()
+		l.push(S(Map<string, int>(), 4))
+		l.push(S(Map<string, int>(), 5))
+		return l
+	}
+
+	func main = () {
+		var total = 0
+		for v of make(3) {
+			total += v
+		}
+		var l = List<int>()
+		l.push(1)
+		l.push(2)
+		for v of l.copy() {
+			l.push(v)
+		}
+		var text = ""
+		for s of names() {
+			text = text + s
+		}
+		var ns = 0
+		for s of structs() {
+			ns += s.n
+		}
+		Console.write_line("\{total} \{l.length} \{text} \{ns}")
+	}
+	main()
+	t.expect_output("30 4 abc 9\n")
+}
+
+pub func test_for_of_over_a_call_that_takes_a_moved_list_nested = (ref Tester tester) {
+	func make = (int count, mv out List<int>) {
+		var l = List<int>()
+		for i of 0..count {
+			l.push(i)
+		}
+		return l
+	}
+
+	func take = (mv List<int> l, mv out List<int>) {
+		return l
+	}
+
+	func main = () {
+		var l = make(2)
+		var t = 0
+		for v of take(mv l) {
+			for w of make(v + 1) {
+				t += w + 1
+			}
+		}
+		Console.write_line("\{t}")
+	}
+	main()
+	tester.expect_output("4\n")
+}
+
+pub func test_an_error_in_the_iterated_call_is_reported_once = (ref Tester t) {
+	t.expect_error(
+		"import System
+		"
+		"func make = (int count, mv out List<int>) {
+		"	return List<int>()
+		"}
+		"
+		"pub func main = () {
+		"	for v of make(\"x\") {
+		"		Console.write_line(\"\\{v}\")
+		"	}
+		"}",
+		"type_mismatch",
+		8,
+	)
+}
+
+pub func test_changing_the_iterated_list_in_a_for_of_body_is_an_error = (ref Tester t) {
+	t.expect_error(
+		"import System
+		"
+		"mv struct Holder {
+		"	mv List<int> items = List<int>()
+		"	var int count
+		"}
+		"
+		"func grow = (ref List<int> l) {
+		"	l.push(1)
+		"}
+		"
+		"pub func main = () {
+		"	var l = List<int>()
+		"	l.push(2)
+		"	var h = Holder(0)
+		"	h.items.push(3)
+		"	for v of l {
+		"		l.push(v)
+		"	}
+		"}",
+		"mutated_while_iterating",
+		17,
+	)
+}
+
+// changing the iterated List in a for-of body is an error
+pub func test_changing_the_iterated_list_in_a_for_of_body_is_an_error_2 = (ref Tester t) {
+	t.expect_error(
+		"import System
+		"
+		"mv struct Holder {
+		"	mv List<int> items = List<int>()
+		"	var int count
+		"}
+		"
+		"func grow = (ref List<int> l) {
+		"	l.push(1)
+		"}
+		"
+		"pub func main = () {
+		"	var l = List<int>()
+		"	l.push(2)
+		"	var h = Holder(0)
+		"	h.items.push(3)
+		"	for v of l {
+		"		grow(ref l)
+		"	}
+		"}",
+		"mutated_while_iterating",
+		17,
+	)
+}
+
+// changing the iterated List in a for-of body is an error
+pub func test_changing_the_iterated_list_in_a_for_of_body_is_an_error_3 = (ref Tester t) {
+	t.expect_error(
+		"import System
+		"
+		"mv struct Holder {
+		"	mv List<int> items = List<int>()
+		"	var int count
+		"}
+		"
+		"func grow = (ref List<int> l) {
+		"	l.push(1)
+		"}
+		"
+		"pub func main = () {
+		"	var l = List<int>()
+		"	l.push(2)
+		"	var h = Holder(0)
+		"	h.items.push(3)
+		"	for v of l {
+		"		l = List<int>()
+		"	}
+		"}",
+		"mutated_while_iterating",
+		17,
+	)
+}
+
+// changing the iterated List in a for-of body is an error
+pub func test_changing_the_iterated_list_in_a_for_of_body_is_an_error_4 = (ref Tester t) {
+	t.expect_error(
+		"import System
+		"
+		"mv struct Holder {
+		"	mv List<int> items = List<int>()
+		"	var int count
+		"}
+		"
+		"func grow = (ref List<int> l) {
+		"	l.push(1)
+		"}
+		"
+		"pub func main = () {
+		"	var l = List<int>()
+		"	l.push(2)
+		"	var h = Holder(0)
+		"	h.items.push(3)
+		"	for v of h.items {
+		"		h.items.push(v)
+		"	}
+		"}",
+		"mutated_while_iterating",
+		17,
+	)
+}
+
+pub func test_reading_the_list_or_changing_something_else_is_allowed = (ref Tester t) {
+	t.expect_compiles(
+		"import System
+		"
+		"mv struct Holder {
+		"	mv List<int> items = List<int>()
+		"	var int count
+		"}
+		"
+		"func grow = (ref List<int> l) {
+		"	l.push(1)
+		"}
+		"
+		"pub func main = () {
+		"	var l = List<int>()
+		"	l.push(2)
+		"	var h = Holder(0)
+		"	h.items.push(3)
+		"	var n = 0
+		"	for v of l {
+		"		n += v + l.length
+		"	}
+		"}",
+	)
+}
+
+// reading the List, or changing something else, is allowed
+pub func test_reading_the_list_or_changing_something_else_is_allowed_2 = (ref Tester t) {
+	t.expect_compiles(
+		"import System
+		"
+		"mv struct Holder {
+		"	mv List<int> items = List<int>()
+		"	var int count
+		"}
+		"
+		"func grow = (ref List<int> l) {
+		"	l.push(1)
+		"}
+		"
+		"pub func main = () {
+		"	var l = List<int>()
+		"	l.push(2)
+		"	var h = Holder(0)
+		"	h.items.push(3)
+		"	for v of h.items {
+		"		h.count += v
+		"	}
+		"}",
+	)
+}
+
+// reading the List, or changing something else, is allowed
+pub func test_reading_the_list_or_changing_something_else_is_allowed_3 = (ref Tester t) {
+	t.expect_compiles(
+		"import System
+		"
+		"mv struct Holder {
+		"	mv List<int> items = List<int>()
+		"	var int count
+		"}
+		"
+		"func grow = (ref List<int> l) {
+		"	l.push(1)
+		"}
+		"
+		"pub func main = () {
+		"	var l = List<int>()
+		"	l.push(2)
+		"	var h = Holder(0)
+		"	h.items.push(3)
+		"	for i of 0..l.length {
+		"		l.push(i)
+		"	}
+		"}",
+	)
+}
+
+// reading the List, or changing something else, is allowed
+pub func test_reading_the_list_or_changing_something_else_is_allowed_4 = (ref Tester t) {
+	t.expect_compiles(
+		"import System
+		"
+		"mv struct Holder {
+		"	mv List<int> items = List<int>()
+		"	var int count
+		"}
+		"
+		"func grow = (ref List<int> l) {
+		"	l.push(1)
+		"}
+		"
+		"pub func main = () {
+		"	var l = List<int>()
+		"	l.push(2)
+		"	var h = Holder(0)
+		"	h.items.push(3)
+		"	const items = l.copy()
+		"	for v of items {
+		"		l.push(v)
+		"	}
+		"}",
+	)
+}

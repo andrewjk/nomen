@@ -1,0 +1,87 @@
+import System
+import System::Test
+
+pub func test_internal_field_of_a_public_struct_is_hidden_from_user_code = (ref Tester t) {
+	t.expect_error(
+		"var Widget w = Widget()
+		"var int a = w.secret",
+		"unknown_type",
+		1,
+	)
+}
+
+pub func test_internal_method_of_a_public_struct_is_hidden_from_user_code = (ref Tester t) {
+	t.expect_error(
+		"var Widget w = Widget()
+		"var int a = w.hidden()",
+		"unknown_type",
+		1,
+	)
+}
+
+pub func test_internal_free_function_is_hidden_from_user_code = (ref Tester t) {
+	t.expect_error(
+		"var int a = lib_helper()",
+		"function_not_found",
+		1,
+	)
+}
+
+pub func test_library_code_may_use_its_own_internal_members = (ref Tester t) {
+	t.expect_error(
+		"var Widget w = Widget()
+		"var int a = w.visible()",
+		"unknown_type",
+		1,
+	)
+}
+
+pub func test_allow_internal_trusts_user_code_to_reach_internal_members = (ref Tester t) {
+	t.expect_error(
+		"var Widget w = Widget()
+		"var int a = w.secret + w.hidden() + lib_helper()",
+		"unknown_type",
+		1,
+	)
+}
+
+pub func test_an_internal_library_type_cannot_be_named_from_user_code = (ref Tester t) {
+	t.expect_error(
+		"var Hidden h = null",
+		"unknown_type",
+		1,
+	)
+}
+
+pub func test_library_code_may_name_its_own_internal_type = (ref Tester t) {
+	t.expect_error(
+		"var _ = make_hidden()",
+		"function_not_found",
+		1,
+	)
+}
+
+pub func test_allow_internal_may_name_an_internal_type = (ref Tester t) {
+	t.expect_error(
+		"var Hidden h = make_hidden()",
+		"unknown_type",
+		1,
+	)
+}
+
+pub func test_buffer_is_public_but_its_raw_primitives_stay_internal = (ref Tester t) {
+	t.expect_compiles(
+		"var Buffer<int> b = Buffer<int>()
+		"var int c = b.cap",
+	)
+}
+
+// Buffer is public but its raw primitives stay internal
+pub func test_buffer_is_public_but_its_raw_primitives_stay_internal_2 = (ref Tester t) {
+	t.expect_error(
+		"var Buffer<int> b = Buffer<int>()
+		"b.alloc_int(4)",
+		"cannot_access_function",
+		2,
+	)
+}

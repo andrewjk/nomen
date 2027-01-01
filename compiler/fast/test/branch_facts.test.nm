@@ -1,0 +1,1479 @@
+import System
+import System::Test
+
+pub func test_rejects_a_nullable_call_assigned = (ref Tester t) {
+	t.expect_error(
+		"import System
+		"
+		"mv struct Q {
+		"	pub var P? p = null
+		"	pub var int k = 0
+		"}
+		"struct P {
+		"	var int v
+		"}
+		"func maybe = (int n, out P?) {
+		"	if n > 2 {
+		"		return P(1)
+		"	}
+		"	return null
+		"}
+		"func f = (int m0, out int) {
+		"	var m = m0
+		"	var a = Array<int>.with(0, 4)
+		"	var P? p = P(3)
+		"	p = maybe(m)
+		"	m -= p.v
+		"	return m
+		"}
+		"pub func main = () {
+		"	Console.write_line(\"\\{f(3)}\")
+		"}",
+		"variable_may_be_null",
+		21,
+	)
+}
+
+pub func test_rejects_null_in_one_arm_of_an_if = (ref Tester t) {
+	t.expect_error(
+		"import System
+		"
+		"mv struct Q {
+		"	pub var P? p = null
+		"	pub var int k = 0
+		"}
+		"struct P {
+		"	var int v
+		"}
+		"func maybe = (int n, out P?) {
+		"	if n > 2 {
+		"		return P(1)
+		"	}
+		"	return null
+		"}
+		"func f = (int m0, out int) {
+		"	var m = m0
+		"	var a = Array<int>.with(0, 4)
+		"	var P? p = P(3)
+		"	if m > 1 {
+		"		p = null
+		"	}
+		"	m -= p.v
+		"	return m
+		"}
+		"pub func main = () {
+		"	Console.write_line(\"\\{f(3)}\")
+		"}",
+		"variable_may_be_null",
+		23,
+	)
+}
+
+pub func test_rejects_a_nullable_call_in_one_arm = (ref Tester t) {
+	t.expect_error(
+		"import System
+		"
+		"mv struct Q {
+		"	pub var P? p = null
+		"	pub var int k = 0
+		"}
+		"struct P {
+		"	var int v
+		"}
+		"func maybe = (int n, out P?) {
+		"	if n > 2 {
+		"		return P(1)
+		"	}
+		"	return null
+		"}
+		"func f = (int m0, out int) {
+		"	var m = m0
+		"	var a = Array<int>.with(0, 4)
+		"	var P? p = P(3)
+		"	if m > 1 {
+		"		p = maybe(m)
+		"	}
+		"	m -= p.v
+		"	return m
+		"}
+		"pub func main = () {
+		"	Console.write_line(\"\\{f(3)}\")
+		"}",
+		"variable_may_be_null",
+		23,
+	)
+}
+
+pub func test_rejects_a_null_replaced_by_a_nullable_call = (ref Tester t) {
+	t.expect_error(
+		"import System
+		"
+		"mv struct Q {
+		"	pub var P? p = null
+		"	pub var int k = 0
+		"}
+		"struct P {
+		"	var int v
+		"}
+		"func maybe = (int n, out P?) {
+		"	if n > 2 {
+		"		return P(1)
+		"	}
+		"	return null
+		"}
+		"func f = (int m0, out int) {
+		"	var m = m0
+		"	var a = Array<int>.with(0, 4)
+		"	var P? p = maybe(m)
+		"	if p == null {
+		"		p = maybe(m)
+		"	}
+		"	m -= p.v
+		"	return m
+		"}
+		"pub func main = () {
+		"	Console.write_line(\"\\{f(3)}\")
+		"}",
+		"variable_may_be_null",
+		23,
+	)
+}
+
+pub func test_rejects_null_in_a_switch_arm = (ref Tester t) {
+	t.expect_error(
+		"import System
+		"
+		"mv struct Q {
+		"	pub var P? p = null
+		"	pub var int k = 0
+		"}
+		"struct P {
+		"	var int v
+		"}
+		"func maybe = (int n, out P?) {
+		"	if n > 2 {
+		"		return P(1)
+		"	}
+		"	return null
+		"}
+		"func f = (int m0, out int) {
+		"	var m = m0
+		"	var a = Array<int>.with(0, 4)
+		"	var P? p = P(3)
+		"	switch {
+		"		case m > 1 {
+		"			p = null
+		"		}
+		"	}
+		"	m -= p.v
+		"	return m
+		"}
+		"pub func main = () {
+		"	Console.write_line(\"\\{f(3)}\")
+		"}",
+		"variable_may_be_null",
+		25,
+	)
+}
+
+pub func test_rejects_null_in_a_match_arm = (ref Tester t) {
+	t.expect_error(
+		"import System
+		"
+		"mv struct Q {
+		"	pub var P? p = null
+		"	pub var int k = 0
+		"}
+		"struct P {
+		"	var int v
+		"}
+		"func maybe = (int n, out P?) {
+		"	if n > 2 {
+		"		return P(1)
+		"	}
+		"	return null
+		"}
+		"func f = (int m0, out int) {
+		"	var m = m0
+		"	var a = Array<int>.with(0, 4)
+		"	var P? p = P(3)
+		"	match m {
+		"		case 1 {
+		"			p = null
+		"		}
+		"		case _ {
+		"			m -= 1
+		"		}
+		"	}
+		"	m -= p.v
+		"	return m
+		"}
+		"pub func main = () {
+		"	Console.write_line(\"\\{f(3)}\")
+		"}",
+		"variable_may_be_null",
+		28,
+	)
+}
+
+pub func test_rejects_a_field_set_to_null_in_an_if = (ref Tester t) {
+	t.expect_error(
+		"import System
+		"
+		"mv struct Q {
+		"	pub var P? p = null
+		"	pub var int k = 0
+		"}
+		"struct P {
+		"	var int v
+		"}
+		"func maybe = (int n, out P?) {
+		"	if n > 2 {
+		"		return P(1)
+		"	}
+		"	return null
+		"}
+		"func f = (int m0, out int) {
+		"	var m = m0
+		"	var a = Array<int>.with(0, 4)
+		"	var q = Q()
+		"	q.p = P(1)
+		"	if m > 1 {
+		"		q.p = null
+		"	}
+		"	m -= q.p.v
+		"	return m
+		"}
+		"pub func main = () {
+		"	Console.write_line(\"\\{f(3)}\")
+		"}",
+		"variable_may_be_null",
+		24,
+	)
+}
+
+pub func test_rejects_a_field_set_to_null_in_a_switch = (ref Tester t) {
+	t.expect_error(
+		"import System
+		"
+		"mv struct Q {
+		"	pub var P? p = null
+		"	pub var int k = 0
+		"}
+		"struct P {
+		"	var int v
+		"}
+		"func maybe = (int n, out P?) {
+		"	if n > 2 {
+		"		return P(1)
+		"	}
+		"	return null
+		"}
+		"func f = (int m0, out int) {
+		"	var m = m0
+		"	var a = Array<int>.with(0, 4)
+		"	var q = Q()
+		"	q.p = P(1)
+		"	switch {
+		"		case m > 1 {
+		"			q.p = null
+		"		}
+		"	}
+		"	m -= q.p.v
+		"	return m
+		"}
+		"pub func main = () {
+		"	Console.write_line(\"\\{f(3)}\")
+		"}",
+		"variable_may_be_null",
+		26,
+	)
+}
+
+pub func test_rejects_a_field_set_to_null_in_a_match = (ref Tester t) {
+	t.expect_error(
+		"import System
+		"
+		"mv struct Q {
+		"	pub var P? p = null
+		"	pub var int k = 0
+		"}
+		"struct P {
+		"	var int v
+		"}
+		"func maybe = (int n, out P?) {
+		"	if n > 2 {
+		"		return P(1)
+		"	}
+		"	return null
+		"}
+		"func f = (int m0, out int) {
+		"	var m = m0
+		"	var a = Array<int>.with(0, 4)
+		"	var q = Q()
+		"	q.p = P(1)
+		"	match m {
+		"		case 1 {
+		"			q.p = null
+		"		}
+		"		case _ {
+		"			m -= 1
+		"		}
+		"	}
+		"	m -= q.p.v
+		"	return m
+		"}
+		"pub func main = () {
+		"	Console.write_line(\"\\{f(3)}\")
+		"}",
+		"variable_may_be_null",
+		29,
+	)
+}
+
+pub func test_rejects_a_field_set_from_a_nullable_call = (ref Tester t) {
+	t.expect_error(
+		"import System
+		"
+		"mv struct Q {
+		"	pub var P? p = null
+		"	pub var int k = 0
+		"}
+		"struct P {
+		"	var int v
+		"}
+		"func maybe = (int n, out P?) {
+		"	if n > 2 {
+		"		return P(1)
+		"	}
+		"	return null
+		"}
+		"func f = (int m0, out int) {
+		"	var m = m0
+		"	var a = Array<int>.with(0, 4)
+		"	var q = Q()
+		"	q.p = P(1)
+		"	q.p = maybe(m)
+		"	m -= q.p.v
+		"	return m
+		"}
+		"pub func main = () {
+		"	Console.write_line(\"\\{f(3)}\")
+		"}",
+		"variable_may_be_null",
+		22,
+	)
+}
+
+pub func test_rejects_a_copy_of_a_null_variable = (ref Tester t) {
+	t.expect_error(
+		"import System
+		"
+		"mv struct Q {
+		"	pub var P? p = null
+		"	pub var int k = 0
+		"}
+		"struct P {
+		"	var int v
+		"}
+		"func maybe = (int n, out P?) {
+		"	if n > 2 {
+		"		return P(1)
+		"	}
+		"	return null
+		"}
+		"func f = (int m0, out int) {
+		"	var m = m0
+		"	var a = Array<int>.with(0, 4)
+		"	var P? n = null
+		"	var P? p = P(3)
+		"	p = n
+		"	m -= p.v
+		"	return m
+		"}
+		"pub func main = () {
+		"	Console.write_line(\"\\{f(3)}\")
+		"}",
+		"variable_may_be_null",
+		22,
+	)
+}
+
+pub func test_rejects_null_at_the_end_of_a_pass = (ref Tester t) {
+	t.expect_error(
+		"import System
+		"
+		"mv struct Q {
+		"	pub var P? p = null
+		"	pub var int k = 0
+		"}
+		"struct P {
+		"	var int v
+		"}
+		"func maybe = (int n, out P?) {
+		"	if n > 2 {
+		"		return P(1)
+		"	}
+		"	return null
+		"}
+		"func f = (int m0, out int) {
+		"	var m = m0
+		"	var a = Array<int>.with(0, 4)
+		"	var P? p = P(3)
+		"	while m > 0 {
+		"		m -= p.v
+		"		p = null
+		"	}
+		"	return m
+		"}
+		"pub func main = () {
+		"	Console.write_line(\"\\{f(3)}\")
+		"}",
+		"variable_may_be_null",
+		21,
+	)
+}
+
+pub func test_rejects_null_before_a_continue = (ref Tester t) {
+	t.expect_error(
+		"import System
+		"
+		"mv struct Q {
+		"	pub var P? p = null
+		"	pub var int k = 0
+		"}
+		"struct P {
+		"	var int v
+		"}
+		"func maybe = (int n, out P?) {
+		"	if n > 2 {
+		"		return P(1)
+		"	}
+		"	return null
+		"}
+		"func f = (int m0, out int) {
+		"	var m = m0
+		"	var a = Array<int>.with(0, 4)
+		"	var P? p = P(3)
+		"	while m > 0 {
+		"		m -= p.v
+		"		if m == 1 {
+		"			p = null
+		"			continue
+		"		}
+		"		p = P(1)
+		"	}
+		"	return m
+		"}
+		"pub func main = () {
+		"	Console.write_line(\"\\{f(3)}\")
+		"}",
+		"variable_may_be_null",
+		21,
+	)
+}
+
+pub func test_rejects_null_that_takes_two_passes_to_arrive = (ref Tester t) {
+	t.expect_error(
+		"import System
+		"
+		"mv struct Q {
+		"	pub var P? p = null
+		"	pub var int k = 0
+		"}
+		"struct P {
+		"	var int v
+		"}
+		"func maybe = (int n, out P?) {
+		"	if n > 2 {
+		"		return P(1)
+		"	}
+		"	return null
+		"}
+		"func f = (int m0, out int) {
+		"	var m = m0
+		"	var a = Array<int>.with(0, 4)
+		"	var P? p = P(3)
+		"	var P? n = P(3)
+		"	while m > 0 {
+		"		m -= p.v
+		"		p = n
+		"		n = null
+		"	}
+		"	return m
+		"}
+		"pub func main = () {
+		"	Console.write_line(\"\\{f(3)}\")
+		"}",
+		"variable_may_be_null",
+		22,
+	)
+}
+
+pub func test_rejects_a_field_null_at_the_end_of_a_pass = (ref Tester t) {
+	t.expect_error(
+		"import System
+		"
+		"mv struct Q {
+		"	pub var P? p = null
+		"	pub var int k = 0
+		"}
+		"struct P {
+		"	var int v
+		"}
+		"func maybe = (int n, out P?) {
+		"	if n > 2 {
+		"		return P(1)
+		"	}
+		"	return null
+		"}
+		"func f = (int m0, out int) {
+		"	var m = m0
+		"	var a = Array<int>.with(0, 4)
+		"	var q = Q()
+		"	q.p = P(1)
+		"	for i of 0..m {
+		"		m -= q.p.v
+		"		q.p = null
+		"	}
+		"	return m
+		"}
+		"pub func main = () {
+		"	Console.write_line(\"\\{f(3)}\")
+		"}",
+		"variable_may_be_null",
+		22,
+	)
+}
+
+pub func test_rejects_a_nullable_call_at_the_end_of_a_pass = (ref Tester t) {
+	t.expect_error(
+		"import System
+		"
+		"mv struct Q {
+		"	pub var P? p = null
+		"	pub var int k = 0
+		"}
+		"struct P {
+		"	var int v
+		"}
+		"func maybe = (int n, out P?) {
+		"	if n > 2 {
+		"		return P(1)
+		"	}
+		"	return null
+		"}
+		"func f = (int m0, out int) {
+		"	var m = m0
+		"	var a = Array<int>.with(0, 4)
+		"	var P? p = P(3)
+		"	while m > 0 {
+		"		m -= p.v
+		"		p = maybe(m)
+		"	}
+		"	return m
+		"}
+		"pub func main = () {
+		"	Console.write_line(\"\\{f(3)}\")
+		"}",
+		"variable_may_be_null",
+		21,
+	)
+}
+
+pub func test_rejects_a_loop_body_with_a_lambda = (ref Tester t) {
+	t.expect_error(
+		"import System
+		"
+		"mv struct Q {
+		"	pub var P? p = null
+		"	pub var int k = 0
+		"}
+		"struct P {
+		"	var int v
+		"}
+		"func maybe = (int n, out P?) {
+		"	if n > 2 {
+		"		return P(1)
+		"	}
+		"	return null
+		"}
+		"func f = (int m0, out int) {
+		"	var m = m0
+		"	var a = Array<int>.with(0, 4)
+		"	var P? p = P(3)
+		"	while m > 0 {
+		"		m -= p.v
+		"		const g = (int z, out int) => z + 5
+		"		m -= g(1)
+		"		p = maybe(m)
+		"	}
+		"	return m
+		"}
+		"pub func main = () {
+		"	Console.write_line(\"\\{f(3)}\")
+		"}",
+		"variable_may_be_null",
+		21,
+	)
+}
+
+pub func test_rejects_a_nullable_call_read_after_the_loop = (ref Tester t) {
+	t.expect_error(
+		"import System
+		"
+		"mv struct Q {
+		"	pub var P? p = null
+		"	pub var int k = 0
+		"}
+		"struct P {
+		"	var int v
+		"}
+		"func maybe = (int n, out P?) {
+		"	if n > 2 {
+		"		return P(1)
+		"	}
+		"	return null
+		"}
+		"func f = (int m0, out int) {
+		"	var m = m0
+		"	var a = Array<int>.with(0, 4)
+		"	var P? p = P(3)
+		"	while m > 0 {
+		"		m -= 1
+		"		p = maybe(m)
+		"	}
+		"	m -= p.v
+		"	return m
+		"}
+		"pub func main = () {
+		"	Console.write_line(\"\\{f(3)}\")
+		"}",
+		"variable_may_be_null",
+		24,
+	)
+}
+
+pub func test_rejects_null_before_a_break = (ref Tester t) {
+	t.expect_error(
+		"import System
+		"
+		"mv struct Q {
+		"	pub var P? p = null
+		"	pub var int k = 0
+		"}
+		"struct P {
+		"	var int v
+		"}
+		"func maybe = (int n, out P?) {
+		"	if n > 2 {
+		"		return P(1)
+		"	}
+		"	return null
+		"}
+		"func f = (int m0, out int) {
+		"	var m = m0
+		"	var a = Array<int>.with(0, 4)
+		"	var P? p = P(3)
+		"	while m > 0 {
+		"		m -= 1
+		"		if m == 2 {
+		"			p = null
+		"			break
+		"		}
+		"	}
+		"	m -= p.v
+		"	return m
+		"}
+		"pub func main = () {
+		"	Console.write_line(\"\\{f(3)}\")
+		"}",
+		"variable_may_be_null",
+		27,
+	)
+}
+
+pub func test_rejects_a_string_made_longer_in_an_if = (ref Tester t) {
+	t.expect_error(
+		"import System
+		"
+		"mv struct Q {
+		"	pub var P? p = null
+		"	pub var int k = 0
+		"}
+		"struct P {
+		"	var int v
+		"}
+		"func maybe = (int n, out P?) {
+		"	if n > 2 {
+		"		return P(1)
+		"	}
+		"	return null
+		"}
+		"func f = (int m0, out int) {
+		"	var m = m0
+		"	var a = Array<int>.with(0, 4)
+		"	var s = \"abc\"
+		"	if m > 1 {
+		"		s = \"abcdef\"
+		"	}
+		"	if s.at(5) == 'c' {
+		"		m -= 1
+		"	}
+		"	return m
+		"}
+		"pub func main = () {
+		"	Console.write_line(\"\\{f(3)}\")
+		"}",
+		"parameter_constraint_not_verified",
+		23,
+	)
+}
+
+pub func test_rejects_a_string_made_shorter_in_a_switch = (ref Tester t) {
+	t.expect_error(
+		"import System
+		"
+		"mv struct Q {
+		"	pub var P? p = null
+		"	pub var int k = 0
+		"}
+		"struct P {
+		"	var int v
+		"}
+		"func maybe = (int n, out P?) {
+		"	if n > 2 {
+		"		return P(1)
+		"	}
+		"	return null
+		"}
+		"func f = (int m0, out int) {
+		"	var m = m0
+		"	var a = Array<int>.with(0, 4)
+		"	var s = \"abcdef\"
+		"	switch {
+		"		case m > 1 {
+		"			s = \"ab\"
+		"		}
+		"	}
+		"	if s.at(5) == 'c' {
+		"		m -= 1
+		"	}
+		"	return m
+		"}
+		"pub func main = () {
+		"	Console.write_line(\"\\{f(3)}\")
+		"}",
+		"parameter_constraint_not_verified",
+		25,
+	)
+}
+
+pub func test_rejects_a_string_made_shorter_in_a_match = (ref Tester t) {
+	t.expect_error(
+		"import System
+		"
+		"mv struct Q {
+		"	pub var P? p = null
+		"	pub var int k = 0
+		"}
+		"struct P {
+		"	var int v
+		"}
+		"func maybe = (int n, out P?) {
+		"	if n > 2 {
+		"		return P(1)
+		"	}
+		"	return null
+		"}
+		"func f = (int m0, out int) {
+		"	var m = m0
+		"	var a = Array<int>.with(0, 4)
+		"	var s = \"abcdef\"
+		"	match m {
+		"		case 1 {
+		"			s = \"ab\"
+		"		}
+		"		case _ {
+		"			m -= 1
+		"		}
+		"	}
+		"	if s.at(5) == 'c' {
+		"		m -= 1
+		"	}
+		"	return m
+		"}
+		"pub func main = () {
+		"	Console.write_line(\"\\{f(3)}\")
+		"}",
+		"parameter_constraint_not_verified",
+		28,
+	)
+}
+
+pub func test_rejects_an_array_made_shorter_in_an_if = (ref Tester t) {
+	t.expect_error(
+		"import System
+		"
+		"mv struct Q {
+		"	pub var P? p = null
+		"	pub var int k = 0
+		"}
+		"struct P {
+		"	var int v
+		"}
+		"func maybe = (int n, out P?) {
+		"	if n > 2 {
+		"		return P(1)
+		"	}
+		"	return null
+		"}
+		"func f = (int m0, out int) {
+		"	var m = m0
+		"	var a = Array<int>.with(0, 4)
+		"	if m > 1 {
+		"		a = Array<int>.with(0, 2)
+		"	}
+		"	a.set(3, 1)
+		"	return m
+		"}
+		"pub func main = () {
+		"	Console.write_line(\"\\{f(3)}\")
+		"}",
+		"parameter_constraint_not_verified",
+		22,
+	)
+}
+
+pub func test_accepts_a_null_replaced_by_a_value = (ref Tester t) {
+	mv struct Q {
+		pub var P? p = null
+		pub var k = 0
+	}
+	struct P {
+		var int v
+	}
+	func maybe = (int n, out P?) {
+		if n > 2 {
+			return P(1)
+		}
+		return null
+	}
+	func f = (int m0, out int) {
+		var m = m0
+		var a = Array<int>.with(0, 4)
+		var P? p = maybe(m)
+		if p == null {
+			p = P(1)
+		}
+		m -= p.v
+		return m
+	}
+	func main = () {
+		Console.write_line("\{f(3)}")
+	}
+	main()
+	t.expect_output("2\n")
+}
+
+pub func test_accepts_a_value_in_both_arms = (ref Tester t) {
+	mv struct Q {
+		pub var P? p = null
+		pub var k = 0
+	}
+	struct P {
+		var int v
+	}
+	func maybe = (int n, out P?) {
+		if n > 2 {
+			return P(1)
+		}
+		return null
+	}
+	func f = (int m0, out int) {
+		var m = m0
+		var a = Array<int>.with(0, 4)
+		var P? p = null
+		if m > 1 {
+			p = P(1)
+		} else {
+			p = P(2)
+		}
+		m -= p.v
+		return m
+	}
+	func main = () {
+		Console.write_line("\{f(3)}")
+	}
+	main()
+	t.expect_output("2\n")
+}
+
+pub func test_accepts_a_guard_that_returns = (ref Tester t) {
+	mv struct Q {
+		pub var P? p = null
+		pub var k = 0
+	}
+	struct P {
+		var int v
+	}
+	func maybe = (int n, out P?) {
+		if n > 2 {
+			return P(1)
+		}
+		return null
+	}
+	func f = (int m0, out int) {
+		var m = m0
+		var a = Array<int>.with(0, 4)
+		var P? p = maybe(m)
+		if p == null {
+			return 1
+		}
+		m -= p.v
+		return m
+	}
+	func main = () {
+		Console.write_line("\{f(3)}")
+	}
+	main()
+	t.expect_output("2\n")
+}
+
+pub func test_accepts_a_value_put_back_each_pass = (ref Tester t) {
+	mv struct Q {
+		pub var P? p = null
+		pub var k = 0
+	}
+	struct P {
+		var int v
+	}
+	func maybe = (int n, out P?) {
+		if n > 2 {
+			return P(1)
+		}
+		return null
+	}
+	func f = (int m0, out int) {
+		var m = m0
+		var a = Array<int>.with(0, 4)
+		var P? p = P(3)
+		while m > 0 {
+			m -= p.v
+			p = null
+			p = P(1)
+		}
+		return m
+	}
+	func main = () {
+		Console.write_line("\{f(3)}")
+	}
+	main()
+	t.expect_output("0\n")
+}
+
+pub func test_accepts_a_loop_condition_that_checks = (ref Tester t) {
+	mv struct Q {
+		pub var P? p = null
+		pub var k = 0
+	}
+	struct P {
+		var int v
+	}
+	func maybe = (int n, out P?) {
+		if n > 2 {
+			return P(1)
+		}
+		return null
+	}
+	func f = (int m0, out int) {
+		var m = m0
+		var a = Array<int>.with(0, 4)
+		var P? p = P(3)
+		while m > 0 && p != null {
+			m -= p.v
+			p = maybe(m)
+		}
+		return m
+	}
+	func main = () {
+		Console.write_line("\{f(3)}")
+	}
+	main()
+	t.expect_output("0\n")
+}
+
+pub func test_accepts_a_null_replaced_inside_the_loop = (ref Tester t) {
+	mv struct Q {
+		pub var P? p = null
+		pub var k = 0
+	}
+	struct P {
+		var int v
+	}
+	func maybe = (int n, out P?) {
+		if n > 2 {
+			return P(1)
+		}
+		return null
+	}
+	func f = (int m0, out int) {
+		var m = m0
+		var a = Array<int>.with(0, 4)
+		var P? p = P(3)
+		while m > 0 {
+			m -= p.v
+			p = maybe(m)
+			if p == null {
+				p = P(2)
+			}
+		}
+		return m
+	}
+	func main = () {
+		Console.write_line("\{f(3)}")
+	}
+	main()
+	t.expect_output("0\n")
+}
+
+pub func test_accepts_another_field_of_a_struct_with_a_null_one = (ref Tester t) {
+	mv struct Q {
+		pub var P? p = null
+		pub var k = 0
+	}
+	struct P {
+		var int v
+	}
+	func maybe = (int n, out P?) {
+		if n > 2 {
+			return P(1)
+		}
+		return null
+	}
+	func f = (int m0, out int) {
+		var m = m0
+		var a = Array<int>.with(0, 4)
+		var q = Q()
+		q.p = null
+		q.k = 4
+		m -= q.k
+		return m
+	}
+	func main = () {
+		Console.write_line("\{f(3)}")
+	}
+	main()
+	t.expect_output("-1\n")
+}
+
+pub func test_accepts_a_string_replaced_by_one_as_long = (ref Tester t) {
+	mv struct Q {
+		pub var P? p = null
+		pub var k = 0
+	}
+	struct P {
+		var int v
+	}
+	func maybe = (int n, out P?) {
+		if n > 2 {
+			return P(1)
+		}
+		return null
+	}
+	func f = (int m0, out int) {
+		var m = m0
+		var a = Array<int>.with(0, 4)
+		var s = "abc"
+		if m > 1 {
+			s = "xyz"
+		}
+		if s.at(2) == 'c' {
+			m -= 1
+		}
+		return m
+	}
+	func main = () {
+		Console.write_line("\{f(3)}")
+	}
+	main()
+	t.expect_output("3\n")
+}
+
+pub func test_accepts_a_string_made_shorter_on_a_path_that_returns = (ref Tester t) {
+	mv struct Q {
+		pub var P? p = null
+		pub var k = 0
+	}
+	struct P {
+		var int v
+	}
+	func maybe = (int n, out P?) {
+		if n > 2 {
+			return P(1)
+		}
+		return null
+	}
+	func f = (int m0, out int) {
+		var m = m0
+		var a = Array<int>.with(0, 4)
+		var s = "abc"
+		if m > 1 {
+			s = "z"
+			return 1
+		}
+		if s.at(2) == 'c' {
+			m -= 1
+		}
+		return m
+	}
+	func main = () {
+		Console.write_line("\{f(3)}")
+	}
+	main()
+	t.expect_output("1\n")
+}
+
+pub func test_a_list_cleared_in_one_arm_is_rejected = (ref Tester t) {
+	t.expect_error(
+		"import System
+		"
+		"func f = (ref List<int> xs, int b, int e, bool c, out int) {
+		"	const three = [1, 2, 3]
+		"	if b >= 0 && b < xs.length {
+		"		if c { xs.clear() }
+		"		return xs.at(b)
+		"	}
+		"	return 0
+		"}
+		"pub func main = () {
+		"	var xs = List<int>()
+		"	Console.write_line(\"\\{f(ref xs, 0, 0, true)}\")
+		"}",
+		"parameter_constraint_not_verified",
+		7,
+	)
+}
+
+pub func test_a_list_popped_in_a_switch_arm_is_rejected = (ref Tester t) {
+	t.expect_error(
+		"import System
+		"
+		"func f = (ref List<int> xs, int b, int e, bool c, out int) {
+		"	const three = [1, 2, 3]
+		"	if b >= 0 && b < xs.length {
+		"		switch {
+		"			case e == 1 { const _ = xs.pop() }
+		"			case e == 2 { return 1 }
+		"		}
+		"		return xs.at(b)
+		"	}
+		"	return 0
+		"}
+		"pub func main = () {
+		"	var xs = List<int>()
+		"	Console.write_line(\"\\{f(ref xs, 0, 0, true)}\")
+		"}",
+		"parameter_constraint_not_verified",
+		10,
+	)
+}
+
+pub func test_a_list_cleared_in_one_arm_before_a_loop_s_next_read_is_rejected = (ref Tester t) {
+	t.expect_error(
+		"import System
+		"
+		"func f = (ref List<int> xs, int b, int e, bool c, out int) {
+		"	const three = [1, 2, 3]
+		"	for i of 0..xs.length {
+		"		if c { xs.clear() }
+		"		if xs.at(i) == e { return i }
+		"	}
+		"	return 0
+		"}
+		"pub func main = () {
+		"	var xs = List<int>()
+		"	Console.write_line(\"\\{f(ref xs, 0, 0, true)}\")
+		"}",
+		"parameter_constraint_not_verified",
+		7,
+	)
+}
+
+pub func test_a_const_that_named_the_length_is_rejected = (ref Tester t) {
+	t.expect_error(
+		"import System
+		"
+		"func f = (ref List<int> xs, int b, int e, bool c, out int) {
+		"	const three = [1, 2, 3]
+		"	const n = xs.length
+		"	if n > 0 {
+		"		if c { xs.clear() }
+		"		return xs.at(n - 1)
+		"	}
+		"	return 0
+		"}
+		"pub func main = () {
+		"	var xs = List<int>()
+		"	Console.write_line(\"\\{f(ref xs, 0, 0, true)}\")
+		"}",
+		"parameter_constraint_not_verified",
+		8,
+	)
+}
+
+pub func test_a_remainder_of_a_number_that_may_be_negative_is_rejected = (ref Tester t) {
+	t.expect_error(
+		"import System
+		"
+		"func f = (ref List<int> xs, int b, int e, bool c, out int) {
+		"	const three = [1, 2, 3]
+		"	const w = b % 3
+		"	if w < xs.length { return xs.at(w) }
+		"	return 0
+		"}
+		"pub func main = () {
+		"	var xs = List<int>()
+		"	Console.write_line(\"\\{f(ref xs, 0, 0, true)}\")
+		"}",
+		"parameter_constraint_not_verified",
+		6,
+	)
+}
+
+pub func test_a_remainder_used_directly_is_rejected = (ref Tester t) {
+	t.expect_error(
+		"import System
+		"
+		"func f = (ref List<int> xs, int b, int e, bool c, out int) {
+		"	const three = [1, 2, 3]
+		"	if b % 3 < xs.length { return xs.at(b % 3) }
+		"	return 0
+		"}
+		"pub func main = () {
+		"	var xs = List<int>()
+		"	Console.write_line(\"\\{f(ref xs, 0, 0, true)}\")
+		"}",
+		"parameter_constraint_not_verified",
+		5,
+	)
+}
+
+pub func test_a_literal_minus_the_guarded_index_is_rejected = (ref Tester t) {
+	t.expect_error(
+		"import System
+		"
+		"func f = (ref List<int> xs, int b, int e, bool c, out int) {
+		"	const three = [1, 2, 3]
+		"	if b >= 5 && b < xs.length { return xs.at(5 - b) }
+		"	return 0
+		"}
+		"pub func main = () {
+		"	var xs = List<int>()
+		"	Console.write_line(\"\\{f(ref xs, 0, 0, true)}\")
+		"}",
+		"parameter_constraint_not_verified",
+		5,
+	)
+}
+
+pub func test_a_literal_minus_the_guarded_index_named_is_rejected = (ref Tester t) {
+	t.expect_error(
+		"import System
+		"
+		"func f = (ref List<int> xs, int b, int e, bool c, out int) {
+		"	const three = [1, 2, 3]
+		"	if b >= 5 && b < xs.length {
+		"		const j = 5 - b
+		"		return xs.at(j)
+		"	}
+		"	return 0
+		"}
+		"pub func main = () {
+		"	var xs = List<int>()
+		"	Console.write_line(\"\\{f(ref xs, 0, 0, true)}\")
+		"}",
+		"parameter_constraint_not_verified",
+		7,
+	)
+}
+
+pub func test_a_guard_on_a_literal_minus_the_index_is_rejected = (ref Tester t) {
+	t.expect_error(
+		"import System
+		"
+		"func f = (ref List<int> xs, int b, int e, bool c, out int) {
+		"	const three = [1, 2, 3]
+		"	if b >= 0 && 5 - b < xs.length { return xs.at(b) }
+		"	return 0
+		"}
+		"pub func main = () {
+		"	var xs = List<int>()
+		"	Console.write_line(\"\\{f(ref xs, 0, 0, true)}\")
+		"}",
+		"parameter_constraint_not_verified",
+		5,
+	)
+}
+
+pub func test_below_a_number_that_may_be_more_than_the_length_is_rejected = (ref Tester t) {
+	t.expect_error(
+		"import System
+		"
+		"func f = (ref List<int> xs, int b, int e, bool c, out int) {
+		"	const three = [1, 2, 3]
+		"	if e >= 3 && e < 10 && b >= 0 && b < e { return three.at(b) }
+		"	return 0
+		"}
+		"pub func main = () {
+		"	var xs = List<int>()
+		"	Console.write_line(\"\\{f(ref xs, 0, 0, true)}\")
+		"}",
+		"parameter_constraint_not_verified",
+		5,
+	)
+}
+
+pub func test_a_branch_that_leaves_the_list_alone_is_accepted = (ref Tester t) {
+	func f = (ref List<int> xs, int b, int e, bool c, out int) {
+		const three = [1, 2, 3]
+		if b >= 0 && b < xs.length {
+			if c { Console.write_line("same") }
+			return xs.at(b)
+		}
+		return 0
+	}
+	func main = () {
+		var xs = List<int>()
+		Console.write_line("\{f(ref xs, 0, 0, true)}")
+	}
+	main()
+	t.expect_output("0\n")
+}
+
+pub func test_a_branch_that_narrows_the_index_is_accepted = (ref Tester t) {
+	func f = (ref List<int> xs, int b, int e, bool c, out int) {
+		const three = [1, 2, 3]
+		if b >= 0 && b < xs.length {
+			if b < 3 { Console.write_line("small") }
+			return xs.at(b)
+		}
+		return 0
+	}
+	func main = () {
+		var xs = List<int>()
+		Console.write_line("\{f(ref xs, 0, 0, true)}")
+	}
+	main()
+	t.expect_output("0\n")
+}
+
+pub func test_a_list_cleared_in_an_arm_that_returns_is_accepted = (ref Tester t) {
+	func f = (ref List<int> xs, int b, int e, bool c, out int) {
+		const three = [1, 2, 3]
+		if b >= 0 && b < xs.length {
+			if c {
+				xs.clear()
+				return 1
+			}
+			return xs.at(b)
+		}
+		return 0
+	}
+	func main = () {
+		var xs = List<int>()
+		Console.write_line("\{f(ref xs, 0, 0, true)}")
+	}
+	main()
+	t.expect_output("0\n")
+}
+
+pub func test_a_remainder_of_a_number_that_isn_t_negative_is_accepted = (ref Tester t) {
+	func f = (ref List<int> xs, int b, int e, bool c, out int) {
+		const three = [1, 2, 3]
+		if b >= 0 {
+			const w = b % 3
+			return three.at(w)
+		}
+		return 0
+	}
+	func main = () {
+		var xs = List<int>()
+		Console.write_line("\{f(ref xs, 0, 0, true)}")
+	}
+	main()
+	t.expect_output("1\n")
+}
+
+pub func test_a_literal_minus_an_index_in_range_is_accepted = (ref Tester t) {
+	func f = (ref List<int> xs, int b, int e, bool c, out int) {
+		const three = [1, 2, 3]
+		if b >= 0 && b < 3 { return three.at(2 - b) }
+		return 0
+	}
+	func main = () {
+		var xs = List<int>()
+		Console.write_line("\{f(ref xs, 0, 0, true)}")
+	}
+	main()
+	t.expect_output("3\n")
+}
+
+pub func test_a_literal_minus_an_index_in_range_named_is_accepted = (ref Tester t) {
+	func f = (ref List<int> xs, int b, int e, bool c, out int) {
+		const three = [1, 2, 3]
+		if b >= 0 && b < 3 {
+			const j = 2 - b
+			return three.at(j)
+		}
+		return 0
+	}
+	func main = () {
+		var xs = List<int>()
+		Console.write_line("\{f(ref xs, 0, 0, true)}")
+	}
+	main()
+	t.expect_output("3\n")
+}
+
+pub func test_below_a_number_that_is_at_most_the_length_is_accepted = (ref Tester t) {
+	func f = (ref List<int> xs, int b, int e, bool c, out int) {
+		const three = [1, 2, 3]
+		if e < 4 && b >= 0 && b < e { return three.at(b) }
+		return 0
+	}
+	func main = () {
+		var xs = List<int>()
+		Console.write_line("\{f(ref xs, 0, 0, true)}")
+	}
+	main()
+	t.expect_output("0\n")
+}
+
+pub func test_a_sum_compared_with_a_guarded_number_is_accepted = (ref Tester t) {
+	func f = (ref List<int> xs, int b, int e, bool c, out int) {
+		const three = [1, 2, 3]
+		if 4 <= b { if b - 2 == e { return 1 } }
+		return 0
+	}
+	func main = () {
+		var xs = List<int>()
+		Console.write_line("\{f(ref xs, 0, 0, true)}")
+	}
+	main()
+	t.expect_output("0\n")
+}
+
+pub func test_a_number_compared_with_itself_moved_is_accepted = (ref Tester t) {
+	func f = (ref List<int> xs, int b, int e, bool c, out int) {
+		const three = [1, 2, 3]
+		if b >= 0 && b < xs.length && b - 2 == b { return 1 }
+		return 0
+	}
+	func main = () {
+		var xs = List<int>()
+		Console.write_line("\{f(ref xs, 0, 0, true)}")
+	}
+	main()
+	t.expect_output("0\n")
+}

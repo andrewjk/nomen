@@ -1,0 +1,16 @@
+import System
+import System::Test
+
+func program = () {
+	Console.write_line(LEVELS.to_string())
+	Console.write_line(MASK.to_string())
+}
+
+pub const LEVELS = 3 + 4
+pub const MASK = (1 << 20) - 1
+
+// both backends run the folded values (either order)
+pub func test_both_backends_run_the_folded_values_either_order_2 = (ref Tester t) {
+	t.expect_output("7\n1048575\n")
+	program()
+}

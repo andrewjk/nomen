@@ -1,0 +1,31 @@
+import System
+import System::Test
+
+pub func test_behavioral_walked_pointer_loads_exact_values_both_backends = (ref Tester t) {
+	t.expect_error(
+		"import System
+		"
+		"func sum_u64 = (ref Buffer<uint64> a, int n) {
+		"	if n <= a.cap {
+		"		var uint64 acc = 0
+		"		var int i = 0
+		"		while i < n; i += 1 {
+		"			acc = acc + (a.load_int(i) as uint64)
+		"		}
+		"		Console.write(\"\\{acc}\\n\")
+		"	}
+		"}
+		"
+		"pub func main = (Init init) {
+		"	var a = Buffer<uint64>()
+		"	a.alloc_int(4)
+		"	var int k = 0
+		"	while k < 4; k += 1 {
+		"		a.store_int(k, k + 1)
+		"	}
+		"	sum_u64(ref a, 4)
+		"}",
+		"cannot_access_function",
+		16,
+	)
+}

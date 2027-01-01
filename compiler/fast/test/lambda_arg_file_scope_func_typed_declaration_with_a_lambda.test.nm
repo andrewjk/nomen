@@ -1,0 +1,13 @@
+import System
+import System::Test
+
+func apply = (func(int, out int) f, int x, out int) { return f(x) }
+var func(int, out int) quad = (y) => y * 4
+func program = () {
+	Console.write_line("\{apply(quad, 3)}")
+}
+
+pub func test_file_scope_func_typed_declaration_with_a_lambda = (ref Tester t) {
+	t.expect_output("12\n")
+	program()
+}

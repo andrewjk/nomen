@@ -1,0 +1,207 @@
+import System
+import System::Test
+
+pub func test_a_fiber_parked_in_receive_wakes_on_a_thread_producer_s_send = (ref Tester t) {
+	func producer = (Channel<uint64> ch) {
+		ch.send(42)
+	}
+
+	func consumer = (Channel<uint64> ch) {
+		var uint64 v = ch.receive() !! 0   // parks the fiber until the message arrives
+		if v == 42 {
+			Console.write_line("fiber received")
+		}
+	}
+
+	func main = () {
+		var ch = Channel<uint64>()
+		async {
+			Thread(producer(ch)).start()
+			var f = Coroutine(consumer(ch)).start()
+			f.wait()
+		}
+	}
+	main()
+	t.expect_output("fiber received\n")
+}
+
+// a fiber parked in receive_string wakes on a thread producer's send_string
+// Regression: the aarch64 send_string raw body was missing the
+// __nomen_fiber_waitq_wake call, so a fiber parked in receive_string
+// never woke (uint64 send/receive were fine). Runs with audit on —
+// the string payload's strdup/free are wrap-consistent on both
+// backends (the raw-asm `_strdup`/`_malloc`/`_free` calls in the
+// Channel bodies are rewritten to the audit wrappers in audit
+// builds, and the receiver's moved-out payload is freed through the
+// wrapped free too).
+pub func test_a_fiber_parked_in_receive_string_wakes_on_a_thread_producer_s = (ref Tester t) {
+	func producer = (Channel<string> ch) {
+		ch.send("ping")
+	}
+
+	func consumer = (Channel<string> ch) {
+		var string v = ch.receive() !! ""   // parks the fiber until the message arrives
+		Console.write_line("fiber got " + v)
+	}
+
+	func main = () {
+		var ch = Channel<string>()
+		async {
+			Thread(producer(ch)).start()
+			var f = Coroutine(consumer(ch)).start()
+			f.wait()
+		}
+	}
+	main()
+	t.expect_output("fiber got ping\n")
+}
+
+pub func test_a_fiber_parked_in_receive_resumes_when_the_main_thread_sends = (ref Tester t) {
+	func relay = (Channel<uint64> ca, Channel<uint64> cb) {
+		var uint64 v = ca.receive() !! 0   // parked
+		cb.send(v + 1)
+	}
+
+	func main = () {
+		var ca = Channel<uint64>()
+		var cb = Channel<uint64>()
+		async {
+			var f = Coroutine(relay(ca, cb)).start()
+			// Both channels cross as checked region borrows; the main thread's
+			// send happens inside the block (the freeze keeps a borrowed root
+			// const, but send/receive take the receiver bare — const at the
+			// type level, so lock/queue mediation stays sanctioned).
+			ca.send(41)
+			var uint64 r = cb.receive() !! 0
+			f.wait()
+			if r == 42 {
+				Console.write_line("parked receive ok")
+			}
+		}
+	}
+	main()
+	t.expect_output("parked receive ok\n")
+}
+
+// a cancelled fiber waiting on an empty channel returns instead of hanging
+pub func test_a_cancelled_fiber_waiting_on_an_empty_channel_returns_instead = (ref Tester t) {
+	func blocked = (Channel<uint64> ch) {
+		var uint64 v = ch.receive() !! 0   // nobody will send
+		if Task.current_cancelled() {
+			Console.write_line("observed cancel")
+		}
+	}
+
+	func main = () {
+		var ch = Channel<uint64>()
+		async(timeout = 50) {
+			// No wait here: the block's deadline is enforced at its join, and the
+			// join cancels the parked fiber (which then observes cancellation).
+			Coroutine(blocked(ch)).start()
+		}
+		Console.write_line("nursery exited")
+	}
+	main()
+	t.expect_output("observed cancel\nnursery exited\n")
+}
+
+// The holder locks, signals, and parks ON THE LOCK (its worker is
+// freed while it still owns the mutex). The contender must park on
+// the mutex's wait list rather than block its worker — unlock wakes
+// it. This is the shape that pinned a pool worker before the
+// threaded-model mutex park (see ASYNC.md Phase 2).
+pub func test_a_threaded_model_fiber_parks_on_a_lock_held_across_a_park = (ref Tester t) {
+	func holder = (Mutex m, Channel<uint64> go, Channel<uint64> ack) {
+		m.lock()
+		go.send(1)
+		var uint64 x = ack.receive() !! 0
+		m.unlock()
+	}
+
+	func contender = (Mutex m, Channel<uint64> done) {
+		m.lock()
+		m.unlock()
+		done.send(1)
+	}
+
+	func main = () {
+		var m = Mutex()
+		var go = Channel<uint64>()
+		var ack = Channel<uint64>()
+		var done = Channel<uint64>()
+		async {
+			Thread(holder(m, go, ack)).start()
+			Thread(contender(m, done)).start()
+			// The block joins its spawns at exit, so the release choreography
+			// runs here — the holder parks on ack while holding the lock.
+			var uint64 g = go.receive() !! 0
+			ack.send(1)
+			var _ = done.receive()
+		}
+		Console.write_line("contended ok")
+	}
+	main()
+	t.expect_output("contended ok\n")
+}
+
+pub func test_task_cancel_wakes_a_fiber_parked_on_that_task_s_future = (ref Tester tester) {
+	func long_task = (uint64 n, out uint64) {
+		var i = 0
+		while i < 1000000000 {
+			if Task.current_cancelled() {
+				return 7
+			}
+			i = i + 1
+		}
+		return 9
+	}
+
+	func waiter = (ref Task<uint64> handle, Channel<uint64> ch) {
+		var uint64 r = handle.result_uint64()   // parks until t completes or is cancelled
+		ch.send(r)
+	}
+
+	func main = () {
+		var ch = Channel<uint64>()
+		async {
+			var t = Thread(long_task(0)).start()
+			var f = Coroutine(waiter(ref t, ch)).start()
+			t.cancel()
+			var uint64 r = ch.receive() !! 0
+			f.wait()
+			Console.write_line("fiber woke")
+		}
+	}
+	main()
+	tester.expect_output("fiber woke\n")
+}
+
+pub func test_task_race_over_fibers_yields_the_first_and_cancels_the_loser = (ref Tester t) {
+	func quick = (out uint64) {
+		return 1
+	}
+
+	func slow = (out uint64) {
+		var i = 0
+		while i < 100000000 {
+			if Task.current_cancelled() {
+				return 99
+			}
+			i = i + 1
+		}
+		return 99
+	}
+
+	func main = () {
+		const v = async {
+			let Task.race(Coroutine(slow()).start(), Coroutine(quick()).start())
+		} !! 0
+		if v == 1 {
+			Console.write_line("quick fiber won")
+		} else {
+			Console.write_line("slow fiber won")
+		}
+	}
+	main()
+	t.expect_output("quick fiber won\n")
+}

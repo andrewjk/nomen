@@ -1,0 +1,192 @@
+import System
+import System::Test
+
+// leaving a loop from a test on a list element doesn't free the element
+// `continue` and `break` freed the strings of an element that the list owns.
+pub func test_leaving_a_loop_from_a_test_on_a_list_element_doesn_t_free_the = (ref Tester t) {
+	mv struct Binding {
+		mv name = ""
+		var moved = false
+	}
+
+	func add = (ref List<Binding> bindings, string name) {
+		var binding = Binding()
+		binding.name = name.copy()
+		bindings.push(mv binding)
+	}
+
+	func main = () {
+		var bindings = List<Binding>()
+		add(ref bindings, "a")
+		add(ref bindings, "_")
+		add(ref bindings, "b")
+		for i of 0..bindings.length {
+			if bindings.at_or_panic(i).name == "_" {
+				continue
+			}
+			Console.write_line(bindings.at_or_panic(i).name)
+		}
+		for i of 0..bindings.length {
+			if bindings.at_or_panic(i).name == "_" {
+				break
+			}
+			Console.write_line(bindings.at_or_panic(i).name)
+		}
+	}
+	main()
+	t.expect_output("a\nb\na\n")
+}
+
+// The copy of an or-pattern's arm shared the statements of a nested block, so
+// the second copy read temporaries that only the first one declared.
+pub func test_a_nested_block_in_an_arm_with_several_patterns = (ref Tester t) {
+	func full = (string a, int n, out string) => "\{a}\{n}"
+	func longer = (string s, int n, out bool) => s.length > n
+
+	func go = (string k, int m, out int) {
+		match k {
+			case "a", "b" {
+				{
+					if m > 1 && longer(full(k, m), m - 1) {
+						return 3
+					}
+				}
+				return 5
+			}
+			case _ {
+				return 0
+			}
+		}
+	}
+
+	func main = () {
+		Console.write_line("\{go("a", 2)} \{go("b", 2)} \{go("b", 1)} \{go("c", 1)}")
+	}
+	main()
+	t.expect_output("3 3 5 0\n")
+}
+
+// Freeing the first call's argument overwrote the register the outer '&&'
+// tested (aarch64), so the condition went on to its last operand.
+pub func test_a_chain_of_whose_operands_free_their_arguments = (ref Tester t) {
+	func full = (string a, int n, out string) => "\{a}\{n}"
+	func longer = (string s, int n, out bool) => s.length > n
+
+	func go = (string what, int n, out int) {
+		if n > 1 && longer(full(what, n), n) && full(what, n + 1) != "b3" {
+			return 7
+		}
+		return 1
+	}
+
+	func main = () {
+		Console.write_line("\{go("a", 2)} \{go("abc", 2)}")
+	}
+	main()
+	t.expect_output("1 7\n")
+}
+
+// The old value was freed before the call that makes the new one read it, or
+// (a struct field) never freed at all.
+pub func test_a_call_may_read_the_value_its_result_replaces = (ref Tester tester) {
+	mv struct Holder {
+		pub mv name = "a".copy()
+	}
+
+	mv struct Thing {
+		pub mv name = "b".copy()
+	}
+
+	mv struct Outer {
+		pub mv holder = Holder()
+		pub mv thing = Thing()
+		pub mv boxed = Box<Holder>(Holder())
+		pub mv Holder? maybe = null
+		pub mv name = "c".copy()
+	}
+
+	func remake = (string name, out Holder) {
+		var h = Holder()
+		h.name = name + "?"
+		return h
+	}
+
+	func thing = (string name, out Thing) {
+		var h = Thing()
+		h.name = name + "?"
+		return h
+	}
+
+	func text = (string name, out string) => name + "?"
+
+	func main = () {
+		var h = Holder()
+		h = remake(h.name)
+		h = remake(h.name)
+		Console.write_line("local \{h.name}")
+		var o = Outer()
+		o.thing = thing(o.thing.name)
+		o.thing = thing(o.thing.name)
+		Console.write_line("class \{o.thing.name}")
+		o.boxed = Box<Holder>(remake(o.boxed.name))
+		o.boxed = Box<Holder>(remake(o.boxed.name))
+		Console.write_line("box \{o.boxed.name}")
+		o.maybe = remake("m")
+		o.maybe = remake(if o.maybe != null -> o.maybe.name else -> "none")
+		const m = if o.maybe != null -> o.maybe.name.copy() else -> "none".copy()
+		Console.write_line("maybe \{m}")
+		o.name = text(o.name)
+		o.name = text(o.name)
+		Console.write_line("string \{o.name}")
+		var list = List<Holder>()
+		list.push(remake("l"))
+		list.set_or_panic(0, remake(list.at_or_panic(0).name))
+		Console.write_line("list \{list.at_or_panic(0).name}")
+		var t = thing("t")
+		t = thing(t.name)
+		t = thing(t.name)
+		Console.write_line("local class \{t.name}")
+	}
+	main()
+	tester.expect_output("local a??
+		"class b??
+		"box a??
+		"maybe m??
+		"string c??
+		"list l??
+		"local class t???
+	"")
+}
+
+pub func test_match_arms_can_call_functions_that_return_nothing = (ref Tester t) {
+	func early = (int n) {
+		if n == 0 {
+			return
+		}
+		Console.write_line("early")
+	}
+
+	func pick = (int n) {
+		match n {
+			case 1 -> early(n)
+			case 2 -> later(n)
+			case _ {
+			}
+		}
+		switch {
+			case n > 1 -> early(n)
+			case _ -> later(n)
+		}
+	}
+
+	func main = () {
+		pick(1)
+		pick(2)
+	}
+
+	func later = (int n) {
+		Console.write_line("later")
+	}
+	main()
+	t.expect_output("early\nlater\nlater\nearly\n")
+}

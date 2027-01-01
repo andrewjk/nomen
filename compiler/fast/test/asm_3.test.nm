@@ -1,0 +1,176 @@
+import System
+import System::Test
+
+pub func test_shrink_wrap_recursive_base_cases_guards_and_early_returns = (ref Tester t) {
+	t.expect_output("mark: 184 120\nfib: 121392\nack: 9 61\nsum: 398\nnegative n=55\n")
+	func fib = (int n, out int) {
+		if n == 0 {
+			return 0
+		}
+		if n == 1 {
+			return 1
+		}
+		return fib(n - 1) + fib(n - 2)
+	}
+
+	// An early return of a parameter, and a guard on two parameters.
+	func ack = (int m, int n, out int) {
+		if m == 0 {
+			return n + 1
+		}
+		if n == 0 {
+			return ack(m - 1, 1)
+		}
+		return ack(m - 1, ack(m, n - 1))
+	}
+
+	// The base case falls through to a loop with a call in it.
+	func sum_to = (int n, out int) {
+		if n <= 0 {
+			return 0
+		}
+		var total = 0
+		for i of 0..n {
+			total += fib(i % 10)
+		}
+		return total + sum_to(n - 1)
+	}
+
+	// A string result through the early exit.
+	func label = (int n, out string) {
+		if n < 0 {
+			return "negative"
+		}
+		return "n=\{fib(n)}"
+	}
+
+	// Base cases that load and store through a ref parameter.
+	mv struct Node {
+		var value = 0
+		var done = false
+		mv Box<Node>? left = null
+		mv Box<Node>? right = null
+	}
+
+	func make = (int depth, out Node) {
+		var node = Node()
+		node.value = depth
+		if depth > 0 {
+			node.left = Box<Node>(make(depth - 1))
+			node.right = Box<Node>(make(depth - 1))
+		}
+		return node
+	}
+
+	func mark = (ref Box<Node>? node, out int) {
+		if node == null {
+			return 0
+		}
+		if node.done {
+			return 0
+		}
+		if node.left == null {
+			node.done = true
+			return node.value + 1
+		}
+		return mark(ref node.left) + mark(ref node.right) + node.value
+	}
+
+	var root = Box<Node>(make(6))
+	const first = mark(ref root)
+	const second = mark(ref root)
+	Console.write_line("mark: \{first} \{second}")
+
+	var total = 0
+	for i of 0..25 {
+		total += fib(i)
+	}
+	Console.write_line("fib: \{total}")
+	Console.write_line("ack: \{ack(2, 3)} \{ack(3, 3)}")
+	Console.write_line("sum: \{sum_to(12)}")
+	Console.write_line("\{label(-1)} \{label(10)}")
+}
+
+pub func test_sub_word_temps_round_trip_the_same_on_both_backends = (ref Tester t) {
+	// int32/int16/int8 arguments staged through frame temps and read back
+	// sign-extended: negative values must survive the forwarding.
+	func sums = (int32 seed, out string) {
+		if seed == 0 {
+			return "zero"
+		}
+		var int32[8] a
+		var int16[8] h
+		var int8[8] b
+		for i of 0..8 {
+			for j of 0..20 {
+				a.set(i, a.at(i) - seed + (j as int32) % seed)
+				h.set(i, h.at(i) - 3)
+				b.set(i, b.at(i) - 1)
+			}
+			a.set(i, a.at(i) * -1000)
+		}
+		var int32 low = a.at(0)
+		for i of 0..8 {
+			if a.at(i) < low {
+				low = a.at(i)
+			}
+		}
+		return "\{a.at(0)} \{a.at(7)} \{low} \{h.at(3)} \{b.at(5)}"
+	}
+
+	Console.write_line("\{sums(7)} \{sums(-3)} \{sums(0)}")
+	t.expect_output("83000 83000 83000 -60 -20 -79000 -79000 -79000 -60 -20 zero\n")
+}
+
+pub func test_bare_returns_after_calls_and_main_s_exit_code = (ref Tester t) {
+	struct Log {
+		var text = 0
+		var count = 0
+
+		func add = (ref self { text, count }, int what) {
+			self.text = self.text * 10 + what
+			self.count += 1
+		}
+
+		func note = (ref self { text, count }, int v) {
+			if v < 0 {
+				self.add(1)
+				return
+			}
+			if v == 0 {
+				self.add(2)
+				return
+			}
+			self.add(3)
+		}
+	}
+
+	var log = Log()
+	for v of -2..3 {
+		log.note(v)
+	}
+	Console.write_line("\{log.text} \{log.count}")
+	var sb = StringBuilder()
+	for i of 0..60 {
+		sb.append_float(i as float / 8.0 - 2.0)
+		sb.append(" ")
+	}
+	const text = sb.to_string()
+	const head = "-2.0 -1.875 -1.75"
+	Console.write_line("\{text.length} \{text.starts_with(head)}")
+	t.expect_output("11233 5\n331 true\n")
+}
+
+pub func test_tail_calls_a_map_s_hit_and_miss_paths_both_count = (ref Tester t) {
+	func bump = (ref Map<int, int> m, int k) {
+		m.add(k, 1)
+	}
+
+	var m = Map<int, int>()
+	var i = 0
+	while i < 1000; i += 1 {
+		bump(ref m, i % 37)
+	}
+	Console.write("\{m.length} \{m.get(0)} \{m.get(36)}")
+	t.expect_output("37 28 27")
+}

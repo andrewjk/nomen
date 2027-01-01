@@ -1,0 +1,320 @@
+import System
+import System::Test
+
+pub func test_an_element_after_its_source_changed = (ref Tester t) {
+	t.expect_error(
+		"import System
+		"
+		"func f = () {
+		"	var s = \"ab\".copy()
+		"	const t = [s.slice(0, 0), 1]
+		"	s = \"cd\".copy()
+		"	Console.write_line(\"\\{t._0.length}\")
+		"}
+		"
+		"pub func main = () {
+		"}",
+		"borrow_invalidated_mutation",
+		7,
+	)
+}
+
+pub func test_a_view_variable = (ref Tester t) {
+	t.expect_error(
+		"import System
+		"
+		"func f = () {
+		"	var s = \"ab\".copy()
+		"	view line = s.slice(0, 0)
+		"	const t = [line, 1]
+		"	s = \"cd\".copy()
+		"	Console.write_line(\"\\{t._0.length}\")
+		"}
+		"
+		"pub func main = () {
+		"}",
+		"borrow_invalidated_mutation",
+		8,
+	)
+}
+
+pub func test_a_nested_tuple = (ref Tester t) {
+	t.expect_error(
+		"import System
+		"
+		"func f = () {
+		"	var s = \"ab\".copy()
+		"	const t = [[s.slice(0, 0), 1], true]
+		"	s = \"cd\".copy()
+		"	Console.write_line(\"\\{t._0._0.length}\")
+		"}
+		"
+		"pub func main = () {
+		"}",
+		"borrow_invalidated_mutation",
+		7,
+	)
+}
+
+pub func test_a_struct_with_a_view = (ref Tester t) {
+	t.expect_error(
+		"import System
+		"
+		"struct V {
+		"	var view string a
+		"	var int b
+		"}
+		"func f = () {
+		"	var s = \"ab\".copy()
+		"	const t = [V(s.slice(0, 0), 1), true]
+		"	s = \"cd\".copy()
+		"	Console.write_line(\"\\{t._0.a.length}\")
+		"}
+		"
+		"pub func main = () {
+		"}",
+		"borrow_invalidated_mutation",
+		11,
+	)
+}
+
+pub func test_a_declared_type = (ref Tester t) {
+	t.expect_error(
+		"import System
+		"
+		"func f = () {
+		"	var s = \"ab\".copy()
+		"	const [view string, view string] t = [s.slice(0, 0), \"x\"]
+		"	s = \"cd\".copy()
+		"	Console.write_line(\"\\{t._0.length}\")
+		"}
+		"
+		"pub func main = () {
+		"}",
+		"borrow_invalidated_mutation",
+		7,
+	)
+}
+
+pub func test_a_nullable_tuple = (ref Tester t) {
+	t.expect_error(
+		"import System
+		"
+		"func f = () {
+		"	var s = \"ab\".copy()
+		"	const [view string, int]? t = [s.slice(0, 0), 1]
+		"	s = \"cd\".copy()
+		"	if t != null {
+		"		Console.write_line(\"\\{t._0.length}\")
+		"	}
+		"}
+		"
+		"pub func main = () {
+		"}",
+		"borrow_invalidated_mutation",
+		7,
+	)
+}
+
+pub func test_a_copy_of_the_tuple = (ref Tester t) {
+	t.expect_error(
+		"import System
+		"
+		"func f = () {
+		"	var s = \"ab\".copy()
+		"	const t = [s.slice(0, 0), 1]
+		"	const u = t
+		"	s = \"cd\".copy()
+		"	Console.write_line(\"\\{u._0.length}\")
+		"}
+		"
+		"pub func main = () {
+		"}",
+		"borrow_invalidated_mutation",
+		8,
+	)
+}
+
+pub func test_a_slice_of_a_list = (ref Tester t) {
+	t.expect_error(
+		"import System
+		"
+		"func f = () {
+		"	var xs = List<int>()
+		"	xs.push(1)
+		"	const t = [xs.slice(0, 0), true]
+		"	xs.push(2)
+		"	Console.write_line(\"\\{t._0.length}\")
+		"}
+		"
+		"pub func main = () {
+		"}",
+		"borrow_invalidated_mutation",
+		8,
+	)
+}
+
+pub func test_a_view_read_out_of_the_tuple = (ref Tester t) {
+	t.expect_error(
+		"import System
+		"
+		"func f = () {
+		"	var s = \"ab\".copy()
+		"	const t = [s.slice(0, 0), 1]
+		"	view a = t._0
+		"	s = \"cd\".copy()
+		"	Console.write_line(\"\\{a.length}\")
+		"}
+		"
+		"pub func main = () {
+		"}",
+		"borrow_invalidated_mutation",
+		8,
+	)
+}
+
+pub func test_the_next_pass_of_a_loop = (ref Tester t) {
+	t.expect_error(
+		"import System
+		"
+		"func f = () {
+		"	var s = \"ab\".copy()
+		"	var t = [s.slice(0, 0), 1]
+		"	for i of 0 .. 3 {
+		"		Console.write_line(\"\\{t._0.length} \\{i}\")
+		"		s = \"cd\".copy()
+		"	}
+		"}
+		"
+		"pub func main = () {
+		"}",
+		"borrow_invalidated_mutation",
+		7,
+	)
+}
+
+pub func test_a_source_in_an_inner_scope = (ref Tester t) {
+	t.expect_error(
+		"import System
+		"
+		"func f = () {
+		"	var t = [\"x\".slice(0, 0), 1]
+		"	if true {
+		"		const s = \"ab\".copy()
+		"		t = [s.slice(0, 0), 2]
+		"	}
+		"	Console.write_line(\"\\{t._0.length}\")
+		"}
+		"
+		"pub func main = () {
+		"}",
+		"borrow_invalidated_mutation",
+		9,
+	)
+}
+
+pub func test_a_view_in_an_owned_slot = (ref Tester t) {
+	t.expect_error(
+		"import System
+		"
+		"func g = (mv [string, int] t) { Console.write_line(t._0) }
+		"func f = () {
+		"	const s = \"ab\".copy()
+		"	g([s.slice(0, 0), 1])
+		"}
+		"
+		"pub func main = () {
+		"}",
+		"cannot_pass_view",
+		6,
+	)
+}
+
+pub func test_a_read_before_the_source_changes = (ref Tester t) {
+	t.expect_compiles(
+		"import System
+		"
+		"func f = () {
+		"	var s = \"ab\".copy()
+		"	const t = [s.slice(0, 0), 1]
+		"	Console.write_line(\"\\{t._0.length}\")
+		"	s = \"cd\".copy()
+		"}
+		"
+		"pub func main = () {
+		"}",
+	)
+}
+
+pub func test_another_element = (ref Tester t) {
+	t.expect_compiles(
+		"import System
+		"
+		"func f = () {
+		"	var s = \"ab\".copy()
+		"	const t = [s.slice(0, 0), 1]
+		"	s = \"cd\".copy()
+		"	Console.write_line(\"\\{t._1}\")
+		"}
+		"
+		"pub func main = () {
+		"}",
+	)
+}
+
+pub func test_a_view_of_something_else = (ref Tester t) {
+	t.expect_error(
+		"import System
+		"
+		"func f = () {
+		"	var s = \"ab\".copy()
+		"	const u = \"ef\".copy()
+		"	const [view string, view string] t = [s.slice(0, 0), u.slice(0, 0)]
+		"	s = \"cd\".copy()
+		"	Console.write_line(\"\\{t._1.length}\")
+		"}
+		"
+		"pub func main = () {
+		"}",
+		"borrow_invalidated_mutation",
+		8,
+	)
+}
+
+pub func test_an_owned_value_in_a_view_element = (ref Tester t) {
+	t.expect_compiles(
+		"import System
+		"
+		"func g = ([view string, int] t) { Console.write_line(\"\\{t._0.length}\") }
+		"func f = () {
+		"	const own = \"x\".copy()
+		"	g([own, 1])
+		"	Console.write_line(own)
+		"}
+		"
+		"pub func main = () {
+		"}",
+	)
+}
+
+pub func test_tuples_of_views_beside_tuples_of_owned_strings = (ref Tester tester) {
+	struct V {
+		var view string a
+		var int b
+	}
+
+	func main = () {
+		const s = "abcdef".copy()
+		if s.length > 3 {
+			const v = [s.slice(1, 3), 2]
+			const own = ["x".copy() + "y", 1]
+			const n = [[s.slice(0, 2), 1], "q".copy() + "r"]
+			const p = [V(s.slice(2, 3), 5), true]
+			const [view string, int] t = ["temp".copy() + "s", 1]
+			Console.write("\{v._0.to_string()} \{v._1} \{own._0} \{n._0._0.to_string()} \{n._1} ")
+			Console.write_line("\{p._0.a.to_string()} \{p._0.b} \{t._0.to_string()}")
+		}
+	}
+	main()
+	tester.expect_output("bc 2 xy ab qr c 5 temps\n")
+}

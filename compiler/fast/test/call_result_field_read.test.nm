@@ -1,0 +1,141 @@
+import System
+import System::Test
+
+pub func test_at_or_s_string_field_read_aliases_the_slot_no_double_free = (ref Tester t) {
+	mv struct Rec {
+		mv name = ""
+		var n = 0
+	}
+
+	func make = (int i, out Rec) {
+		var r = Rec()
+		r.name = "v" + i.to_string()
+		r.n = i
+		return r
+	}
+
+	func main = () {
+
+		var xs = List<Rec>()
+		xs.push(make(1))
+		xs.push(make(2))
+		Console.write(xs.at_or(1, Rec()).name)
+		Console.write("|")
+		Console.write(xs.at_or(9, Rec()).name)
+		Console.write("\n")
+
+	}
+	main()
+	t.expect_output("v2|\n")
+}
+
+pub func test_get_or_s_string_field_read_aliases_the_slot_no_double_free = (ref Tester t) {
+	mv struct Rec {
+		mv name = ""
+		var n = 0
+	}
+
+	func make = (int i, out Rec) {
+		var r = Rec()
+		r.name = "v" + i.to_string()
+		r.n = i
+		return r
+	}
+
+	func main = () {
+
+		var m = Map<int, Rec>()
+		m.set(1, make(3))
+		Console.write(m.get_or(1, make(0)).name)
+		Console.write("|")
+		Console.write(m.get_or(9, make(0)).name)
+		Console.write("\n")
+
+	}
+	main()
+	t.expect_output("v3|v0\n")
+}
+
+// a declared at_or binding keeps the slot string owned by the container
+pub func test_a_declared_at_or_binding_keeps_the_slot_string_owned_by_the = (ref Tester t) {
+	mv struct Rec {
+		mv name = ""
+		var n = 0
+	}
+
+	func make = (int i, out Rec) {
+		var r = Rec()
+		r.name = "v" + i.to_string()
+		r.n = i
+		return r
+	}
+
+	func main = () {
+
+		var xs = List<Rec>()
+		xs.push(make(1))
+		xs.push(make(2))
+		var got = xs.at_or(1, Rec())
+		Console.write(got.name)
+		Console.write(" ")
+		Console.write(xs.at_or(1, Rec()).n.to_string())
+		Console.write("\n")
+
+	}
+	main()
+	t.expect_output("v2 2\n")
+}
+
+// a hoisted argument inside an assignment-position receiver compiles and runs
+pub func test_a_hoisted_argument_inside_an_assignment_position_receiver = (ref Tester t) {
+	mv struct Rec {
+		mv name = ""
+		var n = 0
+	}
+
+	func make = (int i, out Rec) {
+		var r = Rec()
+		r.name = "v" + i.to_string()
+		r.n = i
+		return r
+	}
+
+	func main = () {
+
+		var total = 0
+		var m = Map<int, Rec>()
+		m.set(1, make(1))
+		total = m.get_or(1, make(0)).n
+		Console.write(total.to_string())
+		Console.write("\n")
+
+	}
+	main()
+	t.expect_output("1\n")
+}
+
+pub func test_the_hoisted_argument_is_emitted_before_its_receiver_temp = (ref Tester t) {
+	mv struct Rec {
+		mv name = ""
+		var n = 0
+	}
+
+	func make = (int i, out Rec) {
+		var r = Rec()
+		r.name = "v" + i.to_string()
+		r.n = i
+		return r
+	}
+
+	func main = () {
+
+		var total = 0
+		var m = Map<int, Rec>()
+		m.set(1, make(1))
+		total = m.get_or(1, make(0)).n
+		Console.write(total.to_string())
+
+	}
+	main()
+	t.expect_output("1")
+}

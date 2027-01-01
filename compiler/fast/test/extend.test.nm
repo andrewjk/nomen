@@ -1,0 +1,292 @@
+import System
+import System::Test
+
+pub func test_extend_struct_with_instance_method = (ref Tester t) {
+	struct Point {
+		var int x
+		var int y
+	}
+	extend struct Point {
+		func doubled = (self, out int) {
+			return self.x + self.y
+		}
+	}
+	var p = Point(3, 4)
+	Console.write("\{p.doubled()}")
+	t.expect_output("7")
+}
+
+pub func test_extend_class_with_method = (ref Tester t) {
+	mv struct Counter {
+		var int count
+	}
+	extend struct Counter {
+		func read = (self, out int) {
+			return self.count
+		}
+	}
+	var c = Counter(9)
+	Console.write("\{c.read()}")
+	t.expect_output("9")
+}
+
+pub func test_extend_with_ref_self_mutates_the_receiver = (ref Tester t) {
+	struct Box {
+		var int value
+	}
+	extend struct Box {
+		func bump = (ref self) {
+			self.value = self.value + 10
+		}
+	}
+	var b = Box(5)
+	b.bump()
+	Console.write("\{b.value}")
+	t.expect_output("15")
+}
+
+pub func test_extend_with_static_method = (ref Tester t) {
+	struct Temperature {
+		var celsius = 0
+	}
+	extend struct Temperature {
+		func boiling = (out int) {
+			return 100
+		}
+	}
+	Console.write("\{Temperature.boiling()}")
+	t.expect_output("100")
+}
+
+pub func test_extend_declared_before_the_struct_forward_reference = (ref Tester t) {
+	extend struct Widget {
+		func label = (self, out int) {
+			return self.id
+		}
+	}
+	struct Widget {
+		var int id
+	}
+	var w = Widget(42)
+	Console.write("\{w.label()}")
+	t.expect_output("42")
+}
+
+pub func test_multiple_extends_on_the_same_struct = (ref Tester t) {
+	struct Vec2 {
+		var int x
+		var int y
+	}
+	extend struct Vec2 {
+		func sum = (self, out int) {
+			return self.x + self.y
+		}
+	}
+	extend struct Vec2 {
+		func product = (self, out int) {
+			return self.x * self.y
+		}
+	}
+	var v = Vec2(3, 5)
+	Console.write("\{v.sum()}\{v.product()}")
+	t.expect_output("815")
+}
+
+pub func test_extend_method_can_call_an_in_body_method_and_vice_versa = (ref Tester t) {
+	struct Account {
+		var int balance
+		func credit = (ref self, int amount) {
+			self.balance = self.balance + amount
+		}
+	}
+	extend struct Account {
+		func double_balance = (self, out int) {
+			return self.balance + self.balance
+		}
+	}
+	var a = Account(10)
+	a.credit(5)
+	Console.write("\{a.double_balance()}")
+	t.expect_output("30")
+}
+
+pub func test_extend_adds_out_of_line_trait_conformance = (ref Tester t) {
+	trait Speaker {
+		func speak = (self, out string)
+	}
+	struct Dog {
+	}
+	extend struct Dog: Speaker {
+		func speak = (self, out string) {
+			return "woof"
+		}
+	}
+	const Speaker a = Dog()
+	Console.write(a.speak())
+	t.expect_output("woof")
+}
+
+pub func test_extend_conformance_supplies_required_self_method = (ref Tester t) {
+	trait Adder {
+		func add = (self, int n, out int)
+	}
+	mv struct Count {
+		var value = 10
+	}
+	extend struct Count: Adder {
+		func add = (self, int n, out int) {
+			return self.value + n
+		}
+	}
+	func combine = (Adder a, int n, out int) {
+		return a.add(n)
+	}
+	Console.write("\{combine(Count(), 5)}")
+	t.expect_output("15")
+}
+
+pub func test_extend_conformance_with_multiple_traits = (ref Tester t) {
+	trait Named {
+		func name = (self, out string)
+	}
+	trait Priced {
+		func price = (self, out int)
+	}
+	mv struct Product {
+		var unused = 0
+	}
+	extend struct Product: Named, Priced {
+		func name = (self, out string) {
+			return "w"
+		}
+		func price = (self, out int) {
+			return 9
+		}
+	}
+	const Named n = Product()
+	const Priced p = Product()
+	Console.write("\{n.name()}\{p.price()}")
+	t.expect_output("w9")
+}
+
+pub func test_extend_conformance_with_generic_trait_args = (ref Tester t) {
+	trait Box<T> {
+		var T item
+		func get = (self, out T) {
+			return self.item
+		}
+	}
+	struct IntBox {
+		var item = 0
+	}
+	extend struct IntBox: Box<int> {
+	}
+	func go = (out int) {
+		var b = IntBox()
+		b.item = 99
+		return b.get()
+	}
+	Console.write("\{go()}")
+	t.expect_output("99")
+}
+
+pub func test_extending_an_unknown_type_is_an_error = (ref Tester t) {
+	t.expect_error(
+		"extend struct Missing {
+		"	func foo = (self) {
+		"	}
+		"}",
+		"cannot_extend_unknown",
+		1,
+	)
+}
+
+// extend struct on a mv struct merges (the class/struct mismatch era is gone)
+pub func test_extend_struct_on_a_mv_struct_merges_the_class_struct_mismatch = (ref Tester t) {
+	t.expect_compiles(
+		"mv struct Klass {
+		"	var int x = 0
+		"}
+		"extend struct Klass {
+		"	func foo = (self) {
+		"	}
+		"}",
+	)
+}
+
+pub func test_redefining_an_existing_method_is_a_duplicate_error = (ref Tester t) {
+	t.expect_error(
+		"struct S {
+		"	var int x = 0
+		"	func same = (self, out int) {
+		"		return self.x
+		"	}
+		"}
+		"extend struct S {
+		"	func same = (self, out int) {
+		"		return self.x + 1
+		"	}
+		"}",
+		"function_already_declared",
+		8,
+	)
+}
+
+pub func test_extending_with_an_overload_different_params_is_allowed = (ref Tester t) {
+	t.expect_compiles(
+		"struct S {
+		"	var int x = 0
+		"	func go = (self, out int) {
+		"		return self.x
+		"	}
+		"}
+		"extend struct S {
+		"	func go = (self, int y, out int) {
+		"		return self.x + y
+		"	}
+		"}",
+	)
+}
+
+pub func test_empty_extend_body_is_allowed = (ref Tester t) {
+	t.expect_compiles(
+		"struct S {
+		"	var int x = 0
+		"}
+		"extend struct S {
+		"}",
+	)
+}
+
+pub func test_out_of_line_conformance_missing_the_required_method_is_an_error = (ref Tester t) {
+	t.expect_error(
+		"trait Greetable {
+		"	func greet = (self, out string)
+		"}
+		"struct S {
+		"	var int x = 0
+		"}
+		"extend struct S : Greetable {
+		"}",
+		"type_not_conform_trait_missing",
+		7,
+	)
+}
+
+pub func test_duplicate_out_of_line_conformance_is_an_error = (ref Tester t) {
+	t.expect_error(
+		"trait Greetable {
+		"	func greet = (self, out string)
+		"}
+		"struct S : Greetable {
+		"	var int x = 0
+		"	func greet = (self, out string) {
+		"		return \"hi\"
+		"	}
+		"}
+		"extend struct S : Greetable {
+		"}",
+		"type_already_conforms",
+		10,
+	)
+}

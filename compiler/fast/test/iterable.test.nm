@@ -1,0 +1,269 @@
+import System
+import System::Test
+
+pub func test_split_and_lines_give_each_piece_as_a_view = (ref Tester t) {
+	const doc = "id,name\r\n1,ann\n\n2,bob\n".to_string()
+	for line of doc.lines() {
+		for field of line.split(",") {
+			Console.write("[\{field.to_string()}]")
+		}
+		Console.write("|")
+	}
+	for part of "a::b::::c".split("::") {
+		Console.write("(\{part.to_string()})")
+	}
+	Console.write_line("")
+	for text of ["", "a", ",", "a,b,,c,"] {
+		Console.write("\{text.split(",").to_list().length} ")
+	}
+	Console.write_line("\{"abc".split("").to_list().at_or_panic(0)} \{"".lines().to_list().length}")
+	t.expect_output("[id][name]|[1][ann]|[]|[2][bob]|(a)(b)()(c)\n1 1 2 5 abc 0\n")
+}
+
+// The pieces point into the string being split, so one made in place has to
+// live as long as they do.
+pub func test_a_string_made_in_place_outlives_its_pieces = (ref Tester t) {
+	func read = (mv out string) => "one two".to_string()
+	func parts = (bool many, out int) {
+		if many && read().split(" ").to_list().length == 2 {
+			return read().split("n").to_list().length
+		}
+		return 0
+	}
+	for word of read().split(" ") {
+		Console.write("\{word.to_string()} ")
+	}
+	for i of 0..2 {
+		for word of (read() + i.to_string()).split(" ") {
+			if word.length == 4 {
+				break
+			}
+			Console.write("\{i}\{word.to_string()} ")
+		}
+	}
+	var words = read().trim().split(" ")
+	Console.write("\{words.next().to_string()} \{read().lines().next().to_string()} ")
+	Console.write_line("\{parts(true)} \{parts(false)}")
+	t.expect_output("one two 0one 1one one one two 2 0\n")
+}
+
+// continue, break and an update work, and a variable can be looped over twice
+pub func test_continue_break_and_an_update_work_and_a_variable_can_be_looped = (ref Tester t) {
+	const parts = "a,bb,c,dd,e".split(",")
+	var n = 0
+	for p of parts; n += 1 {
+		if p.length == 2 {
+			continue
+		}
+		Console.write("\{n}\{p.to_string()} ")
+	}
+	for p of parts {
+		if p == "c" {
+			break
+		}
+		Console.write("\{p.to_string()} ")
+	}
+	Console.write_line("")
+	t.expect_output("0a 2c 4e a bb \n")
+}
+
+pub func test_a_type_of_your_own_by_value_or_owning_memory = (ref Tester t) {
+	struct Countdown: Iterable<int> {
+		var int left
+		func has_next = (self, out bool) => self.left > 0
+		func next = (ref self {}, out int) {
+			self.left -= 1
+			return self.left + 1
+		}
+	}
+	mv struct Labels: Iterable<string> {
+		mv string text
+		var left = 2
+		func has_next = (self, out bool) => self.left > 0
+		func next = (ref self {}, out string) {
+			self.left -= 1
+			return self.text + self.left.to_string()
+		}
+	}
+	for n of Countdown(3) {
+		Console.write("\{n} ")
+	}
+	var labels = Labels("a".copy())
+	for l of labels {
+		Console.write("\{l} ")
+	}
+	for l of Labels("b".copy()) {
+		Console.write("\{l} ")
+	}
+	Console.write_line("\{labels.left}")
+	t.expect_output("3 2 1 a1 a0 b1 b0 0\n")
+}
+
+pub func test_views_are_parsed_and_looked_up_without_a_copy = (ref Tester t) {
+	var ages = Map<string, int>()
+	var names = Set<string>()
+	var list = List<string>()
+	var sorted = SortedMap<string, int>()
+	for line of "ann=36\nbob=x\nann=4".lines() {
+		var fields = line.split("=")
+		view name = fields.next()
+		view text = fields.next()
+		const age = ages.get_or(name, 0) + int.parse(text)
+		ages.set(name.to_string(), age)
+		names.add(name.to_string())
+		list.push(name.to_string())
+		sorted.set(name.to_string(), age)
+		Console.write("\{ages.has(name)} \{names.has(name)} \{list.index_of(name)} \{sorted.get_or(name, -1)} ")
+		Console.write_line("\{int.parse_or_null(text) == null} \{float.parse(text)}")
+	}
+	var key = "ann,".split(",")
+	ages.remove(key.next())
+	Console.write_line("\{ages.length} \{float.parse("inf,1".split(",").next())}")
+	t.expect_output("true true 0 36 false 36.0
+		"true true 1 0 true 0.0
+		"true true 0 40 false 4.0
+		"1 inf
+	"")
+}
+
+pub func test_a_map_copies_a_view_key_only_when_it_is_new = (ref Tester t) {
+	var counts = Map<string, int>()
+	var weights = Map<string, float>()
+	const text = "b,a,b,c,b,a".to_string()
+	for word of text.split(",") {
+		counts.add(word, 1)
+		weights.add(word, 0.5)
+	}
+	if text.length > 3 {
+		counts.add(text.slice(0, 1), 10)
+	}
+	counts.add("zz", 4)
+	counts.add("b".copy(), 1)
+	for i of 0..40 {
+		const key = "k" + (i % 20).to_string()
+		view part = key.slice(0, key.length)
+		counts.add(part, i)
+	}
+	Console.write("\{counts.length} \{counts.get("b")} \{counts.get("a")} \{weights.get("b")} ")
+	Console.write_line("\{counts.get("k0")} \{counts.get("k19")}")
+	t.expect_output("24 14 2 1.5 20 58\n")
+}
+
+pub func test_a_guard_between_two_variables_proves_a_slice = (ref Tester t) {
+	const text = "one, two".to_string()
+	var start = 0
+	for i of 0..text.length {
+		if text.at(i) < 'a' {
+			if start >= 0 && start < i {
+				Console.write("\{text.slice(start, i).to_string()} ")
+			}
+			start = i + 1
+		}
+	}
+	Console.write_line("\{start}")
+	t.expect_output("one 5\n")
+}
+
+pub func test_the_body_can_t_change_what_the_items_point_into = (ref Tester t) {
+	t.expect_error(
+		"import System
+		"pub func main = (Init init) {
+		"	var doc = \"a,b\".to_string() + init.args.length.to_string()
+		"	for f of doc.split(\",\") {
+		"doc = \"q\" + doc
+		"}
+		"}",
+		"mutated_while_iterating",
+		4,
+	)
+}
+
+pub func test_an_item_can_t_outlive_what_it_points_into = (ref Tester t) {
+	t.expect_error(
+		"import System
+		"pub func main = (Init init) {
+		"	var doc = \"a,b\".to_string() + init.args.length.to_string()
+		"
+		"	var view string last = \"\"
+		"	{
+		"		const own = doc + \"x\"
+		"		for f of own.split(\",\") {
+		"			last = f
+		"		}
+		"	}
+		"	Console.write(last.to_string())
+		"}",
+		"borrow_invalidated_mutation",
+		12,
+	)
+}
+
+pub func test_a_view_still_can_t_be_stored_as_a_string = (ref Tester t) {
+	t.expect_error(
+		"import System
+		"pub func main = (Init init) {
+		"	var doc = \"a,b\".to_string() + init.args.length.to_string()
+		"	var m = Map<string, int>()
+		"var l = List<string>()
+		"for f of doc.split(\",\") {
+		"m.set(f, 1)
+		"}
+		"}",
+		"cannot_copy_string",
+		7,
+	)
+}
+
+// a view still can't be stored as a string
+pub func test_a_view_still_can_t_be_stored_as_a_string_2 = (ref Tester t) {
+	t.expect_error(
+		"import System
+		"pub func main = (Init init) {
+		"	var doc = \"a,b\".to_string() + init.args.length.to_string()
+		"	var m = Map<string, int>()
+		"var l = List<string>()
+		"for f of doc.split(\",\") {
+		"l.push(f)
+		"}
+		"}",
+		"cannot_pass_view",
+		7,
+	)
+}
+
+pub func test_a_guard_s_fact_ends_when_either_variable_changes = (ref Tester t) {
+	t.expect_error(
+		"import System
+		"pub func main = (Init init) {
+		"	var doc = \"a,b\".to_string() + init.args.length.to_string()
+		"	var a = 0
+		"for i of 0..doc.length {
+		"if a >= 0 && a < i {
+		"a = i + 1
+		"view w = doc.slice(a, i)
+		"}
+		"}
+		"}",
+		"parameter_constraint_not_satisfied",
+		8,
+	)
+}
+
+// a guard's fact ends when either variable changes
+pub func test_a_guard_s_fact_ends_when_either_variable_changes_2 = (ref Tester t) {
+	t.expect_error(
+		"import System
+		"pub func main = (Init init) {
+		"	var doc = \"a,b\".to_string() + init.args.length.to_string()
+		"	var a = 0
+		"for i of 0..doc.length {
+		"if a >= 0 && a < i {
+		"a += 2
+		"view w = doc.slice(a, i)
+		"}
+		"}
+		"}",
+		"parameter_constraint_not_verified",
+		8,
+	)
+}

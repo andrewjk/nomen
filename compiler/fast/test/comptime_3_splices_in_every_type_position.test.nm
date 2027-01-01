@@ -1,0 +1,95 @@
+import System
+import System::Test
+
+pub trait Boxed<T> {
+	func unbox = (self, out T)
+}
+
+pub mv struct Pair<A, B> {
+	pub mv A first
+	pub mv B second
+}
+
+@row
+pub struct Sun: Stringable {
+	pub var int x
+	pub var int8 small
+	pub var int tag
+}
+
+#for t of META.types_with("row") {
+	pub struct #{t.name}Box: Boxed<#{t.name}> {
+		pub var #{t.name} value
+		pub func unbox = (self, out #{t.name}) {
+			return self.value
+		}
+	}
+
+	pub enum Found_#{t.name}: Stringable {
+		case none
+		case some(int at)
+		case row(#{t.name} star)
+
+		pub func at_or = (self, int other, out int) {
+			return match self {
+				case .some(at) -> at
+				case .none -> other
+				case .row(star) -> star.x
+			}
+		}
+	}
+
+	pub func maybe_#{t.name} = (#{t.name}? row, out int) {
+		if row == null {
+			return -1
+		}
+		return row.x
+	}
+
+	pub func made_#{t.name} = (func(int, out #{t.name}) make, out int) {
+		return make(5).x + make(5).tag
+	}
+
+	pub func pair_#{t.name} = (#{t.name} row, out [#{t.name}, int]) {
+		return [row, 9]
+	}
+
+	pub func nest_#{t.name} = (mv out List<Pair<#{t.name}, int>>) {
+		return List<Pair<#{t.name}, int>>()
+	}
+}
+
+pub mv struct Mirror {
+	#for f of META.info(Sun).fields {
+		pub var #{f.type} #{f.name}
+		pub var #{f.type.name}? maybe_#{f.name} = null
+		pub func as_#{f.name} = (self, int n, out #{f.type.name}) {
+			return n as #{f.type.name}
+		}
+	}
+}
+
+func program = () {
+	const s = Sun(4, 5 as int8, 0)
+	Console.write_line("\{SunBox(s).unbox().x}")
+	Console.write_line("\{Found_Sun.some(3).at_or(8)} \{Found_Sun.none.at_or(8)} \{Found_Sun.row(s).at_or(8)} \{Found_Sun.some(2).to_string()}")
+	Console.write_line("\{maybe_Sun(s)} \{maybe_Sun(null)}")
+	Console.write_line("\{made_Sun(func (int n, out Sun) { return Sun(n, 1 as int8, 5) })}")
+	const [a, b] = pair_Sun(s)
+	Console.write_line("\{a.x} \{b}")
+	Console.write_line("\{nest_Sun().length}")
+	const m = Mirror(1, 2 as int8, 0)
+	Console.write_line("\{m.x} \{m.small} \{m.tag} \{m.maybe_x ?? -2} \{m.as_small(300)}")
+}
+
+pub func test_splices_in_every_type_position = (ref Tester tester) {
+	tester.expect_output("4
+		"3 8 4 Found_Sun.some(at=2)
+		"4 -1
+		"10
+		"4 9
+		"0
+		"1 2 0 -2 44
+	"")
+program()
+}

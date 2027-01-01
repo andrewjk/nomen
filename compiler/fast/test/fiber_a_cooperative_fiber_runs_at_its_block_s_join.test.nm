@@ -1,0 +1,19 @@
+import System
+import System::Test
+
+func bg = (uint64 arg) {
+	Console.write_line("from fiber background")
+}
+
+func program = () {
+	async {
+		Coroutine.set_cooperative(true)
+		Coroutine(bg(0)).start()
+		Console.write_line("after start")
+	}
+}
+
+pub func test_a_cooperative_fiber_runs_at_its_block_s_join = (ref Tester t) {
+	t.expect_output("after start\nfrom fiber background\n")
+	program()
+}

@@ -1,0 +1,34 @@
+import System
+import System::Test
+
+// user fiber parks through the shared runtime in a system_lib build
+// The concurrency runtime must exist ONCE per process: a user fiber's
+// Channel.receive parks it (the system copy's __nomen_current_fiber is
+// set), so a fiber waiting on the channel frees its worker instead of
+// blocking it. With per-TU runtime copies the library body saw the
+// system copy's NULL current-fiber and blocked the worker instead.
+pub func test_user_fiber_parks_through_the_shared_runtime_in_a_system_lib = (ref Tester tester) {
+	func producer = (Channel<uint64> ch) {
+		ch.send(42)
+	}
+
+	func main = () {
+		var ch = Channel<uint64>()
+		async {
+			var t = Thread(producer(ch)).start()
+		}
+		var uint64 v = ch.receive() !! 0
+		Console.write_line(v.to_string())
+	}
+	main()
+	tester.expect_output("42\n")
+}
+
+// the system TU defines the runtime with external linkage, exactly once
+pub func test_the_system_tu_defines_the_runtime_with_external_linkage_exactly = (ref Tester t) {
+	t.expect_compiles(
+		"var Mutex m = Mutex()
+		"m.lock()
+		"m.unlock()",
+	)
+}

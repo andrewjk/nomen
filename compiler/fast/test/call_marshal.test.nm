@@ -1,0 +1,160 @@
+import System
+import System::Test
+
+pub func test_method_call_marshals_a_literal_arg_directly_into_its_register = (ref Tester t) {
+	struct Box {
+		var int v
+		pub func scaled = (self, int k, out int) {
+			return self.v * k
+		}
+		pub func twice_scaled = (self, out int) {
+			return self.scaled(5) * 2
+		}
+		pub func #init = (ref self, int v) {
+			self.v = v
+		}
+	}
+
+	func main = () {
+		var b = Box(3)
+		Console.write("\{b.twice_scaled()}")
+	}
+	main()
+	t.expect_output("30")
+}
+
+// The deferred materialization parks registers in descending slot order:
+// the func ref's `adr x0, <label>` fallback runs BEFORE `mov x0, #4`.
+pub func test_a_func_typed_leaf_arg_does_not_clobber_already_parked_registers = (ref Tester t) {
+	func multiply = (int a, out int) => a * 5
+	func apply = (int num, func(int, out int) f, out int) => f(num)
+	Console.write("\{apply(4, multiply)}")
+	t.expect_output("20")
+}
+
+pub func test_slot_var_args_read_their_slot_directly_no_x0_round_trip = (ref Tester t) {
+	var k = 41
+	Console.write("\{k + 1}")
+	t.expect_output("42")
+}
+
+// The checker extracts call arguments into `const _param_N` temps before
+// emission, so `t.bump(cell)` RUNS first (cell: 1 → 2, returns 2) and
+// sub's leaf arg then reads the post-call value — identically with and
+// without deferred leaf materialization. This pins that contract:
+// sub(2, 2) = 22 on both backends.
+// (The emitter's call-free sibling gate stays as defense-in-depth for
+// any future shape the checker does not hoist. Heap-backed Buffer cells
+// stand in for a ref local — the C backend's hoisted `ref`-arg temp has
+// a separate pre-existing gap, recorded in FOLLOWUP.md.)
+pub func test_call_siblings_hoisted_by_the_checker_keep_exact_semantics = (ref Tester t) {
+	t.expect_error(
+		"struct Calc {
+		"  pub func sub = (self, int a, int b, out int) {
+		"    return a * 10 + b
+		"  }
+		"  pub func #init = (ref self) {}
+		"}
+		"
+		"struct Taker {
+		"  pub func bump = (self, ref Buffer<int> cell, out int) {
+		"    if cell.cap > 0 {
+		"      cell.store_int(0, cell.load_int(0) + 1)
+		"      return cell.load_int(0)
+		"    }
+		"    return 0
+		"  }
+		"  pub func #init = (ref self) {}
+		"}
+		"
+		"var Calc c = Calc()
+		"var Taker t = Taker()
+		"var Buffer<int> cell = Buffer<int>()
+		"cell.alloc_int(1)
+		"cell.store_int(0, 1)
+		"Console.write(\"\\{c.sub(t.bump(ref cell), cell.load_int(0))}\")",
+		"cannot_access_function",
+		22,
+	)
+}
+
+// The slot fast path must never fire for a promoted variable: its home
+// is the d-register; the sync slot holds the stale pre-loop value.
+pub func test_promoted_d_register_floats_still_read_their_register_as_operands = (ref Tester t) {
+	var acc = 0.5
+	var i = 0
+	while i < 3; i += 1 {
+		acc = acc + acc
+	}
+	Console.write("\{acc}")
+	t.expect_output("4.0")
+}
+
+pub func test_a_string_straddling_x7_and_the_stack_then_a_stack_scalar = (ref Tester t) {
+	t.expect_error(
+		"import System
+		"
+		"struct Probe {
+		"	func describe = (int op, string a, string b, string c, string d, int tail, mv out string) {
+		"		#if META.arch != \"js\" {
+		"			#raw(\"c\") {
+		"				long n = a.len + b.len + c.len + d.len;
+		"				char *buf = malloc((size_t)n + 32);
+		"				int k = snprintf(buf, 32, \"%ld:\", op);
+		"				memcpy(buf + k, a.ptr, (size_t)a.len);
+		"				memcpy(buf + k + a.len, b.ptr, (size_t)b.len);
+		"				memcpy(buf + k + a.len + b.len, c.ptr, (size_t)c.len);
+		"				memcpy(buf + k + a.len + b.len + c.len, d.ptr, (size_t)d.len);
+		"				long m = k + n;
+		"				m += snprintf(buf + m, 32, \":%ld\", tail);
+		"				return (nomen_string){ buf, m };
+		"			}
+		"		}
+		"	}
+		"
+		"	func five = (string a, string b, string c, string d, string e, out int) {
+		"		#if META.arch != \"js\" {
+		"			#raw(\"c\") {
+		"				return a.len + b.len * 10 + c.len * 100 + d.len * 1000 + e.len * 10000;
+		"			}
+		"		}
+		"	}
+		"}
+		"
+		"pub func main = () {
+		"	Console.write_line(Probe.describe(7, \"a\", \"bb\", \"ccc\", \"dddd\", 42))
+		"	Console.write_line(\"\\{Probe.five(\"a\", \"bb\", \"ccc\", \"dddd\", \"eeeee\")}\")
+		"}",
+		"raw_reserved",
+		6,
+	)
+}
+
+// Floats ride x registers in the Nomen ABI and d registers in C, so the
+// shim shifts the integer params after a float down a register. It moved
+// them last-first, overwriting an earlier param's register before reading
+// it (`f` landed in `s.ptr`), and moved only the first half of a string.
+pub func test_floats_before_a_string_and_the_ints_after_it = (ref Tester t) {
+	t.expect_error(
+		"import System
+		"
+		"struct Probe {
+		"	func mix = (uint64 h, float x, view string s, uint64 f, float y, int n, mv out string) {
+		"		#if META.arch != \"js\" {
+		"			#raw(\"c\") {
+		"				char *buf = malloc(128);
+		"				long m = snprintf(buf, 128, \"%llu %.1f %.*s %llu %.1f %ld\", (unsigned long long)h, x,
+		"					(int)s.len, s.ptr, (unsigned long long)f, y, n);
+		"				return (nomen_string){ buf, m };
+		"			}
+		"		}
+		"	}
+		"}
+		"
+		"pub func main = () {
+		"	Console.write_line(Probe.mix(11, 2.5, \"text\", 33, 4.5, 66))
+		"}",
+		"raw_reserved",
+		6,
+	)
+}

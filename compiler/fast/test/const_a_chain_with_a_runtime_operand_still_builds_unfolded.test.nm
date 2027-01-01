@@ -1,0 +1,14 @@
+import System
+import System::Test
+
+pub const LIT = "n="
+
+func program = () {
+	var suffix = "7"
+	Console.write_line(LIT + suffix)
+}
+
+pub func test_a_chain_with_a_runtime_operand_still_builds_unfolded = (ref Tester t) {
+	t.expect_output("n=7\n")
+	program()
+}

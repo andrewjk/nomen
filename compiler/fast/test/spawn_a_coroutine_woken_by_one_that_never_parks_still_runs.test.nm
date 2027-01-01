@@ -1,0 +1,45 @@
+import System
+import System::Test
+
+var seen = Atomic<int>()
+
+func receiver = (Channel<int> ch) {
+	const v = ch.receive() !! 0
+	seen.store(v)
+}
+
+func waker = (Channel<int> ch, out int) {
+	Time.sleep_ms(50)
+	ch.send(1)
+	const deadline = Time.now_ms() + 5000
+	while seen.load() == 0 {
+		if Time.now_ms() > deadline {
+			return 0
+		}
+	}
+	return 1
+}
+
+func program = () {
+	const ch = Channel<int>()
+	var ok = 0
+	async {
+		Coroutine(receiver(ch)).start()
+		var w = Coroutine(waker(ch)).start()
+		ok = w.result() !! 0
+	}
+	if ok == 1 {
+		Console.write_line("receiver ran")
+	}
+	if ok == 0 {
+		Console.write_line("receiver starved")
+	}
+}
+
+// The waker keeps its worker busy after the send, so the woken
+// receiver, queued on that worker, only runs if another worker
+// steals it.
+pub func test_a_coroutine_woken_by_one_that_never_parks_still_runs = (ref Tester t) {
+	t.expect_output("receiver ran\n")
+	program()
+}

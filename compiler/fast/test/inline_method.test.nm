@@ -1,0 +1,162 @@
+import System
+import System::Test
+
+pub func test_list_at_generic_callee_user_inline_splices = (ref Tester t) {
+	var list = List<int>()
+	list.push(1)
+	list.push(2)
+	var sum = 0
+	var j = 0
+	while j < list.length {
+		sum = sum + list.at(j)
+		j = j + 1
+	}
+	Console.write("\{sum}\n")
+	t.expect_output("3\n")
+}
+
+pub func test_inline_label_rewrite_spares_sibling_method_labels = (ref Tester t) {
+	var xs = List<int>()
+	xs.push(1)
+	var j = 0
+	if j >= 0 && j < xs.length {
+		Console.write("\{xs.at(j)}\{xs.at_or(5, -1)}\n")
+	}
+	t.expect_output("1-1\n")
+}
+
+// Each inline site must emit and clean up its OWN copy of the
+// checker-hoisted `_recv_N` receiver temp (mv struct returned
+// by a call, consumed by a method chain). The audit run catches a
+// missing/leaked per-site copy.
+pub func test_multi_site_inline_with_hoisted_receiver_temps = (ref Tester t) {
+	mv struct Box {
+		mv items = List<int>()
+	}
+
+	func make_box = (int seed, out Box) {
+		var b = Box()
+		b.items.push(seed)
+		b.items.push(seed + 1)
+		return b
+	}
+
+	struct Reader {
+		pub inline func first = (self, int seed, out int) {
+			return make_box(seed).items.at_or(0, 0)
+		}
+		pub inline func second = (self, int seed, out int) {
+			return make_box(seed).items.at_or(1, 0)
+		}
+	}
+
+	var r = Reader()
+	var int a = r.first(10)
+	var int b = r.second(20)
+	var int c = r.first(30)
+	Console.write("\{a} \{b} \{c}\n")
+	t.expect_output("10 21 30\n")
+}
+
+pub func test_inlined_borrow_returning_method_doesn_t_strdup_inside_at_or = (ref Tester t) {
+	var xs = List<string>()
+	xs.push("real")
+	Console.write("\{xs.at_or(0, "fallback")}\{xs.at_or(5, "fallback")}")
+	t.expect_output("realfallback")
+}
+
+// naked-inline site labels never collide with sibling method labels
+pub func test_naked_inline_site_labels_never_collide_with_sibling_method = (ref Tester t) {
+	var Array<int> a = Array.with(0, 4)
+	a.set(1, 9)
+	Console.write("\{a.at_or(1, 0)}\{a.at_or_panic(1)}\n")
+	t.expect_output("99\n")
+}
+
+// A class-element `.at` is a real method call (the aarch64
+// direct-index fast path refuses class elements), so the inlined
+// raw body must not assume x19 holds self: `Array.at`'s body reads
+// x19 in every width arm, and the call site passes the receiver in
+// x0. The naked-inline path emulates the standalone prologue
+// (save x19, mov x19, x0) around the splice — without it the loads
+// read a garbage register ("837" instead of "123").
+pub func test_inline_array_at_on_class_element_arrays_runs_the_x19_prologue = (ref Tester t) {
+	mv struct Box {
+		var int value
+	}
+	var items = Array(Box(1), Box(2), Box(3))
+	Console.write("\{items.at(0).value}\{items.at(1).value}\{items.at(2).value}\n")
+	t.expect_output("123\n")
+}
+
+// A monomorphized `mv T` param is a `var` param; at a scalar T its
+// value arrives in the ABI register, not an address. The method
+// splice used to park it in a callee-saved register AND mark it
+// mutable, so the read/write emitters dereferenced the integer
+// (`ldr x0, [x23]`, a segfault). It is now homed in a frame slot
+// as the standalone prologue homes it: reads load the slot, writes
+// (including narrow and float T) stay local to the splice.
+pub func test_inline_method_with_an_mv_t_param_at_a_scalar_t_reads_it_by_value = (ref Tester t) {
+	t.expect_error(
+		"mv struct Acc<T: Hashable + Equatable> {
+		"	var total = 0
+		"	var keys = Buffer<T>()
+		"
+		"	inline func bump = (ref self { keys }, mv T key, int amount) {
+		"		if self.keys.cap > 0 && self.keys.load(0) == key {
+		"			self.total = self.total + 100 * amount
+		"			return
+		"		}
+		"		self.total = self.total + amount
+		"	}
+		"
+		"	inline func bump_shift = (ref self, mv T key, int amount) {
+		"		key = key + amount
+		"		if key > 10 {
+		"			key += 1000
+		"		}
+		"		self.total = self.total + key
+		"	}
+		"}
+		"
+		"struct Sum<T> {
+		"	var T total
+		"
+		"	inline func add = (ref self, mv T v, T d) {
+		"		v = v + d
+		"		if v > d {
+		"			v = v + d
+		"		}
+		"		self.total = self.total + v
+		"	}
+		"}
+		"
+		"var a = Acc<int>()
+		"a.keys.alloc(4)
+		"a.keys.store(0, 3)
+		"var k = 0
+		"while k < 10; k += 1 {
+		"	a.bump(k, 2)
+		"}
+		"var b = Acc<int>()
+		"var j = 0
+		"var x = 5
+		"while j < 5; j += 1 {
+		"	b.bump_shift(j * 3, 2)
+		"	b.bump_shift(x, 1)
+		"}
+		"var s8 = Sum<uint8>(0)
+		"var sf = Sum<float64>(0.0)
+		"var s16 = Sum<int16>(0)
+		"var i = 0
+		"while i < 6; i += 1 {
+		"	s8.add(i as uint8, 3)
+		"	sf.add(i as float64, 0.5)
+		"	s16.add((i - 3) as int16, -2)
+		"}
+		"Console.write(\"\\{a.total} \\{b.total} \\{x}\\n\")
+		"Console.write(\"\\{s8.total} \\{sf.total} \\{s16.total}\\n\")",
+		"cannot_access_function",
+		36,
+	)
+}

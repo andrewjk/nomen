@@ -1,0 +1,39 @@
+import System
+import System::Test
+
+mv struct Page {
+	mv text = ""
+}
+mv struct Pool {
+	mv items = List<Box<Page>>()
+	pub func edit = (ref self { items }, int id, ref out Box<Page>) {
+		return self.items.at_or_panic(id)
+	}
+	pub func add = (ref self { items }) {
+		self.items.push(Box<Page>(Page()))
+	}
+}
+var pool = Pool()
+
+func change = (int id, out string) {
+	const saved = pool.edit(id).text.copy()
+	pool.edit(id).text = ""
+	pool.edit(id).text += "something else for a while"
+	pool.edit(id).text = saved.copy()
+	return "+\{id}"
+}
+
+func program = () {
+	pool.add()
+	pool.edit(0).text += "a long enough beginning"
+	pool.edit(0).text += change(0)
+	const both = pool.edit(0).text + change(0)
+	Console.write("\{pool.edit(0).text} \{both}")
+}
+
+// The left side is read through the pool's borrow, and the call on the right
+// frees that string.
+pub func test_a_field_of_a_borrow_keeps_its_text_while_the_right_side_runs = (ref Tester t) {
+	t.expect_output("a long enough beginning+0 a long enough beginning+0+0")
+	program()
+}

@@ -1,0 +1,1346 @@
+import System
+import System::Test
+
+pub func test_a_copy_given_to_a_plain_parameter_a_reader_or_a_loop = (ref Tester t) {
+	mv struct Person {
+		mv string name
+		mv scores = List<int>()
+
+		func rename = (ref self, string to) {
+			self.name = to.copy()
+		}
+	}
+
+	func total = (List<int> xs, string label, out int) {
+		return xs.length + label.length
+	}
+
+	func add_all = (ref List<int> to, List<int> from) {
+		for x of from {
+			to.push(x)
+		}
+	}
+
+	func take = (mv List<int> xs, out int) {
+		return xs.length
+	}
+
+	mv struct Inner {
+		var m = 0
+	}
+
+	mv struct Tally {
+		mv inner = Inner()
+		var k = 0
+	}
+
+	func bump = (ref int k) {
+		k += 1
+	}
+
+	func work = (List<int> xs) {
+		Console.write_line("\{xs.length}")
+	}
+
+	func main = () {
+		var xs = List<int>()
+		xs.push(1)
+		const s = "a".to_string()
+		var people = List<Person>()
+		people.push(Person("p".to_string()))
+		var n = xs.length + s.length + people.length
+		Console.write_line("\{n}")
+		n += total(xs.copy(), s.copy())
+		n += xs.copy().length
+		for x of xs.copy() {
+			n += x
+		}
+	}
+	main()
+	t.expect_output("3\n")
+}
+
+// a copy given to a plain parameter, a reader or a loop
+pub func test_a_copy_given_to_a_plain_parameter_a_reader_or_a_loop_2 = (ref Tester t) {
+	mv struct Person {
+		mv string name
+		mv scores = List<int>()
+
+		func rename = (ref self, string to) {
+			self.name = to.copy()
+		}
+	}
+
+	func total = (List<int> xs, string label, out int) {
+		return xs.length + label.length
+	}
+
+	func add_all = (ref List<int> to, List<int> from) {
+		for x of from {
+			to.push(x)
+		}
+	}
+
+	func take = (mv List<int> xs, out int) {
+		return xs.length
+	}
+
+	mv struct Inner {
+		var m = 0
+	}
+
+	mv struct Tally {
+		mv inner = Inner()
+		var k = 0
+	}
+
+	func bump = (ref int k) {
+		k += 1
+	}
+
+	func work = (List<int> xs) {
+		Console.write_line("\{xs.length}")
+	}
+
+	func main = () {
+		var xs = List<int>()
+		xs.push(1)
+		const s = "a".to_string()
+		var people = List<Person>()
+		people.push(Person("p".to_string()))
+		var n = xs.length + s.length + people.length
+		Console.write_line("\{n}")
+		n += total(xs, s)
+		n += xs.length
+		for x of xs {
+			n += x
+		}
+	}
+	main()
+	t.expect_output("3\n")
+}
+
+pub func test_a_local_that_s_only_read_on_every_pass_of_a_loop = (ref Tester t) {
+	mv struct Person {
+		mv string name
+		mv scores = List<int>()
+
+		func rename = (ref self, string to) {
+			self.name = to.copy()
+		}
+	}
+
+	func total = (List<int> xs, string label, out int) {
+		return xs.length + label.length
+	}
+
+	func add_all = (ref List<int> to, List<int> from) {
+		for x of from {
+			to.push(x)
+		}
+	}
+
+	func take = (mv List<int> xs, out int) {
+		return xs.length
+	}
+
+	mv struct Inner {
+		var m = 0
+	}
+
+	mv struct Tally {
+		mv inner = Inner()
+		var k = 0
+	}
+
+	func bump = (ref int k) {
+		k += 1
+	}
+
+	func work = (List<int> xs) {
+		Console.write_line("\{xs.length}")
+	}
+
+	func main = () {
+		var xs = List<int>()
+		xs.push(1)
+		const s = "a".to_string()
+		var people = List<Person>()
+		people.push(Person("p".to_string()))
+		var n = xs.length + s.length + people.length
+		Console.write_line("\{n}")
+		for i of 0..3 {
+			const ys = xs.copy()
+			n += ys.length + i
+		}
+	}
+	main()
+	t.expect_output("3\n")
+}
+
+pub func test_the_source_may_change_once_the_copy_is_finished_with = (ref Tester t) {
+	mv struct Person {
+		mv string name
+		mv scores = List<int>()
+
+		func rename = (ref self, string to) {
+			self.name = to.copy()
+		}
+	}
+
+	func total = (List<int> xs, string label, out int) {
+		return xs.length + label.length
+	}
+
+	func add_all = (ref List<int> to, List<int> from) {
+		for x of from {
+			to.push(x)
+		}
+	}
+
+	func take = (mv List<int> xs, out int) {
+		return xs.length
+	}
+
+	mv struct Inner {
+		var m = 0
+	}
+
+	mv struct Tally {
+		mv inner = Inner()
+		var k = 0
+	}
+
+	func bump = (ref int k) {
+		k += 1
+	}
+
+	func work = (List<int> xs) {
+		Console.write_line("\{xs.length}")
+	}
+
+	func main = () {
+		var xs = List<int>()
+		xs.push(1)
+		const s = "a".to_string()
+		var people = List<Person>()
+		people.push(Person("p".to_string()))
+		var n = xs.length + s.length + people.length
+		Console.write_line("\{n}")
+		const ys = xs.copy()
+		n += ys.length
+		xs.push(2)
+	}
+	main()
+	t.expect_output("3\n")
+}
+
+// an element is borrowed with ref from a list, and read in place in an array
+pub func test_an_element_is_borrowed_with_ref_from_a_list_and_read_in_place = (ref Tester t) {
+	mv struct Person {
+		mv string name
+		mv scores = List<int>()
+
+		func rename = (ref self, string to) {
+			self.name = to.copy()
+		}
+	}
+
+	func total = (List<int> xs, string label, out int) {
+		return xs.length + label.length
+	}
+
+	func add_all = (ref List<int> to, List<int> from) {
+		for x of from {
+			to.push(x)
+		}
+	}
+
+	func take = (mv List<int> xs, out int) {
+		return xs.length
+	}
+
+	mv struct Inner {
+		var m = 0
+	}
+
+	mv struct Tally {
+		mv inner = Inner()
+		var k = 0
+	}
+
+	func bump = (ref int k) {
+		k += 1
+	}
+
+	func work = (List<int> xs) {
+		Console.write_line("\{xs.length}")
+	}
+
+	func main = () {
+		var xs = List<int>()
+		xs.push(1)
+		const s = "a".to_string()
+		var people = List<Person>()
+		people.push(Person("p".to_string()))
+		var n = xs.length + s.length + people.length
+		Console.write_line("\{n}")
+		if people.length > 0 {
+			const p = people.at(0).copy()
+			n += p.name.length
+			const who = p.name.copy()
+			n += who.length
+		}
+		const pair = [Person("q".to_string())]
+		const q = pair.at(0).copy()
+		n += q.name.length
+	}
+	main()
+	t.expect_output("3\n")
+}
+
+// an element is borrowed with ref from a list, and read in place in an array
+pub func test_an_element_is_borrowed_with_ref_from_a_list_and_read_in_place_2 = (ref Tester t) {
+	mv struct Person {
+		mv string name
+		mv scores = List<int>()
+
+		func rename = (ref self, string to) {
+			self.name = to.copy()
+		}
+	}
+
+	func total = (List<int> xs, string label, out int) {
+		return xs.length + label.length
+	}
+
+	func add_all = (ref List<int> to, List<int> from) {
+		for x of from {
+			to.push(x)
+		}
+	}
+
+	func take = (mv List<int> xs, out int) {
+		return xs.length
+	}
+
+	mv struct Inner {
+		var m = 0
+	}
+
+	mv struct Tally {
+		mv inner = Inner()
+		var k = 0
+	}
+
+	func bump = (ref int k) {
+		k += 1
+	}
+
+	func work = (List<int> xs) {
+		Console.write_line("\{xs.length}")
+	}
+
+	func main = () {
+		var xs = List<int>()
+		xs.push(1)
+		const s = "a".to_string()
+		var people = List<Person>()
+		people.push(Person("p".to_string()))
+		var n = xs.length + s.length + people.length
+		Console.write_line("\{n}")
+		if people.length > 0 {
+			ref p = people.at(0)
+			n += p.name.length
+		}
+	}
+	main()
+	t.expect_output("3\n")
+}
+
+pub func test_none_when_the_copy_is_changed = (ref Tester t) {
+	mv struct Person {
+		mv string name
+		mv scores = List<int>()
+
+		func rename = (ref self, string to) {
+			self.name = to.copy()
+		}
+	}
+
+	func total = (List<int> xs, string label, out int) {
+		return xs.length + label.length
+	}
+
+	func add_all = (ref List<int> to, List<int> from) {
+		for x of from {
+			to.push(x)
+		}
+	}
+
+	func take = (mv List<int> xs, out int) {
+		return xs.length
+	}
+
+	mv struct Inner {
+		var m = 0
+	}
+
+	mv struct Tally {
+		mv inner = Inner()
+		var k = 0
+	}
+
+	func bump = (ref int k) {
+		k += 1
+	}
+
+	func work = (List<int> xs) {
+		Console.write_line("\{xs.length}")
+	}
+
+	func main = () {
+		var xs = List<int>()
+		xs.push(1)
+		const s = "a".to_string()
+		var people = List<Person>()
+		people.push(Person("p".to_string()))
+		var n = xs.length + s.length + people.length
+		Console.write_line("\{n}")
+		var ys = xs.copy()
+		ys.push(2)
+		n += ys.length + xs.length
+	}
+	main()
+	t.expect_output("3\n")
+}
+
+pub func test_none_when_the_source_changes_first = (ref Tester t) {
+	mv struct Person {
+		mv string name
+		mv scores = List<int>()
+
+		func rename = (ref self, string to) {
+			self.name = to.copy()
+		}
+	}
+
+	func total = (List<int> xs, string label, out int) {
+		return xs.length + label.length
+	}
+
+	func add_all = (ref List<int> to, List<int> from) {
+		for x of from {
+			to.push(x)
+		}
+	}
+
+	func take = (mv List<int> xs, out int) {
+		return xs.length
+	}
+
+	mv struct Inner {
+		var m = 0
+	}
+
+	mv struct Tally {
+		mv inner = Inner()
+		var k = 0
+	}
+
+	func bump = (ref int k) {
+		k += 1
+	}
+
+	func work = (List<int> xs) {
+		Console.write_line("\{xs.length}")
+	}
+
+	func main = () {
+		var xs = List<int>()
+		xs.push(1)
+		const s = "a".to_string()
+		var people = List<Person>()
+		people.push(Person("p".to_string()))
+		var n = xs.length + s.length + people.length
+		Console.write_line("\{n}")
+		const ys = xs.copy()
+		xs.push(2)
+		n += ys.length
+	}
+	main()
+	t.expect_output("3\n")
+}
+
+pub func test_none_when_the_source_changes_on_a_later_pass = (ref Tester t) {
+	mv struct Person {
+		mv string name
+		mv scores = List<int>()
+
+		func rename = (ref self, string to) {
+			self.name = to.copy()
+		}
+	}
+
+	func total = (List<int> xs, string label, out int) {
+		return xs.length + label.length
+	}
+
+	func add_all = (ref List<int> to, List<int> from) {
+		for x of from {
+			to.push(x)
+		}
+	}
+
+	func take = (mv List<int> xs, out int) {
+		return xs.length
+	}
+
+	mv struct Inner {
+		var m = 0
+	}
+
+	mv struct Tally {
+		mv inner = Inner()
+		var k = 0
+	}
+
+	func bump = (ref int k) {
+		k += 1
+	}
+
+	func work = (List<int> xs) {
+		Console.write_line("\{xs.length}")
+	}
+
+	func main = () {
+		var xs = List<int>()
+		xs.push(1)
+		const s = "a".to_string()
+		var people = List<Person>()
+		people.push(Person("p".to_string()))
+		var n = xs.length + s.length + people.length
+		Console.write_line("\{n}")
+		const ys = xs.copy()
+		for i of 0..3 {
+			n += ys.length
+			xs.push(i)
+		}
+	}
+	main()
+	t.expect_output("3\n")
+}
+
+pub func test_none_when_the_loop_changes_what_it_reads = (ref Tester t) {
+	mv struct Person {
+		mv string name
+		mv scores = List<int>()
+
+		func rename = (ref self, string to) {
+			self.name = to.copy()
+		}
+	}
+
+	func total = (List<int> xs, string label, out int) {
+		return xs.length + label.length
+	}
+
+	func add_all = (ref List<int> to, List<int> from) {
+		for x of from {
+			to.push(x)
+		}
+	}
+
+	func take = (mv List<int> xs, out int) {
+		return xs.length
+	}
+
+	mv struct Inner {
+		var m = 0
+	}
+
+	mv struct Tally {
+		mv inner = Inner()
+		var k = 0
+	}
+
+	func bump = (ref int k) {
+		k += 1
+	}
+
+	func work = (List<int> xs) {
+		Console.write_line("\{xs.length}")
+	}
+
+	func main = () {
+		var xs = List<int>()
+		xs.push(1)
+		const s = "a".to_string()
+		var people = List<Person>()
+		people.push(Person("p".to_string()))
+		var n = xs.length + s.length + people.length
+		Console.write_line("\{n}")
+		for x of xs.copy() {
+			xs.push(x)
+		}
+	}
+	main()
+	t.expect_output("3\n")
+}
+
+pub func test_none_when_the_call_changes_the_source = (ref Tester t) {
+	mv struct Person {
+		mv string name
+		mv scores = List<int>()
+
+		func rename = (ref self, string to) {
+			self.name = to.copy()
+		}
+	}
+
+	func total = (List<int> xs, string label, out int) {
+		return xs.length + label.length
+	}
+
+	func add_all = (ref List<int> to, List<int> from) {
+		for x of from {
+			to.push(x)
+		}
+	}
+
+	func take = (mv List<int> xs, out int) {
+		return xs.length
+	}
+
+	mv struct Inner {
+		var m = 0
+	}
+
+	mv struct Tally {
+		mv inner = Inner()
+		var k = 0
+	}
+
+	func bump = (ref int k) {
+		k += 1
+	}
+
+	func work = (List<int> xs) {
+		Console.write_line("\{xs.length}")
+	}
+
+	func main = () {
+		var xs = List<int>()
+		xs.push(1)
+		const s = "a".to_string()
+		var people = List<Person>()
+		people.push(Person("p".to_string()))
+		var n = xs.length + s.length + people.length
+		Console.write_line("\{n}")
+		add_all(ref xs, xs.copy())
+	}
+	main()
+	t.expect_output("3\n")
+}
+
+pub func test_none_when_the_receiver_is_changed = (ref Tester t) {
+	mv struct Person {
+		mv string name
+		mv scores = List<int>()
+
+		func rename = (ref self, string to) {
+			self.name = to.copy()
+		}
+	}
+
+	func total = (List<int> xs, string label, out int) {
+		return xs.length + label.length
+	}
+
+	func add_all = (ref List<int> to, List<int> from) {
+		for x of from {
+			to.push(x)
+		}
+	}
+
+	func take = (mv List<int> xs, out int) {
+		return xs.length
+	}
+
+	mv struct Inner {
+		var m = 0
+	}
+
+	mv struct Tally {
+		mv inner = Inner()
+		var k = 0
+	}
+
+	func bump = (ref int k) {
+		k += 1
+	}
+
+	func work = (List<int> xs) {
+		Console.write_line("\{xs.length}")
+	}
+
+	func main = () {
+		var xs = List<int>()
+		xs.push(1)
+		const s = "a".to_string()
+		var people = List<Person>()
+		people.push(Person("p".to_string()))
+		var n = xs.length + s.length + people.length
+		Console.write_line("\{n}")
+		if people.length > 0 {
+			ref p = people.at(0)
+			p.rename(p.name.copy())
+		}
+	}
+	main()
+	t.expect_output("3\n")
+}
+
+pub func test_none_when_a_number_in_the_source_is_set = (ref Tester tester) {
+	mv struct Person {
+		mv string name
+		mv scores = List<int>()
+
+		func rename = (ref self, string to) {
+			self.name = to.copy()
+		}
+	}
+
+	func total = (List<int> xs, string label, out int) {
+		return xs.length + label.length
+	}
+
+	func add_all = (ref List<int> to, List<int> from) {
+		for x of from {
+			to.push(x)
+		}
+	}
+
+	func take = (mv List<int> xs, out int) {
+		return xs.length
+	}
+
+	mv struct Inner {
+		var m = 0
+	}
+
+	mv struct Tally {
+		mv inner = Inner()
+		var k = 0
+	}
+
+	func bump = (ref int k) {
+		k += 1
+	}
+
+	func work = (List<int> xs) {
+		Console.write_line("\{xs.length}")
+	}
+
+	func main = () {
+		var xs = List<int>()
+		xs.push(1)
+		const s = "a".to_string()
+		var people = List<Person>()
+		people.push(Person("p".to_string()))
+		var n = xs.length + s.length + people.length
+		Console.write_line("\{n}")
+		var t = Tally()
+		const u = t.copy()
+		t.k = 6
+		n += u.k + t.k
+	}
+	main()
+	tester.expect_output("3\n")
+}
+
+pub func test_none_when_a_number_in_the_source_is_added_to = (ref Tester tester) {
+	mv struct Person {
+		mv string name
+		mv scores = List<int>()
+
+		func rename = (ref self, string to) {
+			self.name = to.copy()
+		}
+	}
+
+	func total = (List<int> xs, string label, out int) {
+		return xs.length + label.length
+	}
+
+	func add_all = (ref List<int> to, List<int> from) {
+		for x of from {
+			to.push(x)
+		}
+	}
+
+	func take = (mv List<int> xs, out int) {
+		return xs.length
+	}
+
+	mv struct Inner {
+		var m = 0
+	}
+
+	mv struct Tally {
+		mv inner = Inner()
+		var k = 0
+	}
+
+	func bump = (ref int k) {
+		k += 1
+	}
+
+	func work = (List<int> xs) {
+		Console.write_line("\{xs.length}")
+	}
+
+	func main = () {
+		var xs = List<int>()
+		xs.push(1)
+		const s = "a".to_string()
+		var people = List<Person>()
+		people.push(Person("p".to_string()))
+		var n = xs.length + s.length + people.length
+		Console.write_line("\{n}")
+		var t = Tally()
+		const u = t.copy()
+		t.k += 6
+		n += u.k + t.k
+	}
+	main()
+	tester.expect_output("3\n")
+}
+
+pub func test_none_when_a_number_deep_in_the_source_is_set = (ref Tester tester) {
+	mv struct Person {
+		mv string name
+		mv scores = List<int>()
+
+		func rename = (ref self, string to) {
+			self.name = to.copy()
+		}
+	}
+
+	func total = (List<int> xs, string label, out int) {
+		return xs.length + label.length
+	}
+
+	func add_all = (ref List<int> to, List<int> from) {
+		for x of from {
+			to.push(x)
+		}
+	}
+
+	func take = (mv List<int> xs, out int) {
+		return xs.length
+	}
+
+	mv struct Inner {
+		var m = 0
+	}
+
+	mv struct Tally {
+		mv inner = Inner()
+		var k = 0
+	}
+
+	func bump = (ref int k) {
+		k += 1
+	}
+
+	func work = (List<int> xs) {
+		Console.write_line("\{xs.length}")
+	}
+
+	func main = () {
+		var xs = List<int>()
+		xs.push(1)
+		const s = "a".to_string()
+		var people = List<Person>()
+		people.push(Person("p".to_string()))
+		var n = xs.length + s.length + people.length
+		Console.write_line("\{n}")
+		var t = Tally()
+		const u = t.copy()
+		t.inner.m = 6
+		n += u.inner.m + t.k
+	}
+	main()
+	tester.expect_output("3\n")
+}
+
+pub func test_none_when_a_number_in_the_source_is_lent_with_ref = (ref Tester tester) {
+	mv struct Person {
+		mv string name
+		mv scores = List<int>()
+
+		func rename = (ref self, string to) {
+			self.name = to.copy()
+		}
+	}
+
+	func total = (List<int> xs, string label, out int) {
+		return xs.length + label.length
+	}
+
+	func add_all = (ref List<int> to, List<int> from) {
+		for x of from {
+			to.push(x)
+		}
+	}
+
+	func take = (mv List<int> xs, out int) {
+		return xs.length
+	}
+
+	mv struct Inner {
+		var m = 0
+	}
+
+	mv struct Tally {
+		mv inner = Inner()
+		var k = 0
+	}
+
+	func bump = (ref int k) {
+		k += 1
+	}
+
+	func work = (List<int> xs) {
+		Console.write_line("\{xs.length}")
+	}
+
+	func main = () {
+		var xs = List<int>()
+		xs.push(1)
+		const s = "a".to_string()
+		var people = List<Person>()
+		people.push(Person("p".to_string()))
+		var n = xs.length + s.length + people.length
+		Console.write_line("\{n}")
+		var t = Tally()
+		const u = t.copy()
+		bump(ref t.k)
+		n += u.k + t.k
+	}
+	main()
+	tester.expect_output("3\n")
+}
+
+pub func test_none_when_a_number_in_the_copy_is_set = (ref Tester tester) {
+	mv struct Person {
+		mv string name
+		mv scores = List<int>()
+
+		func rename = (ref self, string to) {
+			self.name = to.copy()
+		}
+	}
+
+	func total = (List<int> xs, string label, out int) {
+		return xs.length + label.length
+	}
+
+	func add_all = (ref List<int> to, List<int> from) {
+		for x of from {
+			to.push(x)
+		}
+	}
+
+	func take = (mv List<int> xs, out int) {
+		return xs.length
+	}
+
+	mv struct Inner {
+		var m = 0
+	}
+
+	mv struct Tally {
+		mv inner = Inner()
+		var k = 0
+	}
+
+	func bump = (ref int k) {
+		k += 1
+	}
+
+	func work = (List<int> xs) {
+		Console.write_line("\{xs.length}")
+	}
+
+	func main = () {
+		var xs = List<int>()
+		xs.push(1)
+		const s = "a".to_string()
+		var people = List<Person>()
+		people.push(Person("p".to_string()))
+		var n = xs.length + s.length + people.length
+		Console.write_line("\{n}")
+		const t = Tally()
+		var u = t.copy()
+		u.k = 6
+		n += u.k + t.k
+	}
+	main()
+	tester.expect_output("3\n")
+}
+
+pub func test_none_when_the_copy_is_given_away = (ref Tester t) {
+	mv struct Person {
+		mv string name
+		mv scores = List<int>()
+
+		func rename = (ref self, string to) {
+			self.name = to.copy()
+		}
+	}
+
+	func total = (List<int> xs, string label, out int) {
+		return xs.length + label.length
+	}
+
+	func add_all = (ref List<int> to, List<int> from) {
+		for x of from {
+			to.push(x)
+		}
+	}
+
+	func take = (mv List<int> xs, out int) {
+		return xs.length
+	}
+
+	mv struct Inner {
+		var m = 0
+	}
+
+	mv struct Tally {
+		mv inner = Inner()
+		var k = 0
+	}
+
+	func bump = (ref int k) {
+		k += 1
+	}
+
+	func work = (List<int> xs) {
+		Console.write_line("\{xs.length}")
+	}
+
+	func main = () {
+		var xs = List<int>()
+		xs.push(1)
+		const s = "a".to_string()
+		var people = List<Person>()
+		people.push(Person("p".to_string()))
+		var n = xs.length + s.length + people.length
+		Console.write_line("\{n}")
+		n += take(xs.copy()) + xs.length
+	}
+	main()
+	t.expect_output("3\n")
+}
+
+pub func test_none_when_the_copy_is_moved = (ref Tester t) {
+	mv struct Person {
+		mv string name
+		mv scores = List<int>()
+
+		func rename = (ref self, string to) {
+			self.name = to.copy()
+		}
+	}
+
+	func total = (List<int> xs, string label, out int) {
+		return xs.length + label.length
+	}
+
+	func add_all = (ref List<int> to, List<int> from) {
+		for x of from {
+			to.push(x)
+		}
+	}
+
+	func take = (mv List<int> xs, out int) {
+		return xs.length
+	}
+
+	mv struct Inner {
+		var m = 0
+	}
+
+	mv struct Tally {
+		mv inner = Inner()
+		var k = 0
+	}
+
+	func bump = (ref int k) {
+		k += 1
+	}
+
+	func work = (List<int> xs) {
+		Console.write_line("\{xs.length}")
+	}
+
+	func main = () {
+		var xs = List<int>()
+		xs.push(1)
+		const s = "a".to_string()
+		var people = List<Person>()
+		people.push(Person("p".to_string()))
+		var n = xs.length + s.length + people.length
+		Console.write_line("\{n}")
+		const ys = xs.copy()
+		n += take(mv ys) + xs.length
+	}
+	main()
+	t.expect_output("3\n")
+}
+
+pub func test_none_when_the_copy_is_stored = (ref Tester t) {
+	mv struct Person {
+		mv string name
+		mv scores = List<int>()
+
+		func rename = (ref self, string to) {
+			self.name = to.copy()
+		}
+	}
+
+	func total = (List<int> xs, string label, out int) {
+		return xs.length + label.length
+	}
+
+	func add_all = (ref List<int> to, List<int> from) {
+		for x of from {
+			to.push(x)
+		}
+	}
+
+	func take = (mv List<int> xs, out int) {
+		return xs.length
+	}
+
+	mv struct Inner {
+		var m = 0
+	}
+
+	mv struct Tally {
+		mv inner = Inner()
+		var k = 0
+	}
+
+	func bump = (ref int k) {
+		k += 1
+	}
+
+	func work = (List<int> xs) {
+		Console.write_line("\{xs.length}")
+	}
+
+	func main = () {
+		var xs = List<int>()
+		xs.push(1)
+		const s = "a".to_string()
+		var people = List<Person>()
+		people.push(Person("p".to_string()))
+		var n = xs.length + s.length + people.length
+		Console.write_line("\{n}")
+		const pair = [xs.copy(), 1]
+		n += pair._1 + xs.length
+	}
+	main()
+	t.expect_output("3\n")
+}
+
+pub func test_none_when_a_task_keeps_it = (ref Tester t) {
+	mv struct Person {
+		mv string name
+		mv scores = List<int>()
+
+		func rename = (ref self, string to) {
+			self.name = to.copy()
+		}
+	}
+
+	func total = (List<int> xs, string label, out int) {
+		return xs.length + label.length
+	}
+
+	func add_all = (ref List<int> to, List<int> from) {
+		for x of from {
+			to.push(x)
+		}
+	}
+
+	func take = (mv List<int> xs, out int) {
+		return xs.length
+	}
+
+	mv struct Inner {
+		var m = 0
+	}
+
+	mv struct Tally {
+		mv inner = Inner()
+		var k = 0
+	}
+
+	func bump = (ref int k) {
+		k += 1
+	}
+
+	func work = (List<int> xs) {
+		Console.write_line("\{xs.length}")
+	}
+
+	func main = () {
+		var xs = List<int>()
+		xs.push(1)
+		const s = "a".to_string()
+		var people = List<Person>()
+		people.push(Person("p".to_string()))
+		var n = xs.length + s.length + people.length
+		Console.write_line("\{n}")
+		async {
+			Coroutine(work(xs.copy())).start()
+			xs.push(4)
+		}
+	}
+	main()
+	t.expect_output("3\n1\n")
+}
+
+pub func test_none_when_it_s_the_source_s_last_use = (ref Tester t) {
+	mv struct Person {
+		mv string name
+		mv scores = List<int>()
+
+		func rename = (ref self, string to) {
+			self.name = to.copy()
+		}
+	}
+
+	func total = (List<int> xs, string label, out int) {
+		return xs.length + label.length
+	}
+
+	func add_all = (ref List<int> to, List<int> from) {
+		for x of from {
+			to.push(x)
+		}
+	}
+
+	func take = (mv List<int> xs, out int) {
+		return xs.length
+	}
+
+	mv struct Inner {
+		var m = 0
+	}
+
+	mv struct Tally {
+		mv inner = Inner()
+		var k = 0
+	}
+
+	func bump = (ref int k) {
+		k += 1
+	}
+
+	func work = (List<int> xs) {
+		Console.write_line("\{xs.length}")
+	}
+
+	func main = () {
+		var xs = List<int>()
+		xs.push(1)
+		const s = "a".to_string()
+		var people = List<Person>()
+		people.push(Person("p".to_string()))
+		var n = xs.length + s.length + people.length
+		Console.write_line("\{n}")
+		const ys = xs.copy()
+		n += ys.length
+	}
+	main()
+	t.expect_output("3\n")
+}
+
+pub func test_none_when_a_closure_captures_the_copy_or_the_function_returns_it = (ref Tester t) {
+	mv struct Person {
+		mv string name
+		mv scores = List<int>()
+
+		func rename = (ref self, string to) {
+			self.name = to.copy()
+		}
+	}
+
+	func total = (List<int> xs, string label, out int) {
+		return xs.length + label.length
+	}
+
+	func add_all = (ref List<int> to, List<int> from) {
+		for x of from {
+			to.push(x)
+		}
+	}
+
+	func take = (mv List<int> xs, out int) {
+		return xs.length
+	}
+
+	mv struct Inner {
+		var m = 0
+	}
+
+	mv struct Tally {
+		mv inner = Inner()
+		var k = 0
+	}
+
+	func bump = (ref int k) {
+		k += 1
+	}
+
+	func work = (List<int> xs) {
+		Console.write_line("\{xs.length}")
+	}
+
+	func shout = (string name) {
+		const held = name.copy()
+		const func(out string) show = (out string) => "\{held}!"
+		Console.write_line(show())
+	}
+
+	func same = (string name, out string) {
+		const held = name.copy()
+		return held
+	}
+
+	func main = () {
+		var xs = List<int>()
+		xs.push(1)
+		const s = "a".to_string()
+		var people = List<Person>()
+		people.push(Person("p".to_string()))
+		var n = xs.length + s.length + people.length
+		Console.write_line("\{n}")
+		shout(s)
+		Console.write_line(same(s))
+	}
+	main()
+	t.expect_output("3\na!\na\n")
+}
+
+pub func test_the_system_library_doesn_t_warn = (ref Tester t) {
+	t.expect_no_warnings(
+		"Console.write_line(\"a\")",
+	)
+}

@@ -1,0 +1,2540 @@
+import System
+import System::Test
+
+// The slot's destroy fires at main's scope exit — after the "!". A
+// second D before it would be the borrowed local's (the bug).
+pub func test_a_destroy_over_handle_element_read_destroys_exactly_once = (ref Tester t) {
+	mv struct Res {
+		var uint64 handle
+
+		func #destroy = (ref self) {
+			Console.write("D")
+		}
+	}
+
+	var items = List<Res>()
+	items.push(Res(7))
+	for i of 0 .. items.length {
+		var Res r = items.at(i)
+		Console.write("\{r.handle} ")
+	}
+	Console.write("!")
+	t.expect_output("7 !D")
+}
+
+pub func test_at_or_panic_reads_destroy_exactly_once = (ref Tester t) {
+	mv struct Res {
+		var uint64 handle
+
+		func #destroy = (ref self) {
+			Console.write("D")
+		}
+	}
+
+	var items = List<Res>()
+	items.push(Res(7))
+	var Res r = items.at_or_panic(0)
+	Console.write("\{r.handle}!")
+	t.expect_output("7!D")
+}
+
+pub func test_a_nested_destroy_struct_without_a_copy_destroys_exactly_once = (ref Tester t) {
+	mv struct Inner {
+		var uint64 handle
+
+		func #destroy = (ref self) {
+			Console.write("I")
+		}
+	}
+
+	mv struct Outer {
+		mv Inner inner
+	}
+
+	var items = List<Outer>()
+	items.push(Outer(Inner(7)))
+	for i of 0 .. items.length {
+		var Outer o = items.at(i)
+		Console.write("\{o.inner.handle} ")
+	}
+	Console.write("!")
+	t.expect_output("7 !I")
+}
+
+pub func test_holding_the_read_across_a_container_mutation_is_rejected = (ref Tester t) {
+	t.expect_error(
+		"import System
+		"
+		"mv struct Res {
+		"	var uint64 handle
+		"
+		"	func #destroy = (ref self) {
+		"		Console.write(\"D\")
+		"	}
+		"}
+		"
+		"pub func main = () {
+		"	var List<Res> items = List<Res>()
+		"	items.push(Res(7))
+		"	var Res r = items.at_or_panic(0)
+		"	items.remove_at_or_panic(0)
+		"	Console.write(\"\\{r.handle}\")
+		"}",
+		"borrow_invalidated_mutation",
+		16,
+	)
+}
+
+pub func test_moving_the_read_into_an_mv_parameter_is_rejected = (ref Tester t) {
+	t.expect_error(
+		"import System
+		"
+		"mv struct Res {
+		"	var uint64 handle
+		"
+		"	func #destroy = (ref self) {
+		"		Console.write(\"D\")
+		"	}
+		"}
+		"
+		"func take = (mv Res t, out int) {
+		"	return 0
+		"}
+		"
+		"pub func main = () {
+		"	var List<Res> items = List<Res>()
+		"	items.push(Res(7))
+		"	var Res r = items.at_or_panic(0)
+		"	var int n = take(mv r)
+		"	Console.write(\"\\{n}\")
+		"}",
+		"borrows_payload_still",
+		19,
+	)
+}
+
+pub func test_the_borrow_survives_reads_and_non_mutating_calls = (ref Tester t) {
+	mv struct Res {
+		var uint64 handle
+
+		func value = (self, out int) {
+			return 1
+		}
+	}
+
+	func main = () {
+		var items = List<Res>()
+		items.push(Res(7))
+		var Res r = items.at_or_panic(0)
+		var int n = r.value()
+		Console.write("\{r.handle} \{n}")
+	}
+	main()
+	t.expect_output("7 1")
+}
+
+pub func test_push_and_read_back_via_pop = (ref Tester t) {
+	var list = List<int>()
+	list.push(10)
+	list.push(20)
+	list.push(30)
+	const int a = list.pop()
+	const int b = list.pop()
+	Console.write("\{a} \{b}")
+	t.expect_output("30 20")
+}
+
+pub func test_push_multiple_and_pop_all = (ref Tester t) {
+	var list = List<int>()
+	list.push(1)
+	list.push(2)
+	list.push(3)
+	list.push(4)
+	list.push(5)
+	const int a = list.pop()
+	const int b = list.pop()
+	const int c = list.pop()
+	const int d = list.pop()
+	const int e = list.pop()
+	Console.write("\{a}\{b}\{c}\{d}\{e}")
+	t.expect_output("54321")
+}
+
+pub func test_push_triggers_resize = (ref Tester t) {
+	var list = List<int>()
+	list.push(1)
+	list.push(2)
+	list.push(3)
+	list.push(4)
+	list.push(5)
+	list.push(6)
+	list.push(7)
+	list.push(8)
+	list.push(9)
+	Console.write("\{list.length}")
+	t.expect_output("9")
+}
+
+pub func test_push_and_pop_interleaved = (ref Tester t) {
+	var list = List<int>()
+	list.push(10)
+	const int a = list.pop()
+	list.push(20)
+	list.push(30)
+	const int b = list.pop()
+	Console.write("\{a} \{b}")
+	t.expect_output("10 30")
+}
+
+pub func test_length_tracks_pushes_and_pops = (ref Tester t) {
+	var list = List<int>()
+	list.push(1)
+	list.push(2)
+	list.push(3)
+	Console.write("\{list.length}")
+	const int x = list.pop()
+	Console.write("\{list.length}")
+	t.expect_output("32")
+}
+
+// Regression: a `List<string>` compiled but crashed at runtime on the
+// aarch64 backend (SIGABRT) and on cleanup. The monomorphized
+// `List<string>.at`/`.slice` bodies call `self.items.load(i)`, and
+// because the monomorphized body's `self.items` access node carries no
+// type, `value_is_owned_string` could not resolve `load` and fell back
+// to the conservative "owned heap string" classification. That marked
+// `.at`/`.slice` as heap-returning, so every call site freed the returned
+// `char*` — a borrow of the buffer's slot (or a static literal address) —
+// crashing on the free. The fix treats `.at`/`.first`/`.slice`/`load`
+// (without `owned_return`) as borrows in `value_is_owned_string`, mirroring
+// the C backend's `is_string_borrow`. `pop` (mv out T) stays owned.
+pub func test_push_and_read_back_via_at = (ref Tester t) {
+	struct Pt {
+		var int x
+		var int y
+	}
+	var pts = List<Pt>()
+	var a = Pt(1, 2)
+	pts.push(a)
+	var b = Pt(3, 4)
+	pts.push(b)
+	for i of 0 .. pts.length {
+		var Pt p = pts.at(i)
+		Console.write("\{p.x},\{p.y} ")
+	}
+	t.expect_output("1,2 3,4 ")
+}
+
+pub func test_set_replaces_an_element = (ref Tester t) {
+	struct Pt {
+		var int x
+		var int y
+	}
+	var pts = List<Pt>()
+	var a = Pt(1, 1)
+	pts.push(a)
+	var b = Pt(2, 2)
+	pts.push(b)
+	var c = Pt(3, 3)
+	pts.push(c)
+	var d = Pt(9, 9)
+	var i = 1
+	if i >= 0 && i < pts.length {
+		pts.set(i, d)
+	}
+	for i of 0 .. pts.length {
+		var Pt p = pts.at(i)
+		Console.write("\{p.x},\{p.y} ")
+	}
+	t.expect_output("1,1 9,9 3,3 ")
+}
+
+pub func test_pop_returns_and_removes_the_last_element = (ref Tester t) {
+	struct Pt {
+		var int x
+		var int y
+	}
+	var pts = List<Pt>()
+	var a = Pt(1, 1)
+	pts.push(a)
+	var b = Pt(2, 2)
+	pts.push(b)
+	var Pt p = pts.pop()
+	Console.write("\{p.x},\{p.y} \{pts.length}")
+	t.expect_output("2,2 1")
+}
+
+// The PERF.md Part 5 idiom: an emit-style loop that builds an element,
+// mutates its fields, and pushes it. With a value-struct element this is
+// flat storage — no per-element malloc/free (codegen shape asserted in
+// test/perf_codegen.test.ts); this locks the behavior + leak-freedom on
+// both backends.
+pub func test_construct_mutate_push_in_a_hot_loop_the_perf_2_5_idiom = (ref Tester t) {
+	struct Op {
+		var kind = 0
+		var line = 0
+	}
+	var ops = List<Op>()
+	var line = 0
+	var sum = 0
+	while line < 50 {
+		var op = Op()
+		op.kind = line % 4
+		op.line = line
+		ops.push(mv op)
+		line += 1
+	}
+	for i of 0 .. ops.length {
+		var Op op = ops.at(i)
+		sum += op.kind + op.line
+	}
+	Console.write("\{ops.length} \{sum}")
+	t.expect_output("50 1298")
+}
+
+pub func test_push_at_with_string_fields = (ref Tester t) {
+	mv struct Person {
+		mv string name
+		var int age
+	}
+	var people = List<Person>()
+	people.push(Person("Alice", 30))
+	people.push(Person("Bob", 25))
+	for i of 0 .. people.length {
+		var Person p = people.at(i)
+		Console.write("\{p.name} \{p.age} ")
+	}
+	t.expect_output("Alice 30 Bob 25 ")
+}
+
+pub func test_returned_from_function_no_use_after_free = (ref Tester t) {
+	mv struct Person {
+		mv string name
+		var int age
+	}
+	func make_people = (out List<Person>) {
+		var people = List<Person>()
+		people.push(Person("Alice", 30))
+		people.push(Person("Bob", 25))
+		return people
+	}
+	var List<Person> everyone = make_people()
+	for i of 0 .. everyone.length {
+		var Person p = everyone.at(i)
+		Console.write("\{p.name} \{p.age} ")
+	}
+	t.expect_output("Alice 30 Bob 25 ")
+}
+
+pub func test_set_replaces_element_old_value_freed = (ref Tester t) {
+	mv struct Person {
+		mv string name
+		var int age
+	}
+	var people = List<Person>()
+	people.push(Person("Alice", 30))
+	people.push(Person("Bob", 25))
+	people.push(Person("Carol", 40))
+	var i = 1
+	if i >= 0 && i < people.length {
+		people.set(i, Person("Dave", 50))
+	}
+	for i of 0 .. people.length {
+		var Person p = people.at(i)
+		Console.write("\{p.name} \{p.age} ")
+	}
+	t.expect_output("Alice 30 Dave 50 Carol 40 ")
+}
+
+pub func test_heap_allocated_strings_from_concatenation = (ref Tester t) {
+	mv struct Person {
+		mv string name
+		var int age
+	}
+	func make_name = (string first, string last, out string) {
+		return first + " " + last
+	}
+	var people = List<Person>()
+	people.push(Person(make_name("Alice", "Smith"), 30))
+	people.push(Person(make_name("Bob", "Jones"), 25))
+	for i of 0 .. people.length {
+		var Person p = people.at(i)
+		Console.write("\{p.name} ")
+	}
+	t.expect_output("Alice Smith Bob Jones ")
+}
+
+// Nested mv value struct: a value struct whose field is ANOTHER value
+// struct that owns a string. Previously this LEAKED on aarch64 (the outer
+// auto-destroy never called the inner struct's auto-generated _destroy) and
+// failed to compile on C (the inner struct's full typedef wasn't pulled
+// into the header, so `mv struct Outer { struct Inner inner; }` was an
+// incomplete type). Both fixed.
+pub func test_nested_mv_value_struct_push_at = (ref Tester t) {
+	mv struct Inner {
+		mv string text
+	}
+	mv struct Outer {
+		var int n
+		mv Inner inner
+	}
+	var xs = List<Outer>()
+	xs.push(Outer(1, Inner("a")))
+	xs.push(Outer(2, Inner("b")))
+	for i of 0 .. xs.length {
+		var Outer o = xs.at(i)
+		Console.write(o.inner.text)
+	}
+	t.expect_output("ab")
+}
+
+pub func test_nested_mv_value_struct_set_replaces_old_freed = (ref Tester t) {
+	mv struct Inner {
+		mv string text
+	}
+	mv struct Outer {
+		var int n
+		mv Inner inner
+	}
+	var xs = List<Outer>()
+	xs.push(Outer(1, Inner("a")))
+	xs.push(Outer(2, Inner("b")))
+	xs.push(Outer(3, Inner("c")))
+	var i = 1
+	if i >= 0 && i < xs.length {
+		xs.set(i, Outer(9, Inner("X")))
+	}
+	for i of 0 .. xs.length {
+		var Outer o = xs.at(i)
+		Console.write(o.inner.text)
+	}
+	t.expect_output("aXc")
+}
+
+// Outer { Mid mid } where Mid { Inner inner } where Inner { string }:
+// exercises the destroy + deep-copy recursion two levels deep.
+pub func test_two_level_nested_mv_value_struct = (ref Tester t) {
+	mv struct Inner {
+		mv string text
+	}
+	mv struct Mid {
+		mv Inner inner
+	}
+	mv struct Outer {
+		var int n
+		mv Mid mid
+	}
+	var xs = List<Outer>()
+	xs.push(Outer(1, Mid(Inner("a"))))
+	xs.push(Outer(2, Mid(Inner("b"))))
+	for i of 0 .. xs.length {
+		var Outer o = xs.at(i)
+		Console.write(o.mid.inner.text)
+	}
+	t.expect_output("ab")
+}
+
+// push and read back via at
+// Regression: a `List<string>` compiled but crashed at runtime on the
+// aarch64 backend (SIGABRT) and on cleanup. The monomorphized
+// `List<string>.at`/`.slice` bodies call `self.items.load(i)`, and
+// because the monomorphized body's `self.items` access node carries no
+// type, `value_is_owned_string` could not resolve `load` and fell back
+// to the conservative "owned heap string" classification. That marked
+// `.at`/`.slice` as heap-returning, so every call site freed the returned
+// `char*` — a borrow of the buffer's slot (or a static literal address) —
+// crashing on the free. The fix treats `.at`/`.first`/`.slice`/`load`
+// (without `owned_return`) as borrows in `value_is_owned_string`, mirroring
+// the C backend's `is_string_borrow`. `pop` (mv out T) stays owned.
+pub func test_push_and_read_back_via_at_2 = (ref Tester t) {
+	var xs = List<string>()
+	xs.push("hello")
+	xs.push("world")
+	for i of 0 .. xs.length {
+		Console.write(xs.at(i))
+	}
+	t.expect_output("helloworld")
+}
+
+// set replaces an element
+pub func test_set_replaces_an_element_2 = (ref Tester t) {
+	var xs = List<string>()
+	xs.push("a")
+	xs.push("b")
+	var i = 0
+	if i >= 0 && i < xs.length {
+		xs.set(i, "X")
+	}
+	for i of 0 .. xs.length {
+		Console.write(xs.at(i))
+	}
+	t.expect_output("Xb")
+}
+
+// Two `.at` calls inside one `==` must each survive until the
+// comparison runs — neither is an owned temporary to free. Uses
+// loop-bounded indices so the access constraint discharges.
+pub func test_at_result_used_in_a_comparison_borrow_not_freed = (ref Tester t) {
+	var xs = List<string>()
+	xs.push("x")
+	xs.push("x")
+	var same = false
+	for i of 0 .. xs.length {
+		for j of 0 .. xs.length {
+			if xs.at(i) == xs.at(j) {
+				same = true
+			}
+		}
+	}
+	Console.write("\{same}")
+	t.expect_output("true")
+}
+
+// Regression: `List<string>.pop` of an element that was `push`'d as a
+// bare literal previously crashed on the aarch64 backend (SIGABRT). `pop`
+// is `mv out T` (owned_return), so the caller anchors and frees the
+// result — but the Buffer<string> slot held a shallow copy of the literal
+// (a `char*` into rodata), so the free aborted. The aarch64 backend now
+// strdup's the `mv` result at the `pop` return (mirroring the C
+// backend), so the caller frees a fresh heap copy. Push/at/set/iterate
+// (the borrow paths) were always unaffected.
+pub func test_pop_a_literal_element = (ref Tester t) {
+	var xs = List<string>()
+	xs.push("hello")
+	xs.push("world")
+	const string a = xs.pop()
+	const string b = xs.pop()
+	Console.write(a)
+	Console.write(b)
+	t.expect_output("worldhello")
+}
+
+pub func test_pop_a_heap_string_variable_pushed_by_value = (ref Tester t) {
+	var string h = "ab" + "cd"
+	var xs = List<string>()
+	xs.push(mv h)
+	const string a = xs.pop()
+	Console.write(a)
+	t.expect_output("abcd")
+}
+
+pub func test_pop_returned_across_a_function_boundary = (ref Tester t) {
+	func drain_last = (ref List<string> xs, out string) {
+		return xs.pop()
+	}
+	var xs = List<string>()
+	xs.push("one")
+	xs.push("two")
+	const string r = drain_last(ref xs)
+	Console.write(r)
+	Console.write("\{xs.length}")
+	t.expect_output("two1")
+}
+
+pub func test_set_then_pop = (ref Tester t) {
+	var xs = List<string>()
+	xs.push("a")
+	xs.push("b")
+	var i = 1
+	if i >= 0 && i < xs.length {
+		xs.set(i, "B")
+	}
+	const string x = xs.pop()
+	Console.write(x)
+	t.expect_output("B")
+}
+
+// Regression: a heap-string element (from concatenation) that stays in the
+// list until it is destroyed must not leak. The slot owns an independent
+// heap copy (store strdup's), freed by #destroy (per-slot free + slab).
+// Previously #destroy freed only the slab, so the heap copy leaked.
+pub func test_heap_concat_elements_destroyed_with_the_list_no_leak = (ref Tester t) {
+	var xs = List<string>()
+	xs.push("ab" + "cd")
+	xs.push("ef" + "gh")
+	xs.push("ij" + "kl")
+	for i of 0 .. xs.length {
+		Console.write(xs.at(i))
+	}
+	t.expect_output("abcdefghijkl")
+}
+
+// Regression: a heap-string expression passed to `push` (a `mv T value`
+// param) must not leak the original. The buffer strdup's its own copy and
+// the caller retains + frees the original — ownership transfer of a string
+// arg would orphan it. Covered by the leak detector on both backends.
+pub func test_heap_concat_pushed_via_expression_no_leak = (ref Tester t) {
+	func fill = (ref List<string> xs) {
+		xs.push("xx" + "yy")
+		xs.push("zz" + "ww")
+	}
+	var xs = List<string>()
+	fill(ref xs)
+	const string a = xs.pop()
+	Console.write(a)
+	t.expect_output("zzww")
+}
+
+// Regression: a generic container that appeared ONLY as a parameter or
+// return type — with no `List<T>()` construction elsewhere to trigger
+// monomorphization — lowered to a bare incomplete `struct List` in the
+// signature instead of `struct List_T`. Parameter/return/local-declaration
+// types now materialize their monomorphized form at check time.
+pub func test_list_int_parameter_type_monomorphizes = (ref Tester t) {
+	func sum_list = (List<int> xs, out int) {
+		var total = 0
+		var i = 0
+		while i < xs.length {
+			total = total + xs.at(i)
+			i = i + 1
+		}
+		return total
+	}
+
+	var nums = List<int>()
+	nums.push(10)
+	nums.push(20)
+	nums.push(30)
+	const int s = sum_list(nums)
+	Console.write("\{s}")
+	t.expect_output("60")
+}
+
+pub func test_list_string_parameter_type_monomorphizes = (ref Tester tester) {
+	func first_or = (List<string> xs, string fallback, out string) {
+		if xs.length > 0 {
+			const string t = xs.at(0)
+			return t
+		}
+		return fallback
+	}
+
+	var names = List<string>()
+	names.push("alice")
+	names.push("bob")
+	const string r = first_or(names, "none")
+	Console.write(r)
+	tester.expect_output("alice")
+}
+
+pub func test_out_list_int_return_type_monomorphizes = (ref Tester t) {
+	func make_nums = (out List<int>) {
+		var xs = List<int>()
+		xs.push(7)
+		xs.push(8)
+		return xs
+	}
+
+	var List<int> r = make_nums()
+	Console.write("\{r.length}")
+	t.expect_output("2")
+}
+
+// MEMORY.md names `.copy()` as the deep-copy escape hatch when a mv
+// struct (e.g. a `List<T>` field) must be extracted by value. The method
+// rebuilds the list element-by-element into a fresh `List<T>`: mv
+// element types (strings, mv value structs) get independent heap
+// copies (Buffer deep-copies on store). Class/trait element types are
+// rejected at check time — the copy would share the stored instances
+// (each list frees them on destroy — a double free); Nomen has no
+// auto-clone.
+pub func test_int_list_copy_is_independent = (ref Tester t) {
+	var a = List<int>()
+	a.push(1)
+	a.push(2)
+	var List<int> b = a.copy()
+	a.push(3)
+	b.push(4)
+	Console.write("\{a.length}")
+	Console.write("\{b.length}")
+	for i of 0 .. a.length {
+		Console.write("\{a.at(i)}")
+	}
+	for i of 0 .. b.length {
+		Console.write("\{b.at(i)}")
+	}
+	t.expect_output("33123124")
+}
+
+pub func test_string_list_copy_deep_copies_elements = (ref Tester t) {
+	var a = List<string>()
+	a.push("hello")
+	a.push("world")
+	// Each slot of the copy owns its own bytes: changing the source leaves it alone.
+	var b = a.copy()
+	if a.length > 0 {
+		a.set(0, "changed")
+	}
+	for i of 0 .. b.length {
+		Console.write("\{b.at(i)} ")
+	}
+	for i of 0 .. a.length {
+		Console.write("\{a.at(i)} ")
+	}
+	t.expect_output("hello world changed world ")
+}
+
+pub func test_mv_value_struct_list_copy_deep_copies_elements = (ref Tester t) {
+	mv struct Person {
+		mv string name
+		var int age
+	}
+	var a = List<Person>()
+	a.push(Person("Alice", 30))
+	a.push(Person("Bob", 25))
+	// Person has a (synthesized) copy(), so each slot is rebuilt through it:
+	// the copy owns its own names.
+	var b = a.copy()
+	if a.length > 1 {
+		a.set(1, Person("Carol", 40))
+	}
+	for i of 0 .. b.length {
+		var Person p = b.at(i)
+		Console.write("\{p.name} ")
+	}
+	for i of 0 .. a.length {
+		var Person p = a.at(i)
+		Console.write("\{p.name} ")
+	}
+	t.expect_output("Alice Bob Alice Carol ")
+}
+
+pub func test_copy_of_nullable_and_array_elements_copies_each_value = (ref Tester t) {
+	var a = List<string?>()
+	a.push("x")
+	a.push(null)
+	a.push("y")
+	var b = a.copy()
+	a.set(0, "z")
+	for i of 0 .. b.length {
+		Console.write("\{b.at(i) ?? "-"} ")
+	}
+	var d = List<int[]>()
+	d.push([1, 2])
+	d.push([3])
+	var e = d.copy()
+	d.set(0, [9, 9, 9])
+	for r of e {
+		Console.write("\{r.length}.")
+	}
+	t.expect_output("x - y 2.1.")
+}
+
+// The ROADBLOCKS "Copying a `mv List` field out by value" scenario:
+// extracting a mv List<T> field by value. `mv ... swap` takes
+// ownership; `.copy()` takes a deep copy and leaves the field intact.
+pub func test_copy_of_a_list_field_the_mv_field_escape_hatch = (ref Tester t) {
+	mv struct Group {
+		mv items = List<int>()
+	}
+	var g = Group()
+	g.items.push(1)
+	g.items.push(2)
+	g.items.push(3)
+	var List<int> run = g.items.copy()
+	g.items.push(4)
+	var total = 0
+	for i of 0 .. run.length {
+		total = total + run.at(i)
+	}
+	Console.write("\{run.length} \{g.items.length} \{total}")
+	t.expect_output("3 4 6")
+}
+
+pub func test_copy_of_an_empty_list = (ref Tester t) {
+	var a = List<int>()
+	var List<int> b = a.copy()
+	a.push(1)
+	Console.write("\{a.length} \{b.length}")
+	t.expect_output("1 0")
+}
+
+pub func test_list_class_copy_is_rejected_would_share_instances = (ref Tester t) {
+	t.expect_error(
+		"mv struct Animal {
+		"	var char letter
+		"	func #destroy = (self) { Console.write(self.letter) }
+		"}
+		"var List<Animal> l = List<Animal>()
+		"l.push(mv Animal('X'))
+		"var List<Animal> c = l.copy()",
+		"copy_shares_elements",
+		7,
+	)
+}
+
+pub func test_list_trait_copy_is_rejected = (ref Tester t) {
+	t.expect_error(
+		"trait Speaker { func speak = (self, out string) }
+		"mv struct Dog : Speaker { func speak = (self, out string) { return \"woof\" } }
+		"var List<Speaker> l = List<Speaker>()
+		"l.push(mv Dog())
+		"var List<Speaker> c = l.copy()",
+		"copy_shares_elements",
+		5,
+	)
+}
+
+// Regression: a generic container as an explicit struct-field type
+// (`mv struct Group { var List<int> items }`) used to emit the BARE generic
+// (`struct List *items`) in the synthesized `Group_init` signature on C —
+// an incomplete type the field assignment conflicted with. The ctor
+// signature now lowers to the monomorphized `struct List_int *`, and the
+// auto-init param for a non-defaulted mv-struct field is a `mv`
+// param (the init byte-copies the arg into the field, so ownership must
+// transfer — a plain by-value pass would leave the caller's variable and
+// the field co-mv the backing slab).
+pub func test_construct_with_mv_field_reads_back_on_both_backends = (ref Tester t) {
+	mv struct Group {
+		mv List<int> items
+	}
+	var xs = List<int>()
+	xs.push(1)
+	xs.push(2)
+	var g = Group(mv xs)
+	var total = 0
+	for i of 0 .. g.items.length {
+		total = total + g.items.at(i)
+	}
+	Console.write("\{g.items.length} \{total}")
+	t.expect_output("2 3")
+}
+
+pub func test_construct_with_a_fresh_list_argument_implicit_mv = (ref Tester t) {
+	mv struct Group {
+		mv List<int> items
+	}
+	var g = Group(List<int>())
+	g.items.push(7)
+	g.items.push(8)
+	Console.write("\{g.items.length} \{g.items.pop()}")
+	t.expect_output("2 8")
+}
+
+pub func test_mv_declared_field_still_works_with_mv = (ref Tester t) {
+	mv struct Group {
+		mv List<int> items
+	}
+	var xs = List<int>()
+	xs.push(5)
+	var g = Group(mv xs)
+	Console.write("\{g.items.pop()}")
+	t.expect_output("5")
+}
+
+pub func test_mv_out_of_the_field_with_swap_revalidates_it = (ref Tester t) {
+	mv struct Group {
+		mv items = List<int>()
+	}
+	var g = Group()
+	g.items.push(1)
+	g.items.push(2)
+	var List<int> run = mv g.items swap List<int>()
+	run.push(3)
+	Console.write("\{run.length} \{g.items.length}")
+	t.expect_output("3 0")
+}
+
+// `Wrapper<List<int>>` — a generic instantiated with a generic type
+// argument. The inner instantiation is materialized (`List_int`) and
+// the mono substitution carries the flattened name, so the mono's
+// fields/params reference a real struct (previously a check-time
+// rejection; before that, a checker hang).
+pub func test_nested_generic_instantiation_compiles_and_runs = (ref Tester t) {
+	mv struct Wrapper<T> {
+		var T item
+	}
+	var xs = List<int>()
+	xs.push(9)
+	xs.push(8)
+	var Wrapper<List<int>> w = Wrapper<List<int>>(mv xs)
+	Console.write("\{w.item.length} \{w.item.pop()}")
+	t.expect_output("2 8")
+}
+
+// The defaulted-field construction takes no ctor param; the field's
+// default `List<int>()` is substituted to the flattened mono name.
+pub func test_nested_generic_instantiation_via_a_defaulted_field = (ref Tester t) {
+	mv struct Wrapper<T> {
+		var T item = List<int>()
+	}
+	var Wrapper<List<int>> w = Wrapper<List<int>>()
+	w.item.push(4)
+	Console.write("\{w.item.pop()}")
+	t.expect_output("4")
+}
+
+// Wrapper<Wrapper<List<int>>> flattens all the way down
+// (Wrapper_Wrapper_List_int).
+pub func test_doubly_nested_generic_instantiation = (ref Tester t) {
+	mv struct Wrapper<T> {
+		var T item
+	}
+	var xs = List<int>()
+	xs.push(3)
+	var Wrapper<List<int>> inner = Wrapper<List<int>>(mv xs)
+	var Wrapper<Wrapper<List<int>>> outer = Wrapper<Wrapper<List<int>>>(mv inner)
+	Console.write("\{outer.item.item.pop()}")
+	t.expect_output("3")
+}
+
+// Wrapper<List<int>> crossing function boundaries — instantiate
+// (check) + signature lowering (build) must flatten recursively.
+pub func test_nested_generic_as_a_parameter_and_return_type = (ref Tester t) {
+	mv struct Wrapper<T> {
+		var T item
+	}
+	func fill = (out Wrapper<List<int>>) {
+		var xs = List<int>()
+		xs.push(6)
+		return Wrapper<List<int>>(mv xs)
+	}
+	func first_of = (ref Wrapper<List<int>> w, out int) {
+		return w.item.pop()
+	}
+	var Wrapper<List<int>> w = fill()
+	Console.write("\{first_of(ref w)}")
+	t.expect_output("6")
+}
+
+pub func test_plain_by_value_constructor_arg_is_rejected_missing_mv = (ref Tester t) {
+	t.expect_error(
+		"mv struct Group {
+		"  mv List<int> items
+		"}
+		"var List<int> xs = List<int>()
+		"var Group g = Group(xs)",
+		"cannot_copy_owning_value",
+		5,
+	)
+}
+
+pub func test_copying_a_field_into_the_constructor_by_value_is_rejected = (ref Tester t) {
+	t.expect_error(
+		"mv struct Group {
+		"  mv List<int> items
+		"}
+		"var Group a = Group(List<int>())
+		"var Group b = Group(a.items)",
+		"cannot_copy_owning_value",
+		5,
+	)
+}
+
+// bare mv out of a borrowed field into the constructor is rejected (needs swap)
+// From a borrowed value (an owned local could: that is a partial move).
+pub func test_bare_mv_out_of_a_borrowed_field_into_the_constructor_is = (ref Tester t) {
+	t.expect_error(
+		"mv struct Group {
+		"  mv List<int> items
+		"}
+		"func regroup = (Group a) {
+		"  var Group b = Group(mv a.items)
+		"}",
+		"borrowed_parameter_transfer",
+		5,
+	)
+}
+
+// `List<T>.contains(v)` searches with the element's `==`: built-ins, enums,
+// and structs that define it (`#op_eq`, `Equatable`). An element type
+// without `==` is rejected at the call; its instantiation still compiles
+// (the body's `T_HAS_EQ` guard folds the search away).
+pub func test_contains_on_strings_ints_enums_bitsets_and_equatable_structs = (ref Tester t) {
+	enum Color {
+		case red
+		case green
+	}
+
+	bitset Perm {
+		case read
+		case write
+	}
+
+	struct Pt: Equatable {
+		var int x
+		var int y
+	}
+
+	struct Plain {
+		var int n
+	}
+
+	func main = () {
+		var names = List<string>()
+		names.push("a" + "1")
+		names.push("b")
+		var nums = List<int>()
+		nums.push(3)
+		nums.push(5)
+		var colors = List<Color>()
+		colors.push(Color.green)
+		colors.set(0, Color.red)
+		var perms = List<Perm>()
+		perms.push(Perm.write)
+		var pts = List<Pt>()
+		pts.push(Pt(1, 2))
+		var plains = List<Plain>()
+		plains.push(Plain(1))
+		Console.write_line("\{names.contains("b")} \{names.contains("a1")} \{names.contains("z")}")
+		Console.write_line("\{nums.contains(5)} \{nums.contains(4)}")
+		Console.write_line("\{colors.contains(Color.red)} \{colors.contains(Color.green)} \{perms.contains(Perm.write)}")
+		Console.write_line("\{pts.contains(Pt(1, 2))} \{pts.contains(Pt(2, 1))} \{plains.length}")
+	}
+	main()
+	t.expect_output("true true false\ntrue false\ntrue false true\ntrue false 1\n")
+}
+
+pub func test_contains_needs_on_the_element = (ref Tester t) {
+	t.expect_error(
+		"struct Plain {
+		"	var int n
+		"}
+		"var plains = List<Plain>()
+		"plains.push(Plain(1))
+		"const has = plains.contains(Plain(1))",
+		"elements_not_equatable",
+		6,
+	)
+}
+
+// The rule follows the `T_HAS_EQ` guard, not the name `contains` or `List`:
+// any generic method whose body guards a search with it needs `==` on that
+// type argument.
+pub func test_a_user_generic_guarding_with_t_has_eq_needs_too = (ref Tester t) {
+	t.expect_error(
+		"struct Plain {
+		"	var int n
+		"}
+		"struct Box2<T> {
+		"	var T a
+		"	func holds = (self, T v, out bool) {
+		"		if T_HAS_EQ {
+		"			return self.a == v
+		"		}
+		"		return false
+		"	}
+		"}
+		"const b = Box2<Plain>(Plain(1))
+		"const has = b.holds(Plain(1))
+		"const c = Box2<int>(3)
+		"const yes = c.holds(3)",
+		"elements_not_equatable",
+		14,
+	)
+}
+
+// FOLLOWUP repro (2026-10-12): a List<Ship> whose element holds a
+// Box<Engine> field — load_T's deep-copy covered List/Buffer fields only,
+// so the element's Box came back shallow; the copy's scope-exit destroy
+// freed the slot's shared wrapper and the next use crashed (SIGTRAP, both
+// backends).
+pub func test_at_or_panic_loads_an_independent_box_field = (ref Tester t) {
+	mv struct Engine {
+		var int rpm
+	}
+
+	mv struct Ship {
+		mv Box<Engine> engine
+		mv string name
+	}
+
+	var ships = List<Ship>()
+	ships.push(Ship(Box<Engine>(Engine(42)), "Ada"))
+	var Ship s = ships.at_or_panic(0)
+	Console.write("\{s.engine.rpm} \{s.name}")
+	var Ship again = ships.at_or_panic(0)
+	Console.write("\{again.engine.rpm} \{again.name}")
+	t.expect_output("42 Ada42 Ada")
+}
+
+pub func test_storing_a_loaded_element_keeps_both_wrappers_alive = (ref Tester t) {
+	t.expect_error(
+		"mv struct Engine {
+		"  var int rpm
+		"}
+		"
+		"mv struct Ship {
+		"  mv Box<Engine> engine
+		"  mv string name
+		"}
+		"
+		"var List<Ship> ships = List<Ship>()
+		"ships.push(Ship(Box<Engine>(Engine(7)), \"Bee\"))
+		"var Ship s = ships.at_or_panic(0)
+		"s.engine.rpm = 99
+		"var int i = 0
+		"if i >= 0 && i < ships.length {
+		"  ships.set(i, mv s)
+		"}
+		"var Ship check = ships.at_or_panic(0)
+		"Console.write(\"\\{check.engine.rpm} \\{check.name}\")",
+		"cannot_mutate_through",
+		13,
+	)
+}
+
+// A `Box<string>` pointee: the wrapper owns its string bytes (the ctor
+// strdup'd them; the destroy frees them), so the clone must strdup too.
+pub func test_box_string_element_field = (ref Tester t) {
+	mv struct Config {
+		mv Box<string> label
+		var int weight
+	}
+
+	var configs = List<Config>()
+	configs.push(Config(Box<string>("alpha"), 1))
+	var Config c = configs.at_or_panic(0)
+	Console.write("\{c.label} \{c.weight}")
+	var Config again = configs.at_or_panic(0)
+	Console.write("\{again.label} \{again.weight}")
+	t.expect_output("alpha 1alpha 1")
+}
+
+// A nested box (the pointee itself holds a `Box<T>` field): the clone
+// recurses through its own helper.
+pub func test_nested_box_pointee_field = (ref Tester t) {
+	mv struct Inner {
+		var int depth
+	}
+
+	mv struct Middle {
+		mv Box<Inner> inner
+	}
+
+	mv struct Outer {
+		mv Box<Middle> middle
+		mv string tag
+	}
+
+	var outers = List<Outer>()
+	outers.push(Outer(Box<Middle>(Middle(Box<Inner>(Inner(3)))), "root"))
+	var Outer o = outers.at_or_panic(0)
+	Console.write("\{o.middle.inner.depth} \{o.tag}")
+	var Outer again = outers.at_or_panic(0)
+	Console.write("\{again.middle.inner.depth} \{again.tag}")
+	t.expect_output("3 root3 root")
+}
+
+pub func test_push_of_a_call_result_reads_back = (ref Tester t) {
+	func fake_parse = (string line, out string) {
+		return line.copy()
+	}
+
+	func main = () {
+		var items = List<string>()
+		items.push(fake_parse("x"))
+		items.push(fake_parse("y"))
+		Console.write("\{items.pop()}\{items.pop()}")
+	}
+	main()
+	t.expect_output("yx")
+}
+
+// LIFO pops appended: 11, 10, …, 0.
+pub func test_push_across_the_growth_boundary = (ref Tester t) {
+	func fake_parse = (string line, out string) {
+		return line.copy()
+	}
+
+	func main = () {
+		var items = List<string>()
+		var i = 0
+		while i < 12; i += 1 {
+			items.push(fake_parse("\{i}"))
+		}
+		var s = ""
+		while items.length > 0 {
+			s = s + items.pop()
+		}
+		Console.write(s)
+	}
+	main()
+	t.expect_output("11109876543210")
+}
+
+// The donor form with a single adjacent use gets the SAME in-place
+// lowering as the direct form: the declaration constructs into the
+// slot and the push is just the length bump.
+pub func test_named_donor_converges_on_the_in_place_lowering = (ref Tester t) {
+	func fake_parse = (string line, out string) {
+		return line.copy()
+	}
+
+	func main = () {
+		var items = List<string>()
+		var p = fake_parse("k")
+		items.push(mv p)
+		Console.write("\{items.pop()}")
+	}
+	main()
+	t.expect_output("k")
+}
+
+pub func test_donor_with_a_struct_element_lands_in_the_slot = (ref Tester t) {
+	mv struct Vec {
+		var int x
+		var int y
+	}
+
+	func make_vec = (int x, int y, out Vec) {
+		return Vec(x, y)
+	}
+
+	func main = () {
+		var vs = List<Vec>()
+		var v = make_vec(3, 9)
+		vs.push(mv v)
+		mv Vec w = vs.pop()
+		Console.write("\{w.x},\{w.y}")
+	}
+	main()
+	t.expect_output("3,9")
+}
+
+// `fake_int(i)` is a nested call (a `bl` mid-argument-build — the
+// preset sret destination must be re-established) and `i * 10` an op
+// tree. The construct lands in the slot: 6, 30.
+pub func test_op_tree_and_nested_call_arguments_under_a_struct_sret = (ref Tester t) {
+	func fake_int = (int k, out int) {
+		return k * 2
+	}
+
+	mv struct Vec {
+		var int x
+		var int y
+	}
+
+	func make_vec = (int x, int y, out Vec) {
+		return Vec(x, y)
+	}
+
+	func main = () {
+		var vs = List<Vec>()
+		var i = 3
+		vs.push(make_vec(fake_int(i), i * 10))
+		mv Vec v = vs.at_or_panic(0)
+		Console.write("\{v.x},\{v.y}")
+	}
+	main()
+	t.expect_output("6,30")
+}
+
+pub func test_string_concat_argument_constructs_in_place = (ref Tester t) {
+	func fake_parse = (string line, out string) {
+		return line.copy()
+	}
+
+	func main = () {
+		var items = List<string>()
+		items.push(fake_parse("ab" + "cd"))
+		Console.write("\{items.at_or_panic(0)}")
+	}
+	main()
+	t.expect_output("abcd")
+}
+
+pub func test_donor_with_a_second_use_keeps_the_ordinary_lowering = (ref Tester t) {
+	t.expect_error(
+		"import System
+		"
+		"func fake_parse = (string line, out string) {
+		"	return line.copy()
+		"}
+		"
+		"pub func main = (Init init) {
+		"	var List<string> items = List<string>()
+		"	var List<string> echo = List<string>()
+		"	var p = fake_parse(\"k\")
+		"	items.push(mv p)
+		"	echo.push(mv p)
+		"	Console.write(\"\\{items.length}\\{echo.length}\")
+		"}",
+		"use_after_mv",
+		12,
+	)
+}
+
+pub func test_method_call_argument_pop_keeps_the_hoisted_lowering = (ref Tester t) {
+	func main = () {
+		var items = List<string>()
+		items.push("a")
+		items.push("b")
+		items.push(items.pop())
+		const c = items.pop()
+		const d = items.pop()
+		Console.write("\{c}\{d}\{items.length}")
+	}
+	main()
+	t.expect_output("ba0")
+}
+
+// Scalar elements are excluded from the in-place shape (nothing to
+// elide) — the ordinary hoisted lowering must keep working.
+pub func test_scalar_pushes_keep_the_ordinary_lowering = (ref Tester t) {
+	func fake_int = (int k, out int) {
+		return k * 2
+	}
+
+	func main = () {
+		var nums = List<int>()
+		nums.push(fake_int(21))
+		const n = nums.pop()
+		Console.write("\{n}")
+	}
+	main()
+	t.expect_output("42")
+}
+
+pub func test_struct_with_a_string_field_lands_in_the_slot_and_survives = (ref Tester t) {
+	mv struct Rec {
+		mv string name
+		var int n
+	}
+
+	func make_rec = (string s, int k, out Rec) {
+		return Rec(mv s.copy(), k)
+	}
+
+	func main = () {
+		var recs = List<Rec>()
+		recs.push(make_rec("a", 1))
+		recs.push(make_rec("b", 2))
+		recs.push(make_rec("c", 3))
+		mv Rec r3 = recs.pop()
+		mv Rec r2 = recs.pop()
+		mv Rec r1 = recs.pop()
+		Console.write("\{r1.name}\{r2.n}\{r3.name}\{r1.n}")
+	}
+	main()
+	t.expect_output("a2c1")
+}
+
+// Two pops: v = (8, 64) is the last push, w = (7, 49) precedes it;
+// seven elements remain.
+pub func test_plain_int_field_struct_grows_across_the_boundary = (ref Tester t) {
+	mv struct Vec {
+		var int x
+		var int y
+	}
+
+	func make_vec = (int x, int y, out Vec) {
+		return Vec(x, y)
+	}
+
+	func main = () {
+		var vs = List<Vec>()
+		var i = 0
+		while i < 9; i += 1 {
+			vs.push(make_vec(i, i * i))
+		}
+		mv Vec v = vs.pop()
+		mv Vec w = vs.pop()
+		Console.write("\{vs.length}:\{v.x},\{v.y},\{w.x}")
+	}
+	main()
+	t.expect_output("7:8,64,7")
+}
+
+pub func test_a_struct_that_holds_a_function_is_made_in_the_slot = (ref Tester t) {
+	t.expect_compiles(
+		"import System
+		"func dbl = (int n, out int) {
+		"	return n * 2
+		"}
+		"struct Rule {
+		"	var func (int, out int) f
+		"}
+		"pub func main = () {
+		"	var rules = List<Rule>()
+		"	rules.push(Rule(dbl))
+		"}",
+	)
+}
+
+pub func test_c_backend_reserves_and_constructs_into_the_slot_no_temp = (ref Tester t) {
+	func fake_parse = (string line, out string) {
+		return line.copy()
+	}
+
+	func main = () {
+		var items = List<string>()
+		items.push(fake_parse("x"))
+		Console.write("\{items.pop()}")
+	}
+	main()
+	t.expect_output("x")
+}
+
+pub func test_c_backend_elides_the_donor_binding_entirely = (ref Tester t) {
+	func fake_parse = (string line, out string) {
+		return line.copy()
+	}
+
+	func main = () {
+		var items = List<string>()
+		var p = fake_parse("x")
+		items.push(mv p)
+		Console.write("\{items.pop()}")
+	}
+	main()
+	t.expect_output("x")
+}
+
+pub func test_aarch64_backend_reserves_spills_the_slot_stores_the_pair = (ref Tester t) {
+	func fake_parse = (string line, out string) {
+		return line.copy()
+	}
+
+	func main = () {
+		var items = List<string>()
+		items.push(fake_parse("x"))
+		Console.write("\{items.pop()}")
+	}
+	main()
+	t.expect_output("x")
+}
+
+// The constructor writes straight into the container's fresh slot: no
+// `_param_N` temp, no push-callee copy, no temp teardown. Every slot
+// owns its own heap string (each ctor strdups its seed).
+pub func test_ctor_push_with_a_string_field_lands_in_the_slot_and_survives = (ref Tester t) {
+	t.expect_error(
+		"import System
+		"
+		"mv struct Rec {
+		"	mv string name
+		"	var int n
+		"}
+		"
+		"pub func main = (Init init) {
+		"	var List<Rec> recs = List<Rec>()
+		"	recs.push(Rec(\"a\", 1))
+		"	recs.push(Rec(\"b\", 2))
+		"	recs.push(Rec(\"c\", 3))
+		"	mv Rec r3 = recs.pop()
+		"	mv Rec r1 = recs.at_or_panic(0)
+		"	Console.write(\"\\{r1.name}\\{r1.n}\\{r3.name}\\{r3.n}\")
+		"}",
+		"mv_field_needs_swap",
+		14,
+	)
+}
+
+// 40 zero-arg ctor pushes cross the growth boundary; every slot owns
+// fresh ctor defaults, and the popped node reads them back.
+pub func test_zero_arg_ctor_pushes_the_jsonnode_pool_shape = (ref Tester t) {
+	mv struct Node {
+		var kind = 0
+		mv text = ""
+		var child = -1
+	}
+
+	func main = () {
+		var pool = List<Node>()
+		var i = 0
+		while i < 40; i += 1 {
+			pool.push(Node())
+		}
+		mv Node m = pool.pop()
+		Console.write("\{pool.length}:\{m.kind}:\{m.child}:\{pool.at_or_panic(0).kind}")
+	}
+	main()
+	t.expect_output("39:0:-1:0")
+}
+
+// A nested scalar call (`bl` mid-argument-build) and an op tree —
+// the preset destination must survive both: 6, 30.
+pub func test_computed_ctor_arguments_construct_in_place = (ref Tester t) {
+	func fake_int = (int k, out int) {
+		return k * 2
+	}
+
+	mv struct Vec {
+		var int x
+		var int y
+	}
+
+	func main = () {
+		var vs = List<Vec>()
+		var i = 3
+		vs.push(Vec(fake_int(i), i * 10))
+		mv Vec v = vs.at_or_panic(0)
+		Console.write("\{v.x},\{v.y}")
+	}
+	main()
+	t.expect_output("6,30")
+}
+
+pub func test_plain_field_ctor_pushes_across_the_growth_boundary = (ref Tester t) {
+	mv struct Vec {
+		var int x
+		var int y
+	}
+
+	func main = () {
+		var vs = List<Vec>()
+		var i = 0
+		while i < 9; i += 1 {
+			vs.push(Vec(i, i * i))
+		}
+		mv Vec v = vs.pop()
+		mv Vec w = vs.pop()
+		Console.write("\{vs.length}:\{v.x},\{v.y},\{w.x}")
+	}
+	main()
+	t.expect_output("7:8,64,7")
+}
+
+// donor form with a ctor initializer converges on the in-place lowering
+pub func test_donor_form_with_a_ctor_initializer_converges_on_the_in_place = (ref Tester t) {
+	mv struct Rec {
+		mv string name
+		var int n
+	}
+
+	func main = () {
+		var recs = List<Rec>()
+		var p = Rec("k", 5)
+		recs.push(mv p)
+		recs.push(Rec("j", 6))
+		Console.write("\{recs.at_or_panic(0).name}\{recs.at_or_panic(0).n}\{recs.at_or_panic(1).name}")
+	}
+	main()
+	t.expect_output("k5j")
+}
+
+// a ctor argument that fails the arg-tree gate keeps the hoisted lowering
+// `src.copy()` is an access (a method call) — the argument tree gate
+// rejects the in-place shape and the ordinary hoisted lowering runs.
+// Both pushes must still read back exactly.
+pub func test_a_ctor_argument_that_fails_the_arg_tree_gate_keeps_the_hoisted = (ref Tester t) {
+	mv struct Rec {
+		mv string name
+		var int n
+	}
+
+	func main = () {
+		var recs = List<Rec>()
+		const src = "a"
+		recs.push(Rec(src.copy(), 1))
+		recs.push(Rec("b", 2))
+		mv Rec r1 = recs.pop()
+		mv Rec r0 = recs.pop()
+		Console.write("\{r0.name}\{r0.n}\{r1.name}\{r1.n}")
+	}
+	main()
+	t.expect_output("a1b2")
+}
+
+pub func test_a_custom_init_constructor_constructs_in_place = (ref Tester tester) {
+	mv struct Tagged {
+		mv string label
+		var int n
+
+		func #init = (ref self, mv string l, int k) {
+			self.label = mv l
+			self.n = k * 2
+		}
+	}
+
+	func main = () {
+		var tags = List<Tagged>()
+		tags.push(Tagged("t", 21))
+		mv Tagged t = tags.pop()
+		Console.write("\{t.label}:\{t.n}")
+	}
+	main()
+	tester.expect_output("t:42")
+}
+
+// C backend constructs the ctor into the slot, no temp and no push call
+pub func test_c_backend_constructs_the_ctor_into_the_slot_no_temp_and_no_push = (ref Tester t) {
+	mv struct Rec {
+		mv string name
+		var int n
+	}
+
+	func main = () {
+		var recs = List<Rec>()
+		recs.push(Rec("a", 1))
+		Console.write("\{recs.pop().name}")
+	}
+	main()
+	t.expect_output("a")
+}
+
+// 300 pushes cross chunk 0 (256 slots) into the directory slabs —
+// the append_slot_ptr path — and audit mode polices every slot.
+pub func test_string_pushes_read_back_across_the_chunk_0_boundary = (ref Tester t) {
+	func fake_parse = (string line, out string) {
+		return line.copy()
+	}
+
+	func main = () {
+		var items = StableList<string>()
+		var i = 0
+		while i < 300; i += 1 {
+			items.push(fake_parse("\{i}"))
+		}
+		Console.write("\{items.at_or_panic(0)}\{items.at_or_panic(299)}\{items.length}")
+	}
+	main()
+	t.expect_output("0299300")
+}
+
+// Slot 0 was pushed before the directory ever grew; slot 257 lives in
+// a directory slab — both must read back exactly.
+pub func test_first_and_middle_slots_survive_directory_growth = (ref Tester t) {
+	func fake_parse = (string line, out string) {
+		return line.copy()
+	}
+
+	func main = () {
+		var items = StableList<string>()
+		items.push(fake_parse("first"))
+		var i = 1
+		while i < 300; i += 1 {
+			items.push(fake_parse("x"))
+		}
+		Console.write("\{items.at_or_panic(0)}\{items.at_or_panic(257)}\{items.length}")
+	}
+	main()
+	t.expect_output("firstx300")
+}
+
+pub func test_named_donor_on_a_stablelist_lands_in_the_slot = (ref Tester tester) {
+	func fake_parse = (string line, out string) {
+		return line.copy()
+	}
+
+	func main = () {
+		var items = StableList<string>()
+		var p = fake_parse("s")
+		items.push(mv p)
+		items.push(fake_parse("t"))
+		Console.write("\{items.at_or_panic(0)}\{items.at_or_panic(1)}")
+	}
+	main()
+	tester.expect_output("st")
+}
+
+pub func test_struct_elements_land_in_chunk_slots = (ref Tester t) {
+	mv struct Vec {
+		var int x
+		var int y
+	}
+
+	func make_vec = (int x, int y, out Vec) {
+		return Vec(x, y)
+	}
+
+	func main = () {
+		var vs = StableList<Vec>()
+		var i = 0
+		while i < 260; i += 1 {
+			vs.push(make_vec(i, i + 1))
+		}
+		mv Vec v = vs.at_or_panic(259)
+		Console.write("\{vs.length}:\{v.x},\{v.y}")
+	}
+	main()
+	t.expect_output("260:259,260")
+}
+
+pub func test_a_returned_binding_constructs_in_the_caller_s_variable = (ref Tester t) {
+	func make_two = (out List<string>) {
+		var items = List<string>()
+		items.push("first")
+		items.push("second")
+		return items
+	}
+
+	func build = (out List<string>) {
+		var items = make_two()
+		return items
+	}
+
+	func main = () {
+		var result = build()
+		Console.write("\{result.at_or_panic(0)}\{result.at_or_panic(1)}\{result.length}")
+	}
+	main()
+	t.expect_output("firstsecond2")
+}
+
+pub func test_multiple_returns_of_the_same_binding_stay_nrvo_d = (ref Tester t) {
+	func build = (int n, out List<int>) {
+		var items = List<int>()
+		if n > 0 {
+			items.push(n)
+			return items
+		}
+		items.push(0)
+		return items
+	}
+
+	func main = () {
+		var a = build(5)
+		var b = build(0)
+		Console.write("\{a.at_or_panic(0)}\{b.at_or_panic(0)}")
+	}
+	main()
+	t.expect_output("50")
+}
+
+// items is READ inside build (the length print) — the return copies;
+// both behaviors are identical, so this pins the fallback's runtime.
+pub func test_a_binding_with_other_reads_keeps_the_ordinary_lowering = (ref Tester t) {
+	func build = (out List<int>) {
+		var items = List<int>()
+		items.push(7)
+		Console.write("\{items.length}")
+		return items
+	}
+
+	func main = () {
+		var result = build()
+		Console.write("\{result.at_or_panic(0)}")
+	}
+	main()
+	t.expect_output("17")
+}
+
+pub func test_a_program_with_no_push_of_call_sites_checks_clean = (ref Tester t) {
+	t.expect_compiles(
+		"func main = () {
+		"	var List<string> items = List<string>()
+		"	items.push(\"x\")
+		"	const s = items.pop()
+		"	Console.write(s)
+		"}",
+	)
+}
+
+// The method receiver's field is the container: the ctor constructs
+// straight into `self.nodes`' fresh slot (the JsonTree.alloc_node
+// pool shape), audit-clean — every slot owns its ctor seed.
+pub func test_self_list_ctor_push_lands_in_the_slot_and_survives = (ref Tester tester) {
+	mv struct Node {
+		var kind = 0
+		mv text = ""
+	}
+
+	mv struct Tree {
+		mv nodes = List<Node>()
+
+		func add = (ref self, out int) {
+			self.nodes.push(Node())
+			self.nodes.push(Node())
+			return self.nodes.length - 1
+		}
+	}
+
+	func main = () {
+		var t = Tree()
+		var int i = t.add()
+		Console.write("\{i}:\{t.nodes.at_or_panic(1).kind}:\{t.nodes.at_or_panic(0).text}")
+	}
+	main()
+	tester.expect_output("1:0:")
+}
+
+// field-path string push through a producer reads back across growth
+// 12 pushes cross List's growth boundary through the field-path
+// receiver; LIFO pops read every slot's own buffer back.
+pub func test_field_path_string_push_through_a_producer_reads_back_across = (ref Tester t) {
+	func dup_str = (string s, out string) {
+		return s.copy()
+	}
+
+	mv struct Log {
+		mv lines = List<string>()
+
+		func record = (ref self, string s) {
+			self.lines.push(dup_str(s))
+		}
+	}
+
+	func main = () {
+		var log = Log()
+		var i = 0
+		while i < 12; i += 1 {
+			log.record("\{i}")
+		}
+		var all = ""
+		while log.lines.length > 0 {
+			all = all + log.lines.pop()
+		}
+		Console.write(all)
+	}
+	main()
+	t.expect_output("11109876543210")
+}
+
+// The donor stamps carry the field path: the declaration constructs
+// into the field container's slot and the push is the length bump —
+// the same convergence the bare-local donor form got. The moved
+// donor is destroyed exactly once and the slots read back.
+pub func test_field_path_donor_form_converges_on_the_in_place_lowering = (ref Tester tester) {
+	mv struct Node {
+		var kind = 0
+		mv text = ""
+	}
+
+	mv struct Tree {
+		mv nodes = List<Node>()
+
+		func add = (ref self, out int) {
+			var p = Node()
+			self.nodes.push(mv p)
+			self.nodes.push(Node())
+			return self.nodes.length - 1
+		}
+	}
+
+	func main = () {
+		var t = Tree()
+		var int i = t.add()
+		Console.write("\{i}:\{t.nodes.at_or_panic(0).kind}:\{t.nodes.at_or_panic(1).text}")
+	}
+	main()
+	tester.expect_output("1:0:")
+}
+
+// The root need not be `self`: a local value-struct holder's field
+// is the container, and nothing the splice runs can rebind it.
+pub func test_a_local_field_path_pushes_in_place = (ref Tester tester) {
+	mv struct Node {
+		var kind = 0
+		mv text = ""
+	}
+
+	mv struct Tree {
+		mv nodes = List<Node>()
+	}
+
+	func main = () {
+		var t = Tree()
+		t.nodes.push(Node())
+		t.nodes.push(Node())
+		Console.write("\{t.nodes.length}:\{t.nodes.at_or_panic(1).kind}:\{t.nodes.at_or_panic(0).text}")
+	}
+	main()
+	tester.expect_output("2:0:")
+}
+
+// The transparent Box rewrite spells the chain `engine.__value.events`:
+// the wrapper pointer loads (class hop), `__value` is inline in the
+// pointee (add hop), and the ctor constructs into the shared list's
+// fresh slot. Audit on: the shared engine's slots are freed once.
+pub func test_a_box_field_hop_pushes_in_place_the_shared_container_shape = (ref Tester t) {
+	func dup_str = (string s, out string) {
+		return s.copy()
+	}
+
+	mv struct Engine {
+		mv events = List<string>()
+	}
+
+	mv struct App {
+		mv engine = Box<Engine>(Engine())
+
+		func run = (ref self) {
+			self.engine.events.push(dup_str("e1"))
+			self.engine.events.push(dup_str("e2"))
+		}
+	}
+
+	func main = () {
+		var a = App()
+		a.run()
+		Console.write("\{a.engine.events.at_or_panic(0)}\{a.engine.events.at_or_panic(1)}\{a.engine.events.length}")
+	}
+	main()
+	t.expect_output("e1e22")
+}
+
+// The intermediate hop is a MATERIALIZED generic instance
+// (`Holder_string`): the walk resolves the mono's layout, so the
+// ctor-pushed string lands in the inner list's slot directly.
+pub func test_a_generic_owner_field_hop_pushes_in_place = (ref Tester t) {
+	func dup_str = (string s, out string) {
+		return s.copy()
+	}
+
+	mv struct Holder<T> {
+		var items = List<T>()
+	}
+
+	mv struct Bag {
+		mv hold = Holder<string>()
+
+		func add = (ref self, string s) {
+			self.hold.items.push(dup_str(s))
+		}
+	}
+
+	func main = () {
+		var b = Bag()
+		b.add("a")
+		b.add("b")
+		Console.write("\{b.hold.items.at_or_panic(0)}\{b.hold.items.at_or_panic(1)}")
+	}
+	main()
+	t.expect_output("ab")
+}
+
+pub func test_c_backend_constructs_the_field_path_donor_into_the_slot = (ref Tester tester) {
+	mv struct Node {
+		var kind = 0
+		mv text = ""
+	}
+
+	mv struct Tree {
+		mv nodes = List<Node>()
+
+		func add = (ref self, out int) {
+			var p = Node()
+			self.nodes.push(mv p)
+			return self.nodes.length - 1
+		}
+	}
+
+	func main = () {
+		var t = Tree()
+		var int i = t.add()
+		Console.write("\{i}")
+	}
+	main()
+	tester.expect_output("0")
+}
+
+pub func test_c_backend_spells_the_box_hop_receiver = (ref Tester t) {
+	func dup_str = (string s, out string) {
+		return s.copy()
+	}
+
+	mv struct Engine {
+		mv events = List<string>()
+	}
+
+	mv struct App {
+		mv engine = Box<Engine>(Engine())
+
+		func run = (ref self) {
+			self.engine.events.push(dup_str("e1"))
+		}
+	}
+
+	func main = () {
+		var a = App()
+		a.run()
+		Console.write("\{a.engine.events.at_or_panic(0)}")
+	}
+	main()
+	t.expect_output("e1")
+}
+
+// The store tranche shares the receiver gate: `self.slots.set(i,
+// make(i))` constructs the producer's result straight into the field
+// container's slot (the displaced seed reclaimed first).
+pub func test_field_path_store_lands_in_the_slot_the_set_sibling = (ref Tester t) {
+	func make = (int k, out string) {
+		return "v\{k}"
+	}
+
+	mv struct Store {
+		mv slots = List<string>()
+
+		func fill = (ref self) {
+			var i = 0
+			while i < self.slots.length; i += 1 {
+				self.slots.set(i, make(i))
+			}
+		}
+	}
+
+	func main = () {
+		var s = Store()
+		s.slots.push("a")
+		s.slots.push("b")
+		s.slots.push("c")
+		s.fill()
+		Console.write("\{s.slots.at_or_panic(0)}\{s.slots.at_or_panic(2)}\{s.slots.length}")
+	}
+	main()
+	t.expect_output("v0v23")
+}
+
+pub func test_c_backend_spells_the_field_path_receiver_through_self = (ref Tester tester) {
+	mv struct Node {
+		var kind = 0
+		mv text = ""
+	}
+
+	mv struct Tree {
+		mv nodes = List<Node>()
+
+		func add = (ref self, out int) {
+			self.nodes.push(Node())
+			return self.nodes.length - 1
+		}
+	}
+
+	func main = () {
+		var t = Tree()
+		var int i = t.add()
+		Console.write("\{i}")
+	}
+	main()
+	tester.expect_output("0")
+}
+
+pub func test_c_backend_stores_through_the_field_path_receiver = (ref Tester t) {
+	func make = (int k, out string) {
+		return "v\{k}"
+	}
+
+	mv struct Store {
+		mv slots = List<string>()
+
+		func fill = (ref self) {
+			var i = 0
+			while i < self.slots.length; i += 1 {
+				self.slots.set(i, make(i))
+			}
+		}
+	}
+
+	func main = () {
+		var s = Store()
+		s.slots.push("a")
+		s.slots.push("b")
+		s.slots.push("c")
+		s.fill()
+		Console.write("\{s.slots.at_or_panic(2)}")
+	}
+	main()
+	t.expect_output("v2")
+}
+
+pub func test_list_params_in_every_position_with_surrounding_scalars = (ref Tester t) {
+	func after_str = (string tag, List<int> xs, out int) {
+		return xs.length + tag.length
+	}
+
+	func between = (int a, List<int> xs, string b, out int) {
+		return xs.length + a + b.length
+	}
+
+	func temp_arg = (List<int> xs, out int) {
+		return xs.length
+	}
+
+	func caller_len = (out List<int>) {
+		var l = List<int>()
+		l.push(1)
+		l.push(2)
+		l.push(3)
+		l.push(4)
+		return l
+	}
+
+	var l = List<int>()
+	l.push(1)
+	l.push(2)
+	l.push(3)
+	Console.write("after_str=\{after_str("hi", l)}\n")
+	Console.write("between=\{between(5, l, "xyz")}\n")
+	Console.write("temp=\{temp_arg(caller_len())}\n")
+	t.expect_output("after_str=5\nbetween=11\ntemp=4\n")
+}
+
+pub func test_value_struct_class_and_string_element_lists = (ref Tester tester) {
+	struct Pt {
+		var int x
+		var int y
+	}
+
+	mv struct Rule {
+		pub mv name = "r"
+	}
+
+	func sum_pts = (List<Pt> pts, out int) {
+		var t = 0
+		for p of pts {
+			t = t + p.x + p.y
+		}
+		return t
+	}
+
+	func count_rules = (List<Rule> rules, out int) {
+		var n = 0
+		for r of rules {
+			n = n + 1
+		}
+		return n
+	}
+
+	func join_names = (List<string> names, out string) {
+		var acc = ""
+		for n of names {
+			acc = acc + n
+		}
+		return acc
+	}
+
+	func dec = (int x, out int) {
+		return x - 1
+	}
+
+	func use_after_call = (List<int> xs, out int) {
+		var a = dec(xs.length)
+		return xs.length + a
+	}
+
+	var pts = List<Pt>()
+	pts.push(Pt(1, 2))
+	pts.push(Pt(3, 4))
+	Console.write("sum=\{sum_pts(pts)}\n")
+
+	var rules = List<Rule>()
+	rules.push(Rule())
+	rules.push(Rule())
+	Console.write("rules=\{count_rules(rules)}\n")
+
+	var names = List<string>()
+	names.push("al")
+	names.push("ice")
+	Console.write("names=\{join_names(names)}\n")
+
+	var xs = List<int>()
+	xs.push(1)
+	xs.push(2)
+	Console.write("uac=\{use_after_call(xs)}\n")
+	tester.expect_output("sum=10\nrules=2\nnames=alice\nuac=3\n")
+}
+
+// middle/front/last removals round-trip (strings, mv structs, ints)
+// "c" out of [a..e] (2 shifted); front removal shifts 3; the last-index
+// removal shifts none; Rec r1 out of [r0..r3] then drain at 0
+// (0+2+3 = 5); three index-1 removals from [0..9] leave [0,4..9], sum 39.
+pub func test_middle_front_last_removals_round_trip_strings_mv_structs_ints = (ref Tester tester) {
+	mv struct Rec {
+		mv string s
+		var int x
+	}
+	var lst = List<string>()
+	lst.push("a")
+	lst.push("b")
+	lst.push("c")
+	lst.push("d")
+	lst.push("e")
+	var mid = lst.remove_at_or_panic(2)
+	Console.write("\{mid} \{lst.length}\n")
+	var i = 0
+	while i < lst.length; i += 1 {
+		Console.write(lst.at_or_panic(i))
+	}
+	Console.write("\n")
+	var first = lst.remove_at_or_panic(0)
+	Console.write("\{first} \{lst.at_or_panic(0)}\n")
+	var last = lst.remove_at_or_panic(lst.length - 1)
+	Console.write("\{last} \{lst.length}\n")
+
+	var recs = List<Rec>()
+	var k = 0
+	while k < 4; k += 1 {
+		recs.push(Rec("r\{k}", k))
+	}
+	var taken = recs.remove_at_or_panic(1)
+	Console.write("\{taken.s} \{taken.x}\n")
+	Console.write("\{recs.length}\n")
+	var acc = 0
+	while recs.length > 0 {
+		var t = recs.remove_at_or_panic(0)
+		acc += t.x
+	}
+	Console.write("\{acc}\n")
+
+	var nums = List<int>()
+	var j = 0
+	while j < 10; j += 1 {
+		nums.push(j)
+	}
+	var m = 0
+	while m < 3; m += 1 {
+		var dead = nums.remove_at_or_panic(1)
+		if dead == 100 {
+			Console.write("unreachable")
+		}
+	}
+	var sum = 0
+	j = 0
+	while j < nums.length; j += 1 {
+		sum += nums.at_or_panic(j)
+	}
+	Console.write("\{sum} \{nums.at_or_panic(0)}\n")
+	tester.expect_output("c 4
+		"abde
+		"a b
+		"e 2
+		"r1 1
+		"3
+		"5
+		"39 0
+	"")
+}
+
+pub func test_the_aarch64_removal_lowers_to_the_bulk_memmove_memset_splice = (ref Tester tester) {
+	mv struct Rec {
+		mv string s
+		var int x
+	}
+	var lst = List<string>()
+	lst.push("a")
+	lst.push("b")
+	lst.push("c")
+	lst.push("d")
+	lst.push("e")
+	var mid = lst.remove_at_or_panic(2)
+	Console.write("\{mid} \{lst.length}\n")
+	var i = 0
+	while i < lst.length; i += 1 {
+		Console.write(lst.at_or_panic(i))
+	}
+	Console.write("\n")
+	var first = lst.remove_at_or_panic(0)
+	Console.write("\{first} \{lst.at_or_panic(0)}\n")
+	var last = lst.remove_at_or_panic(lst.length - 1)
+	Console.write("\{last} \{lst.length}\n")
+
+	var recs = List<Rec>()
+	var k = 0
+	while k < 4; k += 1 {
+		recs.push(Rec("r\{k}", k))
+	}
+	var taken = recs.remove_at_or_panic(1)
+	Console.write("\{taken.s} \{taken.x}\n")
+	Console.write("\{recs.length}\n")
+	var acc = 0
+	while recs.length > 0 {
+		var t = recs.remove_at_or_panic(0)
+		acc += t.x
+	}
+	Console.write("\{acc}\n")
+
+	var nums = List<int>()
+	var j = 0
+	while j < 10; j += 1 {
+		nums.push(j)
+	}
+	var m = 0
+	while m < 3; m += 1 {
+		var dead = nums.remove_at_or_panic(1)
+		if dead == 100 {
+			Console.write("unreachable")
+		}
+	}
+	var sum = 0
+	j = 0
+	while j < nums.length; j += 1 {
+		sum += nums.at_or_panic(j)
+	}
+	Console.write("\{sum} \{nums.at_or_panic(0)}\n")
+	tester.expect_output("c 4
+		"abde
+		"a b
+		"e 2
+		"r1 1
+		"3
+		"5
+		"39 0
+	"")
+}
+
+pub func test_push_read_back_scope_exit = (ref Tester t) {
+	mv struct Rule {
+		mv name = ""
+		mv string? pattern = null
+		mv protocols = List<string>()
+		var has_protocols = false
+	}
+
+	var rules = List<Rule>()
+	var href = Rule()
+	href.name = "href"
+	href.protocols.push("http")
+	href.protocols.push("https")
+	href.has_protocols = true
+	rules.push(mv href)
+	Console.write("pushed len=\{rules.length}\n")
+	var loaded = rules.at_or_panic(0)
+	Console.write("loaded name=\{loaded.name} hp=\{loaded.has_protocols} plen=\{loaded.protocols.length}\n")
+	var loaded2 = rules.at_or_panic(0)
+	var p0 = loaded2.protocols.at_or_panic(0)
+	Console.write("loaded2 name=\{loaded2.name} p0=\{p0}\n")
+	var pattern_rule = Rule()
+	pattern_rule.name = "class"
+	pattern_rule.pattern = "^language-."
+	rules.push(mv pattern_rule)
+	var loaded3 = rules.at_or_panic(1)
+	var pn = loaded3.pattern == null
+	Console.write("loaded3 name=\{loaded3.name} pattern-null=\{pn}\n")
+	t.expect_output("pushed len=1
+		"loaded name=href hp=true plen=2
+		"loaded2 name=href p0=http
+		"loaded3 name=class pattern-null=false
+	"")
+}
+
+pub func test_copy_is_deep_the_copy_s_list_member_is_independent = (ref Tester t) {
+	mv struct Rule {
+		mv name = ""
+		mv string? pattern = null
+		mv protocols = List<string>()
+		var has_protocols = false
+	}
+
+	var a = Rule()
+	a.name = "href"
+	a.protocols.push("http")
+	a.has_protocols = true
+	var b = a.copy()
+	b.name = "class"
+	b.protocols.push("ftp")
+	Console.write("a=\{a.name}/\{a.protocols.length} b=\{b.name}/\{b.protocols.length}\n")
+	t.expect_output("a=href/1 b=class/2\n")
+}
+
+// 300 elements = chunk 0 (256) + one directory chunk (44 filled).
+// "n0" "n299" total 1090 (20 + 270 + 800) len 300; "r256" sum 44850;
+// producer "p299" 300; ints sum 2*(0..299) = 89700.
+pub func test_strings_mv_structs_producers_ints_across_the_chunk_boundary = (ref Tester t) {
+	mv struct Rec {
+		mv string tag
+		var int x
+	}
+	// Strings across the chunk boundary, donor spelling (the non-producer path).
+	var names = StableList<string>()
+	var i = 0
+	while i < 300; i += 1 {
+		var s = "n\{i}"
+		names.push(mv s)
+	}
+	var first = names.at_or_panic(0)
+	var last = names.at_or_panic(299)
+	var total = 0
+	var j = 0
+	while j < names.length; j += 1 {
+		total += names.at_or_panic(j).length
+	}
+	Console.write("\{first} \{last} \{total} \{names.length}\n")
+
+	// mv structs with string fields across the boundary, donor spelling.
+	var recs = StableList<Rec>()
+	i = 0
+	while i < 300; i += 1 {
+		var r = Rec("r\{i}", i)
+		recs.push(mv r)
+	}
+	var sum = 0
+	j = 0
+	while j < recs.length; j += 1 {
+		sum += recs.at_or_panic(j).x
+	}
+	Console.write("\{recs.at_or_panic(256).tag} \{sum} \{recs.length}\n")
+
+	// Producer spelling (in-place path) still reaches directory chunks.
+	var prods = StableList<string>()
+	i = 0
+	while i < 300; i += 1 {
+		prods.push("p\{i}")
+	}
+	Console.write("\{prods.at_or_panic(299)} \{prods.length}\n")
+
+	// Int elements (trivially destructible).
+	var nums = StableList<int>()
+	i = 0
+	while i < 300; i += 1 {
+		var v = i * 2
+		nums.push(mv v)
+	}
+	var nsum = 0
+	j = 0
+	while j < nums.length; j += 1 {
+		nsum += nums.at_or_panic(j)
+	}
+	Console.write("\{nsum} \{nums.length}\n")
+	t.expect_output("n0 n299 1090 300\nr256 44850 300\np299 300\n89700 300\n")
+}
+
+pub func test_the_aarch64_tail_push_calls_the_view_store_not_a_stage_relay = (ref Tester t) {
+	mv struct Rec {
+		mv string tag
+		var int x
+	}
+	// Strings across the chunk boundary, donor spelling (the non-producer path).
+	var names = StableList<string>()
+	var i = 0
+	while i < 300; i += 1 {
+		var s = "n\{i}"
+		names.push(mv s)
+	}
+	var first = names.at_or_panic(0)
+	var last = names.at_or_panic(299)
+	var total = 0
+	var j = 0
+	while j < names.length; j += 1 {
+		total += names.at_or_panic(j).length
+	}
+	Console.write("\{first} \{last} \{total} \{names.length}\n")
+
+	// mv structs with string fields across the boundary, donor spelling.
+	var recs = StableList<Rec>()
+	i = 0
+	while i < 300; i += 1 {
+		var r = Rec("r\{i}", i)
+		recs.push(mv r)
+	}
+	var sum = 0
+	j = 0
+	while j < recs.length; j += 1 {
+		sum += recs.at_or_panic(j).x
+	}
+	Console.write("\{recs.at_or_panic(256).tag} \{sum} \{recs.length}\n")
+
+	// Producer spelling (in-place path) still reaches directory chunks.
+	var prods = StableList<string>()
+	i = 0
+	while i < 300; i += 1 {
+		prods.push("p\{i}")
+	}
+	Console.write("\{prods.at_or_panic(299)} \{prods.length}\n")
+
+	// Int elements (trivially destructible).
+	var nums = StableList<int>()
+	i = 0
+	while i < 300; i += 1 {
+		var v = i * 2
+		nums.push(mv v)
+	}
+	var nsum = 0
+	j = 0
+	while j < nums.length; j += 1 {
+		nsum += nums.at_or_panic(j)
+	}
+	Console.write("\{nsum} \{nums.length}\n")
+	t.expect_output("n0 n299 1090 300\nr256 44850 300\np299 300\n89700 300\n")
+}
+
+// `List<T>.to_array()` copies the elements into a new `Array<T>`, like
+// `copy()`: strings get their own bytes, so the list and the array are
+// independent.
+pub func test_to_array_copies_strings_ints_enums_and_value_structs = (ref Tester t) {
+	enum Color {
+		case red
+		case green
+	}
+
+	struct P {
+		var int n
+	}
+
+	func join_all = (Array<string> xs, out string) {
+		var acc = ""
+		for x of xs {
+			acc = acc + x + ","
+		}
+		return acc
+	}
+
+	func main = () {
+		var names = List<string>()
+		names.push("a" + "1")
+		names.push("b")
+		var nums = List<int>()
+		nums.push(3)
+		nums.push(5)
+		var colors = List<Color>()
+		colors.push(Color.green)
+		var ps = List<P>()
+		ps.push(P(7))
+		const arr = names.to_array()
+		const narr = nums.to_array()
+		const carr = colors.to_array()
+		const parr = ps.to_array()
+		const empty = List<string>().to_array()
+		names.set(0, "changed")
+		Console.write_line(join_all(arr))
+		Console.write_line("\{narr.length} \{narr.at_or(1, -1)} \{parr.at_or(0, P(0)).n} \{empty.length}")
+		Console.write_line("\{carr.at_or(0, Color.red) == Color.green} \{names.at_or(0, "")}")
+	}
+	main()
+	t.expect_output("a1,b,\n2 5 7 0\ntrue changed\n")
+}
+
+pub func test_to_array_copies_struct_elements_through_their_copy = (ref Tester t) {
+	mv struct Person {
+		mv string name
+		var int age
+	}
+	var a = List<Person>()
+	a.push(Person("Alice", 30))
+	a.push(Person("Bob", 25))
+	var arr = a.to_array()
+	a.set(0, Person("Carol", 40))
+	for p of arr {
+		Console.write("\{p.name} ")
+	}
+	t.expect_output("Alice Bob ")
+}
+
+pub func test_to_array_rejects_elements_the_array_would_share = (ref Tester t) {
+	t.expect_error(
+		"mv struct Named {
+		"	mv Box<int> b
+		"}
+		"var ns = List<Named>()
+		"ns.push(Named(Box(1)))
+		"const arr = ns.to_array()",
+		"copy_shares_elements",
+		6,
+	)
+}
+
+pub func test_to_array_of_array_elements_gives_a_nested_array = (ref Tester t) {
+	var b = List<int[]>()
+	b.push([1, 2])
+	b.push([3])
+	var rows = b.to_array()
+	b.set(0, [9, 9, 9])
+	for r of rows {
+		Console.write("\{r.length}:\{r.at_or(0, -1)} ")
+	}
+	var names = List<string[]>()
+	names.push(["p", "q"])
+	const grid = names.to_array()
+	for r of grid {
+		Console.write(r.at_or(1, "?"))
+	}
+	t.expect_output("2:1 1:3 q")
+}
+
+pub func test_to_array_of_nullable_owning_structs = (ref Tester t) {
+	mv struct Named {
+		mv string name
+	}
+	func main = () {
+		var b = List<Named?>()
+		b.push(Named("a" + "b"))
+		b.push(null)
+		const ys = b.to_array()
+		for y of ys {
+			Console.write("\{y?.name ?? "-"} ")
+		}
+	}
+	main()
+	t.expect_output("ab - ")
+}

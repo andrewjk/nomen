@@ -1,0 +1,1393 @@
+import System
+import System::Test
+
+type Least = int: self >= 0
+struct Pos {
+	var int i
+	var int j
+}
+struct Deep {
+	var Pos p: p.i >= 0
+}
+struct Span {
+	var int i: i >= 0
+	var int j: j >= i
+}
+mv struct Cursor {
+	mv List<int> xs
+	var int pos: pos >= 0 && pos <= xs.length = 0
+}
+func pop_ref = (ref List<int> xs, out: xs.length -= 1) {
+	var _ = xs.pop()
+}
+struct Low {
+	var int i: i >= 0
+	var int j
+	func touch = (ref self, int n, out: self.i += 0) {
+		self.j = n
+	}
+}
+func case_11 = (ref List<int> xs, List<int> ys, int a, int b, int c, out int) {
+	var acc = 0
+	var v0 = a
+	if b >= 0 && b < xs.length {
+		acc += xs.at(b)
+	}
+	return acc
+}
+func change_27 = (ref List<int> zs) {
+	var _ = zs.pop()
+}
+func get_27 = (List<int> zs, int p: p >= 1 && p <= zs.length, out int) {
+	return zs.at(p - 1)
+}
+func take_27 = (ref List<int> zs, out int) {
+	var _ = zs.pop()
+	return 0
+}
+func late_27 = (List<int> zs, int p: p >= 0 && p < zs.length, int last, out int) {
+	return zs.at(p)
+}
+func case_27 = (ref List<int> xs, List<int> ys, int a, int b, int c, out int) {
+	var acc = 0
+	var v0 = a
+	if c % 3 != 2 {
+		var n1 = xs.length - 1
+		var i2 = 0
+		while n1 >= 0 {
+			acc += xs.at(n1)
+			i2 += 1
+			n1 -= 1
+		}
+	}
+	return acc
+}
+func get_48 = (List<int> zs, int p: p >= 0 && p < zs.length, out int) {
+	return zs.at(p)
+}
+func find_48 = (List<int> zs: zs.length > 0, int p, out int: out >= 0 && out < zs.length) {
+	if zs.length - 2 <= zs.length && zs.length >= 2 {
+		return zs.length - 2
+	}
+	return 0
+}
+func case_48 = (ref List<int> xs, List<int> ys, int a, int b, int c, out int) {
+	var acc = 0
+	var v0 = b & 6
+	if c >= 1 {
+		var w1 = ys.length - 0
+		while w1 > 0 {
+			w1 -= 1
+			acc += ys.at(w1)
+		}
+	}
+	return acc
+}
+func change_50 = (ref List<int> zs) {
+	zs.clear()
+}
+func get_50 = (List<int> zs, int p: p >= 0 && p < zs.length, out int) {
+	return zs.at(p)
+}
+func pair_50 = (List<int> ps, List<int> qs: qs.length == ps.length, int p, out int) {
+	if !(p < 0) && p < ps.length {
+		return qs.at(p)
+	}
+	return 0
+}
+func case_50 = (ref List<int> xs, List<int> ys, int a, int b, int c, out int) {
+	var acc = 0
+	var v0 = b
+	if ys.length == ys.length {
+		acc += pair_50(ys, ys, v0)
+	}
+	return acc
+}
+func take_76 = (ref List<int> zs, out int) {
+	zs.push(1)
+	return 0
+}
+func late_76 = (List<int> zs, int p: p >= 0 && p < zs.length, int last, out int) {
+	return zs.at(p)
+}
+func case_76 = (ref List<int> xs, List<int> ys, int a, int b, int c, out int) {
+	var acc = 0
+	if (b >= 0 && b <= ys.length) && b != ys.length {
+		acc += late_76(ys, b, take_76(ref xs))
+	}
+	return acc
+}
+func change_77 = (ref List<int> zs) {
+	zs.push(1)
+}
+func take_77 = (ref List<int> zs, out int) {
+	zs.push(1)
+	return 0
+}
+func late_77 = (List<int> zs, int p: p >= 0 && p < zs.length, int last, out int) {
+	return zs.at(p)
+}
+func case_77 = (ref List<int> xs, List<int> ys, int a, int b, int c, out int) {
+	var acc = 0
+	var v0 = a
+	v0 += 2
+	var n1 = xs.length - 1
+	var i2 = 0
+	while i2 < n1 {
+		acc += xs.at(n1)
+		acc += xs.at(i2)
+		i2 += 1
+		n1 -= 1
+	}
+	return acc
+}
+func change_81 = (ref List<int> zs) {
+	zs.clear()
+}
+func take_81 = (ref List<int> zs, out int) {
+	var _ = zs.pop()
+	return 0
+}
+func late_81 = (List<int> zs, int p: p >= 0 && p < zs.length, int last, out int) {
+	return zs.at(p)
+}
+func case_81 = (ref List<int> xs, List<int> ys, int a, int b, int c, out int) {
+	var acc = 0
+	var v0 = a
+	var s1 = Low(2, b)
+	var n2 = xs.length - 1
+	var i3 = 0
+	while n2 >= 0 {
+		acc += xs.at(n2)
+		i3 += 1
+		n2 -= 1
+	}
+	return acc
+}
+func case_122 = (ref List<int> xs, List<int> ys, int a, int b, int c, out int) {
+	var acc = 0
+	var v0 = a
+	var Least v1 = 2
+	if xs.length >= ys.length {
+		if (v0 + v1 == ys.length || v1 >= ys.length) || v1 < 0 {
+			return acc
+		}
+		acc += ys.at(v1)
+	}
+	return acc
+}
+func change_123 = (ref List<int> zs) {
+	zs.clear()
+}
+func get_123 = (List<int> zs, int p: p >= 0 && p < zs.length, out int) {
+	return zs.at(p)
+}
+func case_123 = (ref List<int> xs, List<int> ys, int a, int b, int c, out int) {
+	var acc = 0
+	if xs.length >= ys.length {
+		for i0 of 1..xs.length {
+			acc += get_123(xs, (xs.length - 1) - i0)
+		}
+	}
+	return acc
+}
+func change_128 = (ref List<int> zs) {
+	zs.push(1)
+}
+func take_128 = (ref List<int> zs, out int) {
+	var _ = zs.pop()
+	return 0
+}
+func late_128 = (List<int> zs, int p: p >= 0 && p < zs.length, int last, out int) {
+	return zs.at(p)
+}
+func case_128 = (ref List<int> xs, List<int> ys, int a, int b, int c, out int) {
+	var acc = 0
+	var Least v0 = 5
+	var c1 = Cursor(List<int>())
+	c1.xs.push(0)
+	c1.xs.push(1)
+	c1.xs.push(2)
+	if b >= 0 && b <= c1.xs.length {
+		c1.pos = b
+	}
+	if c1.pos == 0 {
+		var _ = c1.xs.pop()
+	}
+	var lo2 = 0
+	var hi3 = c1.xs.length
+	while lo2 < hi3 {
+		var mid4 = lo2 + ((hi3 - lo2) / 2)
+		acc += c1.xs.at(mid4)
+		if ys.length - v0 >= 5 {
+			lo2 = mid4
+		} else {
+			hi3 = mid4
+		}
+	}
+	return acc
+}
+func change_137 = (ref List<int> zs) {
+	var _ = zs.pop()
+}
+func get_137 = (List<int> zs, int p: p >= 0 && p < zs.length, out int) {
+	return zs.at(p)
+}
+func take_137 = (ref List<int> zs, out int) {
+	zs.clear()
+	return 0
+}
+func late_137 = (List<int> zs, int p: p >= 0 && p < zs.length, int last, out int) {
+	return zs.at(p)
+}
+func case_137 = (ref List<int> xs, List<int> ys, int a, int b, int c, out int) {
+	var acc = 0
+	var v0 = c - 2
+	var n1 = 0
+	while n1 < xs.length {
+		n1 += 1
+	}
+	if n1 > 0 {
+		acc += xs.at(n1 - 1)
+	}
+	return acc
+}
+func change_151 = (ref List<int> zs) {
+	var _ = zs.pop()
+}
+func case_151 = (ref List<int> xs, List<int> ys, int a, int b, int c, out int) {
+	var acc = 0
+	var v0 = a
+	var w1 = 2
+	while w1 < ys.length {
+		change_151(ref xs)
+		acc += ys.at(w1)
+		w1 += 1
+	}
+	return acc
+}
+func take_186 = (ref List<int> zs, out int) {
+	zs.clear()
+	return 0
+}
+func late_186 = (List<int> zs, int p: p >= 0 && p < zs.length, int last, out int) {
+	return zs.at(p)
+}
+func case_186 = (ref List<int> xs, List<int> ys, int a, int b, int c, out int) {
+	var acc = 0
+	var v0 = a
+	var w1 = xs.length - 1
+	while w1 > 0 {
+		w1 -= 1
+		acc += xs.at(w1)
+	}
+	if xs.length < ys.length {
+		xs.clear()
+	}
+	var w2 = 3
+	while w2 < xs.length {
+		acc += xs.at(w2)
+		w2 += 1
+	}
+	return acc
+}
+func take_244 = (ref List<int> zs, out int) {
+	zs.push(1)
+	return 0
+}
+func late_244 = (List<int> zs, int p: p >= 0 && p < zs.length, int last, out int) {
+	return zs.at(p)
+}
+func case_244 = (ref List<int> xs, List<int> ys, int a, int b, int c, out int) {
+	var acc = 0
+	var v0 = a
+	if v0 < xs.length && !(v0 < 0) {
+		acc += xs.at(v0)
+	}
+	return acc
+}
+func get_245 = (List<int> zs, int p: p >= 0 && p < zs.length, out int) {
+	return zs.at(p)
+}
+func take_245 = (ref List<int> zs, out int) {
+	zs.push(1)
+	return 0
+}
+func late_245 = (List<int> zs, int p: p >= 0 && p < zs.length, int last, out int) {
+	return zs.at(p)
+}
+func case_245 = (ref List<int> xs, List<int> ys, int a, int b, int c, out int) {
+	var acc = 0
+	var v0 = b / 2
+	var s1_p = Pos(2, b)
+	var s1 = Deep(s1_p)
+	if s1.p.i >= ys.length || 0 > s1.p.i {
+		return acc
+	}
+	acc += ys.at(s1.p.i)
+	xs.push(1)
+	var lo2 = 0
+	var hi3 = xs.length - 1
+	while lo2 <= hi3 {
+		var mid4 = lo2 + ((hi3 - lo2) / 2)
+		acc += xs.at(mid4)
+		if v0 <= ys.length {
+			lo2 = mid4 + 1
+		} else {
+			hi3 = mid4 - 1
+		}
+	}
+	return acc
+}
+func take_254 = (ref List<int> zs, out int) {
+	zs.push(1)
+	return 0
+}
+func late_254 = (List<int> zs, int p: p >= 0 && p < zs.length, int last, out int) {
+	return zs.at(p)
+}
+func case_254 = (ref List<int> xs, List<int> ys, int a, int b, int c, out int) {
+	var acc = 0
+	var v0 = b
+	var lo1 = 0
+	var hi2 = ys.length - 1
+	while lo1 <= hi2 {
+		var mid3 = lo1 + ((hi2 - lo1) / 2)
+		acc += ys.at(mid3)
+		if v0 != ys.length {
+			lo1 = mid3 + 1
+		} else {
+			hi2 = mid3 - 1
+		}
+	}
+	var lo4 = 0
+	var hi5 = xs.length - 1
+	while lo4 <= hi5 {
+		var mid6 = lo4 + ((hi5 - lo4) / 2)
+		acc += xs.at(mid6)
+		if xs.length < ys.length {
+			lo4 = mid6 + 1
+		} else {
+			hi5 = mid6 - 1
+		}
+	}
+	return acc
+}
+func find_256 = (List<int> zs: zs.length > 0, int p, out int: out >= 0 && out < zs.length) {
+	if zs.length - 4 < zs.length && 4 <= zs.length {
+		return zs.length - 4
+	}
+	return 0
+}
+func case_256 = (ref List<int> xs, List<int> ys, int a, int b, int c, out int) {
+	var acc = 0
+	if b > -1 && b < ys.length {
+		acc += ys.at(b)
+	}
+	var _ = xs.pop()
+	if xs.length > 0 {
+		var v0 = find_256(xs, b)
+		acc += xs.at(v0)
+	}
+	return acc
+}
+func change_259 = (ref List<int> zs) {
+	zs.clear()
+}
+func get_259 = (List<int> zs, int p: p >= 0 && p < zs.length, out int) {
+	return zs.at(p)
+}
+func case_259 = (ref List<int> xs, List<int> ys, int a, int b, int c, out int) {
+	var acc = 0
+	var v0 = a
+	xs.push(1)
+	if 0 > c || c >= xs.length {
+		return acc
+	}
+	if b >= 1 {
+		v0 = v0 & 4
+	}
+	acc += xs.at(c)
+	return acc
+}
+func get_266 = (List<int> zs, int p: p >= 0 && p < zs.length, out int) {
+	return zs.at(p)
+}
+func pair_266 = (List<int> ps, List<int> qs: qs.length >= ps.length, int p, out int) {
+	if 0 <= p && p < ps.length {
+		return qs.at(p)
+	}
+	return 0
+}
+func case_266 = (ref List<int> xs, List<int> ys, int a, int b, int c, out int) {
+	var acc = 0
+	var v0 = a
+	var Least v1 = 1
+	if xs.length == ys.length {
+		for i2 of 5..xs.length {
+			acc += get_266(xs, (xs.length - 1) - i2)
+		}
+		if ys.length == xs.length {
+			acc += pair_266(ys, xs, v1)
+		}
+	}
+	return acc
+}
+func case_296 = (ref List<int> xs, List<int> ys, int a, int b, int c, out int) {
+	var acc = 0
+	if c - 2 > 1 {
+		var lo0 = 0
+		var hi1 = xs.length
+		while lo0 < hi1 {
+			var mid2 = lo0 + ((hi1 - lo0) / 2)
+			acc += xs.at(mid2)
+			if ys.length - 2 != xs.length {
+				lo0 = mid2 + 1
+			} else {
+				hi1 = mid2
+			}
+		}
+		xs.clear()
+		var n3 = xs.length - 1
+		var i4 = 0
+		while i4 < n3 {
+			acc += xs.at(n3)
+			acc += xs.at(i4)
+			i4 += 1
+			n3 -= 1
+		}
+	}
+	return acc
+}
+func get_303 = (List<int> zs, int p: p >= 0 && p < zs.length, out int) {
+	return zs.at(p)
+}
+func find_303 = (List<int> zs: zs.length > 0, int p, out int: out >= 0 && out < zs.length) {
+	if p >= 0 && p < zs.length {
+		return p
+	}
+	return 0
+}
+func case_303 = (ref List<int> xs, List<int> ys, int a, int b, int c, out int) {
+	var acc = 0
+	var v0 = 0 - b
+	var w1 = c
+	while w1 != ys.length {
+		if !(v0 >= ys.length) && v0 >= 0 {
+			acc += ys.at(v0)
+		}
+		w1 += 1
+	}
+	return acc
+}
+func get_305 = (List<int> zs, int p: p >= 0 && p < zs.length, out int) {
+	return zs.at(p)
+}
+func pair_305 = (List<int> ps, List<int> qs: qs.length == ps.length, int p, out int) {
+	if (p + 6 < 2 && !(p >= qs.length)) && p >= 0 {
+		return qs.at(p)
+	}
+	return 0
+}
+func case_305 = (ref List<int> xs, List<int> ys, int a, int b, int c, out int) {
+	var acc = 0
+	var v0 = b
+	if xs.length < ys.length {
+		v0 -= 1
+	}
+	if ys.length <= ys.length {
+		if xs.length == ys.length {
+			v0 -= 2
+		}
+		if (a >= 0 && a < ys.length) && b % 3 != xs.length {
+			acc += ys.at(a)
+		}
+	}
+	return acc
+}
+func change_310 = (ref List<int> zs) {
+	zs.push(1)
+}
+func get_310 = (List<int> zs, int p: p >= 1 && p <= zs.length, out int) {
+	return zs.at(p - 1)
+}
+func take_310 = (ref List<int> zs, out int) {
+	zs.clear()
+	return 0
+}
+func late_310 = (List<int> zs, int p: p >= 0 && p < zs.length, int last, out int) {
+	return zs.at(p)
+}
+func case_310 = (ref List<int> xs, List<int> ys, int a, int b, int c, out int) {
+	var acc = 0
+	var v0 = c
+	var found1 = -1
+	for i2 of 0..xs.length {
+		if i2 < 2 {
+			found1 = i2
+		}
+	}
+	if found1 >= 0 {
+		acc += xs.at(found1)
+	}
+	var w3 = xs.length - 0
+	while w3 > 0 {
+		w3 -= 1
+		if (v0 != xs.length && v0 <= xs.length) && 0 <= v0 {
+			acc += xs.at(v0)
+		}
+	}
+	return acc
+}
+func change_356 = (ref List<int> zs) {
+	zs.clear()
+}
+func get_356 = (List<int> zs, int p: p >= 0 && p < zs.length, out int) {
+	return zs.at(p)
+}
+func take_356 = (ref List<int> zs, out int) {
+	zs.push(1)
+	return 0
+}
+func late_356 = (List<int> zs, int p: p >= 0 && p < zs.length, int last, out int) {
+	return zs.at(p)
+}
+func pair_356 = (List<int> ps, List<int> qs: qs.length == ps.length, int p, out int) {
+	if p >= 0 && p < ps.length {
+		return ps.at(p)
+	}
+	return 0
+}
+func case_356 = (ref List<int> xs, List<int> ys, int a, int b, int c, out int) {
+	var acc = 0
+	var v0 = a
+	var n1 = 0
+	while n1 < xs.length && ys.length - 4 < ys.length {
+		n1 += 1
+	}
+	if n1 > 0 {
+		acc += xs.at(n1 - 1)
+	}
+	return acc
+}
+func get_360 = (List<int> zs, int p: p >= 0 && p < zs.length, out int) {
+	return zs.at(p)
+}
+func case_360 = (ref List<int> xs, List<int> ys, int a, int b, int c, out int) {
+	var acc = 0
+	var v0 = a
+	if b >= 0 && b < xs.length {
+		acc += xs.at(b)
+	}
+	var w1 = 2
+	while w1 < ys.length && w1 >= 1 {
+		acc += ys.at(w1)
+		w1 += 1
+	}
+	return acc
+}
+func program = () {
+	var xs_11_0 = List<int>()
+	var ys_11_0 = List<int>()
+	xs_11_0.push(7)
+	xs_11_0.push(17)
+	xs_11_0.push(27)
+	xs_11_0.push(37)
+	xs_11_0.push(47)
+	ys_11_0.push(7)
+	const r_11_0 = case_11(ref xs_11_0, ys_11_0, 3, 4, -3)
+	Console.write_line("\{r_11_0}")
+	var xs_11_1 = List<int>()
+	var ys_11_1 = List<int>()
+	xs_11_1.push(7)
+	xs_11_1.push(17)
+	xs_11_1.push(27)
+	xs_11_1.push(37)
+	xs_11_1.push(47)
+	const r_11_1 = case_11(ref xs_11_1, ys_11_1, 1, 3, -2)
+	Console.write_line("\{r_11_1}")
+	var xs_11_2 = List<int>()
+	var ys_11_2 = List<int>()
+	xs_11_2.push(7)
+	xs_11_2.push(17)
+	xs_11_2.push(27)
+	xs_11_2.push(37)
+	ys_11_2.push(7)
+	ys_11_2.push(17)
+	ys_11_2.push(27)
+	ys_11_2.push(37)
+	ys_11_2.push(47)
+	const r_11_2 = case_11(ref xs_11_2, ys_11_2, 7, 3, -4)
+	Console.write_line("\{r_11_2}")
+	var xs_27_0 = List<int>()
+	var ys_27_0 = List<int>()
+	xs_27_0.push(7)
+	xs_27_0.push(17)
+	xs_27_0.push(27)
+	xs_27_0.push(37)
+	ys_27_0.push(7)
+	ys_27_0.push(17)
+	ys_27_0.push(27)
+	ys_27_0.push(37)
+	ys_27_0.push(47)
+	const r_27_0 = case_27(ref xs_27_0, ys_27_0, -4, 7, -1)
+	Console.write_line("\{r_27_0}")
+	var xs_27_1 = List<int>()
+	var ys_27_1 = List<int>()
+	xs_27_1.push(7)
+	xs_27_1.push(17)
+	xs_27_1.push(27)
+	xs_27_1.push(37)
+	xs_27_1.push(47)
+	ys_27_1.push(7)
+	ys_27_1.push(17)
+	ys_27_1.push(27)
+	ys_27_1.push(37)
+	const r_27_1 = case_27(ref xs_27_1, ys_27_1, -4, 6, 1)
+	Console.write_line("\{r_27_1}")
+	var xs_27_2 = List<int>()
+	var ys_27_2 = List<int>()
+	xs_27_2.push(7)
+	ys_27_2.push(7)
+	ys_27_2.push(17)
+	ys_27_2.push(27)
+	ys_27_2.push(37)
+	const r_27_2 = case_27(ref xs_27_2, ys_27_2, 5, -2, 3074457345618258603)
+	Console.write_line("\{r_27_2}")
+	var xs_48_0 = List<int>()
+	var ys_48_0 = List<int>()
+	ys_48_0.push(7)
+	const r_48_0 = case_48(ref xs_48_0, ys_48_0, 3074457345618258603, -4, 7)
+	Console.write_line("\{r_48_0}")
+	var xs_48_1 = List<int>()
+	var ys_48_1 = List<int>()
+	xs_48_1.push(7)
+	xs_48_1.push(17)
+	xs_48_1.push(27)
+	ys_48_1.push(7)
+	ys_48_1.push(17)
+	ys_48_1.push(27)
+	const r_48_1 = case_48(ref xs_48_1, ys_48_1, -3, 8, 3)
+	Console.write_line("\{r_48_1}")
+	var xs_48_2 = List<int>()
+	var ys_48_2 = List<int>()
+	xs_48_2.push(7)
+	xs_48_2.push(17)
+	xs_48_2.push(27)
+	ys_48_2.push(7)
+	ys_48_2.push(17)
+	ys_48_2.push(27)
+	ys_48_2.push(37)
+	const r_48_2 = case_48(ref xs_48_2, ys_48_2, 1, 1, 9223372036854775806)
+	Console.write_line("\{r_48_2}")
+	var xs_50_0 = List<int>()
+	var ys_50_0 = List<int>()
+	xs_50_0.push(7)
+	xs_50_0.push(17)
+	xs_50_0.push(27)
+	ys_50_0.push(7)
+	ys_50_0.push(17)
+	ys_50_0.push(27)
+	ys_50_0.push(37)
+	ys_50_0.push(47)
+	const r_50_0 = case_50(ref xs_50_0, ys_50_0, 8, 2, 9223372036854775807)
+	Console.write_line("\{r_50_0}")
+	var xs_50_1 = List<int>()
+	var ys_50_1 = List<int>()
+	xs_50_1.push(7)
+	xs_50_1.push(17)
+	xs_50_1.push(27)
+	ys_50_1.push(7)
+	const r_50_1 = case_50(ref xs_50_1, ys_50_1, 4611686018427387903, 0, 3074457345618258603)
+	Console.write_line("\{r_50_1}")
+	var xs_76_0 = List<int>()
+	var ys_76_0 = List<int>()
+	xs_76_0.push(7)
+	xs_76_0.push(17)
+	xs_76_0.push(27)
+	ys_76_0.push(7)
+	ys_76_0.push(17)
+	const r_76_0 = case_76(ref xs_76_0, ys_76_0, -3, 0, 3)
+	Console.write_line("\{r_76_0}")
+	var xs_76_1 = List<int>()
+	var ys_76_1 = List<int>()
+	xs_76_1.push(7)
+	xs_76_1.push(17)
+	xs_76_1.push(27)
+	xs_76_1.push(37)
+	xs_76_1.push(47)
+	ys_76_1.push(7)
+	ys_76_1.push(17)
+	ys_76_1.push(27)
+	ys_76_1.push(37)
+	ys_76_1.push(47)
+	const r_76_1 = case_76(ref xs_76_1, ys_76_1, 9223372036854775807, 4, -3)
+	Console.write_line("\{r_76_1}")
+	var xs_76_2 = List<int>()
+	var ys_76_2 = List<int>()
+	xs_76_2.push(7)
+	xs_76_2.push(17)
+	xs_76_2.push(27)
+	xs_76_2.push(37)
+	ys_76_2.push(7)
+	ys_76_2.push(17)
+	ys_76_2.push(27)
+	const r_76_2 = case_76(ref xs_76_2, ys_76_2, -1, 1, 4)
+	Console.write_line("\{r_76_2}")
+	var xs_77_0 = List<int>()
+	var ys_77_0 = List<int>()
+	xs_77_0.push(7)
+	xs_77_0.push(17)
+	xs_77_0.push(27)
+	ys_77_0.push(7)
+	ys_77_0.push(17)
+	ys_77_0.push(27)
+	const r_77_0 = case_77(ref xs_77_0, ys_77_0, 4, 8, -1)
+	Console.write_line("\{r_77_0}")
+	var xs_77_1 = List<int>()
+	var ys_77_1 = List<int>()
+	xs_77_1.push(7)
+	xs_77_1.push(17)
+	xs_77_1.push(27)
+	ys_77_1.push(7)
+	ys_77_1.push(17)
+	ys_77_1.push(27)
+	const r_77_1 = case_77(ref xs_77_1, ys_77_1, -4, 6, -4)
+	Console.write_line("\{r_77_1}")
+	var xs_77_2 = List<int>()
+	var ys_77_2 = List<int>()
+	xs_77_2.push(7)
+	xs_77_2.push(17)
+	ys_77_2.push(7)
+	ys_77_2.push(17)
+	ys_77_2.push(27)
+	const r_77_2 = case_77(ref xs_77_2, ys_77_2, -1, -1, 5)
+	Console.write_line("\{r_77_2}")
+	var xs_81_0 = List<int>()
+	var ys_81_0 = List<int>()
+	xs_81_0.push(7)
+	xs_81_0.push(17)
+	xs_81_0.push(27)
+	ys_81_0.push(7)
+	ys_81_0.push(17)
+	const r_81_0 = case_81(ref xs_81_0, ys_81_0, -1, 8, -3)
+	Console.write_line("\{r_81_0}")
+	var xs_81_1 = List<int>()
+	var ys_81_1 = List<int>()
+	xs_81_1.push(7)
+	ys_81_1.push(7)
+	ys_81_1.push(17)
+	ys_81_1.push(27)
+	ys_81_1.push(37)
+	const r_81_1 = case_81(ref xs_81_1, ys_81_1, 9223372036854775805, -3, 9223372036854775806)
+	Console.write_line("\{r_81_1}")
+	var xs_81_2 = List<int>()
+	var ys_81_2 = List<int>()
+	xs_81_2.push(7)
+	const r_81_2 = case_81(ref xs_81_2, ys_81_2, 4, 4, 4294967296)
+	Console.write_line("\{r_81_2}")
+	var xs_122_0 = List<int>()
+	var ys_122_0 = List<int>()
+	xs_122_0.push(7)
+	xs_122_0.push(17)
+	xs_122_0.push(27)
+	xs_122_0.push(37)
+	ys_122_0.push(7)
+	ys_122_0.push(17)
+	ys_122_0.push(27)
+	const r_122_0 = case_122(ref xs_122_0, ys_122_0, -4, 6, 7)
+	Console.write_line("\{r_122_0}")
+	var xs_122_1 = List<int>()
+	var ys_122_1 = List<int>()
+	xs_122_1.push(7)
+	xs_122_1.push(17)
+	xs_122_1.push(27)
+	xs_122_1.push(37)
+	ys_122_1.push(7)
+	ys_122_1.push(17)
+	ys_122_1.push(27)
+	const r_122_1 = case_122(ref xs_122_1, ys_122_1, -1, 8, 3)
+	Console.write_line("\{r_122_1}")
+	var xs_122_2 = List<int>()
+	var ys_122_2 = List<int>()
+	xs_122_2.push(7)
+	xs_122_2.push(17)
+	xs_122_2.push(27)
+	xs_122_2.push(37)
+	xs_122_2.push(47)
+	ys_122_2.push(7)
+	ys_122_2.push(17)
+	ys_122_2.push(27)
+	ys_122_2.push(37)
+	const r_122_2 = case_122(ref xs_122_2, ys_122_2, 9223372036854775807, 4, -4)
+	Console.write_line("\{r_122_2}")
+	var xs_123_0 = List<int>()
+	var ys_123_0 = List<int>()
+	xs_123_0.push(7)
+	xs_123_0.push(17)
+	xs_123_0.push(27)
+	xs_123_0.push(37)
+	xs_123_0.push(47)
+	ys_123_0.push(7)
+	const r_123_0 = case_123(ref xs_123_0, ys_123_0, 2, 8, -3)
+	Console.write_line("\{r_123_0}")
+	var xs_123_1 = List<int>()
+	var ys_123_1 = List<int>()
+	xs_123_1.push(7)
+	xs_123_1.push(17)
+	xs_123_1.push(27)
+	const r_123_1 = case_123(ref xs_123_1, ys_123_1, 9223372036854775805, 4, 8)
+	Console.write_line("\{r_123_1}")
+	var xs_123_2 = List<int>()
+	var ys_123_2 = List<int>()
+	xs_123_2.push(7)
+	xs_123_2.push(17)
+	xs_123_2.push(27)
+	const r_123_2 = case_123(ref xs_123_2, ys_123_2, 9223372036854775805, 8, 1)
+	Console.write_line("\{r_123_2}")
+	var xs_128_0 = List<int>()
+	var ys_128_0 = List<int>()
+	xs_128_0.push(7)
+	ys_128_0.push(7)
+	ys_128_0.push(17)
+	ys_128_0.push(27)
+	ys_128_0.push(37)
+	ys_128_0.push(47)
+	const r_128_0 = case_128(ref xs_128_0, ys_128_0, -2, -3, 3)
+	Console.write_line("\{r_128_0}")
+	var xs_128_1 = List<int>()
+	var ys_128_1 = List<int>()
+	xs_128_1.push(7)
+	xs_128_1.push(17)
+	xs_128_1.push(27)
+	xs_128_1.push(37)
+	ys_128_1.push(7)
+	const r_128_1 = case_128(ref xs_128_1, ys_128_1, -1, 3, 1)
+	Console.write_line("\{r_128_1}")
+	var xs_128_2 = List<int>()
+	var ys_128_2 = List<int>()
+	xs_128_2.push(7)
+	xs_128_2.push(17)
+	xs_128_2.push(27)
+	xs_128_2.push(37)
+	ys_128_2.push(7)
+	const r_128_2 = case_128(ref xs_128_2, ys_128_2, -3, -1, 8)
+	Console.write_line("\{r_128_2}")
+	var xs_137_0 = List<int>()
+	var ys_137_0 = List<int>()
+	xs_137_0.push(7)
+	xs_137_0.push(17)
+	xs_137_0.push(27)
+	xs_137_0.push(37)
+	xs_137_0.push(47)
+	ys_137_0.push(7)
+	const r_137_0 = case_137(ref xs_137_0, ys_137_0, 9223372036854775805, -3, 3)
+	Console.write_line("\{r_137_0}")
+	var xs_137_1 = List<int>()
+	var ys_137_1 = List<int>()
+	xs_137_1.push(7)
+	xs_137_1.push(17)
+	const r_137_1 = case_137(ref xs_137_1, ys_137_1, 3, -4, 4294967296)
+	Console.write_line("\{r_137_1}")
+	var xs_137_2 = List<int>()
+	var ys_137_2 = List<int>()
+	xs_137_2.push(7)
+	xs_137_2.push(17)
+	xs_137_2.push(27)
+	xs_137_2.push(37)
+	ys_137_2.push(7)
+	ys_137_2.push(17)
+	ys_137_2.push(27)
+	ys_137_2.push(37)
+	const r_137_2 = case_137(ref xs_137_2, ys_137_2, 2, -4, 4)
+	Console.write_line("\{r_137_2}")
+	var xs_151_0 = List<int>()
+	var ys_151_0 = List<int>()
+	xs_151_0.push(7)
+	xs_151_0.push(17)
+	xs_151_0.push(27)
+	xs_151_0.push(37)
+	ys_151_0.push(7)
+	ys_151_0.push(17)
+	ys_151_0.push(27)
+	ys_151_0.push(37)
+	ys_151_0.push(47)
+	const r_151_0 = case_151(ref xs_151_0, ys_151_0, 8, 2, 2)
+	Console.write_line("\{r_151_0}")
+	var xs_151_1 = List<int>()
+	var ys_151_1 = List<int>()
+	xs_151_1.push(7)
+	xs_151_1.push(17)
+	xs_151_1.push(27)
+	ys_151_1.push(7)
+	ys_151_1.push(17)
+	ys_151_1.push(27)
+	ys_151_1.push(37)
+	const r_151_1 = case_151(ref xs_151_1, ys_151_1, 3, 7, -4)
+	Console.write_line("\{r_151_1}")
+	var xs_151_2 = List<int>()
+	var ys_151_2 = List<int>()
+	xs_151_2.push(7)
+	xs_151_2.push(17)
+	xs_151_2.push(27)
+	xs_151_2.push(37)
+	ys_151_2.push(7)
+	ys_151_2.push(17)
+	ys_151_2.push(27)
+	ys_151_2.push(37)
+	const r_151_2 = case_151(ref xs_151_2, ys_151_2, -1, -1, 3)
+	Console.write_line("\{r_151_2}")
+	var xs_186_0 = List<int>()
+	var ys_186_0 = List<int>()
+	xs_186_0.push(7)
+	xs_186_0.push(17)
+	xs_186_0.push(27)
+	xs_186_0.push(37)
+	const r_186_0 = case_186(ref xs_186_0, ys_186_0, -4, -4, -1)
+	Console.write_line("\{r_186_0}")
+	var xs_186_1 = List<int>()
+	var ys_186_1 = List<int>()
+	xs_186_1.push(7)
+	xs_186_1.push(17)
+	const r_186_1 = case_186(ref xs_186_1, ys_186_1, -3, 4611686018427387904, 3)
+	Console.write_line("\{r_186_1}")
+	var xs_186_2 = List<int>()
+	var ys_186_2 = List<int>()
+	xs_186_2.push(7)
+	xs_186_2.push(17)
+	xs_186_2.push(27)
+	ys_186_2.push(7)
+	ys_186_2.push(17)
+	ys_186_2.push(27)
+	ys_186_2.push(37)
+	ys_186_2.push(47)
+	const r_186_2 = case_186(ref xs_186_2, ys_186_2, -2, -2, 4294967295)
+	Console.write_line("\{r_186_2}")
+	var xs_244_0 = List<int>()
+	var ys_244_0 = List<int>()
+	xs_244_0.push(7)
+	xs_244_0.push(17)
+	xs_244_0.push(27)
+	xs_244_0.push(37)
+	xs_244_0.push(47)
+	const r_244_0 = case_244(ref xs_244_0, ys_244_0, 1, -3, 1)
+	Console.write_line("\{r_244_0}")
+	var xs_244_1 = List<int>()
+	var ys_244_1 = List<int>()
+	xs_244_1.push(7)
+	xs_244_1.push(17)
+	xs_244_1.push(27)
+	xs_244_1.push(37)
+	ys_244_1.push(7)
+	ys_244_1.push(17)
+	ys_244_1.push(27)
+	const r_244_1 = case_244(ref xs_244_1, ys_244_1, 2, 7, 8)
+	Console.write_line("\{r_244_1}")
+	var xs_244_2 = List<int>()
+	var ys_244_2 = List<int>()
+	xs_244_2.push(7)
+	xs_244_2.push(17)
+	xs_244_2.push(27)
+	xs_244_2.push(37)
+	ys_244_2.push(7)
+	ys_244_2.push(17)
+	ys_244_2.push(27)
+	const r_244_2 = case_244(ref xs_244_2, ys_244_2, 3, 4, -3)
+	Console.write_line("\{r_244_2}")
+	var xs_245_0 = List<int>()
+	var ys_245_0 = List<int>()
+	ys_245_0.push(7)
+	ys_245_0.push(17)
+	ys_245_0.push(27)
+	const r_245_0 = case_245(ref xs_245_0, ys_245_0, 3, 2, 8)
+	Console.write_line("\{r_245_0}")
+	var xs_245_1 = List<int>()
+	var ys_245_1 = List<int>()
+	xs_245_1.push(7)
+	ys_245_1.push(7)
+	ys_245_1.push(17)
+	ys_245_1.push(27)
+	ys_245_1.push(37)
+	const r_245_1 = case_245(ref xs_245_1, ys_245_1, 1, -1, -1)
+	Console.write_line("\{r_245_1}")
+	var xs_245_2 = List<int>()
+	var ys_245_2 = List<int>()
+	xs_245_2.push(7)
+	xs_245_2.push(17)
+	ys_245_2.push(7)
+	ys_245_2.push(17)
+	ys_245_2.push(27)
+	ys_245_2.push(37)
+	ys_245_2.push(47)
+	const r_245_2 = case_245(ref xs_245_2, ys_245_2, 5, -2, -1)
+	Console.write_line("\{r_245_2}")
+	var xs_254_0 = List<int>()
+	var ys_254_0 = List<int>()
+	xs_254_0.push(7)
+	ys_254_0.push(7)
+	ys_254_0.push(17)
+	ys_254_0.push(27)
+	const r_254_0 = case_254(ref xs_254_0, ys_254_0, 7, 6, -3)
+	Console.write_line("\{r_254_0}")
+	var xs_254_1 = List<int>()
+	var ys_254_1 = List<int>()
+	xs_254_1.push(7)
+	xs_254_1.push(17)
+	xs_254_1.push(27)
+	xs_254_1.push(37)
+	xs_254_1.push(47)
+	ys_254_1.push(7)
+	ys_254_1.push(17)
+	ys_254_1.push(27)
+	ys_254_1.push(37)
+	const r_254_1 = case_254(ref xs_254_1, ys_254_1, 9223372036854775807, 9223372036854775807, 6)
+	Console.write_line("\{r_254_1}")
+	var xs_254_2 = List<int>()
+	var ys_254_2 = List<int>()
+	xs_254_2.push(7)
+	xs_254_2.push(17)
+	xs_254_2.push(27)
+	xs_254_2.push(37)
+	ys_254_2.push(7)
+	const r_254_2 = case_254(ref xs_254_2, ys_254_2, -1, -4, 1)
+	Console.write_line("\{r_254_2}")
+	var xs_256_0 = List<int>()
+	var ys_256_0 = List<int>()
+	xs_256_0.push(7)
+	xs_256_0.push(17)
+	ys_256_0.push(7)
+	ys_256_0.push(17)
+	ys_256_0.push(27)
+	ys_256_0.push(37)
+	const r_256_0 = case_256(ref xs_256_0, ys_256_0, 2, 5, 1)
+	Console.write_line("\{r_256_0}")
+	var xs_256_1 = List<int>()
+	var ys_256_1 = List<int>()
+	xs_256_1.push(7)
+	xs_256_1.push(17)
+	xs_256_1.push(27)
+	ys_256_1.push(7)
+	ys_256_1.push(17)
+	ys_256_1.push(27)
+	ys_256_1.push(37)
+	const r_256_1 = case_256(ref xs_256_1, ys_256_1, 2, 0, 1)
+	Console.write_line("\{r_256_1}")
+	var xs_256_2 = List<int>()
+	var ys_256_2 = List<int>()
+	xs_256_2.push(7)
+	ys_256_2.push(7)
+	ys_256_2.push(17)
+	const r_256_2 = case_256(ref xs_256_2, ys_256_2, 4, 0, 4)
+	Console.write_line("\{r_256_2}")
+	var xs_259_0 = List<int>()
+	var ys_259_0 = List<int>()
+	xs_259_0.push(7)
+	xs_259_0.push(17)
+	xs_259_0.push(27)
+	xs_259_0.push(37)
+	xs_259_0.push(47)
+	ys_259_0.push(7)
+	ys_259_0.push(17)
+	ys_259_0.push(27)
+	ys_259_0.push(37)
+	ys_259_0.push(47)
+	const r_259_0 = case_259(ref xs_259_0, ys_259_0, 2, 4294967295, 3)
+	Console.write_line("\{r_259_0}")
+	var xs_259_1 = List<int>()
+	var ys_259_1 = List<int>()
+	xs_259_1.push(7)
+	xs_259_1.push(17)
+	xs_259_1.push(27)
+	ys_259_1.push(7)
+	ys_259_1.push(17)
+	ys_259_1.push(27)
+	ys_259_1.push(37)
+	const r_259_1 = case_259(ref xs_259_1, ys_259_1, 7, 5, 1)
+	Console.write_line("\{r_259_1}")
+	var xs_259_2 = List<int>()
+	var ys_259_2 = List<int>()
+	xs_259_2.push(7)
+	xs_259_2.push(17)
+	xs_259_2.push(27)
+	xs_259_2.push(37)
+	ys_259_2.push(7)
+	const r_259_2 = case_259(ref xs_259_2, ys_259_2, 6, -2, 4)
+	Console.write_line("\{r_259_2}")
+	var xs_266_0 = List<int>()
+	var ys_266_0 = List<int>()
+	xs_266_0.push(7)
+	xs_266_0.push(17)
+	xs_266_0.push(27)
+	ys_266_0.push(7)
+	ys_266_0.push(17)
+	ys_266_0.push(27)
+	const r_266_0 = case_266(ref xs_266_0, ys_266_0, 1, 5, 3)
+	Console.write_line("\{r_266_0}")
+	var xs_266_1 = List<int>()
+	var ys_266_1 = List<int>()
+	xs_266_1.push(7)
+	xs_266_1.push(17)
+	ys_266_1.push(7)
+	ys_266_1.push(17)
+	const r_266_1 = case_266(ref xs_266_1, ys_266_1, 4294967296, 1, 0)
+	Console.write_line("\{r_266_1}")
+	var xs_296_0 = List<int>()
+	var ys_296_0 = List<int>()
+	xs_296_0.push(7)
+	xs_296_0.push(17)
+	xs_296_0.push(27)
+	ys_296_0.push(7)
+	ys_296_0.push(17)
+	ys_296_0.push(27)
+	const r_296_0 = case_296(ref xs_296_0, ys_296_0, 5, 1, 6)
+	Console.write_line("\{r_296_0}")
+	var xs_296_1 = List<int>()
+	var ys_296_1 = List<int>()
+	xs_296_1.push(7)
+	xs_296_1.push(17)
+	ys_296_1.push(7)
+	ys_296_1.push(17)
+	ys_296_1.push(27)
+	ys_296_1.push(37)
+	const r_296_1 = case_296(ref xs_296_1, ys_296_1, 7, -4, 6)
+	Console.write_line("\{r_296_1}")
+	var xs_296_2 = List<int>()
+	var ys_296_2 = List<int>()
+	xs_296_2.push(7)
+	xs_296_2.push(17)
+	ys_296_2.push(7)
+	ys_296_2.push(17)
+	ys_296_2.push(27)
+	ys_296_2.push(37)
+	ys_296_2.push(47)
+	const r_296_2 = case_296(ref xs_296_2, ys_296_2, 0, 0, 4)
+	Console.write_line("\{r_296_2}")
+	var xs_303_0 = List<int>()
+	var ys_303_0 = List<int>()
+	xs_303_0.push(7)
+	ys_303_0.push(7)
+	ys_303_0.push(17)
+	ys_303_0.push(27)
+	ys_303_0.push(37)
+	ys_303_0.push(47)
+	const r_303_0 = case_303(ref xs_303_0, ys_303_0, -4, -3, -1)
+	Console.write_line("\{r_303_0}")
+	var xs_303_1 = List<int>()
+	var ys_303_1 = List<int>()
+	xs_303_1.push(7)
+	xs_303_1.push(17)
+	xs_303_1.push(27)
+	xs_303_1.push(37)
+	ys_303_1.push(7)
+	ys_303_1.push(17)
+	ys_303_1.push(27)
+	ys_303_1.push(37)
+	const r_303_1 = case_303(ref xs_303_1, ys_303_1, 9223372036854775807, -3, 2)
+	Console.write_line("\{r_303_1}")
+	var xs_303_2 = List<int>()
+	var ys_303_2 = List<int>()
+	xs_303_2.push(7)
+	xs_303_2.push(17)
+	xs_303_2.push(27)
+	ys_303_2.push(7)
+	ys_303_2.push(17)
+	ys_303_2.push(27)
+	ys_303_2.push(37)
+	const r_303_2 = case_303(ref xs_303_2, ys_303_2, 3074457345618258603, -1, 1)
+	Console.write_line("\{r_303_2}")
+	var xs_305_0 = List<int>()
+	var ys_305_0 = List<int>()
+	xs_305_0.push(7)
+	xs_305_0.push(17)
+	xs_305_0.push(27)
+	ys_305_0.push(7)
+	ys_305_0.push(17)
+	const r_305_0 = case_305(ref xs_305_0, ys_305_0, 0, -3, -3)
+	Console.write_line("\{r_305_0}")
+	var xs_305_1 = List<int>()
+	var ys_305_1 = List<int>()
+	xs_305_1.push(7)
+	xs_305_1.push(17)
+	ys_305_1.push(7)
+	ys_305_1.push(17)
+	ys_305_1.push(27)
+	ys_305_1.push(37)
+	ys_305_1.push(47)
+	const r_305_1 = case_305(ref xs_305_1, ys_305_1, 0, 1, 8)
+	Console.write_line("\{r_305_1}")
+	var xs_305_2 = List<int>()
+	var ys_305_2 = List<int>()
+	xs_305_2.push(7)
+	xs_305_2.push(17)
+	xs_305_2.push(27)
+	xs_305_2.push(37)
+	xs_305_2.push(47)
+	ys_305_2.push(7)
+	ys_305_2.push(17)
+	ys_305_2.push(27)
+	const r_305_2 = case_305(ref xs_305_2, ys_305_2, 0, 9223372036854775807, 1)
+	Console.write_line("\{r_305_2}")
+	var xs_310_0 = List<int>()
+	var ys_310_0 = List<int>()
+	xs_310_0.push(7)
+	xs_310_0.push(17)
+	ys_310_0.push(7)
+	ys_310_0.push(17)
+	ys_310_0.push(27)
+	const r_310_0 = case_310(ref xs_310_0, ys_310_0, -3, -4, 6)
+	Console.write_line("\{r_310_0}")
+	var xs_310_1 = List<int>()
+	var ys_310_1 = List<int>()
+	xs_310_1.push(7)
+	xs_310_1.push(17)
+	xs_310_1.push(27)
+	xs_310_1.push(37)
+	ys_310_1.push(7)
+	const r_310_1 = case_310(ref xs_310_1, ys_310_1, 3, -2, 8)
+	Console.write_line("\{r_310_1}")
+	var xs_310_2 = List<int>()
+	var ys_310_2 = List<int>()
+	xs_310_2.push(7)
+	ys_310_2.push(7)
+	ys_310_2.push(17)
+	ys_310_2.push(27)
+	ys_310_2.push(37)
+	const r_310_2 = case_310(ref xs_310_2, ys_310_2, -3, 8, 7)
+	Console.write_line("\{r_310_2}")
+	var xs_356_0 = List<int>()
+	var ys_356_0 = List<int>()
+	xs_356_0.push(7)
+	xs_356_0.push(17)
+	xs_356_0.push(27)
+	ys_356_0.push(7)
+	const r_356_0 = case_356(ref xs_356_0, ys_356_0, 0, 4, 3)
+	Console.write_line("\{r_356_0}")
+	var xs_356_1 = List<int>()
+	var ys_356_1 = List<int>()
+	xs_356_1.push(7)
+	ys_356_1.push(7)
+	ys_356_1.push(17)
+	ys_356_1.push(27)
+	const r_356_1 = case_356(ref xs_356_1, ys_356_1, 3, 4, 3)
+	Console.write_line("\{r_356_1}")
+	var xs_356_2 = List<int>()
+	var ys_356_2 = List<int>()
+	xs_356_2.push(7)
+	xs_356_2.push(17)
+	xs_356_2.push(27)
+	xs_356_2.push(37)
+	xs_356_2.push(47)
+	ys_356_2.push(7)
+	ys_356_2.push(17)
+	ys_356_2.push(27)
+	ys_356_2.push(37)
+	ys_356_2.push(47)
+	const r_356_2 = case_356(ref xs_356_2, ys_356_2, -1, 6, 1)
+	Console.write_line("\{r_356_2}")
+	var xs_360_0 = List<int>()
+	var ys_360_0 = List<int>()
+	ys_360_0.push(7)
+	ys_360_0.push(17)
+	ys_360_0.push(27)
+	ys_360_0.push(37)
+	const r_360_0 = case_360(ref xs_360_0, ys_360_0, -4, 3, -3)
+	Console.write_line("\{r_360_0}")
+	var xs_360_1 = List<int>()
+	var ys_360_1 = List<int>()
+	xs_360_1.push(7)
+	xs_360_1.push(17)
+	xs_360_1.push(27)
+	xs_360_1.push(37)
+	xs_360_1.push(47)
+	ys_360_1.push(7)
+	const r_360_1 = case_360(ref xs_360_1, ys_360_1, -3, 0, 4294967296)
+	Console.write_line("\{r_360_1}")
+	var xs_360_2 = List<int>()
+	var ys_360_2 = List<int>()
+	ys_360_2.push(7)
+	ys_360_2.push(17)
+	ys_360_2.push(27)
+	ys_360_2.push(37)
+	ys_360_2.push(47)
+	const r_360_2 = case_360(ref xs_360_2, ys_360_2, 5, -3, 5)
+	Console.write_line("\{r_360_2}")
+}
+
+// the interpreter prints what the compiled program prints
+pub func test_the_interpreter_prints_what_the_compiled_program_prints_7 = (ref Tester t) {
+	t.expect_output("47
+		"37
+		"37
+		"88
+		"135
+		"7
+		"7
+		"51
+		"88
+		"27
+		"7
+		"7
+		"47
+		"17
+		"34
+		"34
+		"24
+		"51
+		"7
+		"7
+		"27
+		"27
+		"27
+		"88
+		"24
+		"24
+		"1
+		"1
+		"1
+		"47
+		"17
+		"37
+		"111
+		"64
+		"64
+		"88
+		"7
+		"24
+		"17
+		"27
+		"37
+		"28
+		"35
+		"45
+		"51
+		"115
+		"31
+		"7
+		"14
+		"7
+		"37
+		"17
+		"1
+		"17
+		"17
+		"44
+		"24
+		"17
+		"222
+		"74
+		"51
+		"7
+		"7
+		"7
+		"17
+		"17
+		"7
+		"27
+		"7
+		"47
+		"64
+		"7
+		"111
+	"")
+program()
+}

@@ -1,0 +1,314 @@
+import System
+import System::Test
+
+pub func test_non_overlapping_live_ranges_share_one_caller_saved_register = (ref Tester t) {
+	t.expect_compiles(
+		"import System
+		"
+		"func seq = (int n, out int) {
+		"	var int a = n + 1
+		"	a = a + 1
+		"	a = a + 1
+		"	a = a + 1
+		"	var int r1 = a
+		"	var int b = n + 2
+		"	b = b + 1
+		"	b = b + 1
+		"	b = b + 1
+		"	var int r2 = b
+		"	var int total = r1 + r2
+		"	return total
+		"}
+		"pub func main = () {}",
+	)
+}
+
+// simultaneously-live variables get distinct callee-saved registers
+pub func test_simultaneously_live_variables_get_distinct_callee_saved = (ref Tester t) {
+	t.expect_compiles(
+		"import System
+		"
+		"func pair = (int n, out int) {
+		"	var int a = 0
+		"	var int b = 0
+		"	var int i = 0
+		"	while i < n; i += 1 {
+		"		a = a + i
+		"		a = a + 1
+		"		b = b + i * 2
+		"		b = b + 2
+		"	}
+		"	Console.write(\"\\{a} \\{b}\")
+		"	return a * 10 + b
+		"}
+		"pub func main = () {}",
+	)
+}
+
+// a range crossing a call stays callee-saved while a contained range takes the ext pool
+pub func test_a_range_crossing_a_call_stays_callee_saved_while_a_contained = (ref Tester t) {
+	t.expect_compiles(
+		"import System
+		"
+		"func across = (int n, out int) {
+		"	var int x = n * 2
+		"	x = x + 1
+		"	x = x + 1
+		"	x = x + 1
+		"	Console.write(\"marker\")
+		"	var int y = x + 1
+		"	y = y + 1
+		"	y = y + 1
+		"	y = y + 1
+		"	var int z = y + 1
+		"	z = z + 1
+		"	z = z + 1
+		"	z = z + 1
+		"	Console.write(\"\\{z}\")
+		"	return z
+		"}
+		"pub func main = () {}",
+	)
+}
+
+// register sharing never co-locates interfering ranges (fannkuch shape)
+pub func test_register_sharing_never_co_locates_interfering_ranges_fannkuch = (ref Tester t) {
+	t.expect_compiles(
+		"import System
+		"
+		"func fk = (int n, out int) {
+		"	var int idx = 0
+		"	var int sign = 1
+		"	var int flips = 0
+		"	var int p0 = n
+		"	var int check_sum = 0
+		"	var int max_flips = 0
+		"	while idx < n; idx += 1 {
+		"		flips = 1
+		"		while p0 > 0; p0 -= 1 {
+		"			flips += 1
+		"			var int lo = 1
+		"			var int hi = p0 - 1
+		"			while lo < hi {
+		"				lo += 1
+		"				hi -= 1
+		"			}
+		"		}
+		"		if flips > max_flips {
+		"			max_flips = flips
+		"		}
+		"		check_sum = check_sum + flips
+		"		if sign == 1 {
+		"			sign = 0
+		"		} else {
+		"			sign = 1
+		"		}
+		"	}
+		"	return check_sum + max_flips
+		"}
+		"pub func main = () {}",
+	)
+}
+
+pub func test_float_assignments_stay_identical_to_the_legacy_pass = (ref Tester t) {
+	t.expect_compiles(
+		"import System
+		"
+		"func flo = (int n, out float) {
+		"	var float a = 0.5
+		"	a = a + 1.0
+		"	a = a + 1.0
+		"	a = a + 1.0
+		"	var float b = 2.5
+		"	b = b + a
+		"	b = b + a
+		"	b = b + a
+		"	return b + n as float
+		"}
+		"pub func main = () {}",
+	)
+}
+
+pub func test_callee_saved_set_never_contains_caller_saved_ext_registers = (ref Tester t) {
+	t.expect_compiles(
+		"import System
+		"
+		"func mixed = (int n, out int) {
+		"	var int a = n + 1
+		"	a = a + 1
+		"	a = a + 1
+		"	a = a + 1
+		"	var int r1 = a
+		"	var int b = 0
+		"	var int i = 0
+		"	while i < n; i += 1 {
+		"		b = b + i
+		"		b = b + 1
+		"		b = b + 1
+		"	}
+		"	Console.write(\"\\{r1} \\{b}\")
+		"	return b
+		"}
+		"pub func main = () {}",
+	)
+}
+
+// enabled pass compiles and runs shared-register programs correctly
+pub func test_enabled_pass_compiles_and_runs_shared_register_programs = (ref Tester t) {
+	func seq = (int n, out int) {
+		var int a = n + 1
+		a = a + 1
+		a = a + 1
+		a = a + 1
+		var int r1 = a
+		var int b = n + 2
+		b = b + 1
+		b = b + 1
+		b = b + 1
+		var int r2 = b
+		return r1 * 100 + r2
+	}
+
+	func pair = (int n, out int) {
+		var a = 0
+		var b = 0
+		var i = 0
+		while i < n; i += 1 {
+			a = a + i
+			a = a + 1
+			b = b + i * 2
+			b = b + 2
+		}
+		return a * 10 + b
+	}
+	func main = () {
+		Console.write("\{seq(3)} \{pair(4)}")
+	}
+	main()
+	t.expect_output("708 120")
+}
+
+// loop sharing stays correct when an inline-expandable loop callee runs inside promoted loops
+pub func test_loop_sharing_stays_correct_when_an_inline_expandable_loop = (ref Tester t) {
+	func kernel = (int seed, out int) {
+		var acc = 0
+		var k = 0
+		while k < 5; k += 1 {
+			acc = acc + seed * k + 1
+		}
+		if acc > 100 {
+			return 1
+		}
+		return 0
+	}
+	func main = () {
+		var hits = 0
+		var i = 0
+		while i < 6; i += 1 {
+			var j = 0
+			while j < 4; j += 1 {
+				if kernel(i * 3 + j) == 1 {
+					hits = hits + 1
+				}
+			}
+		}
+		Console.write("hits \{hits}")
+	}
+	main()
+	t.expect_output("hits 11")
+}
+
+pub func test_self_field_writes_are_honest_defs_not_liveness_barriers = (ref Tester t) {
+	t.expect_compiles(
+		"import System
+		"
+		"struct Box {
+		"	var int len
+		"	var int cap
+		"
+		"	pub func fill = (ref self, int n) {
+		"		self.len = n
+		"		var int i = 0
+		"		while i < n; i += 1 {
+		"			i = i + 1
+		"		}
+		"		self.cap = i
+		"	}
+		"}
+		"	pub func main = () {}",
+	)
+}
+
+// build output with the kill-switch off is unchanged by the integration
+pub func test_build_output_with_the_kill_switch_off_is_unchanged_by_the = (ref Tester t) {
+	var a = 1
+	a = a + 2
+	Console.write("\{a}")
+	t.expect_output("3")
+}
+
+pub func test_same_named_consts_in_sibling_loops_get_per_site_registers = (ref Tester t) {
+	t.expect_compiles(
+		"import System
+		"
+		"func two_loops = (int n, out int) {
+		"	var int total = 0
+		"	var int i = 0
+		"	while i < 3; i += 1 {
+		"		const int v = n + i
+		"		total = total + v * 2
+		"	}
+		"	var int j = 0
+		"	while j < 3; j += 1 {
+		"		const int v = n * j + 1
+		"		total = total + v
+		"	}
+		"	return total
+		"}
+		"pub func main = () {}",
+	)
+}
+
+pub func test_multi_decl_program_compiles_and_runs_its_sibling_sites_correctly = (ref Tester t) {
+	func two_loops = (int n, out int) {
+		var total = 0
+		var i = 0
+		while i < 3; i += 1 {
+			const int v = n + i
+			total = total + v * 2
+		}
+		var j = 0
+		while j < 3; j += 1 {
+			const int v = n * j + 1
+			total = total + v
+		}
+		return total
+	}
+	func main = () {
+		Console.write("\{two_loops(4)}")
+	}
+	main()
+	t.expect_output("45")
+}
+
+pub func test_behavioral_sibling_same_named_consts_keep_independent_values = (ref Tester t) {
+	func drive = (int n, out int) {
+		var total = 0
+		var i = 0
+		while i < 4; i += 1 {
+			const int v = n * 100 + i
+			total = total + v * 10
+		}
+		var j = 0
+		while j < 4; j += 1 {
+			const int v = n * 1000 + j * 3
+			total = total + v
+		}
+		return total
+	}
+	func main = () {
+		Console.write("\{drive(7)}")
+	}
+	main()
+	t.expect_output("56078")
+}

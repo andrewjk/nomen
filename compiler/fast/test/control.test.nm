@@ -1,0 +1,289 @@
+import System
+import System::Test
+
+pub func test_if_true = (ref Tester t) {
+	var x = 0
+	if true {
+		x = 1
+	}
+	Console.write("\{x}")
+	t.expect_output("1")
+}
+
+pub func test_if_false = (ref Tester t) {
+	var x = 0
+	if false {
+		x = 1
+	}
+	Console.write("\{x}")
+	t.expect_output("0")
+}
+
+pub func test_if_else_true = (ref Tester t) {
+	var x = 0
+	if true {
+		x = 1
+	} else {
+		x = 2
+	}
+	Console.write("\{x}")
+	t.expect_output("1")
+}
+
+pub func test_if_else_false = (ref Tester t) {
+	var x = 0
+	if false {
+		x = 1
+	} else {
+		x = 2
+	}
+	Console.write("\{x}")
+	t.expect_output("2")
+}
+
+pub func test_if_with_condition = (ref Tester t) {
+	const a = 5
+	var result = 0
+	if a > 3 {
+		result = 1
+	}
+	Console.write("\{result}")
+	t.expect_output("1")
+}
+
+pub func test_if_else_with_condition = (ref Tester t) {
+	const a = 2
+	var result = 0
+	if a > 3 {
+		result = 1
+	} else {
+		result = 2
+	}
+	Console.write("\{result}")
+	t.expect_output("2")
+}
+
+pub func test_for_loop_with_break = (ref Tester t) {
+	var sum = 0
+	for i of 0..10 {
+		if i == 5 {
+			break
+		}
+		sum = sum + i
+	}
+	Console.write("\{sum}")
+	t.expect_output("10")
+}
+
+pub func test_for_loop_with_continue = (ref Tester t) {
+	var sum = 0
+	for i of 0..5 {
+		if i == 2 {
+			continue
+		}
+		sum = sum + i
+	}
+	Console.write("\{sum}")
+	t.expect_output("8")
+}
+
+pub func test_while_loop = (ref Tester t) {
+	var x = 0
+	var count = 0
+	while x < 5 {
+		x = x + 1
+		count = count + 1
+	}
+	Console.write("\{count}")
+	t.expect_output("5")
+}
+
+pub func test_while_loop_with_break = (ref Tester t) {
+	var x = 0
+	while true {
+		if x == 3 {
+			break
+		}
+		x = x + 1
+	}
+	Console.write("\{x}")
+	t.expect_output("3")
+}
+
+pub func test_while_loop_with_update_clause = (ref Tester t) {
+	var x = 0
+	var sum = 0
+	while x < 5; x = x + 1 {
+		sum = sum + x
+	}
+	Console.write("\{sum}")
+	t.expect_output("10")
+}
+
+pub func test_for_loop_iterating_array = (ref Tester t) {
+	const arr = Array(10, 20, 30)
+	var sum = 0
+	for item of arr {
+		sum = sum + item
+	}
+	Console.write("\{sum}")
+	t.expect_output("60")
+}
+
+pub func test_for_loop_with_index_array_access = (ref Tester t) {
+	const arr = Array(10, 20, 30)
+	var sum = 0
+	for i of 0..3 {
+		sum = sum + arr.at(i)
+	}
+	Console.write("\{sum}")
+	t.expect_output("60")
+}
+
+pub func test_nested_loops = (ref Tester t) {
+	var count = 0
+	for i of 0..3 {
+		for j of 0..2 {
+			count = count + 1
+		}
+	}
+	Console.write("\{count}")
+	t.expect_output("6")
+}
+
+pub func test_if_else_with_comparison_operators = (ref Tester t) {
+	var result = 0
+	if 3 >= 3 {
+		result = result + 1
+	}
+	if 3 <= 3 {
+		result = result + 1
+	}
+	if 4 != 3 {
+		result = result + 1
+	}
+	if 3 == 3 {
+		result = result + 1
+	}
+	Console.write("\{result}")
+	t.expect_output("4")
+}
+
+pub func test_logical_operators_in_conditions = (ref Tester t) {
+	var result = 0
+	if true && true {
+		result = result + 1
+	}
+	if true && false {
+		result = result + 10
+	}
+	if false || true {
+		result = result + 1
+	}
+	if false || false {
+		result = result + 10
+	}
+	Console.write("\{result}")
+	t.expect_output("2")
+}
+
+pub func test_panic_outputs_message = (ref Tester t) {
+	t.expect_panic("something went wrong")
+	t.expect_output("")
+	func crash = (out int) {
+		panic("something went wrong")
+	}
+	crash()
+}
+
+pub func test_todo_outputs_message = (ref Tester t) {
+	t.expect_panic("not done yet")
+	t.expect_output("")
+	func incomplete = (out int) {
+		todo("not done yet")
+	}
+	incomplete()
+}
+
+pub func test_mv_out_call_in_the_update_clause_frees_each_result = (ref Tester t) {
+	func step = (ref int i, mv out string) {
+		i += 1
+		return "x".to_string()
+	}
+
+	func main = () {
+		var i = 0
+		while i < 3; step(ref i) {
+		}
+		Console.write_line("done i=\{i}")
+	}
+	main()
+	t.expect_output("done i=3\n")
+}
+
+pub func test_list_pop_in_the_update_clause_frees_each_popped_element = (ref Tester t) {
+	func main = () {
+		var l = List<string>()
+		l.push("a".to_string())
+		l.push("b".to_string())
+		l.push("c".to_string())
+		while l.length > 0; l.pop() {
+		}
+		Console.write_line("len=\{l.length}")
+	}
+	main()
+	t.expect_output("len=0\n")
+}
+
+pub func test_case_condition_is_a_method_call_with_a_computed_argument = (ref Tester t) {
+	struct Span {
+		var text_end = 0
+		var next = 0
+	}
+
+	func probe = (string content, int from, out Span) {
+		var done = false
+		while !done {
+			var lt = content.index_of_from("<", from)
+			switch {
+				case content.char_code_at_or(lt + 1, -1) != 47 {
+					done = true
+				}
+				case _ {
+					done = true
+				}
+			}
+		}
+		var result = Span()
+		result.text_end = from
+		return result
+	}
+
+	func main = () {
+		var span = probe("a<b", 0)
+		Console.write("text_end=\{span.text_end}\n")
+	}
+	main()
+	t.expect_output("text_end=0\n")
+}
+
+pub func test_case_condition_temp_in_a_plain_void_switch = (ref Tester t) {
+	func classify = (string tag, out int) {
+		var kind = 0
+		switch {
+			case tag.char_code_at_or(0, -1) == 112 {
+				kind = 1
+			}
+			case _ {
+				kind = 2
+			}
+		}
+		return kind
+	}
+
+	func main = () {
+		Console.write("p=\{classify("p")} x=\{classify("x")}\n")
+	}
+	main()
+	t.expect_output("p=1 x=2\n")
+}

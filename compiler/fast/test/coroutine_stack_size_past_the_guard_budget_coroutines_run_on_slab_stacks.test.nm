@@ -1,0 +1,34 @@
+import System
+import System::Test
+
+func depth = (int n, out int) {
+	if n == 0 {
+		return 0
+	}
+	const below = depth(n - 1)
+	return below + 1
+}
+
+var total = Atomic<int>()
+
+func work = (int n) {
+	const d = depth(2000 + n % 7)
+	Time.sleep_ms(5)
+	total.fetch_add(d)
+}
+
+func program = () {
+	for wave of 0..3 {
+		async {
+			for i of 0..300 {
+				Coroutine(work(i)).start()
+			}
+		}
+	}
+	Console.write_line("total \{total.load()}")
+}
+
+pub func test_past_the_guard_budget_coroutines_run_on_slab_stacks = (ref Tester t) {
+	t.expect_output("total 1802691\n")
+	program()
+}

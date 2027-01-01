@@ -1,0 +1,16 @@
+import System
+import System::Test
+
+pub func test_a_derived_copy_still_round_trips_a_list_field = (ref Tester t) {
+	mv struct Rule {
+		mv name = ""
+		mv protocols = List<string>()
+	}
+	var a = Rule()
+	a.name = "href"
+	a.protocols.push("http")
+	var b = a.copy()
+	b.protocols.push("ftp")
+	Console.write("a=\{a.name}/\{a.protocols.length} b=\{b.name}/\{b.protocols.length}\n")
+	t.expect_output("a=href/1 b=href/2\n")
+}

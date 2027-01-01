@@ -1,0 +1,608 @@
+import System
+import System::Test
+
+pub func test_break_leaves_a_body_array = (ref Tester t) {
+	func word = (int n, out string) {
+		return "w" + n.to_string()
+	}
+	func arr = (int n, out Array<int>) {
+		return [n, n, n]
+	}
+	func words = (int n, out Array<string>) {
+		return [word(n), word(n + 1)]
+	}
+	mv enum Sh {
+		case circle(string name)
+		case none
+	}
+	mv struct Bx {
+		pub mv s = ""
+	}
+	func bx = (int n, out Bx) {
+		return [ .. Bx(), s = word(n)]
+	}
+	func size = (string s, out int) {
+		return s.length
+	}
+	func main = () {
+		const c = size("ab") == 2
+		while c {
+			const a = arr(3)
+			if a.length == 3 {
+				break
+			}
+		}
+		Console.write("k\n")
+	}
+	main()
+	t.expect_output("k\n")
+}
+
+pub func test_continue_leaves_body_arrays = (ref Tester t) {
+	func word = (int n, out string) {
+		return "w" + n.to_string()
+	}
+	func arr = (int n, out Array<int>) {
+		return [n, n, n]
+	}
+	func words = (int n, out Array<string>) {
+		return [word(n), word(n + 1)]
+	}
+	mv enum Sh {
+		case circle(string name)
+		case none
+	}
+	mv struct Bx {
+		pub mv s = ""
+	}
+	func bx = (int n, out Bx) {
+		return [ .. Bx(), s = word(n)]
+	}
+	func size = (string s, out int) {
+		return s.length
+	}
+	func main = () {
+		const c = size("ab") == 2
+		var i = 0
+		while i < 3 {
+			i += 1
+			const a = words(i)
+			const b = arr(i)
+			if a.length == b.length - 1 {
+				continue
+			}
+		}
+		Console.write("k\n")
+	}
+	main()
+	t.expect_output("k\n")
+}
+
+pub func test_break_leaves_nested_scope_arrays = (ref Tester t) {
+	func word = (int n, out string) {
+		return "w" + n.to_string()
+	}
+	func arr = (int n, out Array<int>) {
+		return [n, n, n]
+	}
+	func words = (int n, out Array<string>) {
+		return [word(n), word(n + 1)]
+	}
+	mv enum Sh {
+		case circle(string name)
+		case none
+	}
+	mv struct Bx {
+		pub mv s = ""
+	}
+	func bx = (int n, out Bx) {
+		return [ .. Bx(), s = word(n)]
+	}
+	func size = (string s, out int) {
+		return s.length
+	}
+	func main = () {
+		const c = size("ab") == 2
+		for i of 0..3 {
+			const a = words(i)
+			if i == 1 {
+				const b = words(i)
+				if b.length == 2 {
+					break
+				}
+			}
+		}
+		Console.write("k\n")
+	}
+	main()
+	t.expect_output("k\n")
+}
+
+pub func test_break_after_an_array_made_in_an_if_condition = (ref Tester t) {
+	func word = (int n, out string) {
+		return "w" + n.to_string()
+	}
+	func arr = (int n, out Array<int>) {
+		return [n, n, n]
+	}
+	func words = (int n, out Array<string>) {
+		return [word(n), word(n + 1)]
+	}
+	mv enum Sh {
+		case circle(string name)
+		case none
+	}
+	mv struct Bx {
+		pub mv s = ""
+	}
+	func bx = (int n, out Bx) {
+		return [ .. Bx(), s = word(n)]
+	}
+	func size = (string s, out int) {
+		return s.length
+	}
+	func main = () {
+		const c = size("ab") == 2
+		while c {
+			if arr(3).length == 3 {
+				break
+			}
+		}
+		Console.write("k\n")
+	}
+	main()
+	t.expect_output("k\n")
+}
+
+pub func test_break_with_an_array_and_a_string_array = (ref Tester t) {
+	func word = (int n, out string) {
+		return "w" + n.to_string()
+	}
+	func arr = (int n, out Array<int>) {
+		return [n, n, n]
+	}
+	func words = (int n, out Array<string>) {
+		return [word(n), word(n + 1)]
+	}
+	mv enum Sh {
+		case circle(string name)
+		case none
+	}
+	mv struct Bx {
+		pub mv s = ""
+	}
+	func bx = (int n, out Bx) {
+		return [ .. Bx(), s = word(n)]
+	}
+	func size = (string s, out int) {
+		return s.length
+	}
+	func main = () {
+		var i = 0
+		while true {
+			const a = arr(i)
+			const w = words(i)
+			i += 1
+			if a.length + w.length == 5 && i > 2 {
+				break
+			}
+		}
+		Console.write("\{i}\n")
+	}
+	main()
+	t.expect_output("3\n")
+}
+
+pub func test_continue_from_a_nested_scope = (ref Tester t) {
+	func word = (int n, out string) {
+		return "w" + n.to_string()
+	}
+	func arr = (int n, out Array<int>) {
+		return [n, n, n]
+	}
+	func words = (int n, out Array<string>) {
+		return [word(n), word(n + 1)]
+	}
+	mv enum Sh {
+		case circle(string name)
+		case none
+	}
+	mv struct Bx {
+		pub mv s = ""
+	}
+	func bx = (int n, out Bx) {
+		return [ .. Bx(), s = word(n)]
+	}
+	func size = (string s, out int) {
+		return s.length
+	}
+	func main = () {
+		for i of 0..4 {
+			const a = arr(i)
+			if i < 2 {
+				const b = words(i)
+				if b.length == 2 {
+					continue
+				}
+			}
+			Console.write("\{a.at_or(0, 0)} ")
+		}
+		Console.write("\n")
+	}
+	main()
+	t.expect_output("2 3 \n")
+}
+
+pub func test_break_with_an_enum_payload = (ref Tester t) {
+	func word = (int n, out string) {
+		return "w" + n.to_string()
+	}
+	func arr = (int n, out Array<int>) {
+		return [n, n, n]
+	}
+	func words = (int n, out Array<string>) {
+		return [word(n), word(n + 1)]
+	}
+	mv enum Sh {
+		case circle(string name)
+		case none
+	}
+	mv struct Bx {
+		pub mv s = ""
+	}
+	func bx = (int n, out Bx) {
+		return [ .. Bx(), s = word(n)]
+	}
+	func size = (string s, out int) {
+		return s.length
+	}
+	func main = () {
+		var i = 0
+		while true {
+			const e = Sh.circle(word(i))
+			i += 1
+			if i > 2 {
+				break
+			}
+		}
+		Console.write("\{i}\n")
+	}
+	main()
+	t.expect_output("3\n")
+}
+
+pub func test_break_with_a_tuple_of_a_string = (ref Tester t) {
+	func word = (int n, out string) {
+		return "w" + n.to_string()
+	}
+	func arr = (int n, out Array<int>) {
+		return [n, n, n]
+	}
+	func words = (int n, out Array<string>) {
+		return [word(n), word(n + 1)]
+	}
+	mv enum Sh {
+		case circle(string name)
+		case none
+	}
+	mv struct Bx {
+		pub mv s = ""
+	}
+	func bx = (int n, out Bx) {
+		return [ .. Bx(), s = word(n)]
+	}
+	func size = (string s, out int) {
+		return s.length
+	}
+	func main = () {
+		var i = 0
+		while true {
+			const p = [word(i), i]
+			i += 1
+			if i > 2 {
+				break
+			}
+		}
+		Console.write("\{i}\n")
+	}
+	main()
+	t.expect_output("3\n")
+}
+
+pub func test_break_with_a_capturing_closure = (ref Tester t) {
+	func word = (int n, out string) {
+		return "w" + n.to_string()
+	}
+	func arr = (int n, out Array<int>) {
+		return [n, n, n]
+	}
+	func words = (int n, out Array<string>) {
+		return [word(n), word(n + 1)]
+	}
+	mv enum Sh {
+		case circle(string name)
+		case none
+	}
+	mv struct Bx {
+		pub mv s = ""
+	}
+	func bx = (int n, out Bx) {
+		return [ .. Bx(), s = word(n)]
+	}
+	func size = (string s, out int) {
+		return s.length
+	}
+	func main = () {
+		var i = 0
+		while true {
+			const s = word(i)
+			const f = (int n, out int) => n + s.length
+			i += 1
+			if f(i) > 4 {
+				break
+			}
+		}
+		Console.write("\{i}\n")
+	}
+	main()
+	t.expect_output("3\n")
+}
+
+pub func test_break_with_a_class_box_and_owning_structs = (ref Tester t) {
+	func word = (int n, out string) {
+		return "w" + n.to_string()
+	}
+	func arr = (int n, out Array<int>) {
+		return [n, n, n]
+	}
+	func words = (int n, out Array<string>) {
+		return [word(n), word(n + 1)]
+	}
+	mv enum Sh {
+		case circle(string name)
+		case none
+	}
+	mv struct Bx {
+		pub mv s = ""
+	}
+	func bx = (int n, out Bx) {
+		return [ .. Bx(), s = word(n)]
+	}
+	func size = (string s, out int) {
+		return s.length
+	}
+	func main = () {
+		var i = 0
+		while true {
+			const s = word(i)
+			const b = Box<Bx>(bx(i))
+			const c = bx(i)
+			i += 1
+			if i > 2 && s.length + b.s.length + c.s.length > 0 {
+				break
+			}
+		}
+		Console.write("\{i}\n")
+	}
+	main()
+	t.expect_output("3\n")
+}
+
+pub func test_continue_with_a_class_box_and_an_array = (ref Tester t) {
+	func word = (int n, out string) {
+		return "w" + n.to_string()
+	}
+	func arr = (int n, out Array<int>) {
+		return [n, n, n]
+	}
+	func words = (int n, out Array<string>) {
+		return [word(n), word(n + 1)]
+	}
+	mv enum Sh {
+		case circle(string name)
+		case none
+	}
+	mv struct Bx {
+		pub mv s = ""
+	}
+	func bx = (int n, out Bx) {
+		return [ .. Bx(), s = word(n)]
+	}
+	func size = (string s, out int) {
+		return s.length
+	}
+	func main = () {
+		for i of 0..3 {
+			const s = word(i)
+			const b = Box<Bx>(bx(i))
+			const a = arr(i)
+			if a.length == 3 && s.length > 0 {
+				continue
+			}
+			Console.write("no")
+		}
+		Console.write("k\n")
+	}
+	main()
+	t.expect_output("k\n")
+}
+
+pub func test_a_tuple_per_pass = (ref Tester t) {
+	func word = (int n, out string) {
+		return "w" + n.to_string()
+	}
+	func arr = (int n, out Array<int>) {
+		return [n, n, n]
+	}
+	func words = (int n, out Array<string>) {
+		return [word(n), word(n + 1)]
+	}
+	mv enum Sh {
+		case circle(string name)
+		case none
+	}
+	mv struct Bx {
+		pub mv s = ""
+	}
+	func bx = (int n, out Bx) {
+		return [ .. Bx(), s = word(n)]
+	}
+	func size = (string s, out int) {
+		return s.length
+	}
+	func main = () {
+		for i of 0..3 {
+			const p = [word(i), i]
+			Console.write("\{p._1} ")
+		}
+		Console.write("\n")
+	}
+	main()
+	t.expect_output("0 1 2 \n")
+}
+
+pub func test_a_tuple_outside_a_loop = (ref Tester t) {
+	func word = (int n, out string) {
+		return "w" + n.to_string()
+	}
+	func arr = (int n, out Array<int>) {
+		return [n, n, n]
+	}
+	func words = (int n, out Array<string>) {
+		return [word(n), word(n + 1)]
+	}
+	mv enum Sh {
+		case circle(string name)
+		case none
+	}
+	mv struct Bx {
+		pub mv s = ""
+	}
+	func bx = (int n, out Bx) {
+		return [ .. Bx(), s = word(n)]
+	}
+	func size = (string s, out int) {
+		return s.length
+	}
+	func main = () {
+		const p = [word(1), 1]
+		Console.write("\{p._1}\n")
+	}
+	main()
+	t.expect_output("1\n")
+}
+
+pub func test_a_tuple_freed_on_break_and_per_pass = (ref Tester t) {
+	func word = (int n, out string) {
+		return "w" + n.to_string()
+	}
+	func arr = (int n, out Array<int>) {
+		return [n, n, n]
+	}
+	func words = (int n, out Array<string>) {
+		return [word(n), word(n + 1)]
+	}
+	mv enum Sh {
+		case circle(string name)
+		case none
+	}
+	mv struct Bx {
+		pub mv s = ""
+	}
+	func bx = (int n, out Bx) {
+		return [ .. Bx(), s = word(n)]
+	}
+	func size = (string s, out int) {
+		return s.length
+	}
+	func main = () {
+		var i = 0
+		while i < 9 {
+			const p = [word(i), i]
+			i += 1
+			if i > 2 {
+				break
+			}
+		}
+		Console.write("k\n")
+	}
+	main()
+	t.expect_output("k\n")
+}
+
+pub func test_a_tuple_read_before_break = (ref Tester t) {
+	func word = (int n, out string) {
+		return "w" + n.to_string()
+	}
+	func arr = (int n, out Array<int>) {
+		return [n, n, n]
+	}
+	func words = (int n, out Array<string>) {
+		return [word(n), word(n + 1)]
+	}
+	mv enum Sh {
+		case circle(string name)
+		case none
+	}
+	mv struct Bx {
+		pub mv s = ""
+	}
+	func bx = (int n, out Bx) {
+		return [ .. Bx(), s = word(n)]
+	}
+	func size = (string s, out int) {
+		return s.length
+	}
+	func main = () {
+		var i = 0
+		while true {
+			const p = [word(i), i]
+			i += 1
+			if i > 2 {
+				Console.write("\{p._1} ")
+				break
+			}
+		}
+		Console.write("k\n")
+	}
+	main()
+	t.expect_output("2 k\n")
+}
+
+pub func test_a_string_freed_on_break_and_per_pass = (ref Tester t) {
+	func word = (int n, out string) {
+		return "w" + n.to_string()
+	}
+	func arr = (int n, out Array<int>) {
+		return [n, n, n]
+	}
+	func words = (int n, out Array<string>) {
+		return [word(n), word(n + 1)]
+	}
+	mv enum Sh {
+		case circle(string name)
+		case none
+	}
+	mv struct Bx {
+		pub mv s = ""
+	}
+	func bx = (int n, out Bx) {
+		return [ .. Bx(), s = word(n)]
+	}
+	func size = (string s, out int) {
+		return s.length
+	}
+	func main = () {
+		var i = 0
+		while true {
+			const p = word(i)
+			i += 1
+			if i > 2 {
+				break
+			}
+		}
+		Console.write("k\n")
+	}
+	main()
+	t.expect_output("k\n")
+}

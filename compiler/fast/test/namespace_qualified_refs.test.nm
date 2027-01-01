@@ -1,0 +1,128 @@
+import System
+import System::Test
+import System::Text
+
+pub func test_import_system_controls_compiles = (ref Tester t) {
+	t.expect_compiles(
+		"import System::Controls",
+	)
+}
+
+pub func test_a_module_file_is_not_an_import_path = (ref Tester t) {
+	t.expect_error(
+		"import System::Controls::Geometry",
+		"variable_already_declared",
+	)
+}
+
+pub func test_bare_module_import_compiles = (ref Tester t) {
+	t.expect_error(
+		"import Map",
+		"unknown_import_path",
+		1,
+	)
+}
+
+pub func test_typo_d_namespace_import_is_an_error = (ref Tester t) {
+	t.expect_error(
+		"import System::Contrls",
+		"unknown_import_path",
+		1,
+	)
+}
+
+pub func test_typo_d_last_segment_is_an_error = (ref Tester t) {
+	t.expect_error(
+		"import System::Controls::Contrls",
+		"unknown_import_path",
+		1,
+	)
+}
+
+pub func test_path_with_no_matching_module_is_an_error = (ref Tester t) {
+	t.expect_error(
+		"import System::Collections::List",
+		"unknown_import_path",
+		1,
+	)
+}
+
+pub func test_non_system_imports_are_left_alone = (ref Tester t) {
+	t.expect_error(
+		"import Foo
+		"import types::CharChange",
+		"unknown_import_path",
+		1,
+	)
+}
+
+pub func test_qualified_type_level_method_call_compiles = (ref Tester t) {
+	const ok = Text::Regex.test("a+b", "aaab")
+	Console.write("\{ok}")
+	t.expect_output("true")
+}
+
+pub func test_unknown_qualified_name_still_reports_the_bare_name = (ref Tester t) {
+	t.expect_error(
+		"import System
+		"import System::Controls
+		"pub func main = () {
+		"var Size s = Controls::Siz()
+		"}",
+		"unknown_value",
+		4,
+	)
+}
+
+// Constraint targets name the CALLEE params, but guard facts are recorded
+// under the CALLER's names. A pushed argument defaults its alias to the
+// argument's own path, so differently-named slice bounds verify.
+pub func test_differently_named_slice_bounds_verify_and_run = (ref Tester t) {
+	pub func snip = (string text, int lo, int hi, out string) {
+		if lo >= 0 && lo <= text.length && hi >= lo && hi <= text.length {
+			view v = text.slice(lo, hi)
+			return v.to_string()
+		}
+		return ""
+	}
+
+	var doc = "hello world"
+	var lo = 0
+	var hi = 5
+	Console.write(snip(doc, lo, hi))
+	Console.write(snip(doc, 6, 11))
+	t.expect_output("helloworld")
+}
+
+// An inclusive upper bound chains like the strict path: `start <= middle`
+// plus `middle <= text.length` discharges `start <= self.length`.
+pub func test_inclusive_upper_bounds_chain_transitively = (ref Tester t) {
+	pub func f = (string text, int start, int middle, out string) {
+		if start >= 0 && start <= middle && middle <= text.length && text.length >= start {
+			view v = text.slice(start, text.length)
+			return v.to_string()
+		}
+		return ""
+	}
+
+	var doc = "hello world"
+	Console.write(f(doc, 0, 5))
+	t.expect_output("hello world")
+}
+
+pub func test_a_var_literally_named_length_does_not_prove_non_negativity = (ref Tester t) {
+	t.expect_error(
+		"import System
+		"func need_nonneg = (string t, int start: start >= 0, out string) {
+		"	return t
+		"}
+		"pub func take = (string t, int length, out string) {
+		"	return need_nonneg(t, length)
+		"}
+		"pub func main = (Init init) {
+		"	Console.write(take(\"hello\", 5))
+		"}",
+		"parameter_constraint_not_verified",
+		6,
+	)
+}

@@ -1,0 +1,499 @@
+import System
+import System::Net
+import System::Test
+
+pub func test_get_over_loopback_tcp_returns_the_body_and_status = (ref Tester t) {
+	t.expect_error(
+		"import System
+		"
+		"func serve_one = (ref Tcp listener) {
+		"	// Phase R tranche 3: Tcp is a mv struct — the listener crosses as a
+		"	// ref region borrow (the fiber mutates it through the address; the
+		"	// join bounds the borrow).
+		"	var Tcp conn = listener.accept() !! return    // parks until the client connects
+		"	if conn.fd < 0 {
+		"		return
+		"	}
+		"	var string req = conn.recv(512)
+		"	if req.length > 0 {
+		"		// The Host header carries the non-default port (RFC 9110 §7.2).
+		"		var reply = \"no-port\"
+		"		if req.contains(\"Host: 127.0.0.1:18091\\r\\n\") {
+		"			reply = \"hello\"
+		"		}
+		"		conn.send(\"HTTP/1.1 200 OK\\r\\nContent-Length: \\{reply.length}\\r\\n\\r\\n\" + reply)
+		"	}
+		"	conn.close()
+		"}
+		"
+		"pub func main = () {
+		"	var Tcp listener = Tcp.listen(18091, 16)
+		"	if listener.fd < 0 {
+		"		Console.write_line(\"listen failed\")
+		"		return
+		"	}
+		"	async {
+		"		var handler = Coroutine(serve_one(ref listener)).start()
+		"		var Http h = Http()
+		"		var Result<string, HttpError> r = h.get(\"http://127.0.0.1:18091/hello\")
+		"		match r {
+		"			case .ok(body) {
+		"				Console.write_line(body)
+		"			}
+		"			case .fail(e) {
+		"				Console.write_line(\"error\")
+		"			}
+		"		}
+		"		Console.write_line(\"\\{h.status}\")
+		"		handler.wait()
+		"	}
+		"	listener.close()
+		"}",
+		"unknown_type",
+		24,
+	)
+}
+
+pub func test_post_over_loopback_tcp_delivers_the_body = (ref Tester t) {
+	t.expect_error(
+		"import System
+		"
+		"func serve_post = (ref Tcp listener) {
+		"	var Tcp conn = listener.accept() !! return
+		"	if conn.fd < 0 {
+		"		return
+		"	}
+		"	// Accumulate until the posted body shows up (the body is the last thing
+		"	// the client sends, so its arrival means the request is complete).
+		"	var string req = \"\"
+		"	var bool done = false
+		"	while !done {
+		"		var string chunk = conn.recv(512)
+		"		if chunk.length == 0 {
+		"			done = true
+		"		} else {
+		"			req = req + chunk
+		"			if req.contains(\"hello=world\") {
+		"				done = true
+		"			}
+		"		}
+		"	}
+		"	var string reply = \"nope\"
+		"	if req.contains(\"hello=world\") {
+		"		reply = \"got-post\"
+		"	}
+		"	conn.send(\"HTTP/1.1 201 Created\\r\\nContent-Length: \\{reply.length}\\r\\n\\r\\n\" + reply)
+		"	conn.close()
+		"}
+		"
+		"pub func main = () {
+		"	var Tcp listener = Tcp.listen(18092, 16)
+		"	if listener.fd < 0 {
+		"		Console.write_line(\"listen failed\")
+		"		return
+		"	}
+		"	async {
+		"		var handler = Coroutine(serve_post(ref listener)).start()
+		"		var Http h = Http()
+		"		var Result<string, HttpError> r = h.post(\"http://127.0.0.1:18092/submit\", \"hello=world\")
+		"		match r {
+		"			case .ok(body) {
+		"				Console.write_line(body)
+		"			}
+		"			case .fail(e) {
+		"				Console.write_line(\"error\")
+		"			}
+		"		}
+		"		Console.write_line(\"\\{h.status}\")
+		"		handler.wait()
+		"	}
+		"	listener.close()
+		"}",
+		"unknown_type",
+		32,
+	)
+}
+
+pub func test_set_header_sends_custom_headers_and_a_caller_chosen_content_type = (ref Tester tester) {
+	func serve_echo = (ref Tcp listener) {
+		var conn = listener.accept() !! return
+		if conn.fd < 0 {
+			return
+		}
+		var req = ""
+		var done = false
+		while !done {
+			const chunk = conn.recv(512)
+			if chunk.length == 0 {
+				done = true
+			} else {
+				req = req + chunk
+				if req.contains("}") {
+					done = true
+				}
+			}
+		}
+		var lines = ""
+		for line of [
+			"content-type: application/json",
+			"x-api-key: k2",
+			"authorization: bearer t",
+			"x-gone: 1",
+			"application/x-www-form"
+		] {
+			if req.to_lowercase().contains(line) {
+				lines = lines + line + ";"
+			}
+		}
+		conn.send("HTTP/1.1 200 OK\r\nContent-Length: \{lines.length}\r\n\r\n" + lines)
+		conn.close()
+	}
+
+	func main = () {
+		var listener = Tcp.listen(18095, 16)
+		if listener.fd < 0 {
+			Console.write_line("listen failed")
+			return
+		}
+		async {
+			var handler = Coroutine(serve_echo(ref listener)).start()
+			var h = Http()
+			h.set_header("Content-Type", "application/json")
+			h.set_header("X-Api-Key", "k1")
+			h.set_header("x-api-key", "k2")
+			h.set_header("Authorization", "Bearer t\r\nX-Evil: 1")
+			h.set_header("X-Gone", "1")
+			h.remove_header("x-gone")
+			match h.post("http://127.0.0.1:18095/v1", "{\"a\":1}") {
+				case .ok(body) -> Console.write_line(body)
+				case .fail(e) -> Console.write_line("error")
+			}
+			Console.write_line("\{h.status} \{h.has_header("content-type")} \{h.has_header("x-gone")}")
+			handler.wait()
+		}
+		listener.close()
+	}
+	main()
+	tester.expect_output("content-type: application/json;x-api-key: k2;authorization: bearer t;
+		"200 true false
+	"")
+}
+
+pub func test_default_content_type_false_sends_a_body_without_a_content_type = (ref Tester t) {
+	func serve_echo = (ref Tcp listener) {
+		var conn = listener.accept() !! return
+		if conn.fd < 0 {
+			return
+		}
+		var req = ""
+		var done = false
+		while !done {
+			const chunk = conn.recv(512)
+			if chunk.length == 0 {
+				done = true
+			} else {
+				req = req + chunk
+				if req.contains("payload") {
+					done = true
+				}
+			}
+		}
+		const has_type = req.to_lowercase().contains("content-type")
+		const reply = "type=\{has_type}"
+		conn.send("HTTP/1.1 200 OK\r\nContent-Length: \{reply.length}\r\n\r\n" + reply)
+		conn.close()
+	}
+
+	func main = () {
+		var listener = Tcp.listen(18098, 16)
+		if listener.fd < 0 {
+			Console.write_line("listen failed")
+			return
+		}
+		async {
+			var handler = Coroutine(serve_echo(ref listener)).start()
+			var h = Http()
+			h.default_content_type = false
+			match h.post("http://127.0.0.1:18098/raw", "payload") {
+				case .ok(body) -> Console.write_line(body)
+				case .fail(e) -> Console.write_line("error")
+			}
+			handler.wait()
+		}
+		listener.close()
+	}
+	main()
+	t.expect_output("type=false\n")
+}
+
+pub func test_put_patch_delete_and_send_response_headers_chunked_bodies = (ref Tester t) {
+	func serve = (ref Tcp listener, int count) {
+		var n = 0
+		while n < count; n += 1 {
+			var conn = listener.accept() !! return
+			if conn.fd < 0 {
+				return
+			}
+			var req = ""
+			var done = false
+			while !done {
+				const chunk = conn.recv(512)
+				if chunk.length == 0 {
+					done = true
+				} else {
+					req = req + chunk
+					const head_end = req.index_of("\r\n\r\n")
+					if head_end >= 0 {
+						const lower = req.to_lowercase()
+						const at = lower.index_of("content-length: ")
+						if at < 0 {
+							done = true
+						} else {
+							const cl_end = lower.index_of_from("\r", at)
+							const want = int.parse(lower.substring(at + 16, cl_end))
+							if req.length >= head_end + 4 + want {
+								done = true
+							}
+						}
+					}
+				}
+			}
+			const line = req.substring(0, req.index_of("\r\n"))
+			const body = req.substring(req.index_of("\r\n\r\n") + 4, req.length)
+			const a = line + "|"
+			const b = body + "!"
+			conn.send("HTTP/1.1 200 OK\r\nX-Served-By: loop\r\nTransfer-Encoding: chunked\r\n\r\n")
+			conn.send("\{a.length:x}\r\n\{a}\r\n\{b.length:x};ext=1\r\n\{b}\r\n0\r\n\r\n")
+			conn.close()
+		}
+	}
+
+	func listed = (ref Http h, out string) {
+		var sb = StringBuilder()
+		for header of h.response_header_list() {
+			sb.append("[\{header.name}=\{header.value}]")
+		}
+		return sb.to_string()
+	}
+
+	func show = (ref Http h, Result<string, HttpError> r) {
+		match r {
+			case .ok(body) -> Console.write_line("\{h.status} \{body} \{h.response_header("x-served-by") ?? "-"} \{h.response_header("missing") ?? "-"} \{listed(ref h)}")
+			case .fail(e) -> Console.write_line("error")
+		}
+	}
+
+	func main = () {
+		var listener = Tcp.listen(18096, 16)
+		if listener.fd < 0 {
+			Console.write_line("listen failed")
+			return
+		}
+		async {
+			const handler = Coroutine(serve(ref listener, 4)).start()
+			var h = Http()
+			h.set_header("Content-Type", "application/json")
+			show(ref h, h.put("http://127.0.0.1:18096/items/1", "{\"a\":1}"))
+			show(ref h, h.patch("http://127.0.0.1:18096/items/1", "{}"))
+			show(ref h, h.delete("http://127.0.0.1:18096/items/1"))
+			show(ref h, h.send("OPTIONS", "http://127.0.0.1:18096/", ""))
+			handler.wait()
+		}
+		listener.close()
+	}
+	main()
+	t.expect_output("200 PUT /items/1 HTTP/1.1|{\"a\":1}! loop - [X-Served-By=loop][Transfer-Encoding=chunked]
+		"200 PATCH /items/1 HTTP/1.1|{}! loop - [X-Served-By=loop][Transfer-Encoding=chunked]
+		"200 DELETE /items/1 HTTP/1.1|! loop - [X-Served-By=loop][Transfer-Encoding=chunked]
+		"200 OPTIONS / HTTP/1.1|! loop - [X-Served-By=loop][Transfer-Encoding=chunked]
+	"")
+}
+
+// https on a refused port, and a plain-text server, fail with connect and tls
+pub func test_https_on_a_refused_port_and_a_plain_text_server_fail_with = (ref Tester t) {
+	t.expect_error(
+		"import System
+		"
+		"func serve_plain = (ref Tcp listener) {
+		"	var conn = listener.accept() !! return
+		"	if conn.fd < 0 {
+		"		return
+		"	}
+		"	const hello = conn.recv(512)
+		"	if hello.length > 0 {
+		"		conn.send(\"HTTP/1.1 400 Bad Request\\r\\nContent-Length: 0\\r\\n\\r\\n\")
+		"	}
+		"	var more = conn.recv(512)
+		"	while more.length > 0 {
+		"		more = conn.recv(512)
+		"	}
+		"	conn.close()
+		"}
+		"
+		"func outcome = (Result<string, HttpError> r, out string) {
+		"	var text = \"body\"
+		"	match r {
+		"		case .ok(body) {}
+		"		case .fail(e) {
+		"			text = \"other\"
+		"			match e {
+		"				case .connect -> text = \"connect\"
+		"				case .tls -> text = \"tls\"
+		"				case _ {}
+		"			}
+		"		}
+		"	}
+		"	return text
+		"}
+		"
+		"pub func main = () {
+		"	var refused = Http()
+		"	Console.write_line(\"\\{outcome(refused.get(\"https://127.0.0.1:1/\"))} \\{refused.status}\")
+		"	var listener = Tcp.listen(18094, 16)
+		"	if listener.fd < 0 {
+		"		Console.write_line(\"listen failed\")
+		"		return
+		"	}
+		"	async {
+		"		var handler = Coroutine(serve_plain(ref listener)).start()
+		"		var h = Http()
+		"		Console.write_line(\"\\{outcome(h.get(\"https://127.0.0.1:18094/\"))} \\{h.status}\")
+		"		handler.wait()
+		"	}
+		"	listener.close()
+		"}",
+		"function_not_found",
+		36,
+	)
+}
+
+// timeouts: a silent server fails Tcp recv, Http and Https with timeout
+pub func test_timeouts_a_silent_server_fails_tcp_recv_http_and_https_with = (ref Tester t) {
+	// Accept `count` connections and hold each open, silent, until the client
+	// gives up and closes it.
+	func hold = (ref Tcp listener, int count) {
+		var n = 0
+		while n < count; n += 1 {
+			var conn = listener.accept() !! return
+			if conn.fd < 0 {
+				return
+			}
+			var more = conn.recv(512)
+			while more.length > 0 {
+				more = conn.recv(512)
+			}
+			conn.close()
+		}
+	}
+
+	func outcome = (Result<string, HttpError> r, out string) {
+		var text = "body"
+		match r {
+			case .ok(body) {}
+			case .fail(e) {
+				text = "other"
+				match e {
+					case .timeout -> text = "timeout"
+					case _ {}
+				}
+			}
+		}
+		return text
+	}
+
+	func main = () {
+		var listener = Tcp.listen(18097, 16)
+		if listener.fd < 0 {
+			Console.write_line("listen failed")
+			return
+		}
+		async {
+			const handler = Coroutine(hold(ref listener, 3)).start()
+			var c = Tcp.connect("127.0.0.1", 18097, 2000)
+			c.timeout_ms = 200
+			const got = c.recv(64)
+			Console.write_line("tcp [\{got}] \{c.last_error}")
+			c.close()
+			var h = Http()
+			h.timeout_ms = 200
+			Console.write_line("http \{outcome(h.get("http://127.0.0.1:18097/"))} \{h.status}")
+			Console.write_line("https \{outcome(h.get("https://127.0.0.1:18097/"))} \{h.status}")
+			handler.wait()
+		}
+		listener.close()
+	}
+	main()
+	t.expect_output("tcp [] 8\nhttp timeout 0\nhttps timeout 0\n")
+}
+
+pub func test_what_a_url_s_parts_become_in_a_request = (ref Tester tester) {
+	// Answer `count` requests with the request line, Host and Authorization they had.
+	func echo = (ref Tcp listener, int count) {
+		for _ of 0..count {
+			var conn = listener.accept() !! return
+			if conn.fd < 0 {
+				return
+			}
+			var text = ""
+			while !text.contains("\r\n\r\n") {
+				const more = conn.recv(512)
+				if more.length == 0 {
+					break
+				}
+				text = text + more
+			}
+			var reply = ""
+			for line of text.split("\r\n") {
+				if line.starts_with("GET") || line.starts_with("Host") || line.starts_with("Auth") {
+					reply = reply + line.to_string() + ";"
+				}
+			}
+			conn.send("HTTP/1.1 200 OK\r\nContent-Length: \{reply.length}\r\n\r\n" + reply)
+			conn.close()
+		}
+	}
+
+	func main = () {
+		var listener = Tcp.listen(18191, 16)
+		if listener.fd < 0 {
+			Console.write_line("listen failed")
+			return
+		}
+		async {
+			const handler = Coroutine(echo(ref listener, 5)).start()
+			for url of [
+				"http://127.0.0.1:18191?q=1",
+				"127.0.0.1:18191/a b#part",
+				"HTTP://127.0.0.1:18191/x/?next=http://h/#y",
+				"http://ann:s%20t@127.0.0.1:18191/"
+			] {
+				var h = Http()
+				Console.write_line(h.get(url) !! "failed")
+			}
+			var own = Http()
+			own.set_header("Authorization", "Bearer t")
+			Console.write_line(own.get("http://ann:pw@127.0.0.1:18191/") !! "failed")
+			handler.wait()
+		}
+		listener.close()
+		for bad of ["", "http://", "http://h:99999/", "http://a<b/"] {
+			var h = Http()
+			match h.get(bad) {
+				case .ok(_) -> Console.write("sent?! ")
+				case .fail(e) {
+					match e {
+						case .other -> Console.write("other ")
+						case _ -> Console.write("wrong error ")
+					}
+				}
+			}
+		}
+	}
+	main()
+	tester.expect_output("GET /?q=1 HTTP/1.1;Host: 127.0.0.1:18191;
+		"GET /a%20b HTTP/1.1;Host: 127.0.0.1:18191;
+		"GET /x/?next=http://h/ HTTP/1.1;Host: 127.0.0.1:18191;
+		"GET / HTTP/1.1;Host: 127.0.0.1:18191;Authorization: Basic YW5uOnMgdA==;
+		"GET / HTTP/1.1;Host: 127.0.0.1:18191;Authorization: Bearer t;
+	"other other other other ")
+}

@@ -1,0 +1,46 @@
+import System
+import System::Test
+
+pub func test_the_default_stack_holds_recursion_that_64_kb_could_not = (ref Tester tester) {
+	func depth = (int n, out int) {
+		if n == 0 {
+			return 0
+		}
+		const below = depth(n - 1)
+		return below + 1
+	}
+
+	func main = () {
+		async {
+			var t = Coroutine(depth(5000)).start()
+			Console.write_line("depth \{t.result() !! 0}")
+		}
+	}
+	main()
+	tester.expect_output("depth 5000\n")
+}
+
+pub func test_reused_stacks_recurse_deeply_and_keep_their_guard = (ref Tester tester) {
+	func depth = (int n, out int) {
+		if n == 0 {
+			return 0
+		}
+		const below = depth(n - 1)
+		return below + 1
+	}
+
+	func main = () {
+		var total = 0
+		for round of 0..20 {
+			async {
+				for i of 0..10 {
+					var t = Coroutine(depth(5000 + i)).start()
+					total += t.result() !! 0
+				}
+			}
+		}
+		Console.write_line("total \{total}")
+	}
+	main()
+	tester.expect_output("total 1000900\n")
+}

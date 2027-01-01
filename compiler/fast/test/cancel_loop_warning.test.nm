@@ -1,0 +1,101 @@
+import System
+import System::Test
+
+pub func test_a_spawned_function_s_unchecked_loop_warns = (ref Tester t) {
+	t.expect_warning(
+		"import System
+		"
+		"func spin = (out int) {
+		"	var n = 0
+		"	while n >= 0 {
+		"		n += 1
+		"	}
+		"	return n
+		"}
+		"
+		"pub func main = () {
+		"	async {
+		"		var _ = Thread(spin()).start()
+		"	}
+		"}",
+		"loop_ignores_cancellation",
+		5,
+	)
+}
+
+pub func test_reach_follows_calls_and_spawned_lambdas_not_the_spawner = (ref Tester t) {
+	t.expect_compiles(
+		"import System
+		"
+		"func inner = (int m) {
+		"	var k = 0
+		"	while k < m {
+		"		k += 1
+		"	}
+		"}
+		"
+		"func outer = () {
+		"	inner(5)
+		"}
+		"
+		"func lambda_target = (int m) {
+		"	var k = 0
+		"	while k < m {
+		"		k += 1
+		"	}
+		"}
+		"
+		"func main_only = () {
+		"	var k = 0
+		"	while k < 3 {
+		"		k += 1
+		"	}
+		"}
+		"
+		"pub func main = () {
+		"	main_only()
+		"	async {
+		"		Thread(outer()).start()
+		"		Thread(() => lambda_target(5)).start()
+		"	}
+		"}",
+	)
+}
+
+pub func test_one_warning_per_nest_and_counted_loops_are_skipped = (ref Tester t) {
+	t.expect_warning(
+		"import System
+		"
+		"func nested = () {
+		"	var i = 0
+		"	while i < 10 {
+		"		var j = 0
+		"		while j < 10 {
+		"			j += 1
+		"		}
+		"		i += 1
+		"	}
+		"}
+		"
+		"func counted = () {
+		"	var total = 0
+		"	var i = 0
+		"	while i < 10; i += 1 {
+		"		var j = 0
+		"		while j < i {
+		"			j += 1
+		"		}
+		"		total += i
+		"	}
+		"}
+		"
+		"pub func main = () {
+		"	async {
+		"		Thread(nested()).start()
+		"		Thread(counted()).start()
+		"	}
+		"}",
+		"loop_ignores_cancellation",
+		5,
+	)
+}

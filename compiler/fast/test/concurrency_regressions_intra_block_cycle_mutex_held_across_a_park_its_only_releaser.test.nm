@@ -1,0 +1,34 @@
+import System
+import System::Test
+
+func a_side = (Mutex m, Channel<uint64> ch, Channel<uint64> locked) {
+	m.lock()
+	locked.send(1)                     // b_side may go now: m is held
+	var uint64 v = ch.receive() !! 0   // parks holding m
+	m.unlock()
+}
+
+func b_side = (Mutex m, Channel<uint64> ch, Channel<uint64> locked) {
+	var uint64 go = locked.receive() !! 0   // waits until a_side holds m
+	m.lock()      // parks on m — held by a_side, which parks on ch
+	ch.send(1)    // the only send, never reached
+	m.unlock()
+}
+
+func program = () {
+	var m = Mutex()
+	var ch = Channel<uint64>()
+	var locked = Channel<uint64>()
+	async {
+		Coroutine(a_side(m, ch, locked)).start()
+		Coroutine(b_side(m, ch, locked)).start()
+	}
+	Console.write_line("done")
+}
+
+// intra-block cycle: mutex held across a park, its only releaser parked too
+pub func test_intra_block_cycle_mutex_held_across_a_park_its_only_releaser = (ref Tester t) {
+	t.expect_exit(2)
+	t.expect_output("")
+	program()
+}

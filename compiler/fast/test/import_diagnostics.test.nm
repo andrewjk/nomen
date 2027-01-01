@@ -1,0 +1,94 @@
+import System
+import System::Test
+
+// an unknown condition doesn't cascade into an empty-type bool error
+pub func test_an_unknown_condition_doesn_t_cascade_into_an_empty_type_bool = (ref Tester t) {
+	t.expect_error(
+		"if nope {
+		"	Console.write_line(\"a\")
+		"}
+		"while nope2 {
+		"	Console.write_line(\"b\")
+		"}",
+		"unknown_value",
+		1,
+	)
+}
+
+pub func test_an_unresolved_return_type_doesn_t_cascade_into_a_mismatch = (ref Tester t) {
+	t.expect_error(
+		"import System
+		"
+		"struct LinkReference {
+		"	var url = \"\"
+		"}
+		"
+		"func find = (out Missing) {
+		"	return Missing()
+		"}
+		"
+		"pub func main = () {
+		"	var LinkReference? r = find()
+		"	Console.write_line((r == null).to_string())
+		"}",
+		"unknown_type",
+		7,
+	)
+}
+
+pub func test_a_hyphenated_namespace_folder_suggests_renaming_it = (ref Tester t) {
+	t.expect_error(
+		"import System
+		"import render-console
+		"
+		"pub func main = () {
+		"}",
+		"unknown_import_path",
+		2,
+	)
+}
+
+pub func test_importing_a_module_file_suggests_its_namespace = (ref Tester t) {
+	t.expect_error(
+		"import System
+		"import System::Text::Regex
+		"
+		"pub func main = () {
+		"}",
+		"struct_already_declared",
+	)
+}
+
+pub func test_an_import_path_that_names_nothing_stays_unknown = (ref Tester t) {
+	t.expect_error(
+		"import System
+		"import System::Txet
+		"
+		"pub func main = () {
+		"}",
+		"unknown_import_path",
+		2,
+	)
+}
+
+pub func test_importing_system_stream_names_both_namespaces_that_replaced_it = (ref Tester t) {
+	t.expect_error(
+		"import System
+		"import System::Stream
+		"
+		"pub func main = () {
+		"	Console.write_line(\"\\{File.exists(\"a\")} \\{HttpServer.reason_phrase(200)}\")
+		"}",
+		"unknown_import_path",
+		2,
+	)
+}
+
+// importing System::Stream names both namespaces that replaced it
+pub func test_importing_system_stream_names_both_namespaces_that_replaced_it_2 = (ref Tester t) {
+	t.expect_error(
+		"var f = System::Stream::File()",
+		"unknown_namespace",
+		1,
+	)
+}

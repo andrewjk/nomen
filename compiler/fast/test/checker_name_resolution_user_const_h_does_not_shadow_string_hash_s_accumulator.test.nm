@@ -1,0 +1,20 @@
+import System
+import System::Test
+
+struct Point: Hashable {
+	var int x
+}
+
+const h = Point(5)
+
+func program = () {
+	Console.write_line("\{h.hash()} \{"abc".hash()}")
+}
+
+// The originally-reported shape: a user const named like String.hash's
+// own accumulator (h), with the hash reached through an interpolation on
+// a user struct value.
+pub func test_user_const_h_does_not_shadow_string_hash_s_accumulator = (ref Tester t) {
+	t.expect_output("5 6835686386461847875\n")
+	program()
+}

@@ -1,0 +1,234 @@
+import System
+import System::Test
+
+pub func test_a_for_over_an_enum_s_cases_generates_one_function_per_case = (ref Tester t) {
+	enum Shape {
+		case circle
+		case square
+	}
+
+	#for c of META.info(Shape).cases {
+		func describe_#{c.name} = (out string) {
+			return "shape: " + c.name
+		}
+	}
+
+	Console.write(describe_circle() + " " + describe_square())
+	t.expect_output("shape: circle shape: square")
+}
+
+pub func test_a_for_over_a_table_generates_an_enum_per_entry = (ref Tester t) {
+	#for w of ["x", "y"] {
+		enum E_#{w} {
+			case on(int v)
+			case off
+		}
+	}
+
+	func read_x = (E_x e, out string) {
+		match e {
+			case .on(v) { return "x:" + v.to_string() }
+			case .off { return "x:off" }
+		}
+	}
+
+	Console.write(read_x(E_x.on(7)) + " " + read_x(E_x.off))
+	t.expect_output("x:7 x:off")
+}
+
+pub func test_a_second_body_generates_the_same_enum_names = (ref Tester t) {
+	#for w of ["x", "y"] {
+		enum E_#{w} {
+			case a
+			case b
+		}
+	}
+
+	Console.write("\{E_x.a == E_x.b} \{E_y.b == E_y.b}")
+	t.expect_output("false true")
+}
+
+pub func test_a_for_over_tagged_types_generates_an_extend_per_type = (ref Tester tester) {
+	@entity
+	struct User {
+		var int count
+	}
+
+	@entity
+	struct Order {
+		var int count
+	}
+
+	#for t of META.types_with("entity") {
+		extend struct #{t.name} {
+			func label = (self, out string) {
+				return t.name + "=" + self.count.to_string()
+			}
+		}
+	}
+
+	Console.write(User(1).label() + " " + Order(2).label())
+	tester.expect_output("User=1 Order=2")
+}
+
+pub func test_a_hashable_enum_keys_a_map = (ref Tester tester) {
+	mv enum Tag: Hashable, Equatable {
+		case name(string s)
+		case none
+	}
+
+	var t = Map<Tag, int>()
+	t.set(Tag.name("a"), 5)
+	t.set(Tag.none, 6)
+	Console.write("\{t.length} \{t.get_or(Tag.name("a"), 0)} \{t.get_or(Tag.none, 0)}")
+	tester.expect_output("2 5 6")
+}
+
+pub func test_another_body_s_hashable_enum_of_the_same_name_keys_a_set = (ref Tester t) {
+	enum Tag: Hashable, Equatable {
+		case red
+		case green(int n)
+	}
+
+	var s = Set<Tag>()
+	s.add(Tag.red)
+	s.add(Tag.green(2))
+	s.add(Tag.red)
+	Console.write("\{s.length} \{s.has(Tag.green(2))} \{s.has(Tag.green(3))}")
+	t.expect_output("2 true false")
+}
+
+pub func test_a_payload_names_this_body_s_struct = (ref Tester t) {
+	mv struct Rec {
+		mv string name
+		var int id
+	}
+
+	mv enum RecRes {
+		case found(Rec rec)
+		case miss
+	}
+
+	var r = RecRes.found(Rec("x", 1))
+	match r {
+		case .found(rec) -> Console.write("\{rec.name}\{rec.id}")
+		case .miss -> Console.write("miss")
+	}
+	t.expect_output("x1")
+}
+
+pub func test_a_payload_names_another_body_s_same_named_struct = (ref Tester t) {
+	struct Rec {
+		var int a
+		var int b
+	}
+
+	enum RecRes {
+		case found(Rec rec)
+		case miss
+	}
+
+	const r = RecRes.found(Rec(3, 4))
+	match r {
+		case .found(rec) -> Console.write("\{rec.a + rec.b}")
+		case .miss -> Console.write("miss")
+	}
+	t.expect_output("7")
+}
+
+pub func test_array_with_takes_its_element_type_from_an_enum_case = (ref Tester t) {
+	enum Tag {
+		case a
+		case b
+	}
+
+	var arr = Array.with(Tag.a, 2)
+	arr.set(0, Tag.b)
+	Console.write("\{arr.at(0) == Tag.b} \{arr.at(1) == Tag.a}")
+	t.expect_output("true true")
+}
+
+pub func test_a_local_function_returns_an_array_of_nullable_enums = (ref Tester t) {
+	enum Color {
+		case red
+		case green
+	}
+
+	func make = (out Array<Color?>) {
+		return [Color.green, null]
+	}
+
+	const cs = make()
+	Console.write("\{cs.at_or(0, null) == Color.green} \{cs.at_or(1, Color.red) == null}")
+	t.expect_output("true true")
+}
+
+pub func test_a_second_body_s_same_named_enum_in_a_list = (ref Tester t) {
+	enum Color {
+		case red
+		case green
+	}
+
+	var lc = List<Color?>()
+	lc.push(Color.green)
+	lc.push(null)
+	const carr = lc.to_array()
+	Console.write("\{carr.at_or(0, null) == Color.green} \{carr.at_or(1, Color.red) == null}")
+	t.expect_output("true true")
+}
+
+pub func test_derived_to_string_names_the_struct_as_written = (ref Tester t) {
+	struct Point: Stringable, Equatable, Hashable {
+		var int x
+		var int y
+	}
+
+	const p = Point(1, 2)
+	Console.write("\{p.to_string()} \{p == Point(1, 2)} \{p.hash() == Point(1, 2).hash()}")
+	t.expect_output("Point(x=1, y=2) true true")
+}
+
+pub func test_another_body_s_same_named_struct_derives_its_own_to_string = (ref Tester t) {
+	mv struct Point: Stringable {
+		mv string name
+	}
+
+	const p = Point("a")
+	Console.write(p.to_string())
+	t.expect_output("Point(name=a)")
+}
+
+pub func test_a_library_generic_reflects_over_a_body_struct = (ref Tester t) {
+	t.expect_error(
+		"import System::Text
+		"
+		"pub func main = () {
+		"	mv struct Person {
+		"		mv string name = \"\"
+		"		var int age = 0
+		"	}
+		"	var p = Person()
+		"	json_decode_into(\"{\\\"name\\\":\\\"Ada\\\",\\\"age\\\":36}\", ref p)
+		"	Console.write(json_encode(ref p))
+		"}",
+		"unknown_value",
+		10,
+	)
+}
+
+pub func test_another_body_s_same_named_struct_reflects_too = (ref Tester t) {
+	t.expect_error(
+		"import System::Text
+		"
+		"pub func main = () {
+		"	mv struct Person {
+		"		var int id = 0
+		"	}
+		"	var p = Person()
+		"	json_decode_into(\"{\\\"id\\\":7}\", ref p)
+		"	Console.write(json_encode(ref p))
+		"}",
+		"unknown_value",
+		9,
+	)
+}

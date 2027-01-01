@@ -1,0 +1,24 @@
+import System
+import System::Test
+
+// Scrollable conforms to the Control trait (measure / intrinsic_size)
+pub func test_scrollable_conforms_to_the_control_trait_measure_intrinsic_size = (ref Tester t) {
+	t.expect_compiles(
+		"import System
+		"import System::Controls
+		"
+		"func measured = (Control c, out string) {
+		"	var BoxConstraints bc = BoxConstraints()
+		"	bc.max_width = 800
+		"	bc.max_height = 600
+		"	var Size s = c.measure(bc)
+		"	return \"\\{s.width}x\\{s.height}\"
+		"}
+		"
+		"pub func main = () {
+		"	var Window win = Window(\"Scrollable trait\", 300, 200)
+		"	var Scrollable scroll = Scrollable(win)
+		"	Console.write(measured(scroll) + \"\\n\")
+		"}",
+	)
+}

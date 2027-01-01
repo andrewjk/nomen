@@ -1,0 +1,233 @@
+import System
+import System::Test
+
+// return: non-literal default displaced by an override is reclaimed
+pub func test_return_non_literal_default_displaced_by_an_override_is_reclaimed = (ref Tester t) {
+	mv struct Pair {
+		mv string a = "de" + "fault"
+		mv string b
+	}
+
+	func make = (out Pair) {
+		return [ .. Pair("x"), a = "override"]
+	}
+
+	func main = () {
+		var Pair p = make()
+		Console.write("a=\{p.a}\n")
+		Console.write("b=\{p.b}\n")
+	}
+	main()
+	t.expect_output("a=override\nb=x\n")
+}
+
+// declaration: non-literal default displaced by an override is reclaimed
+pub func test_declaration_non_literal_default_displaced_by_an_override_is = (ref Tester t) {
+	mv struct Pair {
+		mv string a = "de" + "fault"
+		mv string b
+	}
+
+	func main = () {
+		var Pair p = [ .. Pair("x"), a = "override"]
+		Console.write("a=\{p.a}\n")
+		Console.write("b=\{p.b}\n")
+	}
+	main()
+	t.expect_output("a=override\nb=x\n")
+}
+
+pub func test_literal_default_override_emits_no_reclaim_and_stays_balanced = (ref Tester t) {
+	mv struct Lit {
+		mv a = "default"
+		mv string b
+	}
+
+	func main = () {
+		var Lit l = [ .. Lit("x"), a = "override"]
+		Console.write("a=\{l.a}\n")
+		Console.write("b=\{l.b}\n")
+	}
+	main()
+	t.expect_output("a=override\nb=x\n")
+}
+
+// hoisted ctor-arg allocation through a return override compiles and runs
+// `Pair(fresh())` hoists `const _param_0 = fresh()` onto the anon
+// literal's base; the return-override path used to emit the ctor call
+// without declaring the temp (C: use of undeclared identifier;
+// aarch64: undefined symbol at link).
+pub func test_hoisted_ctor_arg_allocation_through_a_return_override_compiles = (ref Tester t) {
+	mv struct Pair {
+		mv a = "default"
+		mv b = "bee"
+
+		func #init = (ref self, string s) {
+			self.a = s.copy()
+		}
+	}
+
+	func fresh = (out string) {
+		return "fresh" + "!"
+	}
+
+	func make = (out Pair) {
+		return [ .. Pair(fresh()), a = "override"]
+	}
+
+	func main = () {
+		var Pair p = make()
+		Console.write("a=\{p.a}\n")
+		Console.write("b=\{p.b}\n")
+	}
+	main()
+	t.expect_output("a=override\nb=bee\n")
+}
+
+pub func test_plain_ctor_binding_frees_the_computed_seed_at_scope_exit = (ref Tester t) {
+	mv struct Pair {
+		mv a = "default"
+		mv b = "bee"
+
+		func #init = (ref self, string s) {
+			self.a = s + "!"
+		}
+	}
+
+	func main = () {
+		var p = Pair("x")
+		Console.write("a=\{p.a}\n")
+		Console.write("b=\{p.b}\n")
+	}
+	main()
+	t.expect_output("a=x!\nb=bee\n")
+}
+
+pub func test_declaration_override_reclaims_the_displaced_computed_seed = (ref Tester t) {
+	mv struct Pair {
+		mv a = "default"
+		mv b = "bee"
+
+		func #init = (ref self, string s) {
+			self.a = s + "!"
+		}
+	}
+
+	func main = () {
+		var Pair p = [ .. Pair("x"), a = "override"]
+		Console.write("a=\{p.a}\n")
+		Console.write("b=\{p.b}\n")
+	}
+	main()
+	t.expect_output("a=override\nb=bee\n")
+}
+
+pub func test_return_override_reclaims_the_displaced_computed_seed = (ref Tester t) {
+	mv struct Pair {
+		mv a = "default"
+		mv b = "bee"
+
+		func #init = (ref self, string s) {
+			self.a = s + "!"
+		}
+	}
+
+	func make = (out Pair) {
+		return [ .. Pair("x"), a = "override"]
+	}
+
+	func main = () {
+		var Pair p = make()
+		Console.write("a=\{p.a}\n")
+		Console.write("b=\{p.b}\n")
+	}
+	main()
+	t.expect_output("a=override\nb=bee\n")
+}
+
+// assignment override reclaims the old seed and the displaced new seed
+pub func test_assignment_override_reclaims_the_old_seed_and_the_displaced_new = (ref Tester t) {
+	mv struct Pair {
+		mv a = "default"
+		mv b = "bee"
+
+		func #init = (ref self, string s) {
+			self.a = s + "!"
+		}
+	}
+
+	func main = () {
+		var p = Pair("y")
+		p = [ .. Pair("x"), a = "override"]
+		Console.write("a=\{p.a}\n")
+		Console.write("b=\{p.b}\n")
+	}
+	main()
+	t.expect_output("a=override\nb=bee\n")
+}
+
+pub func test_the_init_write_reclaims_a_displaced_heap_default = (ref Tester t) {
+	mv struct Pair {
+		mv string a = "de" + "fault"
+		mv b = "bee"
+
+		func #init = (ref self, string s) {
+			self.a = s + "!"
+		}
+	}
+
+	func main = () {
+		var p = Pair("x")
+		Console.write("a=\{p.a}\n")
+		Console.write("b=\{p.b}\n")
+	}
+	main()
+	t.expect_output("a=x!\nb=bee\n")
+}
+
+// No-default fields cannot be overridden (the checker requires them to
+// be set by Pair(...)), so only the binding-site record matters.
+pub func test_a_no_default_field_computed_by_init_is_freed_at_scope_exit = (ref Tester t) {
+	mv struct Pair {
+		mv string a
+		mv b = "bee"
+
+		func #init = (ref self, string s) {
+			self.a = s + "!"
+		}
+	}
+
+	func main = () {
+		var p = Pair("x")
+		Console.write("a=\{p.a}\n")
+		Console.write("b=\{p.b}\n")
+	}
+	main()
+	t.expect_output("a=x!\nb=bee\n")
+}
+
+// conditional seed over a heap default stays balanced on both paths
+// Every path leaves the field holding heap (computed seed / heap
+// default), so the record is sound; the write-path free of the
+// displaced default rides the branch.
+pub func test_conditional_seed_over_a_heap_default_stays_balanced_on_both = (ref Tester t) {
+	mv struct Pair {
+		mv string a = "de" + "fault"
+		mv b = "bee"
+
+		func #init = (ref self, string s, bool hot) {
+			if hot {
+				self.a = s + "!"
+			}
+		}
+	}
+
+	func main = () {
+		var hot_p = Pair("x", true)
+		var cold_p = Pair("y", false)
+		Console.write("a=\{hot_p.a}\n")
+		Console.write("a=\{cold_p.a}\n")
+	}
+	main()
+	t.expect_output("a=x!\na=default\n")
+}

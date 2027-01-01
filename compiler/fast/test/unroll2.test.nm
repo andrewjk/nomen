@@ -1,0 +1,23 @@
+import System
+import System::Test
+
+pub func test_behavioral_unrolled_loop_prints_exact_sums_both_backends = (ref Tester t) {
+	func weighted = (int n) {
+		var acc = 0
+		var i = 0
+		while i < n; i += 1 {
+			acc = acc + i * 2
+		}
+		Console.write("\{acc} ")
+	}
+
+	func main = () {
+		weighted(0)
+		weighted(1)
+		weighted(4)
+		weighted(5)
+		Console.write("")
+	}
+	main()
+	t.expect_output("0 0 12 20 ")
+}

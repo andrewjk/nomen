@@ -1,0 +1,1274 @@
+import System
+import System::Test
+
+pub func test_coalescing_a_moved_result = (ref Tester t) {
+	error Bad {
+		case no
+	}
+
+	mv struct Out {
+		var int code
+		mv string text
+	}
+
+	func get = (int n, out Out ! Bad) {
+		if n < 0 {
+			return .no
+		}
+		return Out(n, "v\{n}")
+	}
+	func words = (int n, out List<string> ! Bad) {
+		if n < 0 {
+			return .no
+		}
+		var a = List<string>()
+		a.push("w\{n}")
+		return a
+	}
+	func str = (int n, out string ! Bad) {
+		if n < 0 {
+			return .no
+		}
+		return "s\{n}"
+	}
+
+	func show = (int n) {
+		const r = get(n)
+		const a = mv r !! Out(0, "none")
+		Console.write_line(a.text)
+	}
+
+	show(4)
+	show(-4)
+	t.expect_output("v4\nnone\n")
+}
+
+pub func test_coalescing_a_moved_string_result = (ref Tester t) {
+	error Bad {
+		case no
+	}
+
+	mv struct Out {
+		var int code
+		mv string text
+	}
+
+	func get = (int n, out Out ! Bad) {
+		if n < 0 {
+			return .no
+		}
+		return Out(n, "v\{n}")
+	}
+	func words = (int n, out List<string> ! Bad) {
+		if n < 0 {
+			return .no
+		}
+		var a = List<string>()
+		a.push("w\{n}")
+		return a
+	}
+	func str = (int n, out string ! Bad) {
+		if n < 0 {
+			return .no
+		}
+		return "s\{n}"
+	}
+
+	func show = (int n) {
+		const r = str(n)
+		const a = mv r !! "none"
+		Console.write_line(a)
+	}
+
+	show(4)
+	show(-4)
+	t.expect_output("s4\nnone\n")
+}
+
+pub func test_coalescing_a_moved_list_result = (ref Tester t) {
+	error Bad {
+		case no
+	}
+
+	mv struct Out {
+		var int code
+		mv string text
+	}
+
+	func get = (int n, out Out ! Bad) {
+		if n < 0 {
+			return .no
+		}
+		return Out(n, "v\{n}")
+	}
+	func words = (int n, out List<string> ! Bad) {
+		if n < 0 {
+			return .no
+		}
+		var a = List<string>()
+		a.push("w\{n}")
+		return a
+	}
+	func str = (int n, out string ! Bad) {
+		if n < 0 {
+			return .no
+		}
+		return "s\{n}"
+	}
+
+	func show = (int n) {
+		const r = words(n)
+		const a = mv r !! List<string>()
+		Console.write_line("\{a.length}")
+	}
+
+	show(4)
+	show(-4)
+	t.expect_output("1\n0\n")
+}
+
+pub func test_moving_a_reassigned_variable_twice = (ref Tester t) {
+	error Bad {
+		case no
+	}
+
+	mv struct Out {
+		var int code
+		mv string text
+	}
+
+	func get = (int n, out Out ! Bad) {
+		if n < 0 {
+			return .no
+		}
+		return Out(n, "v\{n}")
+	}
+	func words = (int n, out List<string> ! Bad) {
+		if n < 0 {
+			return .no
+		}
+		var a = List<string>()
+		a.push("w\{n}")
+		return a
+	}
+	func str = (int n, out string ! Bad) {
+		if n < 0 {
+			return .no
+		}
+		return "s\{n}"
+	}
+
+	func show = (int n) {
+		var r = get(n)
+		const a = mv r !! Out(0, "none")
+		r = get(n)
+		const b = mv r !! Out(0, "none")
+		Console.write_line("\{a.text}\{b.text}")
+	}
+
+	show(4)
+	show(-4)
+	t.expect_output("v4v4\nnonenone\n")
+}
+
+pub func test_coalescing_a_moved_parameter = (ref Tester t) {
+	error Bad {
+		case no
+	}
+
+	mv struct Out {
+		var int code
+		mv string text
+	}
+
+	func get = (int n, out Out ! Bad) {
+		if n < 0 {
+			return .no
+		}
+		return Out(n, "v\{n}")
+	}
+	func words = (int n, out List<string> ! Bad) {
+		if n < 0 {
+			return .no
+		}
+		var a = List<string>()
+		a.push("w\{n}")
+		return a
+	}
+	func str = (int n, out string ! Bad) {
+		if n < 0 {
+			return .no
+		}
+		return "s\{n}"
+	}
+
+	func f = (mv Out ! Bad r) {
+		const a = mv r !! Out(0, "none")
+		Console.write_line(a.text)
+	}
+	func show = (int n) {
+		const r = get(n)
+		f(mv r)
+	}
+
+	show(4)
+	show(-4)
+	t.expect_output("v4\nnone\n")
+}
+
+pub func test_propagating_from_a_moved_result = (ref Tester t) {
+	error Bad {
+		case no
+	}
+
+	mv struct Out {
+		var int code
+		mv string text
+	}
+
+	func get = (int n, out Out ! Bad) {
+		if n < 0 {
+			return .no
+		}
+		return Out(n, "v\{n}")
+	}
+	func words = (int n, out List<string> ! Bad) {
+		if n < 0 {
+			return .no
+		}
+		var a = List<string>()
+		a.push("w\{n}")
+		return a
+	}
+	func str = (int n, out string ! Bad) {
+		if n < 0 {
+			return .no
+		}
+		return "s\{n}"
+	}
+
+	func f = (int n, out Out ! Bad) {
+		const r = get(n)
+		const a = (mv r)!
+		return a
+	}
+	func show = (int n) {
+		const x = f(n) !! Out(0, "none")
+		Console.write_line(x.text)
+	}
+
+	show(4)
+	show(-4)
+	t.expect_output("v4\nnone\n")
+}
+
+pub func test_matching_a_moved_result_yields_its_payload = (ref Tester t) {
+	error Bad {
+		case no
+	}
+
+	mv struct Out {
+		var int code
+		mv string text
+	}
+
+	func get = (int n, out Out ! Bad) {
+		if n < 0 {
+			return .no
+		}
+		return Out(n, "v\{n}")
+	}
+	func words = (int n, out List<string> ! Bad) {
+		if n < 0 {
+			return .no
+		}
+		var a = List<string>()
+		a.push("w\{n}")
+		return a
+	}
+	func str = (int n, out string ! Bad) {
+		if n < 0 {
+			return .no
+		}
+		return "s\{n}"
+	}
+
+	func show = (int n) {
+		const r = get(n)
+		const a = match mv r {
+			case .ok(v) -> v
+			case .fail(_) -> Out(0, "none")
+		}
+		Console.write_line(a.text)
+	}
+
+	show(4)
+	show(-4)
+	t.expect_output("v4\nnone\n")
+}
+
+pub func test_returning_the_payload_of_a_moved_result = (ref Tester t) {
+	error Bad {
+		case no
+	}
+
+	mv struct Out {
+		var int code
+		mv string text
+	}
+
+	func get = (int n, out Out ! Bad) {
+		if n < 0 {
+			return .no
+		}
+		return Out(n, "v\{n}")
+	}
+	func words = (int n, out List<string> ! Bad) {
+		if n < 0 {
+			return .no
+		}
+		var a = List<string>()
+		a.push("w\{n}")
+		return a
+	}
+	func str = (int n, out string ! Bad) {
+		if n < 0 {
+			return .no
+		}
+		return "s\{n}"
+	}
+
+	func f = (int n, out Out) {
+		const r = get(n)
+		match mv r {
+			case .ok(v) {
+				return v
+			}
+			case .fail(_) {
+				return Out(0, "none")
+			}
+		}
+	}
+	func show = (int n) {
+		Console.write_line(f(n).text)
+	}
+
+	show(4)
+	show(-4)
+	t.expect_output("v4\nnone\n")
+}
+
+pub func test_a_moved_result_with_an_early_exit = (ref Tester t) {
+	error Bad {
+		case no
+	}
+
+	mv struct Out {
+		var int code
+		mv string text
+	}
+
+	func get = (int n, out Out ! Bad) {
+		if n < 0 {
+			return .no
+		}
+		return Out(n, "v\{n}")
+	}
+	func words = (int n, out List<string> ! Bad) {
+		if n < 0 {
+			return .no
+		}
+		var a = List<string>()
+		a.push("w\{n}")
+		return a
+	}
+	func str = (int n, out string ! Bad) {
+		if n < 0 {
+			return .no
+		}
+		return "s\{n}"
+	}
+
+	func f = (int n, out Out) {
+		const r = get(n)
+		const a = mv r !! return Out(0, "none")
+		return a
+	}
+	func show = (int n) {
+		Console.write_line(f(n).text)
+	}
+
+	show(4)
+	show(-4)
+	t.expect_output("v4\nnone\n")
+}
+
+pub func test_a_moved_variable_as_the_fallback = (ref Tester t) {
+	error Bad {
+		case no
+	}
+
+	mv struct Out {
+		var int code
+		mv string text
+	}
+
+	func get = (int n, out Out ! Bad) {
+		if n < 0 {
+			return .no
+		}
+		return Out(n, "v\{n}")
+	}
+	func words = (int n, out List<string> ! Bad) {
+		if n < 0 {
+			return .no
+		}
+		var a = List<string>()
+		a.push("w\{n}")
+		return a
+	}
+	func str = (int n, out string ! Bad) {
+		if n < 0 {
+			return .no
+		}
+		return "s\{n}"
+	}
+
+	func show = (int n) {
+		const r = get(n)
+		const d = Out(7, "d\{n}")
+		const a = mv r !! mv d
+		Console.write_line(a.text)
+	}
+
+	show(4)
+	show(-4)
+	t.expect_output("v4\nd-4\n")
+}
+
+pub func test_binding_a_moved_enum_parameter = (ref Tester t) {
+	error Bad {
+		case no
+	}
+
+	mv struct Out {
+		var int code
+		mv string text
+	}
+
+	func get = (int n, out Out ! Bad) {
+		if n < 0 {
+			return .no
+		}
+		return Out(n, "v\{n}")
+	}
+	func words = (int n, out List<string> ! Bad) {
+		if n < 0 {
+			return .no
+		}
+		var a = List<string>()
+		a.push("w\{n}")
+		return a
+	}
+	func str = (int n, out string ! Bad) {
+		if n < 0 {
+			return .no
+		}
+		return "s\{n}"
+	}
+
+	func f = (mv Out ! Bad r) {
+		const q = mv r
+		match q {
+			case .ok(v) -> Console.write_line(v.text)
+			case .fail(_) -> Console.write_line("none")
+		}
+	}
+	func show = (int n) {
+		const r = get(n)
+		f(mv r)
+	}
+
+	show(4)
+	show(-4)
+	t.expect_output("v4\nnone\n")
+}
+
+pub func test_binding_a_moved_enum_variable_twice = (ref Tester t) {
+	error Bad {
+		case no
+	}
+
+	mv struct Out {
+		var int code
+		mv string text
+	}
+
+	func get = (int n, out Out ! Bad) {
+		if n < 0 {
+			return .no
+		}
+		return Out(n, "v\{n}")
+	}
+	func words = (int n, out List<string> ! Bad) {
+		if n < 0 {
+			return .no
+		}
+		var a = List<string>()
+		a.push("w\{n}")
+		return a
+	}
+	func str = (int n, out string ! Bad) {
+		if n < 0 {
+			return .no
+		}
+		return "s\{n}"
+	}
+
+	func show = (int n) {
+		var r = get(n)
+		const q = mv r
+		r = get(n)
+		const p = mv r
+		match q {
+			case .ok(v) -> Console.write_line(v.text)
+			case .fail(_) -> Console.write_line("none")
+		}
+		match p {
+			case .ok(v) -> Console.write_line(v.text)
+			case .fail(_) -> Console.write_line("none")
+		}
+	}
+
+	show(4)
+	show(-4)
+	t.expect_output("v4\nv4\nnone\nnone\n")
+}
+
+pub func test_moving_on_one_path_only = (ref Tester t) {
+	error Bad {
+		case no
+	}
+
+	mv struct Out {
+		var int code
+		mv string text
+	}
+
+	func get = (int n, out Out ! Bad) {
+		if n < 0 {
+			return .no
+		}
+		return Out(n, "v\{n}")
+	}
+	func words = (int n, out List<string> ! Bad) {
+		if n < 0 {
+			return .no
+		}
+		var a = List<string>()
+		a.push("w\{n}")
+		return a
+	}
+	func str = (int n, out string ! Bad) {
+		if n < 0 {
+			return .no
+		}
+		return "s\{n}"
+	}
+
+	func eat = (mv Out o) => Console.write_line(o.text)
+	func show = (int n) {
+		const o = Out(n, "c\{n}")
+		if n > 0 {
+			eat(mv o)
+		}
+		Console.write_line("end")
+	}
+
+	show(4)
+	show(-4)
+	t.expect_output("c4\nend\nend\n")
+}
+
+pub func test_moving_into_a_case_payload_on_one_path = (ref Tester t) {
+	error Bad {
+		case no
+	}
+
+	mv struct Out {
+		var int code
+		mv string text
+	}
+
+	func get = (int n, out Out ! Bad) {
+		if n < 0 {
+			return .no
+		}
+		return Out(n, "v\{n}")
+	}
+	func words = (int n, out List<string> ! Bad) {
+		if n < 0 {
+			return .no
+		}
+		var a = List<string>()
+		a.push("w\{n}")
+		return a
+	}
+	func str = (int n, out string ! Bad) {
+		if n < 0 {
+			return .no
+		}
+		return "s\{n}"
+	}
+
+	mv enum In {
+		case a(Out o)
+		case b
+	}
+	mv enum Ou {
+		case w(In i)
+		case z
+	}
+	func pr = (Ou o) {
+		match o {
+			case .w(_) -> Console.write_line("w")
+			case .z -> Console.write_line("z")
+		}
+	}
+	func show = (int n) {
+		const r = In.a(Out(n, "a\{n}"))
+		if n > 0 {
+			const o = Ou.w(mv r)
+			pr(o)
+			return
+		}
+		Console.write_line("end")
+	}
+
+	show(4)
+	show(-4)
+	t.expect_output("w\nend\n")
+}
+
+pub func test_returning_a_result_on_one_path = (ref Tester t) {
+	error Bad {
+		case no
+	}
+
+	mv struct Out {
+		var int code
+		mv string text
+	}
+
+	func get = (int n, out Out ! Bad) {
+		if n < 0 {
+			return .no
+		}
+		return Out(n, "v\{n}")
+	}
+	func words = (int n, out List<string> ! Bad) {
+		if n < 0 {
+			return .no
+		}
+		var a = List<string>()
+		a.push("w\{n}")
+		return a
+	}
+	func str = (int n, out string ! Bad) {
+		if n < 0 {
+			return .no
+		}
+		return "s\{n}"
+	}
+
+	func f = (int n, out Out ! Bad) {
+		const r = get(n)
+		if n > 0 {
+			return r
+		}
+		if n < -100 {
+			return mv r
+		}
+		return Out(1, "alt\{n}")
+	}
+	func show = (int n) {
+		const a = f(n) !! Out(0, "none")
+		Console.write_line(a.text)
+	}
+
+	show(4)
+	show(-4)
+	t.expect_output("v4\nalt-4\n")
+}
+
+pub func test_assigning_a_moved_result_on_one_path = (ref Tester t) {
+	error Bad {
+		case no
+	}
+
+	mv struct Out {
+		var int code
+		mv string text
+	}
+
+	func get = (int n, out Out ! Bad) {
+		if n < 0 {
+			return .no
+		}
+		return Out(n, "v\{n}")
+	}
+	func words = (int n, out List<string> ! Bad) {
+		if n < 0 {
+			return .no
+		}
+		var a = List<string>()
+		a.push("w\{n}")
+		return a
+	}
+	func str = (int n, out string ! Bad) {
+		if n < 0 {
+			return .no
+		}
+		return "s\{n}"
+	}
+
+	func show = (int n) {
+		const r = get(n)
+		var q = get(1)
+		if n > 0 {
+			q = mv r
+		}
+		match q {
+			case .ok(v) -> Console.write_line(v.text)
+			case .fail(_) -> Console.write_line("none")
+		}
+	}
+
+	show(4)
+	show(-4)
+	t.expect_output("v4\nv1\n")
+}
+
+pub func test_a_moved_result_with_a_swap = (ref Tester t) {
+	error Bad {
+		case no
+	}
+
+	mv struct Out {
+		var int code
+		mv string text
+	}
+
+	func get = (int n, out Out ! Bad) {
+		if n < 0 {
+			return .no
+		}
+		return Out(n, "v\{n}")
+	}
+	func words = (int n, out List<string> ! Bad) {
+		if n < 0 {
+			return .no
+		}
+		var a = List<string>()
+		a.push("w\{n}")
+		return a
+	}
+	func str = (int n, out string ! Bad) {
+		if n < 0 {
+			return .no
+		}
+		return "s\{n}"
+	}
+
+	func show = (int n) {
+		var r = get(n)
+		const q = mv r swap get(2)
+		match q {
+			case .ok(v) -> Console.write_line(v.text)
+			case .fail(_) -> Console.write_line("none")
+		}
+		match r {
+			case .ok(v) -> Console.write_line(v.text)
+			case .fail(_) -> Console.write_line("none")
+		}
+	}
+
+	show(4)
+	show(-4)
+	t.expect_output("v4\nv2\nnone\nv2\n")
+}
+
+pub func test_assigning_a_moved_result_with_a_swap = (ref Tester t) {
+	error Bad {
+		case no
+	}
+
+	mv struct Out {
+		var int code
+		mv string text
+	}
+
+	func get = (int n, out Out ! Bad) {
+		if n < 0 {
+			return .no
+		}
+		return Out(n, "v\{n}")
+	}
+	func words = (int n, out List<string> ! Bad) {
+		if n < 0 {
+			return .no
+		}
+		var a = List<string>()
+		a.push("w\{n}")
+		return a
+	}
+	func str = (int n, out string ! Bad) {
+		if n < 0 {
+			return .no
+		}
+		return "s\{n}"
+	}
+
+	func show = (int n) {
+		var r = get(n)
+		var q = get(1)
+		q = mv r swap get(2)
+		match r {
+			case .ok(v) -> Console.write_line(v.text)
+			case .fail(_) -> Console.write_line("none")
+		}
+		match q {
+			case .ok(v) -> Console.write_line(v.text)
+			case .fail(_) -> Console.write_line("none")
+		}
+	}
+
+	show(4)
+	show(-4)
+	t.expect_output("v2\nv4\nv2\nnone\n")
+}
+
+pub func test_moving_a_result_in_a_loop = (ref Tester t) {
+	error Bad {
+		case no
+	}
+
+	mv struct Out {
+		var int code
+		mv string text
+	}
+
+	func get = (int n, out Out ! Bad) {
+		if n < 0 {
+			return .no
+		}
+		return Out(n, "v\{n}")
+	}
+	func words = (int n, out List<string> ! Bad) {
+		if n < 0 {
+			return .no
+		}
+		var a = List<string>()
+		a.push("w\{n}")
+		return a
+	}
+	func str = (int n, out string ! Bad) {
+		if n < 0 {
+			return .no
+		}
+		return "s\{n}"
+	}
+
+	func show = (int n) {
+		var prev = get(n)
+		var i = 0
+		while i < 3 {
+			var cur = get(i)
+			prev = mv cur
+			cur = get(i + 10)
+			i += 1
+		}
+		match prev {
+			case .ok(v) -> Console.write_line(v.text)
+			case .fail(_) -> Console.write_line("none")
+		}
+	}
+
+	show(4)
+	show(-4)
+	t.expect_output("v2\nv2\n")
+}
+
+pub func test_moving_a_struct_on_some_paths_of_a_loop = (ref Tester t) {
+	error Bad {
+		case no
+	}
+
+	mv struct Out {
+		var int code
+		mv string text
+	}
+
+	func get = (int n, out Out ! Bad) {
+		if n < 0 {
+			return .no
+		}
+		return Out(n, "v\{n}")
+	}
+	func words = (int n, out List<string> ! Bad) {
+		if n < 0 {
+			return .no
+		}
+		var a = List<string>()
+		a.push("w\{n}")
+		return a
+	}
+	func str = (int n, out string ! Bad) {
+		if n < 0 {
+			return .no
+		}
+		return "s\{n}"
+	}
+
+	func eat = (mv Out o) => Console.write_line("ate \{o.text}")
+	func show = (int n) {
+		var i = 0
+		while i < 3 {
+			const o = Out(i, "o\{n}")
+			i += 1
+			if i == 2 {
+				const q = mv o
+				Console.write_line(q.text)
+				continue
+			}
+			if i == 3 {
+				eat(mv o)
+			}
+		}
+		const p = Out(9, "p\{n}")
+		switch {
+			case n > 100 {
+				const q = mv p
+				Console.write_line(q.text)
+			}
+			case n > 0 -> eat(mv p)
+		}
+	}
+
+	show(4)
+	show(-4)
+	t.expect_output("o4\nate o4\nate p4\no-4\nate o-4\n")
+}
+
+pub func test_an_array_payload = (ref Tester t) {
+	error Bad {
+		case no
+	}
+
+	mv struct Out {
+		var int code
+		mv string text
+	}
+
+	func get = (int n, out Out ! Bad) {
+		if n < 0 {
+			return .no
+		}
+		return Out(n, "v\{n}")
+	}
+	func words = (int n, out List<string> ! Bad) {
+		if n < 0 {
+			return .no
+		}
+		var a = List<string>()
+		a.push("w\{n}")
+		return a
+	}
+	func str = (int n, out string ! Bad) {
+		if n < 0 {
+			return .no
+		}
+		return "s\{n}"
+	}
+
+	func ga = (int n, out int[] ! Bad) {
+		if n < 0 {
+			return .no
+		}
+		return [1, 2].copy()
+	}
+	func show = (int n) {
+		const r = ga(n)
+		match r {
+			case .ok(v) -> Console.write_line("\{v.length}")
+			case .fail(_) -> Console.write_line("bad")
+		}
+		const b = match r {
+			case .ok(v) -> v.copy()
+			case .fail(_) -> [0].copy()
+		}
+		Console.write_line("\{b.length}")
+		const c = match mv r {
+			case .ok(v) -> v
+			case .fail(_) -> [0].copy()
+		}
+		Console.write_line("\{c.length}")
+	}
+
+	show(4)
+	show(-4)
+	t.expect_output("2\n2\n2\nbad\n1\n1\n")
+}
+
+pub func test_a_moved_payload_yielded_with_let = (ref Tester t) {
+	error Bad {
+		case no
+	}
+
+	mv struct Out {
+		var int code
+		mv string text
+	}
+
+	func get = (int n, out Out ! Bad) {
+		if n < 0 {
+			return .no
+		}
+		return Out(n, "v\{n}")
+	}
+	func words = (int n, out List<string> ! Bad) {
+		if n < 0 {
+			return .no
+		}
+		var a = List<string>()
+		a.push("w\{n}")
+		return a
+	}
+	func str = (int n, out string ! Bad) {
+		if n < 0 {
+			return .no
+		}
+		return "s\{n}"
+	}
+
+	func show = (int n) {
+		const a = match get(n) {
+			case .ok(v) {
+				const w = Out(v.code, v.text.copy())
+				let mv w
+			}
+			case .fail(_) -> Out(0, "none")
+		}
+		Console.write_line(a.text)
+	}
+
+	show(4)
+	show(-4)
+	t.expect_output("v4\nnone\n")
+}
+
+pub func test_a_match_that_yields_the_variable_it_assigns = (ref Tester t) {
+	t.expect_error(
+		"error Bad {
+		"	case no
+		"}
+		"
+		"mv struct Out {
+		"	var int code
+		"	mv string text
+		"}
+		"
+		"func get = (int n, out Out ! Bad) {
+		"	if n < 0 {
+		"		return .no
+		"	}
+		"	return Out(n, \"v\\{n}\")
+		"}
+		"func words = (int n, out List<string> ! Bad) {
+		"	if n < 0 {
+		"		return .no
+		"	}
+		"	var a = List<string>()
+		"	a.push(\"w\\{n}\")
+		"	return a
+		"}
+		"func str = (int n, out string ! Bad) {
+		"	if n < 0 {
+		"		return .no
+		"	}
+		"	return \"s\\{n}\"
+		"}
+		"
+		"func show = (int n) {
+		"	var l = List<string>()
+		"	l.push(\"l\\{n}\")
+		"	l = match n {
+		"		case 0 -> List<string>()
+		"		case _ -> l
+		"	}
+		"	Console.write_line(\"\\{l.length}\")
+		"	var o = Out(1, \"o\\{n}\")
+		"	o = if n > 0 -> Out(2, \"p\\{n}\") else -> o
+		"	Console.write_line(o.text)
+		"}
+		"
+		"show(4)
+		"show(-4)",
+		"cannot_copy_owning_value",
+		36,
+	)
+}
+
+pub func test_propagating_from_a_named_result_needs_mv = (ref Tester t) {
+	t.expect_error(
+		"error Bad {
+		"	case no
+		"}
+		"
+		"mv struct Out {
+		"	var int code
+		"	mv string text
+		"}
+		"
+		"func get = (int n, out Out ! Bad) {
+		"	if n < 0 {
+		"		return .no
+		"	}
+		"	return Out(n, \"v\\{n}\")
+		"}
+		"func words = (int n, out List<string> ! Bad) {
+		"	if n < 0 {
+		"		return .no
+		"	}
+		"	var a = List<string>()
+		"	a.push(\"w\\{n}\")
+		"	return a
+		"}
+		"func str = (int n, out string ! Bad) {
+		"	if n < 0 {
+		"		return .no
+		"	}
+		"	return \"s\\{n}\"
+		"}
+		"
+		"func f = (int n, out Out ! Bad) {
+		"	const r = get(n)
+		"	const a = r!
+		"	return a
+		"}
+		"func show = (int n) {
+		"	const x = f(n) !! Out(0, \"none\")
+		"	Console.write_line(x.text)
+		"}
+		"
+		"pub func main = () {
+		"	show(4)
+		"}",
+		"cannot_copy_owning_value",
+		34,
+	)
+}
+
+pub func test_yielding_a_borrowed_payload_needs_mv = (ref Tester t) {
+	t.expect_error(
+		"error Bad {
+		"	case no
+		"}
+		"
+		"mv struct Out {
+		"	var int code
+		"	mv string text
+		"}
+		"
+		"func get = (int n, out Out ! Bad) {
+		"	if n < 0 {
+		"		return .no
+		"	}
+		"	return Out(n, \"v\\{n}\")
+		"}
+		"func words = (int n, out List<string> ! Bad) {
+		"	if n < 0 {
+		"		return .no
+		"	}
+		"	var a = List<string>()
+		"	a.push(\"w\\{n}\")
+		"	return a
+		"}
+		"func str = (int n, out string ! Bad) {
+		"	if n < 0 {
+		"		return .no
+		"	}
+		"	return \"s\\{n}\"
+		"}
+		"
+		"func show = (int n) {
+		"	const r = get(n)
+		"	const a = match r {
+		"		case .ok(v) -> v
+		"		case .fail(_) -> Out(0, \"none\")
+		"	}
+		"	Console.write_line(a.text)
+		"}
+		"
+		"pub func main = () {
+		"	show(4)
+		"}",
+		"cannot_copy_owning_value",
+		34,
+	)
+}
+
+pub func test_returning_a_borrowed_payload_needs_mv = (ref Tester t) {
+	t.expect_error(
+		"error Bad {
+		"	case no
+		"}
+		"
+		"mv struct Out {
+		"	var int code
+		"	mv string text
+		"}
+		"
+		"func get = (int n, out Out ! Bad) {
+		"	if n < 0 {
+		"		return .no
+		"	}
+		"	return Out(n, \"v\\{n}\")
+		"}
+		"func words = (int n, out List<string> ! Bad) {
+		"	if n < 0 {
+		"		return .no
+		"	}
+		"	var a = List<string>()
+		"	a.push(\"w\\{n}\")
+		"	return a
+		"}
+		"func str = (int n, out string ! Bad) {
+		"	if n < 0 {
+		"		return .no
+		"	}
+		"	return \"s\\{n}\"
+		"}
+		"
+		"func f = (int n, out Out) {
+		"	const r = get(n)
+		"	match r {
+		"		case .ok(v) {
+		"			return v
+		"		}
+		"		case .fail(_) {
+		"			return Out(0, \"none\")
+		"		}
+		"	}
+		"}
+		"func show = (int n) {
+		"	Console.write_line(f(n).text)
+		"}
+		"
+		"pub func main = () {
+		"	show(4)
+		"}",
+		"cannot_copy_owning_value",
+		35,
+	)
+}

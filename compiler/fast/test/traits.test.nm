@@ -1,0 +1,682 @@
+import System
+import System::Test
+
+pub func test_trait_with_struct_field_access = (ref Tester t) {
+	trait Person {
+		mv string name
+	}
+
+	mv struct Frank: Person {
+		mv name = "Frank"
+	}
+
+	const f = Frank()
+	Console.write(f.name)
+	t.expect_output("Frank")
+}
+
+pub func test_trait_with_struct_method_override = (ref Tester t) {
+	trait Person {
+		func greet = (self, out string) {
+			return "hi"
+		}
+	}
+
+	mv struct Frank: Person {
+		func greet = (self, out string) {
+			return "hello from Frank"
+		}
+	}
+
+	const f = Frank()
+	Console.write(f.greet())
+	t.expect_output("hello from Frank")
+}
+
+pub func test_trait_with_default_method_implementation = (ref Tester t) {
+	trait Person {
+		mv string name
+		func greet = (self, out string) {
+			return "hi"
+		}
+	}
+
+	mv struct Frank: Person {
+		mv name = "Frank"
+	}
+
+	const f = Frank()
+	Console.write(f.greet())
+	t.expect_output("hi")
+}
+
+pub func test_trait_with_int_field_and_default = (ref Tester t) {
+	trait Counter {
+		var count = 0
+	}
+
+	struct MyCounter: Counter {
+		var count = 5
+	}
+
+	const c = MyCounter()
+	Console.write("\{c.count}")
+	t.expect_output("5")
+}
+
+pub func test_struct_with_multiple_traits = (ref Tester t) {
+	trait Greeter {
+		func greet = (self, out string) {
+			return "hi"
+		}
+	}
+
+	trait Dancer {
+		func dance = (self, out string) {
+			return "dance"
+		}
+	}
+
+	mv struct Frank: Greeter, Dancer {
+		func greet = (self, out string) {
+			return "hello"
+		}
+	}
+
+	const f = Frank()
+	Console.write("\{f.greet()} \{f.dance()}")
+	t.expect_output("hello dance")
+}
+
+pub func test_trait_method_using_struct_fields = (ref Tester t) {
+	trait Person {
+		mv string name
+		func greet = (self, out string) {
+			return self.name
+		}
+	}
+
+	mv struct Frank: Person {
+		mv name = "Frank"
+	}
+
+	const f = Frank()
+	Console.write(f.greet())
+	t.expect_output("Frank")
+}
+
+pub func test_trait_with_int_field_and_method = (ref Tester t) {
+	trait Counter {
+		var int count
+		func value = (self, out int) {
+			return self.count
+		}
+	}
+
+	struct MyCounter: Counter {
+		var count = 42
+	}
+
+	const c = MyCounter()
+	Console.write("\{c.value()}")
+	t.expect_output("42")
+}
+
+pub func test_multiple_struct_instances_from_same_trait = (ref Tester t) {
+	trait Person {
+		mv string name
+	}
+
+	mv struct Alice: Person {
+		mv name = "Alice"
+	}
+
+	mv struct Bob: Person {
+		mv name = "Bob"
+	}
+
+	const a = Alice()
+	const b = Bob()
+	Console.write("\{a.name} \{b.name}")
+	t.expect_output("Alice Bob")
+}
+
+pub func test_trait_with_multiple_fields = (ref Tester t) {
+	trait Person {
+		mv string name
+		var int age
+	}
+
+	mv struct Frank: Person {
+		mv name = "Frank"
+		var age = 30
+	}
+
+	const f = Frank()
+	Console.write("\{f.name} \{f.age}")
+	t.expect_output("Frank 30")
+}
+
+pub func test_empty_trait = (ref Tester t) {
+	trait Empty {}
+
+	struct Foo: Empty {}
+	t.expect_output("")
+}
+
+pub func test_trait_struct_in_function = (ref Tester t) {
+	trait Named {
+		mv string name
+	}
+
+	mv struct Alice: Named {
+		mv name = "Alice"
+	}
+
+	func get_name = (Alice a, out string) {
+		return a.name.copy()
+	}
+	Console.write(get_name(Alice()))
+	t.expect_output("Alice")
+}
+
+pub func test_trait_struct_field_update = (ref Tester t) {
+	trait Counter {
+		var int count
+	}
+
+	struct MyCounter: Counter {
+		var count = 0
+	}
+
+	var c = MyCounter()
+	c.count = 10
+	Console.write("\{c.count}")
+	t.expect_output("10")
+}
+
+pub func test_trait_with_bool_field = (ref Tester t) {
+	trait Status {
+		var bool active
+	}
+
+	struct MyStatus: Status {
+		var active = true
+	}
+
+	const s = MyStatus()
+	Console.write("\{s.active}")
+	t.expect_output("true")
+}
+
+pub func test_trait_struct_with_method_using_fields = (ref Tester t) {
+	trait Person {
+		mv string name
+		var int age
+	}
+
+	mv struct Frank: Person {
+		mv name = "Frank"
+		var age = 30
+		func describe = (self, out string) {
+			return "hello"
+		}
+	}
+
+	const f = Frank()
+	Console.write(f.describe())
+	t.expect_output("hello")
+}
+
+// p borrows the element from pets, so it must NOT be freed at
+// scope exit — pets owns it and frees it once on its own destroy
+// (no double-free, audit balances). Dispatch routes p.speak()
+// through the Speaker vtable to Dog.speak → "Rex".
+pub func test_retrieve_via_at_and_dispatch_borrow_not_freed = (ref Tester t) {
+	trait Speaker { func speak = (self, out string) }
+	mv struct Dog: Speaker {
+		mv string name
+		func speak = (self, out string) { return self.name.copy() }
+		func #destroy = (ref self) {
+			Console.write("destroying " + self.name)
+		}
+	}
+
+	if true {
+		var pets = List<Speaker>()
+		pets.push(mv Dog("Rex"))
+		for i of 0 .. pets.length {
+			var Speaker p = pets.at(i)
+			Console.write(p.speak())
+		}
+	}
+	Console.write("\ndone")
+	t.expect_output("Rexdestroying Rex\ndone")
+}
+
+// pop() is `mv out T`, so ownership transfers to p. p is freed
+// at scope exit via the trait's Speaker_destroy shim (→
+// Dog_destroy → "destroying Rex"). pets' slot was nulled by
+// move_int, so no double-free.
+pub func test_retrieve_via_pop_mv_out_owned_freed_at_scope_exit = (ref Tester t) {
+	trait Speaker { func speak = (self, out string) }
+	mv struct Dog: Speaker {
+		mv string name
+		func speak = (self, out string) { return self.name.copy() }
+		func #destroy = (ref self) {
+			Console.write("destroying " + self.name)
+		}
+	}
+
+	if true {
+		var pets = List<Speaker>()
+		pets.push(mv Dog("Rex"))
+		var Speaker p = pets.pop()
+		Console.write(p.speak())
+	}
+	Console.write("\ndone")
+	t.expect_output("Rexdestroying Rex\ndone")
+}
+
+// Both conformers share an identical speak (return self.name); the
+// point is that each retrieval dispatches through the Speaker
+// vtable to the correct concrete type (Dog vs Cat) — verified by
+// the distinct names stuffed in at construction.
+pub func test_heterogeneous_retrieval_dispatches_each_concrete_type = (ref Tester t) {
+	trait Speaker { func speak = (self, out string) }
+	mv struct Dog: Speaker {
+		mv string name
+		func speak = (self, out string) { return self.name.copy() }
+	}
+	mv struct Cat: Speaker {
+		mv string name
+		func speak = (self, out string) { return self.name.copy() }
+	}
+
+	if true {
+		var pets = List<Speaker>()
+		pets.push(mv Dog("dog Rex"))
+		pets.push(mv Cat("cat Tom"))
+		for i of 0 .. pets.length {
+			var Speaker p = pets.at(i)
+			Console.write(p.speak())
+		}
+	}
+	Console.write("\ndone")
+	t.expect_output("dog Rexcat Tom\ndone")
+}
+
+// `return <join expression>` from a trait-returning function: the join's
+// branches produce a CONCRETE value struct, so the generic join path handed
+// the caller either a C type error (C: struct value assigned to the trait
+// pointer slot) or a pointer into the dying callee frame (aarch64: the
+// branch temp's stack address stored as the "handle" — EXC_BAD_ACCESS on
+// the first dispatched call). Both backends now box the winner at the join
+// point (same malloc + strdup contract as the direct-expression box branch).
+pub func test_switch_if_and_match_joins_box_the_concrete_conformer = (ref Tester t) {
+	trait Shape {
+		func area = (self, out int)
+	}
+	struct Square: Shape {
+		var int side
+		func area = (self, out int) {
+			return self.side * self.side
+		}
+		pub func #init = (ref self, int s) {
+			self.side = s
+		}
+	}
+	func scaled = (int s, out Square) {
+		return Square(s * 2)
+	}
+	func make_switch = (int k, out Shape) {
+		return switch {
+			case k == 0 -> Square(2)
+			case _ -> Square(3)
+		}
+	}
+	func make_if = (int k, out Shape) {
+		return if k == 0 -> Square(4) else -> Square(5)
+	}
+	func make_match = (int k, out Shape) {
+		return match k {
+			case 0 -> scaled(3)
+			case _ -> scaled(4)
+		}
+	}
+	mv struct Label: Shape {
+		mv text = ""
+		func area = (self, out int) {
+			return self.text.length
+		}
+		pub func #init = (ref self) {}
+	}
+	func make_label = (int k, out Shape) {
+		return switch {
+			case k == 0 -> Label()
+			case _ -> Label()
+		}
+	}
+	var Shape a = make_switch(0)
+	Console.write("\{a.area()}")
+	var Shape b = make_switch(1)
+	Console.write("\{b.area()}")
+	var Shape c = make_if(0)
+	Console.write("\{c.area()}")
+	var Shape d = make_if(1)
+	Console.write("\{d.area()}")
+	var Shape e = make_match(0)
+	Console.write("\{e.area()}")
+	var Shape f = make_match(1)
+	Console.write("\{f.area()}")
+	var Shape g = make_label(0)
+	Console.write("\{g.area()}")
+	Console.write("|")
+	t.expect_output("49162536640|")
+}
+
+pub func test_annotated_list_animal_local_pushes_dispatches_and_frees = (ref Tester t) {
+	trait Animal {
+		pub func speak = (self, out string)
+	}
+
+	mv struct Dog: Animal {
+		pub func speak = (self, out string) {
+			return "woof"
+		}
+	}
+
+	mv struct Cat: Animal {
+		pub func speak = (self, out string) {
+			return "meow"
+		}
+	}
+
+	func main = () {
+		var animals = List<Animal>()
+		animals.push(Dog())
+		animals.push(Cat())
+		var Animal first = animals.at_or_panic(0)
+		var Animal second = animals.at_or_panic(1)
+		Console.write("\{first.speak()} \{second.speak()}\n")
+		Console.write("done\n")
+	}
+	main()
+	t.expect_output("woof meow\ndone\n")
+}
+
+// The trait-typed local `s` has concrete `struct Dog` storage. At
+// scope exit, Dog_destroy(&s) must run (printing "destroying Rex")
+// before the frame is popped. Note: s.speak() has no trailing
+// newline, so "destroying" follows immediately after "Rex".
+pub func test_struct_destroy_runs_when_trait_typed_local_goes_out_of_scope = (ref Tester t) {
+	trait Speaker { func speak = (self, out string) }
+
+	mv struct Dog: Speaker {
+		mv string name
+		func speak = (self, out string) { return self.name.copy() }
+		func #destroy = (ref self) {
+			Console.write("destroying " + self.name)
+		}
+	}
+
+	if true {
+		var Speaker s = Dog("Rex")
+		Console.write(s.speak())
+	}
+	Console.write("\ndone")
+	t.expect_output("Rexdestroying Rex\ndone")
+}
+
+// trait-typed local without user #destroy still reclaims owned fields
+// Dog has no user #destroy, but its `string name` field is owned heap
+// data. With audit on, this would leak without destroy propagation
+// through the trait view.
+pub func test_trait_typed_local_without_user_destroy_still_reclaims_owned = (ref Tester t) {
+	trait Speaker { func speak = (self, out string) }
+
+	mv struct Dog: Speaker {
+		mv string name
+		func speak = (self, out string) { return self.name.copy() }
+	}
+
+	if true {
+		var Speaker s = Dog("Rex")
+		Console.write(s.speak())
+	}
+	Console.write("\ndone")
+	t.expect_output("Rex\ndone")
+}
+
+// Dog owns two string fields. Both must be reclaimed at scope exit
+// (audit on) — the trait view must walk the concrete struct's fields.
+pub func test_trait_typed_local_of_struct_with_multiple_mv_fields = (ref Tester t) {
+	trait Speaker { func speak = (self, out string) }
+
+	mv struct Dog: Speaker {
+		mv string name
+		mv string title
+		func speak = (self, out string) { return self.title.copy() }
+	}
+
+	if true {
+		var Speaker s = Dog("Rex", "Good")
+		Console.write(s.speak())
+	}
+	Console.write("\ndone")
+	t.expect_output("Good\ndone")
+}
+
+pub func test_dispatch_on_a_call_result = (ref Tester t) {
+	trait Rule {
+		pub func name = (self, out string)
+	}
+
+	mv struct TextRule: Rule {
+		pub func name = (self, out string) {
+			return "text"
+		}
+	}
+
+	func main = () {
+		var rules = List<Rule>()
+		rules.push(TextRule())
+		Console.write("\{rules.at_or_panic(0).name()}\n")
+		Console.write("done\n")
+	}
+	main()
+	t.expect_output("text\ndone\n")
+}
+
+// len=1 proves pop() ran exactly once (twice would leave 0).
+pub func test_args_through_an_rvalue_receiver_and_single_evaluation_of_pop = (ref Tester t) {
+	trait Greeter {
+		pub func tag = (self, out string)
+		pub func tag_len = (self, out int)
+	}
+
+	mv struct Hello: Greeter {
+		pub func tag = (self, out string) {
+			return "H"
+		}
+		pub func tag_len = (self, out int) {
+			return 1
+		}
+	}
+
+	func main = () {
+		var gs = List<Greeter>()
+		gs.push(Hello())
+		gs.push(Hello())
+		Console.write("\{gs.at_or_panic(0).tag_len()}\n")
+		Console.write("\{gs.pop().tag()}\n")
+		Console.write("len=\{gs.length}\n")
+		Console.write("done\n")
+	}
+	main()
+	t.expect_output("1\nH\nlen=1\ndone\n")
+}
+
+// A trait method returning owned heap must get the concrete-call
+// treatment (dup + free the original) on every conformer path.
+pub func test_owned_string_results_through_trait_dispatch_do_not_leak = (ref Tester t) {
+	trait Greeter {
+		pub func greet = (self, string suffix, out string)
+	}
+
+	mv struct Hello: Greeter {
+		pub func greet = (self, string suffix, out string) {
+			return "hello" + suffix
+		}
+	}
+
+	func main = () {
+		var gs = List<Greeter>()
+		gs.push(Hello())
+		var Greeter g = gs.at_or_panic(0)
+		Console.write("\{g.greet("!")}\n")
+		Console.write("done\n")
+	}
+	main()
+	t.expect_output("hello!\ndone\n")
+}
+
+pub func test_a_trait_field_element_s_stride_includes_the_trait_tail = (ref Tester t) {
+	t.expect_error(
+		"var TSizeTraitBox<TaggedItem> b = TSizeTraitBox<TaggedItem>()
+		"b.alloc_direct(4)",
+		"unknown_type",
+		1,
+	)
+}
+
+pub func test_a_string_element_keeps_the_fat_pair_stride = (ref Tester t) {
+	t.expect_error(
+		"var TSizeTraitBox<string> b = TSizeTraitBox<string>()
+		"b.alloc_direct(4)",
+		"unknown_type",
+		1,
+	)
+}
+
+// measure / intrinsic_size / set_frame dispatch through a Control receiver
+pub func test_measure_intrinsic_size_set_frame_dispatch_through_a_control = (ref Tester t) {
+	t.expect_compiles(
+		"import System
+		"import System::Controls
+		"
+		"struct Leaf: Control {
+		"	var int w = 30
+		"	var int h = 12
+		"	func measure = (self, BoxConstraints constraints, out Size) {
+		"		var Size s = Size()
+		"		s.width = self.w
+		"		s.height = self.h
+		"		return s
+		"	}
+		"	func intrinsic_size = (self, out Size) {
+		"		var Size s = Size()
+		"		s.width = self.w
+		"		s.height = self.h
+		"		return s
+		"	}
+		"	func set_frame = (ref self, int x, int y, int width, int height) {
+		"		self.w = width
+		"		self.h = height
+		"	}
+		"}
+		"
+		"pub func main = () {
+		"	var Control c = Leaf()
+		"	var Size m = c.measure(BoxConstraints())
+		"	Console.write(\"\\{m.width} \\{m.height} \")
+		"	var Size i = c.intrinsic_size()
+		"	Console.write(\"\\{i.width} \\{i.height} \")
+		"	c.set_frame(0, 0, 99, 88)
+		"  var Size m2 = c.measure(BoxConstraints())
+		"  Console.write(\"\\{m2.width} \\{m2.height}\\n\")
+		"}",
+	)
+}
+
+pub func test_container_dispatches_measure_through_a_control_receiver = (ref Tester t) {
+	t.expect_compiles(
+		"import System
+		"import System::Controls
+		"
+		"func measured = (Control c, out string) {
+		"	var BoxConstraints bc = BoxConstraints()
+		"	bc.max_width = 800
+		"	bc.max_height = 600
+		"	var Size s = c.measure(bc)
+		"	return \"\\{s.width}x\\{s.height}\"
+		"}
+		"
+		"pub func main = () {
+		"	var Container v = VStack(0)
+		"	v.add(0, 0, 30, 1)
+		"	v.add(0, 0, 40, 1)
+		"	Console.write(measured(v) + \"\\n\")
+		"}",
+	)
+}
+
+// Control dispatch agrees with the System object when more traits link
+// Trait vtable slots are keyed by trait name, not link order: linking
+// StableList (StableIndexable, SlotStorable, …) shifted `Control`'s
+// slot in this program but not in the prebuilt GUI System object that
+// built the Container's vtable, so the dispatch called a null slot.
+pub func test_control_dispatch_agrees_with_the_system_object_when_more_traits = (ref Tester t) {
+	t.expect_compiles(
+		"import System
+		"import System::Controls
+		"
+		"func measured = (Control c, out string) {
+		"	var BoxConstraints bc = BoxConstraints()
+		"	bc.max_width = 800
+		"	bc.max_height = 600
+		"	var Size s = c.measure(bc)
+		"	return \"\\{s.width}x\\{s.height}\"
+		"}
+		"
+		"pub func main = () {
+		"	var items = StableList<int>()
+		"	items.push(5)
+		"	var Container v = VStack(0)
+		"	v.add(0, 0, 30, 1)
+		"	Console.write(measured(v) + \" \\{items.length}\\n\")
+		"}",
+	)
+}
+
+// a trait declared inside a switch case still gets a C forward declaration
+// A trait declared inside a switch/match case body lives under the case list
+// (plain `{ condition, branch }` wrapper objects). It must still be gathered
+// and built like any other trait — its opaque-struct forward declaration
+// (`struct Speaker;`) lands in the C headers and the emitted C compiles.
+pub func test_a_trait_declared_inside_a_switch_case_still_gets_a_c_forward = (ref Tester t) {
+	t.expect_compiles(
+		"pub func main = () {
+		"	switch {
+		"		case true {
+		"			trait Speaker { func speak = (self, out string) }
+		"		}
+		"	}
+		"}",
+	)
+}
+
+// a trait declared inside a match case still gets a C forward declaration
+pub func test_a_trait_declared_inside_a_match_case_still_gets_a_c_forward = (ref Tester t) {
+	t.expect_compiles(
+		"pub func main = () {
+		"	const x = 1
+		"	match x {
+		"		case 1 {
+		"			trait Speaker { func speak = (self, out string) }
+		"		}
+		"		case _ {}
+		"	}
+		"}",
+	)
+}

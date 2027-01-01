@@ -1,0 +1,191 @@
+import System
+import System::Test
+
+pub func test_single_use_temps_forward_def_stores_and_use_loads_disappear = (ref Tester t) {
+	t.expect_compiles(
+		"import System
+		"
+		"func estimate = (uint64 q, uint64 d, out uint64) {
+		"	const uint64 d_lo = d & 4294967295
+		"	const uint64 d_hi = d >> 32
+		"	const uint64 q_lo = q & 4294967295
+		"	const uint64 q_hi = q >> 32
+		"	const uint64 p_ll = q_lo * d_lo
+		"	const uint64 p_lh = q_lo * d_hi
+		"	const uint64 p_hl = q_hi * d_lo
+		"	const uint64 p_mid = p_lh + p_hl
+		"	var p_mc = 0
+		"	if p_mid < p_lh {
+		"		p_mc = 1
+		"	}
+		"	const uint64 p_lo = p_ll + (p_mid << 32)
+		"	var p_lo_c = 0
+		"	if p_lo < p_ll {
+		"		p_lo_c = 1
+		"	}
+		"	return p_lo
+		"}
+		"pub func main = () {}",
+	)
+}
+
+pub func test_window_with_a_branch_boundary_is_not_forwarded = (ref Tester t) {
+	t.expect_compiles(
+		"import System
+		"
+		"func gated = (uint64 v, uint64 w, out uint64) {
+		"	const uint64 hi = v >> 32
+		"	var uint64 t = w
+		"	if w > 100 {
+		"		t = 7
+		"	}
+		"	return hi * t
+		"}
+		"pub func main = () {}",
+	)
+}
+
+pub func test_shadowed_names_are_not_forwarded = (ref Tester t) {
+	t.expect_compiles(
+		"import System
+		"
+		"func shadow = (uint64 v, out uint64) {
+		"	var uint64 hi = v >> 32
+		"	if v > 100 {
+		"		var uint64 hi = 5
+		"	}
+		"	return hi * v
+		"}
+		"pub func main = () {}",
+	)
+}
+
+// (2^32+3)(2^32+7) mod 2^64 = 10*2^32 + 21 = 42949672981 — the carry
+// paths (p_mc/p_lo_c = 1 shapes... both flags read 0 here) and the
+// forwarded d_hi/q_hi re-emissions all participate.
+pub func test_behavioral_forwarded_products_stay_exact_on_both_shapes = (ref Tester t) {
+	func estimate = (uint64 q, uint64 d, out uint64) {
+		const uint64 d_lo = d & 4294967295
+		const uint64 d_hi = d >> 32
+		const uint64 q_lo = q & 4294967295
+		const uint64 q_hi = q >> 32
+		const uint64 p_ll = q_lo * d_lo
+		const uint64 p_lh = q_lo * d_hi
+		const uint64 p_hl = q_hi * d_lo
+		const uint64 p_mid = p_lh + p_hl
+		var p_mc = 0
+		if p_mid < p_lh {
+			p_mc = 1
+		}
+		const uint64 p_lo = p_ll + (p_mid << 32)
+		var p_lo_c = 0
+		if p_lo < p_ll {
+			p_lo_c = 1
+		}
+		return p_lo
+	}
+
+	func main = () {
+		Console.write(estimate(4294967299, 4294967303).to_string())
+		Console.write("\n")
+		Console.write(estimate(21474836480, 3).to_string())
+		Console.write("\n")
+		Console.write(estimate(123456789, 987654321).to_string())
+		Console.write("\n")
+	}
+	main()
+	t.expect_output("42949672981\n64424509440\n121932631112635269\n")
+}
+
+// The div_to inner-loop shape: the forwards re-emit every iteration.
+pub func test_behavioral_forwarding_survives_loop_re_execution = (ref Tester t) {
+	func estimate = (uint64 q, uint64 d, out uint64) {
+		const uint64 d_lo = d & 4294967295
+		const uint64 d_hi = d >> 32
+		const uint64 q_lo = q & 4294967295
+		const uint64 q_hi = q >> 32
+		const uint64 p_ll = q_lo * d_lo
+		const uint64 p_lh = q_lo * d_hi
+		const uint64 p_hl = q_hi * d_lo
+		const uint64 p_mid = p_lh + p_hl
+		const uint64 p_lo = p_ll + (p_mid << 32)
+		return p_lo
+	}
+
+	func main = () {
+		var uint64 acc = 0
+		var uint64 i = 0
+		while i < 5 {
+			acc = acc + estimate(i * 4294967296 + 3, 7)
+			i += 1
+		}
+		Console.write(acc.to_string())
+		Console.write("\n")
+	}
+	main()
+	t.expect_output("300647710825\n")
+}
+
+// behavioral: forwarding skips a window declare that reuses a leaf's register
+// Forwarding moves a leaf's last read past the window's declares; one of them
+// may hold a function-wide register the allocator reused from that leaf
+// (`p_hl` took `q_lo`'s x13), clobbering it before the moved read. Called
+// through a function value so the body is emitted out of line.
+pub func test_behavioral_forwarding_skips_a_window_declare_that_reuses_a_leaf = (ref Tester t) {
+	func estimate = (uint64 q, uint64 d, out uint64) {
+		const uint64 d_lo = d & 4294967295
+		const uint64 d_hi = d >> 32
+		const uint64 q_lo = q & 4294967295
+		const uint64 q_hi = q >> 32
+		const uint64 p_ll = q_lo * d_lo
+		const uint64 p_lh = q_lo * d_hi
+		const uint64 p_hl = q_hi * d_lo
+		const uint64 p_mid = p_lh + p_hl
+		const uint64 p_lo = p_ll + (p_mid << 32)
+		return p_lo
+	}
+
+	func main = () {
+		var f = estimate
+		var uint64 acc = 0
+		var uint64 i = 0
+		while i < 5 {
+			acc = acc + f(i * 4294967296 + 3, 7)
+			i += 1
+		}
+		Console.write(acc.to_string())
+	}
+	main()
+	t.expect_output("300647710825")
+}
+
+// behavioral: a window declare sharing a leaf's plain register blocks forwarding
+// `t1 = t + r1` has one read (the `acc` line), but `r1`'s last
+// pre-forwarding read is `r2`'s initializer, so the planner gives `r3`
+// the same plain register: forwarding `t + r1` past `r3` read `r3`.
+pub func test_behavioral_a_window_declare_sharing_a_leaf_s_plain_register = (ref Tester tester) {
+	func run = (int n, out int) {
+		var t = 0
+		var acc = 0
+		var j = 0
+		while j < n; j += 1 {
+			const s = j
+			const r1 = s + 1
+			const t1 = t + r1
+			const r2 = r1 + s + 2
+			const t2 = t + r2
+			const r3 = r2 + s + 3
+			const t3 = t + r3
+			acc = acc + t1 * 3 + t2 * 5 + t3 * 7
+			const r4 = r3 + s + 4
+			t = t + r4
+		}
+		return acc + t
+	}
+
+	func main = () {
+		Console.write("\{run(5)} \{run(1000)}\n")
+	}
+	main()
+	tester.expect_output("2830 10063996000\n")
+}

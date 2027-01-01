@@ -1,0 +1,43 @@
+import System
+import System::Test
+
+pub func test_a_declared_mv_struct_binding_moves_runtime = (ref Tester t) {
+	mv struct Config {
+		mv string name
+	}
+	func probe = () {
+		var c = Config("x")
+		mv Config c2 = c
+		Console.write_line(c2.name)
+	}
+	probe()
+	t.expect_output("x\n")
+}
+
+pub func test_moving_a_mono_binding_builds_and_runs_runtime = (ref Tester t) {
+	mv struct Holder<T> {
+		var int count
+	}
+
+	func main = () {
+		var h = Holder<int>(7)
+		mv Holder<int> h2 = h
+		Console.write_line(h2.count.to_string())
+	}
+	main()
+	t.expect_output("7\n")
+}
+
+// constructing a generic mono without call-site type args links the mono init
+pub func test_constructing_a_generic_mono_without_call_site_type_args_links = (ref Tester t) {
+	mv struct Holder<T> {
+		var int count
+	}
+
+	func main = () {
+		var Holder<int> h = Holder(7)
+		Console.write_line(h.count.to_string())
+	}
+	main()
+	t.expect_output("7\n")
+}

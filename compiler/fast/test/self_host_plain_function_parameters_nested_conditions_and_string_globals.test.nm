@@ -1,0 +1,61 @@
+import System
+import System::Test
+
+var place = "start"
+func label = (int n, out int) => n * 2
+func pick = (int a, string name, out string) {
+	const w = (if a == 5 && label(name.copy().length) == 2 -> "\{name}!" else -> (if a != 0 && label(name.copy().length) != 0 -> name.copy() else -> "none".copy()))
+	return w.copy()
+}
+func each = (int n, func() body) {
+	for i of 0..n {
+		body()
+	}
+}
+func twice = (func() body) {
+	each(1, func() {
+			Console.write_line("in")
+		})
+	body()
+}
+func set_place = (bool test, string name) {
+	place = (if test -> "\{name}/test" else -> name.copy())
+	place = (if test -> "literal" else -> place.copy())
+}
+func say = () {
+	Console.write_line("said")
+}
+func program = () {
+	Console.write_line(pick(5, "a"))
+	Console.write_line(pick(1, "ab"))
+	Console.write_line(pick(0, "ab"))
+	each(2, func() {
+			Console.write_line("hi")
+		})
+	twice(say)
+	Console.write_line(place)
+	set_place(false, "x")
+	Console.write_line(place)
+	set_place(true, "x")
+	Console.write_line(place)
+	Console.write_line(if label(1) == 2 && label(2) == 4 -> "both" else -> "no")
+}
+
+// plain function parameters, nested conditions and string globals build
+// C declared a `func ()` parameter as `void`, a nested condition inherited the
+// owned-string join around it, and an `if` couldn't be assigned to a string global.
+pub func test_plain_function_parameters_nested_conditions_and_string_globals = (ref Tester t) {
+	t.expect_output("a!
+		"ab
+		"none
+		"hi
+		"hi
+		"in
+		"said
+		"start
+		"x
+		"literal
+		"both
+	"")
+program()
+}

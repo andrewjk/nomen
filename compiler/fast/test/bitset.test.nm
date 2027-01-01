@@ -1,0 +1,194 @@
+import System
+import System::Test
+
+pub func test_single_bitset_value = (ref Tester t) {
+	bitset Options {
+		case low
+		case medium
+		case high
+	}
+
+	var options = Options.high
+	Console.write("\{options}")
+	t.expect_output("4")
+}
+
+pub func test_combine_bitset_options_with_or = (ref Tester t) {
+	bitset Flags {
+		case read
+		case write
+		case execute
+	}
+
+	var flags = Flags.read | Flags.write
+	Console.write("\{flags}")
+	t.expect_output("3")
+}
+
+pub func test_combine_all_bitset_options = (ref Tester t) {
+	bitset Perm {
+		case read
+		case write
+		case exec
+	}
+
+	var p = Perm.read | Perm.write | Perm.exec
+	Console.write("\{p}")
+	t.expect_output("7")
+}
+
+pub func test_add_option_to_existing_bitset = (ref Tester t) {
+	bitset Flags {
+		case read
+		case write
+	}
+
+	var flags = Flags.read
+	flags = flags | Flags.write
+	Console.write("\{flags}")
+	t.expect_output("3")
+}
+
+pub func test_check_if_bitset_has_option_set = (ref Tester t) {
+	bitset Flags {
+		case read
+		case write
+	}
+
+	var flags = Flags.read | Flags.write
+	const has_write = (flags & Flags.write) == Flags.write
+	Console.write("\{has_write}")
+	t.expect_output("true")
+}
+
+pub func test_check_if_bitset_option_not_set = (ref Tester t) {
+	bitset Flags {
+		case read
+		case write
+		case exec
+	}
+
+	var flags = Flags.read | Flags.write
+	const has_exec = (flags & Flags.exec) == Flags.exec
+	Console.write("\{has_exec}")
+	t.expect_output("false")
+}
+
+pub func test_bitset_with_if_condition = (ref Tester t) {
+	bitset Flags {
+		case read
+		case write
+	}
+
+	var flags = Flags.read | Flags.write
+	if (flags & Flags.write) == Flags.write {
+		Console.write("writable")
+	} else {
+		Console.write("readonly")
+	}
+	t.expect_output("writable")
+}
+
+pub func test_bitset_toggle_with_xor = (ref Tester t) {
+	bitset Flags {
+		case read
+		case write
+	}
+
+	var flags = Flags.read | Flags.write
+	flags = flags ^ Flags.write
+	Console.write("\{flags}")
+	t.expect_output("1")
+}
+
+pub func test_reassign_bitset_variable = (ref Tester t) {
+	bitset Options {
+		case low
+		case medium
+		case high
+	}
+
+	var opts = Options.low
+	opts = Options.high
+	Console.write("\{opts}")
+	t.expect_output("4")
+}
+
+pub func test_pub_bitset = (ref Tester t) {
+	pub bitset Mode {
+		case fast
+		case safe
+	}
+
+	var m = Mode.fast | Mode.safe
+	Console.write("\{m}")
+	t.expect_output("3")
+}
+
+pub func test_bitset_and_to_narrow_options = (ref Tester t) {
+	bitset Flags {
+		case read
+		case write
+		case exec
+	}
+
+	var flags = Flags.read | Flags.write | Flags.exec
+	var masked = flags & Flags.read
+	Console.write("\{masked}")
+	t.expect_output("1")
+}
+
+pub func test_bitset_shorthand_in_var_declaration = (ref Tester t) {
+	bitset Flags {
+		case read
+		case write
+		case exec
+	}
+
+	var Flags f = .read
+	Console.write("\{f}")
+	t.expect_output("1")
+}
+
+pub func test_bitset_shorthand_in_assignment = (ref Tester t) {
+	bitset Flags {
+		case read
+		case write
+	}
+
+	var flags = Flags.read
+	flags = .write
+	Console.write("\{flags}")
+	t.expect_output("2")
+}
+
+pub func test_bitset_shorthand_in_comparison = (ref Tester t) {
+	bitset Flags {
+		case read
+		case write
+	}
+
+	var flags = Flags.read | Flags.write
+	if (flags & .write) == .write {
+		Console.write("writable")
+	} else {
+		Console.write("readonly")
+	}
+	t.expect_output("writable")
+}
+
+pub func test_bitset_shorthand_c_output = (ref Tester t) {
+	t.expect_compiles(
+		"bitset Flags {
+		"  case read
+		"  case write
+		"}
+		"
+		"func main = () {
+		"  var Flags f = .read
+		"  if f == .write {
+		"    Console.write(\"write\")
+		"  }
+		"}",
+	)
+}

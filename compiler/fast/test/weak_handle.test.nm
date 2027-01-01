@@ -1,0 +1,178 @@
+import System
+import System::Test
+
+pub func test_a_live_handle_reads_the_instance_both_backends = (ref Tester t) {
+	mv struct Cell {
+		var int id
+		func #destroy = (ref self) {
+			Console.write_line("destroying")
+		}
+	}
+
+	func main = () {
+		var a = Box<Cell>(Cell(5))
+		var WeakHandle<Box<Cell>> h = WeakHandle<Box<Cell>>(a)
+		var Box<Cell>? live = h.get()
+		if live != null {
+			Console.write_line("alive")
+		} else {
+			Console.write_line("gone")
+		}
+	}
+	main()
+	t.expect_output("alive\ndestroying\n")
+}
+
+// a handle invalidates when its owner is reassigned (both backends)
+// Reassigning the owner destroys the displaced instance at the
+// reassignment on both backends (no live borrow of it), so the handle
+// reads null from there on. The C backend used to defer that destroy to
+// scope exit and kept reading the dead instance.
+pub func test_a_handle_invalidates_when_its_owner_is_reassigned_both_backends = (ref Tester t) {
+	mv struct Cell {
+		var int id
+		func #destroy = (ref self) {
+			Console.write_line("destroying")
+		}
+	}
+
+	func main = () {
+		var a = Box<Cell>(Cell(5))
+		var h = WeakHandle<Box<Cell>>(a)
+		var Box<Cell>? now = h.get()
+		if now != null {
+			Console.write_line("alive")
+		}
+		a = Box<Cell>(Cell(a.id + 4))
+		var Box<Cell>? after = h.get()
+		if after != null {
+			Console.write_line("stale")
+		} else {
+			Console.write_line("gone")
+		}
+		Console.write_line("\{a.id}")
+	}
+	main()
+	t.expect_output("alive\ndestroying\ngone\n9\ndestroying\n")
+}
+
+// a handle in a child→parent field shape reads through the registry
+pub func test_a_handle_in_a_child_parent_field_shape_reads_through_the = (ref Tester t) {
+	mv struct Cell {
+		var int id
+		func #destroy = (ref self) {
+			Console.write_line("destroying")
+		}
+	}
+
+	mv struct Parent {
+		var int marker
+	}
+	func main = () {
+		var child = Box<Cell>(Cell(2))
+		var p = Parent(7)
+		var WeakHandle<Box<Cell>> h = WeakHandle<Box<Cell>>(child)
+		var Box<Cell>? live = h.get()
+		if live != null {
+			Console.write_line("\{p.marker}")
+		}
+	}
+	main()
+	t.expect_output("7\ndestroying\n")
+}
+
+// aarch64 destroys skip the registry until a handle exists, then invalidate
+pub func test_aarch64_destroys_skip_the_registry_until_a_handle_exists_then = (ref Tester t) {
+	mv struct Cell {
+		var int id
+		func #destroy = (ref self) {
+			Console.write_line("destroying")
+		}
+	}
+
+	func main = () {
+		var a = Box<Cell>(Cell(1))
+		a = Box<Cell>(Cell(2))
+		var WeakHandle<Box<Cell>> h = WeakHandle<Box<Cell>>(a)
+		a = Box<Cell>(Cell(3))
+		var Box<Cell>? after = h.get()
+		if after != null {
+			Console.write_line("stale")
+		} else {
+			Console.write_line("gone")
+		}
+	}
+	main()
+	t.expect_output("destroying\ndestroying\ngone\ndestroying\n")
+}
+
+pub func test_a_handle_is_not_re_pointed_binds_once_at_the_declaration = (ref Tester t) {
+	t.expect_error(
+		"import System
+		"
+		"mv struct Cell {
+		"	var int id
+		"	func #destroy = (ref self) {
+		"		Console.write_line(\"destroying\")
+		"	}
+		"}
+		"
+		"var Box<Cell> a = Box<Cell>(Cell(5))
+		"var WeakHandle<Box<Cell>> h = WeakHandle<Box<Cell>>(a)
+		"h = WeakHandle<Box<Cell>>(a)",
+		"expected_declaration",
+		12,
+	)
+}
+
+pub func test_the_construction_expects_exactly_one_argument = (ref Tester t) {
+	t.expect_error(
+		"import System
+		"
+		"mv struct Cell {
+		"	var int id
+		"	func #destroy = (ref self) {
+		"		Console.write_line(\"destroying\")
+		"	}
+		"}
+		"
+		"var Box<Cell> a = Box<Cell>(Cell(5))
+		"var WeakHandle<Box<Cell>> h = WeakHandle<Box<Cell>>(a, a)",
+		"too_many_arguments",
+		11,
+	)
+}
+
+// a program that never makes a handle doesn't invalidate on destroy
+pub func test_a_program_that_never_makes_a_handle_doesn_t_invalidate_on = (ref Tester t) {
+	mv struct Cell {
+		var int id
+		func #destroy = (ref self) {
+			Console.write_line("destroying")
+		}
+	}
+
+	func main = () {
+		var a = Box<Cell>(Cell(5))
+		Console.write_line("\{a.id}")
+	}
+	main()
+	t.expect_output("5\ndestroying\n")
+}
+
+pub func test_one_that_makes_a_handle_does = (ref Tester t) {
+	mv struct Cell {
+		var int id
+		func #destroy = (ref self) {
+			Console.write_line("destroying")
+		}
+	}
+
+	func main = () {
+		var a = Box<Cell>(Cell(5))
+		var h = WeakHandle<Box<Cell>>(a)
+		Console.write_line("\{a.id}")
+	}
+	main()
+	t.expect_output("5\ndestroying\n")
+}

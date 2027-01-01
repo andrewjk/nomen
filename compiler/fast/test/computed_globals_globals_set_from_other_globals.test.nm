@@ -1,0 +1,21 @@
+import System
+import System::Test
+
+var E = 7
+var F = E
+const C = 3
+var G = C
+const A = five()
+var H = A
+func five = (out int) => 5
+func rd = (out string) => "\{F} \{G} \{H}"
+func program = () {
+	E = 1
+	Console.write_line(rd())
+	Console.write_line(rd())
+}
+
+pub func test_globals_set_from_other_globals = (ref Tester t) {
+	t.expect_output("7 3 5\n7 3 5\n")
+	program()
+}

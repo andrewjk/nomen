@@ -1,0 +1,507 @@
+import System
+import System::Test
+
+pub func test_reads_see_every_element_without_the_per_iteration_copy = (ref Tester tester) {
+	mv struct Rec {
+		mv tags = List<string>()
+		var id = 0
+	}
+
+	mv struct Outer {
+		mv items = List<string>()
+		var n = 0
+	}
+
+	func main = () {
+		var rs = List<Rec>()
+		for i of 0..4 {
+			var r = Rec()
+			r.id = i * 11
+			r.tags.push("t\{i}")
+			rs.push(mv r)
+		}
+		var total = 0
+		var names = ""
+		for x of rs {
+			total += x.id
+			names = names + x.tags.at_or(0, "?")
+		}
+		Console.write("\{total} \{names}")
+	}
+	main()
+	tester.expect_output("66 t0t1t2t3")
+}
+
+// The body can't change the iterated container, so a body that only
+// READS it (`rs.length`) still takes the slot borrow.
+pub func test_a_body_that_reads_the_container_borrows_changing_it_is_an_error = (ref Tester t) {
+	mv struct Rec {
+		mv tags = List<string>()
+		var id = 0
+	}
+
+	mv struct Outer {
+		mv items = List<string>()
+		var n = 0
+	}
+
+	func main = () {
+		var rs = List<Rec>()
+		for i of 0..4 {
+			var r = Rec()
+			r.id = i
+			rs.push(mv r)
+		}
+		var n = 0
+		for x of rs {
+			n += x.id + rs.length
+		}
+		Console.write("\{n} \{rs.length}")
+	}
+	main()
+	t.expect_output("22 4")
+}
+
+// a body that reads the container borrows; changing it is an error (checks)
+pub func test_a_body_that_reads_the_container_borrows_changing_it_is_an_error_2 = (ref Tester t) {
+	t.expect_error(
+		"import System
+		"
+		"mv struct Rec {
+		"	mv tags = List<string>()
+		"	var int id = 0
+		"}
+		"
+		"mv struct Outer {
+		"	mv items = List<string>()
+		"	var int n = 0
+		"}
+		"
+		"pub func main = (Init init) {
+		"	var List<Rec> rs = List<Rec>()
+		"	rs.push(Rec())
+		"	for x of rs {
+		"		rs.pop()
+		"	}
+		"}",
+		"mutated_while_iterating",
+		16,
+	)
+}
+
+pub func test_stablelist_elements_borrow_too_stable_address_container = (ref Tester t) {
+	mv struct Rec {
+		mv tags = List<string>()
+		var id = 0
+	}
+
+	mv struct Outer {
+		mv items = List<string>()
+		var n = 0
+	}
+
+	func main = () {
+		var rs = StableList<Rec>()
+		for i of 0..299 {
+			var r = Rec()
+			r.id = i % 7
+			rs.push(mv r)
+		}
+		var total = 0
+		for x of rs {
+			total += x.id
+		}
+		Console.write("\{total}")
+	}
+	main()
+	t.expect_output("892")
+}
+
+pub func test_element_reads_through_a_container_param_borrow_the_param_s_slots = (ref Tester t) {
+	mv struct Rec {
+		mv tags = List<string>()
+		var id = 0
+	}
+
+	mv struct Outer {
+		mv items = List<string>()
+		var n = 0
+	}
+
+	func sum_ids = (List<Rec> rs, out int) {
+		var total = 0
+		for x of rs {
+			total += x.id
+		}
+		return total
+	}
+	func main = () {
+		var rs = List<Rec>()
+		for i of 0..5 {
+			var r = Rec()
+			r.id = i * 3
+			rs.push(mv r)
+		}
+		Console.write("\{sum_ids(rs)}")
+	}
+	main()
+	t.expect_output("30")
+}
+
+// string elements read through the slot alias without a per-iteration copy
+// The string half of the elision: the loop binding aliases the
+// container's slot (strings join the element borrow once the slot
+// store landed), so reads see every element without the strdup per
+// iteration. A mutating body keeps the owning copy (the reference
+// gate below), so the alias is safe in the shapes it fires.
+pub func test_string_elements_read_through_the_slot_alias_without_a_per = (ref Tester t) {
+	func main = () {
+		var ss = List<string>()
+		for i of 0..5 {
+			ss.push("w\{i}")
+		}
+		var acc = ""
+		var n = 0
+		for s of ss {
+			acc = acc + s + "|"
+			n += s.length
+		}
+		Console.write("\{n} \{acc}")
+	}
+	main()
+	t.expect_output("10 w0|w1|w2|w3|w4|")
+}
+
+// the binding is the slot primitive inside the loop, not the copying load
+pub func test_the_binding_is_the_slot_primitive_inside_the_loop_not_the = (ref Tester t) {
+	mv struct Rec {
+		mv tags = List<string>()
+		var id = 0
+	}
+
+	mv struct Outer {
+		mv items = List<string>()
+		var n = 0
+	}
+
+	func main = () {
+		var rs = List<Rec>()
+		rs.push(Rec())
+		var total = 0
+		for x of rs {
+			total += x.id
+		}
+		Console.write("\{total}")
+	}
+	main()
+	t.expect_output("0")
+}
+
+// string elements borrow the slot too (the store convention landed)
+pub func test_string_elements_borrow_the_slot_too_the_store_convention_landed = (ref Tester t) {
+	func main = () {
+		var ss = List<string>()
+		ss.push("a")
+		var acc = ""
+		for s of ss {
+			acc = acc + s
+		}
+		Console.write(acc)
+	}
+	main()
+	t.expect_output("a")
+}
+
+pub func test_a_body_that_reads_the_container_still_borrows = (ref Tester t) {
+	mv struct Rec {
+		mv tags = List<string>()
+		var id = 0
+	}
+
+	mv struct Outer {
+		mv items = List<string>()
+		var n = 0
+	}
+
+	func main = () {
+		var rs = List<Rec>()
+		rs.push(Rec())
+		var n = 0
+		for x of rs {
+			n += x.id + rs.length
+		}
+		Console.write("\{n}")
+	}
+	main()
+	t.expect_output("1")
+}
+
+pub func test_field_reads_through_an_element_read_see_the_slot = (ref Tester t) {
+	mv struct Rec {
+		mv tags = List<string>()
+		var id = 0
+	}
+
+	mv struct Outer {
+		mv items = List<string>()
+		var n = 0
+	}
+
+	func main = () {
+		var rs = List<Rec>()
+		for i of 0..2 {
+			var r = Rec()
+			r.id = 10 + i
+			r.tags.push("s\{i}")
+			rs.push(mv r)
+		}
+		var acc = ""
+		for i of 0..3 {
+			acc = acc + "\{rs.at_or(i, Rec()).id}:"
+		}
+		var int via_temp = rs.at_or(1, Rec()).id
+		Console.write("\{acc} \{via_temp}")
+	}
+	main()
+	t.expect_output("10:11:0: 11")
+}
+
+// The chained push mutates through the hoisted alias, which keeps it:
+// the write lands in the element itself.
+pub func test_a_mutation_through_the_temp_writes_the_element_in_place = (ref Tester t) {
+	mv struct Rec {
+		mv tags = List<string>()
+		var id = 0
+	}
+
+	mv struct Outer {
+		mv items = List<string>()
+		var n = 0
+	}
+
+	func main = () {
+		var rs = List<Rec>()
+		var r0 = Rec()
+		r0.tags.push("only")
+		rs.push(mv r0)
+		rs.at(0).tags.push("kept")
+		Console.write("\{rs.at_or(0, Rec()).tags.length} \{rs.at_or(0, Rec()).tags.at_or(0, "?")}")
+	}
+	main()
+	t.expect_output("2 only")
+}
+
+pub func test_a_map_value_read_through_get_or_panic_aliases_the_slot = (ref Tester t) {
+	mv struct Rec {
+		mv tags = List<string>()
+		var id = 0
+	}
+
+	mv struct Outer {
+		mv items = List<string>()
+		var n = 0
+	}
+
+	func main = () {
+		var m = Map<int, Rec>()
+		var r = Rec()
+		r.id = 5
+		m.set(1, mv r)
+		Console.write("\{m.get_or_panic(1).id}")
+	}
+	main()
+	t.expect_output("5")
+}
+
+// A chained mutation of a Map value or a List element changes the stored
+// value (it used to push onto a copy and drop the write on C/aarch64).
+pub func test_chained_mutation_of_a_map_value_or_list_element_is_kept = (ref Tester t) {
+	var m = Map<string, List<int>>()
+	m.add("a", List<int>())
+	m.get_or_panic("a").push(1)
+	m.get_or_panic("a").push(2)
+	m.get_or_insert("b", () => List<int>()).push(9)
+	var l = List<List<int>>()
+	l.push(List<int>())
+	l.at(0).push(7)
+	l.push(List<int>())
+	l.at(0).push(8)
+	Console.write("\{m.get_or_panic("a").length} \{m.get_or_panic("b").length} \{l.at(0).length} \{l.at(1).length}")
+	t.expect_output("2 1 2 0")
+}
+
+pub func test_a_chained_mutation_through_map_get_s_copy_is_rejected = (ref Tester t) {
+	t.expect_error(
+		"pub func main = () {
+		"	var m = Map<string, List<int>>()
+		"	m.add(\"a\", List<int>())
+		"	m.get(\"a\").push(1)
+		"}",
+		"cannot_assign_returns",
+		4,
+	)
+}
+
+pub func test_the_temp_is_the_slot_alias_reads_dereference_it = (ref Tester t) {
+	mv struct Rec {
+		mv tags = List<string>()
+		var id = 0
+	}
+
+	mv struct Outer {
+		mv items = List<string>()
+		var n = 0
+	}
+
+	func main = () {
+		var rs = List<Rec>()
+		rs.push(Rec())
+		var int v = rs.at(0).id
+		Console.write("\{v}")
+	}
+	main()
+	t.expect_output("0")
+}
+
+pub func test_a_ref_self_call_through_the_temp_keeps_the_slot_alias = (ref Tester t) {
+	mv struct Rec {
+		mv tags = List<string>()
+		var id = 0
+	}
+
+	mv struct Outer {
+		mv items = List<string>()
+		var n = 0
+	}
+
+	func main = () {
+		var rs = List<Rec>()
+		rs.push(Rec())
+		rs.at(0).tags.push("x")
+		Console.write("\{rs.length}")
+	}
+	main()
+	t.expect_output("1")
+}
+
+// a ref-self call on the container later in the statement reverts it
+pub func test_a_ref_self_call_on_the_container_later_in_the_statement_reverts = (ref Tester t) {
+	mv struct Rec {
+		mv tags = List<string>()
+		var id = 0
+	}
+
+	mv struct Outer {
+		mv items = List<string>()
+		var n = 0
+	}
+
+	func main = () {
+		var rs = List<Rec>()
+		rs.push(Rec())
+		rs.push(Rec())
+		var int v = rs.at(0).id + rs.pop().id
+		Console.write("\{v}")
+	}
+	main()
+	t.expect_output("0")
+}
+
+// writes through the loop binding stay rejected (deep-const, both worlds)
+pub func test_writes_through_the_loop_binding_stay_rejected_deep_const_both = (ref Tester t) {
+	t.expect_error(
+		"mv struct Rec {
+		"	mv tags = List<string>()
+		"	var int id = 0
+		"}
+		"
+		"mv struct Outer {
+		"	mv items = List<string>()
+		"	var int n = 0
+		"}
+		"
+		"var List<Rec> rs = List<Rec>()
+		"rs.push(Rec())
+		"for x of rs {
+		"	x.id = 5
+		"}",
+		"cannot_mutate_field",
+		14,
+	)
+}
+
+// a borrow passed on to a generic element fn reads through the slot
+// The regression family behind the typed-JSON zero-copy encode: a `ref
+// elem = list.at(i)` inside a GENERIC function used to lose its alias
+// semantics in the specialized clone — clone_node dropped
+// `is_ref_binding` (the C build value-initialized from the slot_ptr
+// call; aarch64 kept a scope-exit destroy on the aliased slot), the
+// loop-promotion/NIR-site allocators promoted the alias slot like a
+// value (stale-register reads), and a `ptr float` return was bit-cast
+// through d0 by the float-return marshals. Every shape here ran as
+// owning copies (or crashed) before those fixes; each must now produce
+// byte-identical output on both backends with the leak auditor on.
+pub func test_a_borrow_passed_on_to_a_generic_element_fn_reads_through_the = (ref Tester t) {
+	func get_len<E> = (E elem, out int) {
+		var n = 0
+		#for field of META.info(E).fields {
+			if field.name == "length" {
+				n = field.get(elem)
+			}
+		}
+		return n
+	}
+	func sum_rows<E> = (StableList<E> rows, out int) {
+		var total = 0
+		var i = 0
+		while i < rows.length; i += 1 {
+			ref row = rows.at(i)
+			total = total + get_len(row)
+			i += 1
+		}
+		return total
+	}
+	func main = () {
+		var rows = StableList<StableList<float>>()
+		var r0 = StableList<float>()
+		r0.push(1.5)
+		r0.push(2.5)
+		rows.push(mv r0)
+		var r1 = StableList<float>()
+		r1.push(3.5)
+		rows.push(mv r1)
+		Console.write_line(sum_rows(rows).to_string())
+	}
+	main()
+	t.expect_output("2\n")
+}
+
+// float element borrows keep the slot address through the dispatcher
+// The ptr-float return path: StableList.slot_ptr dispatches through
+// Buffer.slot_ptr, both `out ptr T` over a float pointee — the
+// float-return marshals used to bit-cast the slot address through
+// d0 at three sites (the call builders, the return join). The read
+// here is the library's shape: the borrowed element feeds a CALL
+// argument (json_encode_element(elem, …) in Json.nm's encode walk).
+// (A borrowed scalar read inside an OPERATION — `total = total + f`
+// — still misreads under the induction promotion; recorded in
+// FOLLOWUP.md with a repro.)
+pub func test_float_element_borrows_keep_the_slot_address_through_the = (ref Tester t) {
+	func take = (float f, out float) {
+		return f
+	}
+	func main = () {
+		var xs = StableList<float>()
+		xs.push(1.5)
+		xs.push(2.25)
+		var all = 0.0
+		var i = 0
+		while i < xs.length; i += 1 {
+			ref f = xs.at(i)
+			all = all + take(f)
+		}
+		Console.write_line(all.to_string())
+	}
+	main()
+	t.expect_output("3.75\n")
+}

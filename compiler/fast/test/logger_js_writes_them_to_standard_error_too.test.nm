@@ -1,0 +1,11 @@
+import System
+import System::Test
+
+pub func test_js_writes_them_to_standard_error_too = (ref Tester t) {
+	t.expect_output("printed\n")
+	Console.write_line("printed")
+	Console.write_error("a")
+	Console.write_error_line("b")
+	var log = Logger()
+	log.info("ready", ["port", "80"])
+}

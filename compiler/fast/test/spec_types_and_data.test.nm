@@ -1,0 +1,1461 @@
+import System
+import System::Test
+
+pub func test_negative_literals_are_rejected_for_unsigned_types = (ref Tester t) {
+	t.expect_error(
+		"const uint32 ratio = -0.5",
+		"type_mismatch",
+		1,
+	)
+}
+
+pub func test_array_length_access = (ref Tester t) {
+	t.expect_compiles(
+		"const int[] numbers = [1, 2, 3, 4]
+		"const len = numbers.length",
+	)
+}
+
+pub func test_a_plain_struct_cannot_hold_an_array_t_field = (ref Tester t) {
+	t.expect_error(
+		"import System
+		"
+		"struct Plain {
+		"	var Array<int> xs
+		"}",
+		"copyable_owns_memory",
+		3,
+	)
+}
+
+pub func test_assigning_null_to_non_nullable_is_an_error = (ref Tester t) {
+	t.expect_error(
+		"const int x = null",
+		"type_mismatch",
+		1,
+	)
+}
+
+pub func test_using_a_null_variable_is_an_error = (ref Tester t) {
+	t.expect_error(
+		"var int? x = null
+		"const y = x + 1",
+		"variable_may_be_null",
+		2,
+	)
+}
+
+pub func test_nullable_call_results_must_be_checked = (ref Tester t) {
+	t.expect_error(
+		"func find = (int id, out int?) {
+		"    if id == 1 {
+		"        return 10
+		"    }
+		"    return null
+		"}
+		"
+		"const a = find(1)
+		"const b = a + 1
+		"if a != null {
+		"    const c = a + 1
+		"}
+		"const d = a ?? 0",
+		"variable_may_be_null",
+		9,
+	)
+}
+
+pub func test_an_operator_other_than_and_needs_a_value = (ref Tester t) {
+	t.expect_error(
+		"func find = (int id, out int?) {
+		"    if id == 1 {
+		"        return 10
+		"    }
+		"    return null
+		"}
+		"
+		"const e = find(1) + 1
+		"const f = (find(1) ?? 0) + 1
+		"const g = find(2) == 10",
+		"variable_may_be_null",
+		8,
+	)
+}
+
+pub func test_an_array_literal_of_only_null_needs_its_element_type = (ref Tester t) {
+	t.expect_error(
+		"const a = [null, null]",
+		"null_needs_type",
+		1,
+	)
+}
+
+pub func test_ref_type_declarations = (ref Tester t) {
+	t.expect_compiles(
+		"import System
+		"
+		"struct Character { var int code }
+		"struct Node { var int value }
+		"func takeRef = (ref int x) { var int y = x }
+		"func takeRefNode = (ref Node? n) { var z = 0 }",
+	)
+}
+
+pub func test_calling_without_ref_is_an_error = (ref Tester t) {
+	t.expect_error(
+		"func make_five = (ref int x) {
+		"    x = 5
+		"}
+		"var num = 1
+		"make_five(num)",
+		"missing_ref_keyword",
+		5,
+	)
+}
+
+pub func test_ref_for_non_ref_parameter_is_an_error = (ref Tester t) {
+	t.expect_error(
+		"func print = (int x) {}
+		"print(ref 5)",
+		"unexpected_ref_keyword",
+		2,
+	)
+}
+
+pub func test_const_value_cannot_be_passed_to_ref_parameter = (ref Tester t) {
+	t.expect_error(
+		"func make_five = (ref int x) {
+		"    x = 5
+		"}
+		"const fixed = 1
+		"make_five(ref fixed)",
+		"assign_to_const",
+		5,
+	)
+}
+
+pub func test_a_ref_t_parameter_needs_a_nullable_variable = (ref Tester t) {
+	t.expect_compiles(
+		"func clear = (ref int? x) {
+		"    x = null
+		"}
+		"
+		"var int? maybe = 5
+		"clear(ref maybe)",
+	)
+}
+
+// a ref T? parameter needs a nullable variable
+pub func test_a_ref_t_parameter_needs_a_nullable_variable_2 = (ref Tester t) {
+	t.expect_error(
+		"func clear = (ref int? x) {
+		"    x = null
+		"}
+		"
+		"var count = 5
+		"clear(ref count)",
+		"cannot_pass_ref",
+		6,
+	)
+}
+
+pub func test_a_ref_array_parameter_can_t_be_given_a_whole_new_array = (ref Tester t) {
+	t.expect_compiles(
+		"import System
+		"
+		"func reset = (ref int[] xs) {
+		"    for i of 0..xs.length { xs.set(i, 0) }
+		"}",
+	)
+}
+
+// a ref array parameter can't be given a whole new array
+pub func test_a_ref_array_parameter_can_t_be_given_a_whole_new_array_2 = (ref Tester t) {
+	t.expect_error(
+		"import System
+		"
+		"func reset = (ref int[] xs) {
+		"    xs = [0, 0]
+		"}",
+		"changes_length_undeclared",
+		3,
+	)
+}
+
+pub func test_var_value_can_be_passed_to_ref_parameter = (ref Tester t) {
+	t.expect_compiles(
+		"func make_five = (ref int x) {
+		"    x = 5
+		"}
+		"var mutable = 1
+		"make_five(ref mutable)",
+	)
+}
+
+pub func test_the_declared_set_keeps_sibling_field_borrows_alive = (ref Tester t) {
+	mv struct Stats {
+		var int hits
+	}
+
+	mv struct Item {
+		var int weight
+		mv Box<Stats> stats
+
+		func rebalance = (ref self { stats }) {
+			self.stats = mv Box<Stats>(mv Stats(0))
+		}
+
+		func touch = (ref self {}, int by) {
+			self.weight = self.weight + by
+		}
+	}
+
+	func main = () {
+		var item = Item(1, mv Box<Stats>(mv Stats(2)))
+		var s = item.stats
+		item.touch(1)
+		Console.write("\{s.hits}")
+	}
+	main()
+	t.expect_output("2")
+}
+
+pub func test_a_declared_mutator_invalidates_exactly_its_fields = (ref Tester t) {
+	t.expect_error(
+		"import System
+		"
+		"mv struct Stats {
+		"    var int hits
+		"}
+		"
+		"mv struct Item {
+		"    var int weight
+		"    mv Box<Stats> stats
+		"
+		"    func rebalance = (ref self { stats }) {
+		"        self.stats = mv Box<Stats>(mv Stats(0))
+		"    }
+		"
+		"    func touch = (ref self {}, int by) {
+		"        self.weight = self.weight + by
+		"    }
+		"}
+		"
+		"pub func main = () {
+		"    var item = Item(1, mv Box<Stats>(mv Stats(2)))
+		"    var s = item.stats
+		"    item.touch(1)
+		"    item.rebalance()
+		"    Console.write(\"\\{s.hits}\")
+		"}",
+		"borrow_invalidated_mutation",
+		25,
+	)
+}
+
+pub func test_writing_an_undeclared_field_is_an_error = (ref Tester t) {
+	t.expect_error(
+		"import System
+		"
+		"mv struct Stats {
+		"    var int hits
+		"}
+		"
+		"mv struct Item {
+		"    mv Box<Stats> stats
+		"
+		"    func bad = (ref self {}) {
+		"        self.stats = mv Box<Stats>(mv Stats(0))
+		"    }
+		"}
+		"
+		"pub func main = () {}",
+		"field_set_violated",
+		11,
+	)
+}
+
+pub func test_only_ref_self_can_have_a_field_set = (ref Tester t) {
+	t.expect_error(
+		"import System
+		"
+		"mv struct Stats {
+		"    var int hits
+		"}
+		"
+		"func bad = (ref Stats item { hits }) {}
+		"
+		"pub func main = () {}",
+		"field_set_needs_self",
+		7,
+	)
+}
+
+pub func test_a_field_set_on_bare_self_is_rejected = (ref Tester t) {
+	t.expect_error(
+		"import System
+		"
+		"mv struct Item {
+		"    var int weight
+		"
+		"    func bad = (self { weight }) {}
+		"}
+		"
+		"pub func main = () {}",
+		"field_set_needs_ref_parameter",
+		6,
+	)
+}
+
+pub func test_a_ref_parameter_may_replace_anything_whole_owner_invalidation = (ref Tester t) {
+	t.expect_error(
+		"import System
+		"
+		"mv struct Stats {
+		"    var int hits
+		"}
+		"
+		"mv struct Item {
+		"    var int weight
+		"    mv Box<Stats> stats
+		"}
+		"
+		"func touch = (ref Item item, int by) {
+		"    item.weight = item.weight + by
+		"}
+		"
+		"pub func main = () {
+		"    var item = Item(1, mv Box<Stats>(mv Stats(2)))
+		"    var s = item.stats
+		"    touch(ref item, 1)
+		"    Console.write(\"\\{s.hits}\")
+		"}",
+		"borrow_invalidated_mutation",
+		20,
+	)
+}
+
+// a trait's declared set binds conformers (subset ok, widening rejected)
+pub func test_a_trait_s_declared_set_binds_conformers_subset_ok_widening = (ref Tester t) {
+	t.expect_compiles(
+		"import System
+		"
+		"mv struct Stats {
+		"    var int hits
+		"}
+		"
+		"trait Holderish {
+		"    func rebalance = (ref self { stats })
+		"}
+		"
+		"mv struct H: Holderish {
+		"    mv Box<Stats> stats
+		"
+		"    func rebalance = (ref self { stats }) {
+		"        self.stats = mv Box<Stats>(mv Stats(0))
+		"    }
+		"}
+		"
+		"pub func main = () {}",
+	)
+}
+
+// a trait's declared set binds conformers (subset ok, widening rejected)
+pub func test_a_trait_s_declared_set_binds_conformers_subset_ok_widening_2 = (ref Tester t) {
+	t.expect_error(
+		"import System
+		"
+		"mv struct Stats {
+		"    var int hits
+		"}
+		"
+		"trait Holderish {
+		"    func rebalance = (ref self { stats })
+		"}
+		"
+		"mv struct H: Holderish {
+		"    mv Box<Stats> stats
+		"    var int weight
+		"
+		"    func rebalance = (ref self { stats, weight }) {
+		"        self.stats = mv Box<Stats>(mv Stats(0))
+		"        self.weight = 0
+		"    }
+		"}
+		"
+		"pub func main = () {}",
+		"widens_trait_field",
+		15,
+	)
+}
+
+// chains are nullable values in declaration/return/argument positions
+pub func test_chains_are_nullable_values_in_declaration_return_argument = (ref Tester t) {
+	t.expect_compiles(
+		"import System
+		"
+		"struct Profile {
+		"	var int score
+		"}
+		"
+		"func find = (int id, out Profile?) {
+		"	if id == 1 {
+		"		return Profile(7)
+		"	}
+		"	return null
+		"}
+		"
+		"func score_of = (int id, out int?) {
+		"	var p = find(id)
+		"	return p?.score
+		"}
+		"
+		"func show = (int? s) {}
+		"
+		"pub func main = () {
+		"	var p = find(1)
+		"	var s = p?.score
+		"	show(score_of(2))
+		"}",
+	)
+}
+
+pub func test_method_call_hops_and_call_bases_evaluate_once = (ref Tester t) {
+	t.expect_compiles(
+		"import System
+		"
+		"struct Profile {
+		"	var int score
+		"	func double = (self, out int) {
+		"		return self.score * 2
+		"	}
+		"}
+		"
+		"func find = (int id, out Profile?) {
+		"	if id == 1 {
+		"		return Profile(7)
+		"	}
+		"	return null
+		"}
+		"
+		"pub func main = () {
+		"	var p = find(1)
+		"	var d = p?.double()
+		"	var v = find(1)?.score
+		"}",
+	)
+}
+
+// a field read on a nullable base coalesces like the chain spelling
+pub func test_a_field_read_on_a_nullable_base_coalesces_like_the_chain = (ref Tester t) {
+	t.expect_compiles(
+		"import System
+		"
+		"struct Profile {
+		"	var int score
+		"}
+		"
+		"func find = (int id, out Profile?) {
+		"	if id == 1 {
+		"		return Profile(7)
+		"	}
+		"	return null
+		"}
+		"
+		"pub func main = () {
+		"	var p = find(1)
+		"	var a = p.score ?? 0
+		"	var b = p?.score ?? 0
+		"}",
+	)
+}
+
+pub func test_on_a_non_nullable_left_is_an_error = (ref Tester t) {
+	t.expect_error(
+		"var string lit = \"lit\"
+		"var s = lit ?? \"none\"",
+		"coalesce_not_nullable",
+		2,
+	)
+}
+
+pub func test_two_objects_are_fine = (ref Tester t) {
+	t.expect_compiles(
+		"import System
+		"
+		"mv struct Stats {
+		"    var int hits
+		"}
+		"
+		"mv struct Item {
+		"    var int weight
+		"    mv Box<Stats> stats
+		"}
+		"
+		"func move_in = (ref Item item, Item from) {
+		"    item.stats = mv Box<Stats>(mv Stats(from.weight))
+		"}
+		"
+		"pub func main = () {
+		"    var item = Item(1, mv Box<Stats>(mv Stats(2)))
+		"    var other = Item(5, mv Box<Stats>(mv Stats(6)))
+		"    move_in(ref item, other)
+		"}",
+	)
+}
+
+pub func test_one_object_for_both_is_an_error = (ref Tester t) {
+	t.expect_error(
+		"import System
+		"
+		"mv struct Stats {
+		"    var int hits
+		"}
+		"
+		"mv struct Item {
+		"    var int weight
+		"    mv Box<Stats> stats
+		"}
+		"
+		"func move_in = (ref Item item, Item from) {
+		"    item.stats = mv Box<Stats>(mv Stats(from.weight))
+		"}
+		"
+		"pub func main = () {
+		"    var item = Item(1, mv Box<Stats>(mv Stats(2)))
+		"    var other = Item(5, mv Box<Stats>(mv Stats(6)))
+		"    move_in(ref item, item)
+		"}",
+		"mutable_parameter_aliasing",
+		19,
+	)
+}
+
+pub func test_destructuring_too_many_names_is_an_error = (ref Tester t) {
+	t.expect_error(
+		"var [a, b, c] = [1, \"two\"]",
+		"cannot_destructure_index_tuple",
+		1,
+	)
+}
+
+pub func test_discard_a_tuple_position_with_underscore = (ref Tester t) {
+	var [a, _, c] = [10, "mid", true]
+	Console.write("\{a} \{c}")
+	t.expect_output("10 true")
+}
+
+pub func test_arrays_of_tuples = (ref Tester t) {
+	const [int, bool][] flags = [[1, true], [2, false]]
+	var Array<[int, bool]> same = [[3, true]]
+	Console.write("\{flags.at(1)._0}")
+	t.expect_output("2")
+}
+
+pub func test_arrays_of_anonymous_enums = (ref Tester t) {
+	var [.ok(int), .error(string)][] results = [.ok(1), .error("x")]
+	match results.at(1) {
+		case .ok(v) -> Console.write("ok \{v}")
+		case .error(m) -> Console.write("err \{m}")
+	}
+	t.expect_output("err x")
+}
+
+pub func test_parse_and_return = (ref Tester t) {
+	func parse_age = (string s, out [.ok(int), .fail(string)]) {
+		return .fail("not a number")
+	}
+
+	var [.ok(int), .fail(string)] result = .ok(42)
+	match result {
+		case .ok(age) -> Console.write("\{age}")
+		case .fail(msg) -> Console.write("error \{msg}")
+	}
+	t.expect_output("42")
+}
+
+pub func test_core_result_and_option_are_available_from_system = (ref Tester t) {
+	func find = (int[] xs, out Option<int>) {
+		for x of xs {
+			if x % 2 == 0 {
+				return Option.some(x)
+			}
+		}
+		return .none
+	}
+
+	var Option<int> found = find([1, 3, 4])
+	match found {
+		case .some(v) -> Console.write("\{v}")
+		case .none -> Console.write("none")
+	}
+	t.expect_output("4")
+}
+
+pub func test_core_result_is_checked_discard_is_an_error_binding_is_a_use = (ref Tester t) {
+	t.expect_compiles(
+		"func try_it = (out Result<int, string>) {
+		"    return Result.fail(\"no\")
+		"}
+		"
+		"var _ = try_it()",
+	)
+}
+
+// core Result is checked: discard is an error, binding is a use
+pub func test_core_result_is_checked_discard_is_an_error_binding_is_a_use_2 = (ref Tester t) {
+	t.expect_error(
+		"func try_it = (out Result<int, string>) {
+		"    return Result.fail(\"no\")
+		"}
+		"
+		"try_it()",
+		"checked_value_discarded",
+		5,
+	)
+}
+
+pub func test_enum_comparison_and_reassignment = (ref Tester t) {
+	t.expect_compiles(
+		"pub enum Direction {
+		"    case north
+		"    case east
+		"    case south
+		"    case west
+		"}
+		"var direction = Direction.north
+		"if direction == Direction.north {
+		"    direction = Direction.south
+		"}
+		"const label = if direction == Direction.north -> \"N\"
+		"              else -> \"S\"",
+	)
+}
+
+pub func test_enum_shorthand_syntax = (ref Tester t) {
+	t.expect_compiles(
+		"pub enum Direction {
+		"    case north
+		"    case east
+		"    case south
+		"    case west
+		"}
+		"var Direction dir = .east
+		"dir = .west
+		"if dir == .north {
+		"    Console.write(\"north\")
+		"}",
+	)
+}
+
+pub func test_bind_explicit_discard_and_match_are_all_uses = (ref Tester t) {
+	pub checked enum Attempt {
+		case ok
+		case fail(int code)
+	}
+
+	func try_it = (out Attempt) {
+		return Attempt.fail(5)
+	}
+
+	_ = try_it()
+	var _ = try_it()
+	const r = try_it()
+	match try_it() {
+		case .ok -> Console.write("ok")
+		case .fail(code) -> Console.write("error \{code}")
+	}
+	t.expect_output("error 5")
+}
+
+pub func test_bare_statement_call_discards_a_checked_enum_value = (ref Tester t) {
+	t.expect_error(
+		"pub checked enum Attempt {
+		"    case ok
+		"    case fail(int code)
+		"}
+		"
+		"func try_it = (out Attempt) {
+		"    return Attempt.fail(5)
+		"}
+		"
+		"try_it()",
+		"checked_value_discarded",
+		10,
+	)
+}
+
+pub func test_non_checked_enums_may_still_be_discarded = (ref Tester t) {
+	t.expect_compiles(
+		"pub enum Attempt {
+		"    case ok
+		"    case fail(int code)
+		"}
+		"
+		"func try_it = (out Attempt) {
+		"    return Attempt.fail(5)
+		"}
+		"
+		"try_it()",
+	)
+}
+
+pub func test_binding_and_explicit_discard_are_uses = (ref Tester t) {
+	t.expect_compiles(
+		"pub checked bitset Flags {
+		"    case read
+		"    case write
+		"}
+		"
+		"func flags_of = (out Flags) {
+		"    return Flags.read | Flags.write
+		"}
+		"
+		"var _ = flags_of()
+		"const f = flags_of()",
+	)
+}
+
+pub func test_bare_statement_call_discards_a_checked_bitset_value = (ref Tester t) {
+	t.expect_error(
+		"pub checked bitset Flags {
+		"    case read
+		"    case write
+		"}
+		"
+		"func flags_of = (out Flags) {
+		"    return Flags.read | Flags.write
+		"}
+		"
+		"flags_of()",
+		"checked_value_discarded",
+		10,
+	)
+}
+
+pub func test_bitset_check_and_toggle = (ref Tester t) {
+	t.expect_compiles(
+		"pub bitset Permissions {
+		"    case read
+		"    case write
+		"    case execute
+		"}
+		"var flags = Permissions.read
+		"flags = flags | Permissions.write
+		"const can_write = flags & Permissions.write == Permissions.write
+		"flags = flags ^ Permissions.execute",
+	)
+}
+
+pub func test_trait_declaration = (ref Tester t) {
+	t.expect_compiles(
+		"import System
+		"
+		"pub trait Addable {
+		"    func add = (self, out int)
+		"}",
+	)
+}
+
+pub func test_struct_implements_trait = (ref Tester t) {
+	t.expect_compiles(
+		"import System
+		"
+		"pub trait Animal {
+		"    func speak = (self, out string)
+		"}
+		"pub trait Named {
+		"    func name = (self, out string)
+		"}
+		"struct Dog : Animal, Named {
+		"    func speak = (self, out string) { return \"woof\" }
+		"    func name = (self, out string) { return \"Rex\" }
+		"}",
+	)
+}
+
+pub func test_assign_concrete_struct_to_trait_variable = (ref Tester t) {
+	t.expect_compiles(
+		"pub trait Named {
+		"    func name = (self, out string)
+		"}
+		"struct Dog : Named {
+		"    func name = (self, out string) { return \"Rex\" }
+		"}
+		"const Named named = Dog()",
+	)
+}
+
+pub func test_struct_with_methods_and_auto_init = (ref Tester t) {
+	t.expect_compiles(
+		"pub struct Point {
+		"    pub var int x
+		"    pub var int y
+		"
+		"    pub func add = (ref self, Point other, out Point) {
+		"        return Point(self.x + other.x, self.y + other.y)
+		"    }
+		"}
+		"const point = Point(5, 10)",
+	)
+}
+
+pub func test_custom_init = (ref Tester t) {
+	t.expect_compiles(
+		"pub struct Point {
+		"    pub var int x
+		"    pub var int y
+		"    pub var int sum
+		"
+		"    func #init = (ref self, int x, int y) {
+		"        self.x = x
+		"        self.y = y
+		"        self.sum = x + y
+		"    }
+		"}
+		"const p = Point(3, 4)",
+	)
+}
+
+pub func test_readonly_field_write_from_outside_is_an_error = (ref Tester t) {
+	t.expect_error(
+		"struct Counter {
+		"    readonly count = 0
+		"}
+		"
+		"var c = Counter()
+		"c.count = 5",
+		"cannot_assign_readonly",
+		6,
+	)
+}
+
+pub func test_mutating_a_readonly_field_s_contents_from_outside_is_an_error = (ref Tester t) {
+	struct Tally {
+		var n = 0
+
+		func add = (ref self) {
+			self.n += 1
+		}
+	}
+
+	struct Scores {
+		readonly tally = Tally()
+
+		func record = (ref self) {
+			self.tally.add()
+		}
+	}
+
+	var s = Scores()
+	s.record()
+	Console.write("\{s.tally.n}")   // 1
+	t.expect_output("1")
+}
+
+// mutating a readonly field's contents from outside is an error
+pub func test_mutating_a_readonly_field_s_contents_from_outside_is_an_error_2 = (ref Tester t) {
+	t.expect_error(
+		"struct Tally {
+		"    var n = 0
+		"
+		"    func add = (ref self) {
+		"        self.n += 1
+		"    }
+		"}
+		"
+		"struct Scores {
+		"    readonly tally = Tally()
+		"
+		"    func record = (ref self) {
+		"        self.tally.add()
+		"    }
+		"}
+		"
+		"var s = Scores()
+		"s.record()
+		"Console.write(\"\\{s.tally.n}\")   // 1
+		"s.tally.add()",
+		"cannot_assign_readonly",
+		20,
+	)
+}
+
+pub func test_struct_destroy = (ref Tester t) {
+	t.expect_compiles(
+		"import System
+		"
+		"pub mv struct Transaction {
+		"    pub var int handle
+		"
+		"    func #init = (ref self, int handle) {
+		"        self.handle = handle
+		"    }
+		"
+		"    func #destroy = (ref self) {
+		"    }
+		"}",
+	)
+}
+
+pub func test_discarding_destroys_the_value_at_the_statement = (ref Tester t) {
+	t.expect_compiles(
+		"import System
+		"
+		"pub func main = () {
+		"    var list = List<Transaction>()
+		"    list.push(Transaction(1))
+		"    list.push(Transaction(2))
+		"    _ = list.remove_at_or_panic(0)   // Transaction 1 is destroyed here
+		"
+		"    var t = Transaction(3)
+		"    _ = mv t                         // Transaction 3 is destroyed here; t is moved
+		"}
+		"
+		"pub mv struct Transaction {
+		"    pub var int handle
+		"
+		"    func #init = (ref self, int handle) {
+		"        self.handle = handle
+		"    }
+		"
+		"    func #destroy = (self) {
+		"    }
+		"}",
+	)
+}
+
+pub func test_a_copyable_struct_declaring_destroy_is_rejected_named_fix = (ref Tester t) {
+	t.expect_error(
+		"import System
+		"
+		"pub struct Transaction {
+		"    var int handle
+		"
+		"    func #destroy = (ref self) {
+		"    }
+		"}",
+		"copyable_with_destroy",
+		3,
+	)
+}
+
+pub func test_the_mv_struct_moves_and_copying_it_is_an_error = (ref Tester tester) {
+	func main = () {
+		var t = Transaction(1)
+		mv t2 = t
+		Console.write("\{t2.handle}")
+	}
+
+	pub mv struct Transaction {
+		var int handle
+
+		func #init = (ref self, int handle) {
+			self.handle = handle
+		}
+
+		func #destroy = (ref self) {
+		}
+	}
+	main()
+	tester.expect_output("1")
+}
+
+pub func test_an_extend_added_destroy_requires_the_single_owner_form_too = (ref Tester t) {
+	t.expect_error(
+		"import System
+		"
+		"struct Point {
+		"    var int x
+		"}
+		"
+		"extend struct Point {
+		"    func #destroy = (ref self) {
+		"    }
+		"}
+		"
+		"pub func main = () {
+		"    var p = Point(1)
+		"}",
+		"copyable_with_destroy",
+		3,
+	)
+}
+
+pub func test_a_consuming_method_moves_its_receiver = (ref Tester t) {
+	t.expect_compiles(
+		"import System
+		"
+		"pub func main = () {
+		"    const b = Builder(\"hello\".to_string())
+		"    const s = b.into_text()   // b is moved into the call
+		"    // b.into_text()          // Error: b was moved
+		"}
+		"
+		"mv struct Builder {
+		"    mv string text
+		"
+		"    func into_text = (mv self, out string) {
+		"        return mv self.text
+		"    }
+		"}",
+	)
+}
+
+pub func test_a_value_is_finished_on_every_path = (ref Tester t) {
+	t.expect_compiles(
+		"import System
+		"
+		"pub mv struct Transaction {
+		"    var int handle
+		"
+		"    final func commit = (self) {
+		"        // write the changes
+		"    }
+		"
+		"    final func rollback = (self) {
+		"        // undo the changes
+		"    }
+		"}
+		"
+		"func transfer = (bool ok) {
+		"    const t = Transaction(1)
+		"    if ok {
+		"        t.commit()
+		"    } else {
+		"        t.rollback()
+		"    }
+		"}",
+	)
+}
+
+pub func test_a_struct_holding_a_value_finishes_it_in_its_finishers = (ref Tester t) {
+	t.expect_compiles(
+		"import System
+		"
+		"pub mv struct Transaction {
+		"    var int handle
+		"
+		"    final func commit = (self) {
+		"        // write the changes
+		"    }
+		"
+		"    final func rollback = (self) {
+		"        // undo the changes
+		"    }
+		"}
+		"
+		"pub mv struct Session {
+		"    mv Transaction tx
+		"
+		"    final func close = (self) {
+		"        const tx = mv self.tx
+		"        tx.commit()
+		"    }
+		"}",
+	)
+}
+
+pub func test_forgetting_to_finish_is_an_error = (ref Tester t) {
+	t.expect_error(
+		"import System
+		"
+		"pub mv struct Transaction {
+		"    var int handle
+		"
+		"    final func commit = (self) {
+		"        // write the changes
+		"    }
+		"
+		"    final func rollback = (self) {
+		"        // undo the changes
+		"    }
+		"}
+		"
+		"func forget = () {
+		"    const t = Transaction(2)
+		"}   // Error: 't' must be finished with commit() or rollback() before it goes out of scope",
+		"value_not_finished",
+		16,
+	)
+}
+
+pub func test_mv_struct_declaration_and_construction = (ref Tester t) {
+	t.expect_compiles(
+		"mv struct Config {
+		"	mv string name
+		"}
+		"var c = Config(\"x\")",
+	)
+}
+
+pub func test_mv_copy_ref_box_aliasing_each_spelled = (ref Tester t) {
+	t.expect_compiles(
+		"mv struct Config {
+		"	mv string name
+		"}
+		"var c = Config(\"x\")
+		"mv c2 = c
+		"var c3 = c2.copy()",
+	)
+}
+
+pub func test_a_plain_copy_of_a_mv_binding_is_an_error = (ref Tester t) {
+	t.expect_error(
+		"mv struct Config {
+		"	mv string name
+		"}
+		"var c = Config(\"x\")
+		"var c4 = c",
+		"cannot_copy_owning_value",
+		5,
+	)
+}
+
+pub func test_a_ref_box_binding_aliases_the_instance = (ref Tester t) {
+	t.expect_compiles(
+		"mv struct Node {
+		"	var int value
+		"}
+		"pub func main = () {
+		"	var p = Box<Node>(Node(10))
+		"	ref Box<Node> q = p
+		"	q.value = 99
+		"	Console.write(\"\\{p.value} \\{q.value}\")
+		"}",
+	)
+}
+
+pub func test_mv_struct_methods_with_ref_self = (ref Tester t) {
+	t.expect_compiles(
+		"mv struct Counter {
+		"	var int count
+		"
+		"	func increment = (ref self) {
+		"		self.count = self.count + 1
+		"	}
+		"}
+		"var c = Counter(0)
+		"c.increment()",
+	)
+}
+
+pub func test_mv_struct_destroy = (ref Tester t) {
+	t.expect_compiles(
+		"import System
+		"
+		"mv struct Resource {
+		"	var int handle
+		"
+		"	func #destroy = (ref self) {
+		"		self.handle = -1
+		"	}
+		"}",
+	)
+}
+
+pub func test_passing_a_mv_struct_to_a_function = (ref Tester t) {
+	t.expect_compiles(
+		"import System
+		"
+		"mv struct Config {
+		"	mv string name
+		"}
+		"func get_name = (Config c, out string) {
+		"	return c.name.copy()
+		"}",
+	)
+}
+
+pub func test_read_only_param_with_local_var_copy = (ref Tester t) {
+	t.expect_compiles(
+		"func add_five = (int x, out int) {
+		"	var int y = x
+		"	y = y + 5
+		"	return y
+		"}",
+	)
+}
+
+pub func test_an_mv_struct_that_writes_copy_must_declare_copyable = (ref Tester t) {
+	t.expect_error(
+		"import System
+		"
+		"mv struct Label {
+		"    mv string text
+		"
+		"    func copy = (self, out Label) {   // Error: 'Label' writes its own copy() but doesn't declare 'Copyable'
+		"        return Label(self.text.copy())
+		"    }
+		"}",
+		"copy_without_copyable",
+		6,
+	)
+}
+
+// passing a borrowed T on to an mv parameter is an error for an mv struct
+pub func test_passing_a_borrowed_t_on_to_an_mv_parameter_is_an_error_for_an = (ref Tester t) {
+	t.expect_error(
+		"import System
+		"
+		"mv struct Bag {
+		"    mv List<int> items = List<int>()
+		"}
+		"
+		"func add<T> = (ref List<T> xs, T value) {
+		"    xs.push(value)             // Error: for Bag, missing 'mv' keyword for mv parameter
+		"}
+		"
+		"func run = () {
+		"    var bags = List<Bag>()
+		"    add(ref bags, Bag())
+		"}",
+		"cannot_copy_owning_value",
+		8,
+	)
+}
+
+pub func test_generic_struct_instantiation = (ref Tester t) {
+	t.expect_compiles(
+		"pub struct List<T> {
+		"    var length = 0
+		"    var capacity = 0
+		"    var T elem
+		"
+		"    pub func push = (ref self, T value) {
+		"        self.elem = value
+		"    }
+		"    pub func pop = (self, out T) {
+		"        return self.elem
+		"    }
+		"}
+		"var numbers = List<int>(0)
+		"numbers.push(42)
+		"const top = numbers.pop()",
+	)
+}
+
+pub func test_each_instantiation_is_its_own_type_even_for_an_unused_parameter = (ref Tester t) {
+	t.expect_error(
+		"import System
+		"
+		"struct World { }
+		"struct Screen { }
+		"
+		"struct Point<Space> {
+		"    var float x
+		"    var float y
+		"}
+		"
+		"func to_screen = (Point<World> p, out Point<Screen>) {
+		"    return Point<Screen>(p.x * 2.0, p.y * 2.0)
+		"}
+		"
+		"const world = Point<World>(1.0, 2.0)
+		"const screen = to_screen(world)
+		"const again = to_screen(screen)",
+		"type_mismatch",
+		17,
+	)
+}
+
+pub func test_an_array_type_argument_is_not_a_hashed_key = (ref Tester t) {
+	t.expect_error(
+		"import System
+		"
+		"var seen = Set<int[]>()",
+		"type_argument_not_conform",
+		3,
+	)
+}
+
+pub func test_struct_constructed_and_passed_to_function = (ref Tester t) {
+	mv struct Circle {
+		mv string name
+		var int center_x
+		var int center_y
+		var int radius
+	}
+
+	func printCircle = (Circle circle) {
+		Console.write("\{circle.name}: \{circle.center_x},\{circle.center_y},\{circle.radius}\n")
+	}
+
+	printCircle(Circle("c", 25, 70, 15))
+	t.expect_output("c: 25,70,15\n")
+}
+
+pub func test_overriding_fields_on_construction_base_seeded_literal = (ref Tester t) {
+	struct LayoutParams {
+		var grow = 0
+		var shrink = 0
+	}
+
+	func layout = (int grow, out LayoutParams) {
+		return [ .. LayoutParams(), grow = grow, shrink = 3]
+	}
+
+	const LayoutParams DEF = [ .. LayoutParams(), grow = 2, shrink = 3]
+	const LayoutParams TWO = [ .. DEF, grow = 2]
+	const LayoutParams THREE = layout(7)
+	Console.write("\{DEF.grow} \{DEF.shrink} \{TWO.grow} \{TWO.shrink} \{THREE.grow} \{THREE.shrink}")
+	t.expect_output("2 3 2 3 7 3")
+}
+
+pub func test_extend_adds_out_of_line_trait_conformance = (ref Tester t) {
+	t.expect_compiles(
+		"trait Describable {
+		"    func to_string = (self, out string)
+		"}
+		"
+		"mv struct Circle {
+		"    var int radius
+		"}
+		"
+		"extend struct Circle : Describable {
+		"    func to_string = (self, out string) {
+		"        return \"Circle\"
+		"    }
+		"}
+		"
+		"const Describable s = Circle(5)",
+	)
+}
+
+pub func test_equatable_derives_and = (ref Tester t) {
+	t.expect_compiles(
+		"pub struct Point: Equatable {
+		"    pub var int x
+		"    pub var int y
+		"}
+		"const a = Point(1, 2)
+		"const b = Point(1, 2)
+		"const c = Point(3, 4)
+		"const same = a == b
+		"const diff = a != c",
+	)
+}
+
+pub func test_stringable_derives_to_string = (ref Tester t) {
+	t.expect_compiles(
+		"pub struct Point: Stringable {
+		"    pub var int x
+		"    pub var int y
+		"}
+		"const p = Point(3, 4)
+		"const string s = p.to_string()",
+	)
+}
+
+pub func test_hashable_derives_hash = (ref Tester t) {
+	t.expect_compiles(
+		"pub struct Point: Hashable {
+		"    pub var int x
+		"    pub var int y
+		"}
+		"const p = Point(1, 2)
+		"const uint h = p.hash()",
+	)
+}
+
+pub func test_the_hashable_default_skips_hash_ignore_fields = (ref Tester t) {
+	t.expect_compiles(
+		"pub struct Point: Hashable {
+		"    pub var int x
+		"    @hash_ignore
+		"    pub var int y
+		"}
+		"const p = Point(1, 2)
+		"const uint h = p.hash()",
+	)
+}
+
+pub func test_reserved_word_as_variable_name_is_an_error = (ref Tester t) {
+	t.expect_error(
+		"var out = StringBuilder()",
+		"reserved_word",
+		1,
+	)
+}
+
+pub func test_try_and_catch_are_reserved_the_error_side_handler = (ref Tester t) {
+	t.expect_error(
+		"var try = 1
+		"var catch = 2",
+		"reserved_word",
+		1,
+	)
+}
+
+pub func test_keyword_type_names_are_declarable_and_callable = (ref Tester t) {
+	t.expect_compiles(
+		"struct view {
+		"    var int id
+		"}
+		"
+		"pub func main = () {
+		"    var v = view(7)
+		"    Console.write(\"\\{v.id}\")
+		"}",
+	)
+}
+
+pub func test_a_keyword_trait_name_conforms_and_binds_trait_typed = (ref Tester t) {
+	t.expect_compiles(
+		"trait view {
+		"    func draw = (self)
+		"}
+		"
+		"struct Window: view {
+		"    pub func draw = (self) {
+		"        Console.write(\"drawing\")
+		"    }
+		"}
+		"
+		"pub func main = () {
+		"    const view w = Window()
+		"    w.draw()
+		"}",
+	)
+}
+
+pub func test_bindings_named_with_a_reserved_word_still_error = (ref Tester t) {
+	t.expect_error(
+		"var string view = \"x\"",
+		"reserved_word",
+		1,
+	)
+}
+
+pub func test_keyword_case_names_are_declarable_and_dot_accessed = (ref Tester t) {
+	t.expect_compiles(
+		"enum Status {
+		"    case todo
+		"    case done
+		"    case unsafe
+		"}
+		"
+		"bitset Perm {
+		"    case read
+		"    case import
+		"}
+		"
+		"func label = (Status s, out string) {
+		"    return match s {
+		"        case .todo -> \"todo\"
+		"        case .done -> \"done\"
+		"        case .unsafe -> \"unsafe\"
+		"    }
+		"}
+		"
+		"pub func main = () {
+		"    var s = Status.todo
+		"    Console.write(label(s))
+		"    s = .done
+		"    Console.write(label(s))
+		"    Console.write(\"\\{s == Status.done}\")
+		"    var flags = Perm.read | Perm.import
+		"    Console.write(\"\\{flags == Perm.import}\")
+		"}",
+	)
+}

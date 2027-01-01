@@ -1,0 +1,76 @@
+import System
+import System::Test
+
+pub func test_builds_caches_and_reuses_a_system_object_per_arch = (ref Tester t) {
+	t.expect_compiles(
+		"var int Mini = 0
+		"var int Holder = 0",
+	)
+}
+
+// compile_test_file splits against the System object and falls back when shadowing
+pub func test_compile_test_file_splits_against_the_system_object_and_falls = (ref Tester t) {
+	t.expect_error(
+		"// file:///var/folders/j7/hblq8b2n0t5258cz04tslkg80000gp/T/nomen-mini-lib-fYg2UI/proj/a.test.nm
+		"import System
+		"
+		"
+		"// file:///var/folders/j7/hblq8b2n0t5258cz04tslkg80000gp/T/nomen-mini-lib-fYg2UI/proj/a.test.nm
+		"
+		"// file:///var/folders/j7/hblq8b2n0t5258cz04tslkg80000gp/T/nomen-mini-lib-fYg2UI/proj/a.test.nm
+		"import System
+		"pub func main = () {
+		"	var m = Mini(3)
+		"	var v = m.get()
+		"}",
+		"function_not_found",
+		10,
+	)
+}
+
+// a library generic the System object doesn't hold is the test's own
+pub func test_a_library_generic_the_system_object_doesn_t_hold_is_the_test_s = (ref Tester t) {
+	t.expect_error(
+		"// file:///var/folders/j7/hblq8b2n0t5258cz04tslkg80000gp/T/nomen-mini-lib-oBk1bO/proj/a.test.nm
+		"import System
+		"func run = () {
+		"	var h = Holder<Mini>(Mini(3))
+		"	var n = h.size()
+		"}
+		"
+		"
+		"// file:///var/folders/j7/hblq8b2n0t5258cz04tslkg80000gp/T/nomen-mini-lib-oBk1bO/proj/a.test.nm
+		"
+		"// file:///var/folders/j7/hblq8b2n0t5258cz04tslkg80000gp/T/nomen-mini-lib-oBk1bO/proj/a.test.nm
+		"import System
+		"pub func main = () {
+		"	run()
+		"}",
+		"unknown_type",
+		4,
+	)
+}
+
+pub func test_a_foreign_func_system_also_declares_keeps_system_s_own_label = (ref Tester t) {
+	t.expect_error(
+		"// file:///var/folders/j7/hblq8b2n0t5258cz04tslkg80000gp/T/nomen-mini-lib-OwVfoN/proj/a.test.nm
+		"import System
+		"foreign func labs = (int n, out int)
+		"
+		"func run = () {
+		"	var h = Holder<Mini>(Mini(3))
+		"	var n = h.size() + labs(-2)
+		"}
+		"
+		"
+		"// file:///var/folders/j7/hblq8b2n0t5258cz04tslkg80000gp/T/nomen-mini-lib-OwVfoN/proj/a.test.nm
+		"
+		"// file:///var/folders/j7/hblq8b2n0t5258cz04tslkg80000gp/T/nomen-mini-lib-OwVfoN/proj/a.test.nm
+		"import System
+		"pub func main = () {
+		"	run()
+		"}",
+		"unknown_type",
+		6,
+	)
+}

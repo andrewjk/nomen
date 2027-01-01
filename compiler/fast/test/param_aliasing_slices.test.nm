@@ -1,0 +1,208 @@
+import System
+import System::Test
+
+pub func test_a_slice_of_a_list = (ref Tester t) {
+	t.expect_error(
+		"func grow = (ref List<int> dst, view int src) {
+		"	for i of 0..1000 {
+		"		dst.push(i)
+		"	}
+		"	for x of src {
+		"		Console.write_line(\"\\{x}\")
+		"	}
+		"}
+		"
+		"pub func main = (Init init) {
+		"	var xs = List<int>()
+		"	xs.push(7)
+		"	grow(ref xs, xs.slice(0, 1))
+		"}",
+		"mutable_parameter_aliasing",
+		13,
+	)
+}
+
+pub func test_a_slice_of_the_receiver_s_field = (ref Tester t) {
+	t.expect_error(
+		"mv struct Bag {
+		"	mv List<int> items
+		"
+		"	pub func grow = (ref self { items }, view int src) {
+		"		for i of 0..1000 {
+		"			self.items.push(i)
+		"		}
+		"		for x of src {
+		"			Console.write_line(\"\\{x}\")
+		"		}
+		"	}
+		"}
+		"
+		"pub func main = (Init init) {
+		"	var bag = Bag(List<int>())
+		"	bag.items.push(7)
+		"	bag.grow(bag.items.slice(0, 0))
+		"}",
+		"mutable_parameter_aliasing",
+		17,
+	)
+}
+
+pub func test_the_slice_first = (ref Tester t) {
+	t.expect_error(
+		"func grow = (view int src, ref List<int> dst) {
+		"	dst.push(1)
+		"	for x of src {
+		"		Console.write_line(\"\\{x}\")
+		"	}
+		"}
+		"func f = () {
+		"	var xs = List<int>()
+		"	xs.push(7)
+		"	grow(xs.slice(0, 1), ref xs)
+		"}",
+		"mutable_parameter_aliasing",
+		10,
+	)
+}
+
+pub func test_a_slice_of_a_string = (ref Tester t) {
+	t.expect_error(
+		"func grow = (ref string dst, view string src) {
+		"	dst = \"something \\{src.length}\"
+		"	Console.write_line(src.to_string())
+		"}
+		"func f = () {
+		"	var s = \"abcdef\".copy()
+		"	if s.length > 3 {
+		"		grow(ref s, s.slice(0, 0))
+		"	}
+		"}",
+		"mutable_parameter_aliasing",
+		8,
+	)
+}
+
+pub func test_a_string_element = (ref Tester t) {
+	t.expect_error(
+		"func grow = (ref List<string> dst, string src) {
+		"	dst.clear()
+		"	Console.write_line(src)
+		"}
+		"func f = () {
+		"	var xs = List<string>()
+		"	xs.push(\"abc\")
+		"	if xs.length > 0 {
+		"		grow(ref xs, xs.at(0))
+		"	}
+		"}",
+		"mutable_parameter_aliasing",
+		9,
+	)
+}
+
+pub func test_a_struct_element = (ref Tester t) {
+	t.expect_error(
+		"mv struct Ship {
+		"	mv string name
+		"}
+		"func grow = (ref List<Ship> dst, Ship s) {
+		"	dst.clear()
+		"	Console.write_line(s.name)
+		"}
+		"func f = () {
+		"	var xs = List<Ship>()
+		"	xs.push(Ship(\"a\"))
+		"	if xs.length > 0 {
+		"		grow(ref xs, xs.at(0))
+		"	}
+		"}",
+		"mutable_parameter_aliasing",
+		12,
+	)
+}
+
+pub func test_a_string_beside_itself = (ref Tester t) {
+	t.expect_error(
+		"func grow = (ref string dst, string src) {
+		"	dst = \"something \\{src.length}\"
+		"	Console.write_line(src)
+		"}
+		"func f = () {
+		"	var s = \"abcdef\".copy()
+		"	grow(ref s, s)
+		"}",
+		"mutable_parameter_aliasing",
+		7,
+	)
+}
+
+pub func test_other_list = (ref Tester t) {
+	t.expect_compiles(
+		"func grow = (ref List<int> dst, view int src) {
+		"	dst.push(src.length)
+		"}
+		"func f = () {
+		"	var xs = List<int>()
+		"	var ys = List<int>()
+		"	ys.push(7)
+		"	grow(ref xs, ys.slice(0, 1))
+		"}",
+	)
+}
+
+pub func test_scalar_elem = (ref Tester t) {
+	t.expect_compiles(
+		"func grow = (ref List<int> dst, int src) {
+		"	dst.push(src)
+		"}
+		"func f = () {
+		"	var xs = List<int>()
+		"	xs.push(7)
+		"	if xs.length > 0 {
+		"		grow(ref xs, xs.at(0))
+		"	}
+		"}",
+	)
+}
+
+pub func test_two_slices = (ref Tester t) {
+	t.expect_compiles(
+		"func same = (view int a, view int b, out bool) {
+		"	return a.length == b.length
+		"}
+		"func f = () {
+		"	var xs = List<int>()
+		"	xs.push(7)
+		"	const b = same(xs.slice(0, 1), xs.slice(0, 1))
+		"}",
+	)
+}
+
+pub func test_sibling_field = (ref Tester t) {
+	t.expect_compiles(
+		"mv struct Bag {
+		"	mv List<int> items
+		"	mv List<int> log
+		"	pub func note = (ref self { log }, view int src) {
+		"		self.log.push(src.length)
+		"	}
+		"}
+		"func f = () {
+		"	var bag = Bag(List<int>(), List<int>())
+		"	bag.items.push(7)
+		"	bag.note(bag.items.slice(0, 0))
+		"}",
+	)
+}
+
+pub func test_an_element_the_callee_takes_as_its_own_copy = (ref Tester t) {
+	t.expect_compiles(
+		"func f = () {
+		"	var xs = List<string>()
+		"	xs.push(\"abc\")
+		"	if xs.length > 0 {
+		"		xs.push(xs.at(0))
+		"	}
+		"}",
+	)
+}

@@ -1,0 +1,109 @@
+import System
+import System::Test
+
+// A constraint on `self` is checked where the method is called.
+pub func test_calls_that_meet_the_constraint = (ref Tester t) {
+	struct S {
+		var int n
+		pub func top = (self: self.n > 0, out int) { return self.n }
+		pub func top2 = (self: self.n > 0, out int) { return self.top() }
+	}
+	mv struct Holder {
+		mv List<int> xs
+		mv LinkedList<int> l
+		func f = (self, out int) {
+			if self.l.count > 0 { return self.l.first() }
+			return 0
+		}
+	}
+	func main = () {
+		var l = LinkedList<int>()
+		l.add(3)
+		if l.count > 0 { Console.write("\{l.first()} ") }
+		const a = [4, 5]
+		Console.write("\{a.first()} ")
+		var h = Array.with(7, 2)
+		if h.length > 0 { Console.write("\{h.first()} ") }
+		const s = S(2)
+		if s.n > 0 { Console.write("\{s.top()} \{s.top2()}") }
+		while l.count > 0 {
+			Console.write("\{l.first()}")
+			break
+		}
+	}
+	main()
+	t.expect_output("3 4 7 2 23")
+}
+
+pub func test_a_call_that_may_not_meet_it_is_an_error = (ref Tester t) {
+	t.expect_error(
+		"import System
+		"struct S {
+		"	var int n
+		"	pub func top = (self: self.n > 0, out int) { return self.n }
+		"}
+		"func first = (LinkedList<int> l, out int) { return l.first() }
+		"func guarded = (LinkedList<int> l: l.count > 0, out int) { return l.first() }
+		"pub func main = () {
+		"	Console.write(\"\")
+		"}",
+		"parameter_constraint_not_verified",
+		6,
+	)
+}
+
+// a call that may not meet it is an error
+pub func test_a_call_that_may_not_meet_it_is_an_error_2 = (ref Tester t) {
+	t.expect_error(
+		"import System
+		"struct S {
+		"	var int n
+		"	pub func top = (self: self.n > 0, out int) { return self.n }
+		"}
+		"func first = (LinkedList<int> l, out int) { return l.first() }
+		"func guarded = (LinkedList<int> l: l.count > 0, out int) { return l.first() }
+		"pub func main = () {
+		"	const s = S(0)
+		"	Console.write(\"\\{s.top()}\")
+		"}",
+		"parameter_constraint_not_satisfied",
+		10,
+	)
+}
+
+// a call that may not meet it is an error
+pub func test_a_call_that_may_not_meet_it_is_an_error_3 = (ref Tester t) {
+	t.expect_error(
+		"import System
+		"struct S {
+		"	var int n
+		"	pub func top = (self: self.n > 0, out int) { return self.n }
+		"}
+		"func first = (LinkedList<int> l, out int) { return l.first() }
+		"func guarded = (LinkedList<int> l: l.count > 0, out int) { return l.first() }
+		"pub func main = () {
+		"	const s = S(0)
+		"	if s.n > 0 { Console.write(\"\\{s.top()}\") }
+		"}",
+		"parameter_constraint_not_verified",
+		6,
+	)
+}
+
+// a call that may not meet it is an error
+pub func test_a_call_that_may_not_meet_it_is_an_error_4 = (ref Tester t) {
+	t.expect_error(
+		"import System
+		"struct S {
+		"	var int n
+		"	pub func top = (self: self.n > 0, out int) { return self.n }
+		"}
+		"func first = (LinkedList<int> l, out int) { return l.first() }
+		"func guarded = (LinkedList<int> l: l.count > 0, out int) { return l.first() }
+		"pub func main = () {
+		"	Console.write(\"\\{LinkedList<int>().first()}\")
+		"}",
+		"parameter_constraint_not_satisfied",
+		9,
+	)
+}

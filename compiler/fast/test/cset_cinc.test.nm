@@ -1,0 +1,18 @@
+import System
+import System::Test
+
+pub func test_behavioral_a_two_limb_carry_both_backends = (ref Tester t) {
+	func add2 = (int a0, int a1, int b0, int b1, out int) {
+		const lo = a0 + b0
+		var carry = 0
+		if (lo as uint) < (a0 as uint) {
+			carry = 1
+		}
+		return a1 + b1 + carry
+	}
+	func main = () {
+		Console.write_line("\{add2(-1, 5, 1, 7)} \{add2(3, 5, 1, 7)}")
+	}
+	main()
+	t.expect_output("13 12\n")
+}

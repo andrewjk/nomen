@@ -1,0 +1,365 @@
+import System
+import System::Test
+
+pub func test_a_sibling_slot_set_keeps_the_borrow = (ref Tester t) {
+	t.expect_error(
+		"import System
+		"
+		"mv struct Ship {
+		"	var uint64 fuel
+		"
+		"	func #destroy = (ref self) {
+		"		Console.write(\"D\")
+		"	}
+		"}
+		"
+		"
+		"mv struct Fleet: Indexable<Ship> {
+		"	mv List<Ship> items
+		"	func at = (self, int i: i >= 0 && i < self.items.length, ref out Ship) {
+		"		return self.items.at(i)
+		"	}
+		"	func set = (ref self, int i: i >= 0 && i < self.items.length, mv Ship value) {
+		"		self.items.set(i, mv value)
+		"	}
+		"	func set_or_panic = (ref self, int i, mv Ship value) {
+		"		self.items.set_or_panic(i, mv value)
+		"	}
+		"}
+		"
+		"
+		"pub func main = () {
+		"
+		"	var ships = List<Ship>()
+		"	ships.push(mv Ship(10))
+		"	ships.push(mv Ship(20))
+		"	var f = Fleet(mv ships)
+		"	const first = f.at(0)
+		"	f.set(1, mv Ship(99))
+		"	Console.write(\"\\{first.fuel}\")
+		"}",
+		"borrow_invalidated_mutation",
+		34,
+	)
+}
+
+pub func test_a_same_slot_set_still_invalidates_it = (ref Tester t) {
+	t.expect_error(
+		"import System
+		"
+		"mv struct Ship {
+		"	var uint64 fuel
+		"
+		"	func #destroy = (ref self) {
+		"		Console.write(\"D\")
+		"	}
+		"}
+		"
+		"
+		"mv struct Fleet: Indexable<Ship> {
+		"	mv List<Ship> items
+		"	func at = (self, int i: i >= 0 && i < self.items.length, ref out Ship) {
+		"		return self.items.at(i)
+		"	}
+		"	func set = (ref self, int i: i >= 0 && i < self.items.length, mv Ship value) {
+		"		self.items.set(i, mv value)
+		"	}
+		"	func set_or_panic = (ref self, int i, mv Ship value) {
+		"		self.items.set_or_panic(i, mv value)
+		"	}
+		"}
+		"
+		"
+		"pub func main = () {
+		"
+		"	var ships = List<Ship>()
+		"	ships.push(mv Ship(10))
+		"	ships.push(mv Ship(20))
+		"	var f = Fleet(mv ships)
+		"	const first = f.at(0)
+		"	f.set(0, mv Ship(99))
+		"	Console.write(\"\\{first.fuel}\")
+		"}",
+		"borrow_invalidated_mutation",
+		34,
+	)
+}
+
+pub func test_a_sibling_slot_set_or_panic_keeps_the_borrow_too = (ref Tester t) {
+	t.expect_error(
+		"import System
+		"
+		"mv struct Ship {
+		"	var uint64 fuel
+		"
+		"	func #destroy = (ref self) {
+		"		Console.write(\"D\")
+		"	}
+		"}
+		"
+		"
+		"mv struct Fleet: Indexable<Ship> {
+		"	mv List<Ship> items
+		"	func at = (self, int i: i >= 0 && i < self.items.length, ref out Ship) {
+		"		return self.items.at(i)
+		"	}
+		"	func set = (ref self, int i: i >= 0 && i < self.items.length, mv Ship value) {
+		"		self.items.set(i, mv value)
+		"	}
+		"	func set_or_panic = (ref self, int i, mv Ship value) {
+		"		self.items.set_or_panic(i, mv value)
+		"	}
+		"}
+		"
+		"
+		"pub func main = () {
+		"
+		"	var ships = List<Ship>()
+		"	ships.push(mv Ship(10))
+		"	ships.push(mv Ship(20))
+		"	var f = Fleet(mv ships)
+		"	const first = f.at(0)
+		"	f.set_or_panic(1, mv Ship(99))
+		"	Console.write(\"\\{first.fuel}\")
+		"}",
+		"borrow_invalidated_mutation",
+		34,
+	)
+}
+
+pub func test_a_conformer_must_write_set_or_panic = (ref Tester t) {
+	t.expect_error(
+		"import System
+		"
+		"mv struct Ship {
+		"	var uint64 fuel
+		"
+		"	func #destroy = (ref self) {
+		"		Console.write(\"D\")
+		"	}
+		"}
+		"
+		"
+		"mv struct Fleet: Indexable<Ship> {
+		"	mv List<Ship> items
+		"	func at = (self, int i: i >= 0 && i < self.items.length, ref out Ship) {
+		"		return self.items.at(i)
+		"	}
+		"	func set = (ref self, int i: i >= 0 && i < self.items.length, mv Ship value) {
+		"		self.items.set(i, mv value)
+		"	}
+		"}
+		"
+		"
+		"pub func main = () {
+		"
+		"	var ships = List<Ship>()
+		"	ships.push(mv Ship(10))
+		"	ships.push(mv Ship(20))
+		"	var f = Fleet(mv ships)
+		"	const first = f.at(0)
+		"	f.set(1, mv Ship(99))
+		"	Console.write(\"\\{first.fuel}\")
+		"}",
+		"borrow_invalidated_mutation",
+		31,
+	)
+}
+
+pub func test_without_the_conformance_any_set_invalidates = (ref Tester t) {
+	t.expect_error(
+		"import System
+		"
+		"mv struct Ship {
+		"	var uint64 fuel
+		"
+		"	func #destroy = (ref self) {
+		"		Console.write(\"D\")
+		"	}
+		"}
+		"
+		"
+		"mv struct Fleet {
+		"	mv List<Ship> items
+		"	func at = (self, int i: i >= 0 && i < self.items.length, ref out Ship) {
+		"		return self.items.at(i)
+		"	}
+		"	func set = (ref self, int i: i >= 0 && i < self.items.length, mv Ship value) {
+		"		self.items.set(i, mv value)
+		"	}
+		"	func set_or_panic = (ref self, int i, mv Ship value) {
+		"		self.items.set_or_panic(i, mv value)
+		"	}
+		"}
+		"
+		"
+		"pub func main = () {
+		"
+		"	var ships = List<Ship>()
+		"	ships.push(mv Ship(10))
+		"	ships.push(mv Ship(20))
+		"	var f = Fleet(mv ships)
+		"	const first = f.at(0)
+		"	f.set(1, mv Ship(99))
+		"	Console.write(\"\\{first.fuel}\")
+		"}",
+		"borrow_invalidated_mutation",
+		34,
+	)
+}
+
+pub func test_a_growth_method_keeps_the_borrow = (ref Tester t) {
+	t.expect_error(
+		"import System
+		"
+		"mv struct Ship {
+		"	var uint64 fuel
+		"
+		"	func #destroy = (ref self) {
+		"		Console.write(\"D\")
+		"	}
+		"}
+		"
+		"
+		"mv struct Log: StableIndexable {
+		"	mv StableList<Ship> items
+		"	func at = (self, int i: i >= 0 && i < self.items.length, ref out Ship) {
+		"		return self.items.at(i)
+		"	}
+		"	func add = (ref self, mv Ship value, out: self.items.length += 1) {
+		"		self.items.push(mv value)
+		"	}
+		"	func clear = (ref self, out: self.items.length = 0) {
+		"		self.items.truncate(0)
+		"	}
+		"}
+		"
+		"
+		"pub func main = () {
+		"
+		"	var ships = StableList<Ship>()
+		"	ships.push(mv Ship(10))
+		"	var l = Log(mv ships)
+		"	const first = l.at(0)
+		"	l.add(mv Ship(3))
+		"	Console.write(\"\\{first.fuel}\")
+		"}",
+		"borrow_invalidated_mutation",
+		33,
+	)
+}
+
+pub func test_a_method_that_doesn_t_grow_the_count_still_invalidates = (ref Tester t) {
+	t.expect_error(
+		"import System
+		"
+		"mv struct Ship {
+		"	var uint64 fuel
+		"
+		"	func #destroy = (ref self) {
+		"		Console.write(\"D\")
+		"	}
+		"}
+		"
+		"
+		"mv struct Log: StableIndexable {
+		"	mv StableList<Ship> items
+		"	func at = (self, int i: i >= 0 && i < self.items.length, ref out Ship) {
+		"		return self.items.at(i)
+		"	}
+		"	func add = (ref self, mv Ship value, out: self.items.length += 1) {
+		"		self.items.push(mv value)
+		"	}
+		"	func clear = (ref self, out: self.items.length = 0) {
+		"		self.items.truncate(0)
+		"	}
+		"}
+		"
+		"
+		"pub func main = () {
+		"
+		"	var ships = StableList<Ship>()
+		"	ships.push(mv Ship(10))
+		"	var l = Log(mv ships)
+		"	const first = l.at(0)
+		"	l.clear()
+		"	Console.write(\"\\{first.fuel}\")
+		"}",
+		"borrow_invalidated_mutation",
+		33,
+	)
+}
+
+pub func test_without_the_marker_growth_invalidates = (ref Tester t) {
+	t.expect_error(
+		"import System
+		"
+		"mv struct Ship {
+		"	var uint64 fuel
+		"
+		"	func #destroy = (ref self) {
+		"		Console.write(\"D\")
+		"	}
+		"}
+		"
+		"
+		"mv struct Log {
+		"	mv StableList<Ship> items
+		"	func at = (self, int i: i >= 0 && i < self.items.length, ref out Ship) {
+		"		return self.items.at(i)
+		"	}
+		"	func add = (ref self, mv Ship value, out: self.items.length += 1) {
+		"		self.items.push(mv value)
+		"	}
+		"	func clear = (ref self, out: self.items.length = 0) {
+		"		self.items.truncate(0)
+		"	}
+		"}
+		"
+		"
+		"pub func main = () {
+		"
+		"	var ships = StableList<Ship>()
+		"	ships.push(mv Ship(10))
+		"	var l = Log(mv ships)
+		"	const first = l.at(0)
+		"	l.add(mv Ship(3))
+		"	Console.write(\"\\{first.fuel}\")
+		"}",
+		"borrow_invalidated_mutation",
+		33,
+	)
+}
+
+pub func test_stablelist_set_or_panic_replaces_one_slot = (ref Tester t) {
+	var xs = StableList<string>()
+	xs.push("a".copy())
+	xs.push("b".copy())
+	xs.set_or_panic(1, "c".copy())
+	Console.write(xs.at_or_panic(0) + xs.at_or_panic(1))
+	t.expect_output("ac")
+}
+
+pub func test_user_code_can_t_conform_to_the_internal_appendable_trait = (ref Tester t) {
+	t.expect_error(
+		"import System
+		"mv struct Bag: Appendable<int> {
+		"	mv List<int> items
+		"}
+		"pub func main = () {
+		"}",
+		"cannot_access_type",
+		2,
+	)
+}
+
+pub func test_a_public_trait_stays_usable_in_a_conformance_clause = (ref Tester t) {
+	t.expect_compiles(
+		"import System
+		"struct Odd: Sendable {
+		"	var int n = 1
+		"}
+		"pub func main = () {
+		"}",
+	)
+}

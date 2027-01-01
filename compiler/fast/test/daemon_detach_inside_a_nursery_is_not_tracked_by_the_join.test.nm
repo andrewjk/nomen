@@ -1,0 +1,34 @@
+import System
+import System::Test
+
+func heartbeat = (Channel<uint64> ch) {
+	ch.send(1)
+	while true { Time.sleep_ms(1000) }
+}
+
+var sink = Channel<uint64>()         // app-lifetime: the daemon shares it
+
+func session = (out uint64) {
+	async {
+		Thread(heartbeat(sink)).detach()
+	}
+	return 7
+}
+
+func program = () {
+	async {
+		var f = Coroutine(session()).start()
+		var uint64 r = f.result() !! 0
+		if r == 7 {
+			Console.write_line("session done, daemon outlives it")
+		}
+	}
+}
+
+// The escape from "the never-ending task blocks the brace join": a
+// detached daemon inside async { } is invisible to the nursery, the
+// block exits, and the program continues while the daemon runs.
+pub func test_detach_inside_a_nursery_is_not_tracked_by_the_join = (ref Tester t) {
+	t.expect_output("session done, daemon outlives it\n")
+	program()
+}

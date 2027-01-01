@@ -1,0 +1,134 @@
+import System
+import System::Test
+
+pub func test_mv_param_mutator_consumed_into_the_field_runs_both_backends = (ref Tester t) {
+	mv struct Art {
+		var int v
+	}
+	mv struct Holder {
+		mv Art art
+		func set_owned = (ref self, mv Art a) {
+			self.art = mv a
+		}
+	}
+	func test = () {
+		var h = Holder(Art(1))
+		h.set_owned(Art(2))
+		if h.art.v == 2 {
+			Console.write_line("ok")
+		}
+	}
+	test()
+	Console.write_line("done")
+	t.expect_output("ok\ndone\n")
+}
+
+pub func test_fresh_constructor_store_into_the_field_runs_both_backends = (ref Tester t) {
+	mv struct Art {
+		var int v
+	}
+	mv struct Holder {
+		mv Art art
+		func reset = (ref self) {
+			self.art = Art(9)
+		}
+	}
+	func test = () {
+		var h = Holder(Art(1))
+		h.reset()
+		if h.art.v == 9 {
+			Console.write_line("reset")
+		}
+	}
+	test()
+	Console.write_line("done")
+	t.expect_output("reset\ndone\n")
+}
+
+pub func test_borrowed_parameter_stored_into_the_field_is_rejected = (ref Tester t) {
+	t.expect_error(
+		"mv struct Art {
+		"	var int v
+		"}
+		"mv struct Holder {
+		"	mv Art art
+		"	func set_borrowed = (ref self, Art a) {
+		"		self.art = a
+		"	}
+		"}
+		"func test = () {
+		"	var Holder h = Holder(Art(1))
+		"	h.set_borrowed(Art(2))
+		"}
+		"test()",
+		"cannot_copy_owning_field",
+		7,
+	)
+}
+
+// The established corpus idiom (`var TreeNode l = create_tree(...);
+// node.left = l`): the local owns the instance and the backends
+// implicitly mv it into the field, suppressing the local's cleanup.
+pub func test_owned_local_transfers_into_the_field_implicitly_both_backends = (ref Tester t) {
+	mv struct Art {
+		var int v
+	}
+	mv struct Holder {
+		mv Art art
+	}
+	func make = (int n, out Art) {
+		return Art(n)
+	}
+	func test = () {
+		var Art owned = make(2)
+		var h = Holder(Art(1))
+		h.art = mv owned
+		if h.art.v == 2 {
+			Console.write_line("transferred")
+		}
+	}
+	test()
+	Console.write_line("done")
+	t.expect_output("transferred\ndone\n")
+}
+
+pub func test_ref_parameter_source_stored_into_the_field_is_rejected = (ref Tester t) {
+	t.expect_error(
+		"mv struct Art {
+		"	var int v
+		"}
+		"mv struct Holder {
+		"	mv Art art
+		"	func set_ref = (ref self, ref Art a) {
+		"		self.art = a
+		"	}
+		"}
+		"func test = () {
+		"	var Holder h = Holder(mv Art(2))
+		"	var Art a = Art(3)
+		"	h.set_ref(ref a)
+		"}
+		"test()",
+		"cannot_copy_owning_field",
+		7,
+	)
+}
+
+pub func test_null_into_a_nullable_mv_field_stays_legal_both_backends = (ref Tester t) {
+	mv struct Box {
+		var int v
+	}
+	mv struct Holder {
+		mv Box? maybe
+		func reset = (ref self) {
+			self.maybe = null
+		}
+	}
+	func test = () {
+		var h = Holder(Box(5))
+		h.reset()
+	}
+	test()
+	Console.write_line("done")
+	t.expect_output("done\n")
+}

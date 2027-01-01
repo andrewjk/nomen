@@ -1,0 +1,361 @@
+import System
+import System::Test
+
+pub func test_an_uncalled_function_looping_over_raw_array_params_builds = (ref Tester tester) {
+	func sum = (int[] xs, float[] ys, out int) {
+		var t = 0
+		for v of xs {
+			t += xs.length
+			t += v
+		}
+		for y of ys {
+			t += 1
+		}
+		return t
+	}
+
+	func main = () {
+		Console.write("ok")
+	}
+	main()
+	tester.expect_output("ok")
+}
+
+pub func test_copy_of_an_inline_array_field = (ref Tester tester) {
+	struct H {
+		var int[3] xs
+	}
+
+	func main = () {
+		const h = H([1, 2, 3])
+		var c = h.xs.copy()
+		var t = 0
+		var i = 0
+		while i < c.length; i += 1 {
+			c.set(i, c.at(i) * 10)
+			t += c.at(i)
+		}
+		Console.write("\{t} \{c.length} \{h.xs.at(0)}")
+	}
+	main()
+	tester.expect_output("60 3 1")
+}
+
+pub func test_long_array_copies_and_heap_arrays_filling_fixed_fields = (ref Tester t) {
+	struct P {
+		var int x
+		var int y
+	}
+
+	struct Big {
+		var int[100] xs
+		var P[2] ps
+	}
+
+	struct Outer {
+		var Big big
+	}
+
+	func main = () {
+		var b = Big(Array.with(7, 100), [P(1, 2), P(3, 4)])
+		var c = b.xs
+		c.set(0, 1)
+		var ps = b.ps
+		ps.set(0, P(9, 9))
+		var int[300] lng = Array.with(0, 300)
+		var int[300] other = Array.with(5, 300)
+		lng = other
+		other.set(299, 1)
+		const o = Outer(b)
+		var cs = o.big.xs.copy()
+		var total = 0
+		for v of cs {
+			total += v
+		}
+		Console.write("\{c.at(0)} \{b.xs.at(0)} \{ps.at(0).x} \{b.ps.at(0).x} \{lng.at(299)} \{other.at(299)} \{total} \{cs.length}")
+	}
+	main()
+	t.expect_output("1 7 9 1 5 1 700 100")
+}
+
+pub func test_a_range_value_is_an_array_js_included = (ref Tester tester) {
+	func main = () {
+		var a = 0 .. 4
+		var t = 0
+		for v of a {
+			t += v
+		}
+		Console.write("\{t} \{a.length}")
+	}
+	main()
+	tester.expect_output("6 4")
+}
+
+pub func test_literal_and_copied_default = (ref Tester t) {
+	mv struct Names {
+		var string[2] names = ["ada", "grace"]
+	}
+
+	mv struct Owned {
+		var string[2] names = ["ada".copy(), "grace"]
+	}
+
+	mv struct Pair {
+		var string[2] names
+	}
+
+	mv struct Outer {
+		mv inner = Owned()
+	}
+
+	func main = () {
+		const n = Owned()
+		Console.write_line(n.names.at(0) + n.names.at(1))
+	}
+	main()
+	t.expect_output("adagrace\n")
+}
+
+pub func test_set_frees_the_displaced_element = (ref Tester t) {
+	mv struct Names {
+		var string[2] names = ["ada", "grace"]
+	}
+
+	mv struct Owned {
+		var string[2] names = ["ada".copy(), "grace"]
+	}
+
+	mv struct Pair {
+		var string[2] names
+	}
+
+	mv struct Outer {
+		mv inner = Owned()
+	}
+
+	func main = () {
+		var n = Names()
+		n.names.set(0, "z".copy())
+		n.names.set(0, "y".copy())
+		n.names.set(1, "lit")
+		Console.write_line(n.names.at(0) + n.names.at(1))
+	}
+	main()
+	t.expect_output("ylit\n")
+}
+
+pub func test_constructor_argument = (ref Tester t) {
+	mv struct Names {
+		var string[2] names = ["ada", "grace"]
+	}
+
+	mv struct Owned {
+		var string[2] names = ["ada".copy(), "grace"]
+	}
+
+	mv struct Pair {
+		var string[2] names
+	}
+
+	mv struct Outer {
+		mv inner = Owned()
+	}
+
+	func main = () {
+		var string[2] row = ["p".copy(), "q"]
+		const n = Pair(mv row)
+		const m = Pair(["r", "s".copy()])
+		Console.write_line(n.names.at(0) + n.names.at(1) + m.names.at(0) + m.names.at(1))
+	}
+	main()
+	t.expect_output("pqrs\n")
+}
+
+pub func test_whole_field_assignment = (ref Tester t) {
+	mv struct Names {
+		var string[2] names = ["ada", "grace"]
+	}
+
+	mv struct Owned {
+		var string[2] names = ["ada".copy(), "grace"]
+	}
+
+	mv struct Pair {
+		var string[2] names
+	}
+
+	mv struct Outer {
+		mv inner = Owned()
+	}
+
+	func main = () {
+		var n = Names()
+		n.names = ["x", "y".copy()]
+		Console.write_line(n.names.at(0) + n.names.at(1))
+	}
+	main()
+	t.expect_output("xy\n")
+}
+
+pub func test_whole_local_assignment = (ref Tester t) {
+	mv struct Names {
+		var string[2] names = ["ada", "grace"]
+	}
+
+	mv struct Owned {
+		var string[2] names = ["ada".copy(), "grace"]
+	}
+
+	mv struct Pair {
+		var string[2] names
+	}
+
+	mv struct Outer {
+		mv inner = Owned()
+	}
+
+	func main = () {
+		var string[2] a = ["a", "b"]
+		a = ["c", "d".copy()]
+		var string[2] b = ["e", "f"]
+		b = a
+		for s of b {
+			Console.write(s)
+		}
+		Console.write_line("")
+	}
+	main()
+	t.expect_output("cd\n")
+}
+
+pub func test_nested_struct = (ref Tester t) {
+	mv struct Names {
+		var string[2] names = ["ada", "grace"]
+	}
+
+	mv struct Owned {
+		var string[2] names = ["ada".copy(), "grace"]
+	}
+
+	mv struct Pair {
+		var string[2] names
+	}
+
+	mv struct Outer {
+		mv inner = Owned()
+	}
+
+	func main = () {
+		var o = Outer()
+		o.inner.names.set(1, "x".copy())
+		Console.write_line(o.inner.names.at(0) + o.inner.names.at(1))
+	}
+	main()
+	t.expect_output("adax\n")
+}
+
+pub func test_list_elements = (ref Tester t) {
+	mv struct Names {
+		var string[2] names = ["ada", "grace"]
+	}
+
+	mv struct Owned {
+		var string[2] names = ["ada".copy(), "grace"]
+	}
+
+	mv struct Pair {
+		var string[2] names
+	}
+
+	mv struct Outer {
+		mv inner = Owned()
+	}
+
+	func main = () {
+		var xs = List<Owned>()
+		xs.push(Owned())
+		xs.push(Owned())
+		var ps = List<Pair>()
+		ps.push(Pair(["x", "y"]))
+		const qs = ps.copy()
+		Console.write_line(xs.at(1).names.at(0))
+		for p of qs {
+			Console.write_line(p.names.at(1))
+		}
+	}
+	main()
+	t.expect_output("ada\ny\n")
+}
+
+pub func test_custom_init_return_and_reassign = (ref Tester t) {
+	mv struct Names {
+		var string[2] names = ["ada", "grace"]
+	}
+
+	mv struct Owned {
+		var string[2] names = ["ada".copy(), "grace"]
+	}
+
+	mv struct Pair {
+		var string[2] names
+	}
+
+	mv struct Outer {
+		mv inner = Owned()
+	}
+
+	mv struct Custom {
+		var string[2] names = ["c", "d"]
+		mv string first
+
+		func #init = (ref self, string f) {
+			self.first = f.copy()
+			self.names.set(0, f)
+		}
+	}
+
+	func make = (out Owned) {
+		var o = Owned()
+		o.names.set(1, "".copy())
+		return o
+	}
+
+	func main = () {
+		const c = Custom("e")
+		var n = Owned()
+		n = Owned()
+		const m = make()
+		Console.write_line(c.names.at(0) + c.names.at(1) + n.names.at(1) + m.names.at(0) + "[" + m.names.at(1) + "]")
+	}
+	main()
+	t.expect_output("edgraceada[]\n")
+}
+
+pub func test_copy_owns_its_elements = (ref Tester t) {
+	mv struct Names {
+		var string[2] names = ["ada", "grace"]
+	}
+
+	mv struct Owned {
+		var string[2] names = ["ada".copy(), "grace"]
+	}
+
+	mv struct Pair {
+		var string[2] names
+	}
+
+	mv struct Outer {
+		mv inner = Owned()
+	}
+
+	func main = () {
+		const n = Owned()
+		var m = n.copy()
+		m.names.set(1, "x".copy())
+		const p = Pair(["a", "b"])
+		const q = p.copy()
+		Console.write_line(n.names.at(0) + n.names.at(1) + m.names.at(0) + m.names.at(1) + q.names.at(1))
+	}
+	main()
+	t.expect_output("adagraceadaxb\n")
+}

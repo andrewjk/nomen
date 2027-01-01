@@ -1,0 +1,29 @@
+import System
+import System::Test
+
+func work = (Channel<uint64> ch, uint64 n) {
+	ch.send(n * 2)
+}
+
+func program = () {
+	Coroutine.set_cooperative(true)
+	var ch = Channel<uint64>()
+	var uint64[2048] big
+	big.set(2047, 1)
+	async {
+		var f = Coroutine(work(ch, 21)).start()
+		f.wait()
+		var uint64 v = ch.receive() !! 0
+		if v == 42 && big.at(2047) == 1 {
+			Console.write_line("large frame ok")
+		}
+	}
+}
+
+// The 16 KB local pushes the later frame offsets past the aarch64
+// imm12 encodings — the large-frame access shims (asm_large_frame.ts)
+// keep it assemblable.
+pub func test_a_coroutine_spawned_from_a_large_frame = (ref Tester t) {
+	t.expect_output("large frame ok\n")
+	program()
+}

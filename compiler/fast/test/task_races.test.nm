@@ -1,0 +1,355 @@
+import System
+import System::Test
+
+pub func test_two_tasks_in_a_block = (ref Tester t) {
+	t.expect_compiles(
+		"import System
+		"
+		"var names = List<string>()
+		"func add = (string name) { names.push(name.copy()) }
+		"func run = () {
+		"	async {
+		"		Thread(add(\"a\")).start()
+		"		Thread(add(\"b\")).start()
+		"	}
+		"}
+		"
+		"pub func main = () {
+		"	run()
+		"}",
+	)
+}
+
+pub func test_a_task_in_a_loop = (ref Tester t) {
+	t.expect_compiles(
+		"import System
+		"
+		"var n = 0
+		"func add = () { n += 1 }
+		"func run = () {
+		"	async {
+		"		for i of 0 .. 3 {
+		"			Coroutine(add()).start()
+		"		}
+		"	}
+		"}
+		"
+		"pub func main = () {
+		"	run()
+		"}",
+	)
+}
+
+pub func test_a_write_in_a_function_the_task_calls = (ref Tester t) {
+	t.expect_compiles(
+		"import System
+		"
+		"var names = List<string>()
+		"func add = (string name) { names.push(name.copy()) }
+		"func outer = () { add(\"x\") }
+		"func run = () {
+		"	async {
+		"		Thread(outer()).start()
+		"		Thread(add(\"b\")).start()
+		"	}
+		"}
+		"
+		"pub func main = () {
+		"	run()
+		"}",
+	)
+}
+
+pub func test_a_lambda = (ref Tester t) {
+	t.expect_compiles(
+		"import System
+		"
+		"var n = 0
+		"func bump = () { n += 1 }
+		"func run = () {
+		"	async {
+		"		Thread(() => bump()).start()
+		"		Thread(() => bump()).start()
+		"	}
+		"}
+		"
+		"pub func main = () {
+		"	run()
+		"}",
+	)
+}
+
+pub func test_two_detached_tasks = (ref Tester t) {
+	t.expect_compiles(
+		"import System
+		"
+		"var names = List<string>()
+		"func add = (string name) { names.push(name.copy()) }
+		"func run = () {
+		"	Thread(add(\"a\")).detach()
+		"	Thread(add(\"b\")).detach()
+		"}
+		"
+		"pub func main = () {
+		"	run()
+		"}",
+	)
+}
+
+pub func test_a_named_nursery = (ref Tester t) {
+	t.expect_compiles(
+		"import System
+		"
+		"var names = List<string>()
+		"func add = (string name) { names.push(name.copy()) }
+		"func run = () {
+		"	async pool {
+		"		pool.start(Thread(add(\"a\")))
+		"		pool.start(Thread(add(\"b\")))
+		"	}
+		"}
+		"
+		"pub func main = () {
+		"	run()
+		"}",
+	)
+}
+
+pub func test_a_block_for_each_task = (ref Tester t) {
+	t.expect_compiles(
+		"import System
+		"
+		"var names = List<string>()
+		"func add = (string name) { names.push(name.copy()) }
+		"func run = () {
+		"	async {
+		"		Thread(add(\"a\")).start()
+		"	}
+		"	async {
+		"		Thread(add(\"b\")).start()
+		"	}
+		"}
+		"
+		"pub func main = () {
+		"	run()
+		"}",
+	)
+}
+
+pub func test_a_loop_around_the_block = (ref Tester t) {
+	t.expect_compiles(
+		"import System
+		"
+		"var names = List<string>()
+		"func add = (string name) { names.push(name.copy()) }
+		"func run = () {
+		"	for i of 0 .. 3 {
+		"		async {
+		"			Thread(add(\"a\")).start()
+		"		}
+		"	}
+		"}
+		"
+		"pub func main = () {
+		"	run()
+		"}",
+	)
+}
+
+pub func test_a_write_in_a_with = (ref Tester t) {
+	t.expect_compiles(
+		"import System
+		"
+		"var mu = Mutex()
+		"var n = 0
+		"func add = () {
+		"	with(mu) {
+		"		n += 1
+		"	}
+		"}
+		"func run = () {
+		"	async {
+		"		Thread(add()).start()
+		"		Thread(add()).start()
+		"	}
+		"}
+		"
+		"pub func main = () {
+		"	run()
+		"}",
+	)
+}
+
+pub func test_a_write_after_lock = (ref Tester t) {
+	t.expect_compiles(
+		"import System
+		"
+		"var mu = Mutex()
+		"var n = 0
+		"func bump = () { n += 1 }
+		"func add = () {
+		"	mu.lock()
+		"	bump()
+		"	mu.unlock()
+		"}
+		"func run = () {
+		"	async {
+		"		Thread(add()).start()
+		"		Thread(add()).start()
+		"	}
+		"}
+		"
+		"pub func main = () {
+		"	run()
+		"}",
+	)
+}
+
+pub func test_a_locked = (ref Tester t) {
+	t.expect_compiles(
+		"import System
+		"
+		"var n = Locked<int>(0)
+		"func add = () {
+		"	with(n) (ref v) {
+		"		v += 1
+		"	}
+		"}
+		"func run = () {
+		"	async {
+		"		Thread(add()).start()
+		"		Thread(add()).start()
+		"	}
+		"}
+		"
+		"pub func main = () {
+		"	run()
+		"}",
+	)
+}
+
+pub func test_a_task_that_waited_for_the_first = (ref Tester t) {
+	t.expect_compiles(
+		"import System
+		"
+		"var names = List<string>()
+		"func add = (string name) { names.push(name.copy()) }
+		"func run = () {
+		"	async {
+		"		var t = Thread(add(\"a\")).start()
+		"		t.wait()
+		"		Thread(add(\"b\")).start()
+		"	}
+		"}
+		"
+		"pub func main = () {
+		"	run()
+		"}",
+	)
+}
+
+pub func test_a_loop_that_waits_for_each_task = (ref Tester t) {
+	t.expect_compiles(
+		"import System
+		"
+		"var names = List<string>()
+		"func add = (string name) { names.push(name.copy()) }
+		"func run = () {
+		"	async {
+		"		for i of 0 .. 3 {
+		"			var t = Thread(add(\"a\")).start()
+		"			t.wait()
+		"		}
+		"	}
+		"}
+		"
+		"pub func main = () {
+		"	run()
+		"}",
+	)
+}
+
+pub func test_tasks_in_two_arms_of_an_if = (ref Tester t) {
+	t.expect_compiles(
+		"import System
+		"
+		"var names = List<string>()
+		"func add = (string name) { names.push(name.copy()) }
+		"func run = () {
+		"	async {
+		"		if Time.now_ms() > 5 {
+		"			Thread(add(\"a\")).start()
+		"		} else {
+		"			Thread(add(\"b\")).start()
+		"		}
+		"	}
+		"}
+		"
+		"pub func main = () {
+		"	run()
+		"}",
+	)
+}
+
+pub func test_a_channel = (ref Tester t) {
+	t.expect_compiles(
+		"import System
+		"
+		"var ch = Channel<int>()
+		"func work = (int i) { ch.send(i) }
+		"func run = () {
+		"	async {
+		"		Thread(work(1)).start()
+		"		Thread(work(2)).start()
+		"	}
+		"}
+		"
+		"pub func main = () {
+		"	run()
+		"}",
+	)
+}
+
+pub func test_different_fields = (ref Tester t) {
+	t.expect_compiles(
+		"import System
+		"
+		"struct S {
+		"	var int a
+		"	var int b
+		"}
+		"var s = S(0, 0)
+		"func fa = () { s.a = 1 }
+		"func fb = () { s.b = 1 }
+		"func run = () {
+		"	async {
+		"		Thread(fa()).start()
+		"		Thread(fb()).start()
+		"	}
+		"}
+		"
+		"pub func main = () {
+		"	run()
+		"}",
+	)
+}
+
+pub func test_a_task_s_own_variable = (ref Tester t) {
+	func work = () {
+		var n = 0
+		n += 1
+		Console.write_line("\{n}")
+	}
+	func run = () {
+		async {
+			Thread(work()).start()
+			Thread(work()).start()
+		}
+	}
+
+	func main = () {
+		run()
+	}
+	main()
+	t.expect_output("1\n1\n")
+}

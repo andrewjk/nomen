@@ -1,0 +1,21 @@
+import System
+import System::Test
+
+const g = [2, 4, 6]
+func program = () {
+	func sum = (Array<int> nums, out int) {
+		var total = 0
+		for n of nums {
+			total = total + n
+		}
+		return total
+	}
+	var Array<int> filler = Array<int>.with(0, 1)
+	const n = sum(g)
+	Console.write("\{n}")
+}
+
+pub func test_const_global_stack_array_to_array_int_param_with_mono_struct = (ref Tester t) {
+	t.expect_output("12")
+	program()
+}

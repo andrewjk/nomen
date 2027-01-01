@@ -1,0 +1,190 @@
+import System
+import System::Test
+
+// declaration forms: `pub checked enum`, `checked enum`, `checked pub enum`
+pub func test_declaration_forms_pub_checked_enum_checked_enum_checked_pub_enum = (ref Tester t) {
+	t.expect_compiles(
+		"pub checked enum A {
+		"	case ok
+		"	case fail(int code)
+		"}
+		"
+		"checked enum B {
+		"	case ok
+		"	case fail(int code)
+		"}
+		"
+		"checked pub enum C {
+		"	case ok
+		"	case fail(int code)
+		"}
+		"
+		"func use = (out A) {
+		"	return A.ok
+		"}
+		"var _ = use()",
+	)
+}
+
+pub func test_binding_matching_and_explicit_discard_all_compile_and_run = (ref Tester t) {
+	pub checked enum Attempt {
+		case ok
+		case fail(int code)
+	}
+
+	func try_it = (int n, out Attempt) {
+		if n > 0 {
+			return Attempt.ok
+		}
+		return Attempt.fail(n)
+	}
+
+	var _ = try_it(1)
+	var _ = try_it(-1)
+	match try_it(3) {
+		case .ok {
+			Console.write("ok")
+		}
+		case .fail(code) {
+			Console.write("error \{code}")
+		}
+	}
+	t.expect_output("ok")
+}
+
+// bare statement call discarding a checked enum is an error (free function call)
+pub func test_bare_statement_call_discarding_a_checked_enum_is_an_error_free = (ref Tester t) {
+	t.expect_error(
+		"pub checked enum Attempt {
+		"	case ok
+		"	case fail(int code)
+		"}
+		"
+		"func attempt = (out Attempt) {
+		"	return Attempt.fail(5)
+		"}
+		"
+		"attempt()",
+		"checked_value_discarded",
+		10,
+	)
+}
+
+pub func test_let_prefixed_calls_discard_too_and_are_rejected = (ref Tester t) {
+	t.expect_error(
+		"pub checked enum Attempt {
+		"	case ok
+		"	case fail(int code)
+		"}
+		"
+		"func try_it = (out Attempt) {
+		"	return Attempt.fail(5)
+		"}
+		"
+		"let try_it()",
+		"checked_value_discarded",
+		10,
+	)
+}
+
+// core Result is checked: a discarded File op errors, `var _` and match are uses
+pub func test_core_result_is_checked_a_discarded_file_op_errors_var_and_match = (ref Tester t) {
+	t.expect_error(
+		"var File w = File()
+		"match w.open(\"strict_enum_file.txt\", \"w\") {
+		"	case .ok(did) {
+		"		var _ = w.write_all(\"strict\")
+		"		var _ = w.close()
+		"	}
+		"	case .fail(e) {
+		"		Console.write(\"open failed\")
+		"	}
+		"}
+		"
+		"var File r = File()
+		"var _ = r.open(\"strict_enum_file.txt\", \"r\")
+		"match r.read_all() {
+		"	case .ok(text) {
+		"		Console.write(text)
+		"	}
+		"	case .fail(e) {
+		"		Console.write(\"read failed\")
+		"	}
+		"}
+		"var _ = r.close()",
+		"unknown_type",
+		1,
+	)
+}
+
+pub func test_core_result_mono_discard_error_names_the_generic_spelling = (ref Tester t) {
+	t.expect_error(
+		"func try_it = (out Result<int, string>) {
+		"	return Result.fail(\"no\")
+		"}
+		"
+		"try_it()",
+		"checked_value_discarded",
+		5,
+	)
+}
+
+pub func test_repeated_var_discards_in_one_scope_compile_and_run = (ref Tester t) {
+	pub checked enum Attempt {
+		case ok
+		case fail(int code)
+	}
+
+	func try_it = (out Attempt) {
+		return Attempt.ok
+	}
+
+	var _ = try_it()
+	var _ = try_it()
+	var _ = try_it()
+	Console.write("done")
+	t.expect_output("done")
+}
+
+pub func test_checked_remains_usable_as_an_identifier = (ref Tester t) {
+	var checked = 3
+	checked = checked + 1
+	Console.write("\{checked}")
+	t.expect_output("4")
+}
+
+pub func test_declaration_forms_and_binding_compile = (ref Tester t) {
+	pub checked bitset Flags {
+		case read
+		case write
+	}
+
+	checked bitset Quiet {
+		case on
+		case off
+	}
+
+	func flags_of = (out Flags) {
+		return Flags.read | Flags.write
+	}
+
+	var _ = flags_of()
+	const f = flags_of()
+	Console.write("\{f}")
+	t.expect_output("3")
+}
+
+pub func test_non_checked_bitsets_may_still_be_discarded = (ref Tester t) {
+	t.expect_compiles(
+		"pub bitset Flags {
+		"	case read
+		"	case write
+		"}
+		"
+		"func flags_of = (out Flags) {
+		"	return Flags.read | Flags.write
+		"}
+		"
+		"flags_of()",
+	)
+}

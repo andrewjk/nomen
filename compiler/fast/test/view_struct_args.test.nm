@@ -1,0 +1,1131 @@
+import System
+import System::Test
+
+pub func test_a_function_reads_it_and_hands_it_on = (ref Tester t) {
+	struct Line {
+		var view string text
+		var hits = 0
+
+		func show = (self) {
+			Console.write("\{self.text.to_string()}/\{self.hits} ")
+		}
+
+		func measure = (self, ref string s, out int) {
+			s = "changed" + s
+			return self.text.length
+		}
+	}
+
+	func inner = (Line l, out int) {
+		return l.text.length + l.hits
+	}
+	func outer = (int before, Line l, out int) {
+		l.show()
+		return before + inner(l) * 2
+	}
+	var doc = "name other".to_string()
+	if doc.length >= 10 {
+		var line = Line(doc.slice(0, 4))
+		Console.write("\{outer(1, line)} ")
+		line.hits = 3
+		line.text = doc.slice(5, 10)
+		Console.write("\{outer(1, line)} ")
+		Console.write("\{inner(Line(doc.slice(1, 3)))}")
+	}
+	t.expect_output("name/0 9 other/3 17 2")
+}
+
+pub func test_methods_generics_and_function_values_take_it_too = (ref Tester t) {
+	struct Line {
+		var view string text
+		var hits = 0
+
+		func show = (self) {
+			Console.write("\{self.text.to_string()}/\{self.hits} ")
+		}
+
+		func measure = (self, ref string s, out int) {
+			s = "changed" + s
+			return self.text.length
+		}
+	}
+
+	struct Total {
+		var sum = 0
+		func add = (ref self, Line l) {
+			self.sum += l.text.length
+		}
+	}
+	func count<T> = (T a, T b, out int) => 2
+	func each = (Line a, Line b, func(Line) visit) {
+		visit(a)
+		visit(b)
+	}
+	var doc = "name other".to_string()
+	if doc.length >= 10 {
+		const a = Line(doc.slice(0, 4))
+		const b = Line(doc.slice(5, 10))
+		var total = Total()
+		total.add(a)
+		total.add(b)
+		Console.write("\{total.sum} \{count(a, b)} ")
+		each(a, b, func(l) {
+				l.show()
+			})
+	}
+	t.expect_output("9 2 name/0 other/0 ")
+}
+
+pub func test_the_function_can_t_store_it_or_a_view_from_it = (ref Tester t) {
+	t.expect_error(
+		"import System
+		"
+		"struct Line {
+		"	var view string text
+		"	var hits = 0
+		"
+		"	func show = (self) {
+		"		Console.write(\"\\{self.text.to_string()}/\\{self.hits} \")
+		"	}
+		"
+		"	func measure = (self, ref string s, out int) {
+		"		s = \"changed\" + s
+		"		return self.text.length
+		"	}
+		"}
+		"
+		"var kept = Line(\"lit\")
+		"func f = (Line l) { kept = l }
+		"pub func main = (Init init) {
+		"	var doc = \"name other\".to_string() + init.args.length.to_string()
+		"	if doc.length >= 4 {
+		"		var line = Line(doc.slice(0, 4))
+		"
+		"	}
+		"}",
+		"borrow_escapes_scope_use",
+		18,
+	)
+}
+
+// the function can't store it, or a view from it
+pub func test_the_function_can_t_store_it_or_a_view_from_it_2 = (ref Tester t) {
+	t.expect_error(
+		"import System
+		"
+		"struct Line {
+		"	var view string text
+		"	var hits = 0
+		"
+		"	func show = (self) {
+		"		Console.write(\"\\{self.text.to_string()}/\\{self.hits} \")
+		"	}
+		"
+		"	func measure = (self, ref string s, out int) {
+		"		s = \"changed\" + s
+		"		return self.text.length
+		"	}
+		"}
+		"
+		"var kept = Line(\"lit\")
+		"func f = (Line l) { kept.text = l.text }
+		"pub func main = (Init init) {
+		"	var doc = \"name other\".to_string() + init.args.length.to_string()
+		"	if doc.length >= 4 {
+		"		var line = Line(doc.slice(0, 4))
+		"
+		"	}
+		"}",
+		"borrow_escapes_scope_use",
+		18,
+	)
+}
+
+// the function can't store it, or a view from it
+pub func test_the_function_can_t_store_it_or_a_view_from_it_3 = (ref Tester t) {
+	t.expect_error(
+		"import System
+		"
+		"struct Line {
+		"	var view string text
+		"	var hits = 0
+		"
+		"	func show = (self) {
+		"		Console.write(\"\\{self.text.to_string()}/\\{self.hits} \")
+		"	}
+		"
+		"	func measure = (self, ref string s, out int) {
+		"		s = \"changed\" + s
+		"		return self.text.length
+		"	}
+		"}
+		"
+		"var kept = Line(\"lit\")
+		"func f = (Line l) {
+		"	var copy = l
+		"	kept = copy
+		"}
+		"pub func main = (Init init) {
+		"	var doc = \"name other\".to_string() + init.args.length.to_string()
+		"	if doc.length >= 4 {
+		"		var line = Line(doc.slice(0, 4))
+		"
+		"	}
+		"}",
+		"borrow_escapes_scope_use",
+		20,
+	)
+}
+
+pub func test_a_call_can_t_change_what_it_points_into = (ref Tester t) {
+	t.expect_error(
+		"import System
+		"
+		"struct Line {
+		"	var view string text
+		"	var hits = 0
+		"
+		"	func show = (self) {
+		"		Console.write(\"\\{self.text.to_string()}/\\{self.hits} \")
+		"	}
+		"
+		"	func measure = (self, ref string s, out int) {
+		"		s = \"changed\" + s
+		"		return self.text.length
+		"	}
+		"}
+		"
+		"func f = (ref string s, Line l) { s = \"changed\" + s }
+		"pub func main = (Init init) {
+		"	var doc = \"name other\".to_string() + init.args.length.to_string()
+		"	if doc.length >= 4 {
+		"		var line = Line(doc.slice(0, 4))
+		"		f(ref doc, line)
+		"	}
+		"}",
+		"mutable_parameter_aliasing",
+		22,
+	)
+}
+
+// a call can't change what it points into
+pub func test_a_call_can_t_change_what_it_points_into_2 = (ref Tester t) {
+	t.expect_error(
+		"import System
+		"
+		"struct Line {
+		"	var view string text
+		"	var hits = 0
+		"
+		"	func show = (self) {
+		"		Console.write(\"\\{self.text.to_string()}/\\{self.hits} \")
+		"	}
+		"
+		"	func measure = (self, ref string s, out int) {
+		"		s = \"changed\" + s
+		"		return self.text.length
+		"	}
+		"}
+		"
+		"func g = (Line l, ref string s) { s = \"changed\" + s }
+		"pub func main = (Init init) {
+		"	var doc = \"name other\".to_string() + init.args.length.to_string()
+		"	if doc.length >= 4 {
+		"		var line = Line(doc.slice(0, 4))
+		"		g(Line(doc.slice(0, 4)), ref doc)
+		"	}
+		"}",
+		"mutable_parameter_aliasing",
+		22,
+	)
+}
+
+// a call can't change what it points into
+pub func test_a_call_can_t_change_what_it_points_into_3 = (ref Tester t) {
+	t.expect_error(
+		"import System
+		"
+		"struct Line {
+		"	var view string text
+		"	var hits = 0
+		"
+		"	func show = (self) {
+		"		Console.write(\"\\{self.text.to_string()}/\\{self.hits} \")
+		"	}
+		"
+		"	func measure = (self, ref string s, out int) {
+		"		s = \"changed\" + s
+		"		return self.text.length
+		"	}
+		"}
+		"
+		"
+		"pub func main = (Init init) {
+		"	var doc = \"name other\".to_string() + init.args.length.to_string()
+		"	if doc.length >= 4 {
+		"		var line = Line(doc.slice(0, 4))
+		"		line.measure(ref doc)
+		"	}
+		"}",
+		"mutable_parameter_aliasing",
+		22,
+	)
+}
+
+pub func test_it_can_t_be_passed_or_called_on_once_its_source_has_changed = (ref Tester t) {
+	t.expect_error(
+		"import System
+		"
+		"struct Line {
+		"	var view string text
+		"	var hits = 0
+		"
+		"	func show = (self) {
+		"		Console.write(\"\\{self.text.to_string()}/\\{self.hits} \")
+		"	}
+		"
+		"	func measure = (self, ref string s, out int) {
+		"		s = \"changed\" + s
+		"		return self.text.length
+		"	}
+		"}
+		"
+		"func f = (Line l) { l.show() }
+		"pub func main = (Init init) {
+		"	var doc = \"name other\".to_string() + init.args.length.to_string()
+		"	if doc.length >= 4 {
+		"		var line = Line(doc.slice(0, 4))
+		"		doc = \"z\" + doc
+		"f(line)
+		"	}
+		"}",
+		"borrow_invalidated_mutation",
+		23,
+	)
+}
+
+// it can't be passed, or called on, once its source has changed
+pub func test_it_can_t_be_passed_or_called_on_once_its_source_has_changed_2 = (ref Tester t) {
+	t.expect_error(
+		"import System
+		"
+		"struct Line {
+		"	var view string text
+		"	var hits = 0
+		"
+		"	func show = (self) {
+		"		Console.write(\"\\{self.text.to_string()}/\\{self.hits} \")
+		"	}
+		"
+		"	func measure = (self, ref string s, out int) {
+		"		s = \"changed\" + s
+		"		return self.text.length
+		"	}
+		"}
+		"
+		"func f = (Line l) { l.show() }
+		"pub func main = (Init init) {
+		"	var doc = \"name other\".to_string() + init.args.length.to_string()
+		"	if doc.length >= 4 {
+		"		var line = Line(doc.slice(0, 4))
+		"		doc = \"z\" + doc
+		"line.show()
+		"	}
+		"}",
+		"borrow_invalidated_mutation",
+		23,
+	)
+}
+
+// it can't be passed, or called on, once its source has changed
+pub func test_it_can_t_be_passed_or_called_on_once_its_source_has_changed_3 = (ref Tester t) {
+	t.expect_error(
+		"import System
+		"
+		"struct Line {
+		"	var view string text
+		"	var hits = 0
+		"
+		"	func show = (self) {
+		"		Console.write(\"\\{self.text.to_string()}/\\{self.hits} \")
+		"	}
+		"
+		"	func measure = (self, ref string s, out int) {
+		"		s = \"changed\" + s
+		"		return self.text.length
+		"	}
+		"}
+		"
+		"func f = (Line l) { l.show() }
+		"pub func main = (Init init) {
+		"	var doc = \"name other\".to_string() + init.args.length.to_string()
+		"	if doc.length >= 4 {
+		"		var line = Line(doc.slice(0, 4))
+		"		for i of 0..3 {
+		"f(line)
+		"doc = \"z\" + doc
+		"}
+		"	}
+		"}",
+		"borrow_invalidated_mutation",
+		23,
+	)
+}
+
+// it can't be passed, or called on, once its source has changed
+pub func test_it_can_t_be_passed_or_called_on_once_its_source_has_changed_4 = (ref Tester t) {
+	t.expect_error(
+		"import System
+		"
+		"struct Line {
+		"	var view string text
+		"	var hits = 0
+		"
+		"	func show = (self) {
+		"		Console.write(\"\\{self.text.to_string()}/\\{self.hits} \")
+		"	}
+		"
+		"	func measure = (self, ref string s, out int) {
+		"		s = \"changed\" + s
+		"		return self.text.length
+		"	}
+		"}
+		"
+		"func f = (Line l) { l.show() }
+		"pub func main = (Init init) {
+		"	var doc = \"name other\".to_string() + init.args.length.to_string()
+		"	if doc.length >= 4 {
+		"		var line = Line(doc.slice(0, 4))
+		"		for i of 0..3 {
+		"line.show()
+		"doc = \"z\" + doc
+		"}
+		"	}
+		"}",
+		"borrow_invalidated_mutation",
+		23,
+	)
+}
+
+pub func test_a_closure_can_t_capture_it = (ref Tester t) {
+	t.expect_error(
+		"import System
+		"
+		"struct Line {
+		"	var view string text
+		"	var hits = 0
+		"
+		"	func show = (self) {
+		"		Console.write(\"\\{self.text.to_string()}/\\{self.hits} \")
+		"	}
+		"
+		"	func measure = (self, ref string s, out int) {
+		"		s = \"changed\" + s
+		"		return self.text.length
+		"	}
+		"}
+		"
+		"
+		"pub func main = (Init init) {
+		"	var doc = \"name other\".to_string() + init.args.length.to_string()
+		"	if doc.length >= 4 {
+		"		var line = Line(doc.slice(0, 4))
+		"		var func () f = func () {
+		"line.show()
+		"}
+		"f()
+		"	}
+		"}",
+		"cannot_capture_closure",
+		22,
+	)
+}
+
+pub func test_a_method_can_t_store_one_in_its_struct = (ref Tester t) {
+	t.expect_error(
+		"import System
+		"
+		"struct Line {
+		"	var view string text
+		"	var hits = 0
+		"
+		"	func show = (self) {
+		"		Console.write(\"\\{self.text.to_string()}/\\{self.hits} \")
+		"	}
+		"
+		"	func measure = (self, ref string s, out int) {
+		"		s = \"changed\" + s
+		"		return self.text.length
+		"	}
+		"}
+		"
+		"struct Keep {
+		"	var view string text
+		"	func put = (ref self, string v) {
+		"		if v.length >= 2 {
+		"self.text = v.slice(0, 2)
+		"}
+		"	}
+		"}
+		"pub func main = (Init init) {
+		"	var doc = \"name other\".to_string() + init.args.length.to_string()
+		"	if doc.length >= 4 {
+		"		var line = Line(doc.slice(0, 4))
+		"
+		"	}
+		"}",
+		"borrow_escapes_scope_use",
+		21,
+	)
+}
+
+// a constructor can store its view parameters, but nothing of its own
+pub func test_a_constructor_can_store_its_view_parameters_but_nothing_of_its = (ref Tester t) {
+	t.expect_error(
+		"import System
+		"
+		"struct Line {
+		"	var view string text
+		"	var hits = 0
+		"
+		"	func show = (self) {
+		"		Console.write(\"\\{self.text.to_string()}/\\{self.hits} \")
+		"	}
+		"
+		"	func measure = (self, ref string s, out int) {
+		"		s = \"changed\" + s
+		"		return self.text.length
+		"	}
+		"}
+		"
+		"struct Keep {
+		"	var view string text = \"none\"
+		"	func #init = (ref self, string v) {
+		"		if v.length >= 2 {
+		"self.text = v.slice(0, 2)
+		"}
+		"	}
+		"}
+		"pub func main = (Init init) {
+		"	var doc = \"name other\".to_string() + init.args.length.to_string()
+		"	if doc.length >= 4 {
+		"		var line = Line(doc.slice(0, 4))
+		"
+		"	}
+		"}",
+		"borrow_escapes_scope_use",
+		21,
+	)
+}
+
+// a constructor can store its view parameters, but nothing of its own
+pub func test_a_constructor_can_store_its_view_parameters_but_nothing_of_its_2 = (ref Tester t) {
+	t.expect_error(
+		"import System
+		"
+		"struct Line {
+		"	var view string text
+		"	var hits = 0
+		"
+		"	func show = (self) {
+		"		Console.write(\"\\{self.text.to_string()}/\\{self.hits} \")
+		"	}
+		"
+		"	func measure = (self, ref string s, out int) {
+		"		s = \"changed\" + s
+		"		return self.text.length
+		"	}
+		"}
+		"
+		"struct Keep {
+		"	var view string text = \"none\"
+		"	func #init = (ref self, view string v) {
+		"		var own = v + \"x\"
+		"if own.length >= 2 {
+		"self.text = own.slice(0, 2)
+		"}
+		"	}
+		"}
+		"pub func main = (Init init) {
+		"	var doc = \"name other\".to_string() + init.args.length.to_string()
+		"	if doc.length >= 4 {
+		"		var line = Line(doc.slice(0, 4))
+		"
+		"	}
+		"}",
+		"borrow_escapes_scope_use",
+		22,
+	)
+}
+
+pub func test_earlier_views_stay_good_while_it_moves_on_and_after_it_is_gone = (ref Tester t) {
+	struct Split {
+		var view string text
+		var at = 0
+		var done = false
+
+		func next = (ref self {}, out view string) {
+			const start = self.at
+			var end = self.text.index_of_from(",", start)
+			if end < 0 {
+				end = self.text.length
+				self.done = true
+			}
+			self.at = end + 1
+			if start >= 0 && start <= self.text.length && end >= start && end <= self.text.length {
+				return self.text.slice(start, end)
+			}
+			return ""
+		}
+	}
+
+	var csv = "ann,3,blue".copy()
+	var view string last = ""
+	if csv.length > 0 {
+		var fields = Split(csv)
+		view name = fields.next()
+		view count = fields.next()
+		last = fields.next()
+		Console.write("\{name.to_string()} \{count.to_string()} \{fields.done} ")
+	}
+	Console.write(last.to_string())
+	t.expect_output("ann 3 true blue")
+}
+
+pub func test_changing_the_text_ends_them_whichever_call_they_came_from = (ref Tester t) {
+	t.expect_error(
+		"import System
+		"
+		"struct Line {
+		"	var view string text
+		"	var hits = 0
+		"
+		"	func show = (self) {
+		"		Console.write(\"\\{self.text.to_string()}/\\{self.hits} \")
+		"	}
+		"
+		"	func measure = (self, ref string s, out int) {
+		"		s = \"changed\" + s
+		"		return self.text.length
+		"	}
+		"}
+		"
+		"
+		"struct Split {
+		"	var view string text
+		"	var at = 0
+		"	var done = false
+		"
+		"	func next = (ref self {}, out view string) {
+		"		const start = self.at
+		"		var end = self.text.index_of_from(\",\", start)
+		"		if end < 0 {
+		"			end = self.text.length
+		"			self.done = true
+		"		}
+		"		self.at = end + 1
+		"		if start >= 0 && start <= self.text.length && end >= start && end <= self.text.length {
+		"			return self.text.slice(start, end)
+		"		}
+		"		return \"\"
+		"	}
+		"}
+		"
+		"pub func main = (Init init) {
+		"	var doc = \"name other\".to_string() + init.args.length.to_string()
+		"	if doc.length >= 4 {
+		"		var line = Line(doc.slice(0, 4))
+		"		var fields = Split(doc)
+		"view first = fields.next()
+		"view second = fields.next()
+		"doc = \"z\" + doc
+		"Console.write(\"\\{first.length} \\{second.length}\")
+		"	}
+		"}",
+		"borrow_invalidated_mutation",
+		46,
+	)
+}
+
+pub func test_one_that_owns_memory_still_lends_its_own = (ref Tester t) {
+	t.expect_error(
+		"import System
+		"
+		"struct Line {
+		"	var view string text
+		"	var hits = 0
+		"
+		"	func show = (self) {
+		"		Console.write(\"\\{self.text.to_string()}/\\{self.hits} \")
+		"	}
+		"
+		"	func measure = (self, ref string s, out int) {
+		"		s = \"changed\" + s
+		"		return self.text.length
+		"	}
+		"}
+		"
+		"
+		"mv struct Reader {
+		"	var view string text
+		"	mv string buffer
+		"	func fill = (ref self) {
+		"		self.buffer = self.buffer + \"x\"
+		"	}
+		"	func all = (self, out view string) {
+		"		return self.buffer
+		"	}
+		"}
+		"
+		"pub func main = (Init init) {
+		"	var doc = \"name other\".to_string() + init.args.length.to_string()
+		"	if doc.length >= 4 {
+		"		var line = Line(doc.slice(0, 4))
+		"		var r = Reader(doc, \"abc\".copy())
+		"view all = r.all()
+		"r.fill()
+		"Console.write(\"\\{all.length}\")
+		"	}
+		"}",
+		"borrow_invalidated_mutation",
+		36,
+	)
+}
+
+pub func test_it_borrows_from_self_or_a_view_parameter = (ref Tester t) {
+	struct Line {
+		var view string text
+		var hits = 0
+
+		func show = (self) {
+			Console.write("\{self.text.to_string()}/\{self.hits} ")
+		}
+
+		func measure = (self, ref string s, out int) {
+			s = "changed" + s
+			return self.text.length
+		}
+	}
+
+	func cut = (view string text, int end, out Line) {
+		if end >= 0 && end <= text.length {
+			return Line(text.slice(0, end))
+		}
+		return Line("none")
+	}
+	mv struct Doc {
+		mv string text
+		func first = (self, out Line) => cut(self.text, 4)
+		func grow = (ref self) {
+			self.text = "q" + self.text
+		}
+	}
+
+	func pick = (bool first, view string a, view string b, out Line) {
+		return if first -> cut(a, 1) else -> cut(b, 2)
+	}
+	const doc = "name other".to_string()
+	const line = cut(doc, 4)
+	line.show()
+	const own = Doc(doc.copy())
+	const l = own.first()
+	l.show()
+	pick(true, "ab", doc).show()
+	pick(false, "ab", doc).show()
+	Console.write_line("\{cut(doc, 99).text.to_string()}")
+	t.expect_output("name/0 name/0 a/0 na/0 none\n")
+}
+
+pub func test_one_that_borrows_from_the_function_s_own_variables_is_an_error = (ref Tester t) {
+	t.expect_error(
+		"import System
+		"
+		"struct Line {
+		"	var view string text
+		"	var hits = 0
+		"
+		"	func show = (self) {
+		"		Console.write(\"\\{self.text.to_string()}/\\{self.hits} \")
+		"	}
+		"
+		"	func measure = (self, ref string s, out int) {
+		"		s = \"changed\" + s
+		"		return self.text.length
+		"	}
+		"}
+		"
+		"
+		"func cut = (view string text, int end, out Line) {
+		"	if end >= 0 && end <= text.length {
+		"		return Line(text.slice(0, end))
+		"	}
+		"	return Line(\"none\")
+		"}
+		"mv struct Doc {
+		"	mv string text
+		"	func first = (self, out Line) => cut(self.text, 4)
+		"	func grow = (ref self) {
+		"		self.text = \"q\" + self.text
+		"	}
+		"}
+		"
+		"func bad = (view string s, out Line) {
+		"var own = s + \"x\"
+		"return cut(own, 2)
+		"}
+		"pub func main = (Init init) {
+		"	var doc = \"name other\".to_string() + init.args.length.to_string()
+		"	if doc.length >= 4 {
+		"		var line = Line(doc.slice(0, 4))
+		"
+		"	}
+		"}",
+		"cannot_return_view",
+		34,
+	)
+}
+
+// one that borrows from the function's own variables is an error
+pub func test_one_that_borrows_from_the_function_s_own_variables_is_an_error_2 = (ref Tester t) {
+	t.expect_error(
+		"import System
+		"
+		"struct Line {
+		"	var view string text
+		"	var hits = 0
+		"
+		"	func show = (self) {
+		"		Console.write(\"\\{self.text.to_string()}/\\{self.hits} \")
+		"	}
+		"
+		"	func measure = (self, ref string s, out int) {
+		"		s = \"changed\" + s
+		"		return self.text.length
+		"	}
+		"}
+		"
+		"
+		"func cut = (view string text, int end, out Line) {
+		"	if end >= 0 && end <= text.length {
+		"		return Line(text.slice(0, end))
+		"	}
+		"	return Line(\"none\")
+		"}
+		"mv struct Doc {
+		"	mv string text
+		"	func first = (self, out Line) => cut(self.text, 4)
+		"	func grow = (ref self) {
+		"		self.text = \"q\" + self.text
+		"	}
+		"}
+		"
+		"func bad = (view string s, out Line) {
+		"var own = s + \"x\"
+		"const l = cut(own, 2)
+		"return l
+		"}
+		"pub func main = (Init init) {
+		"	var doc = \"name other\".to_string() + init.args.length.to_string()
+		"	if doc.length >= 4 {
+		"		var line = Line(doc.slice(0, 4))
+		"
+		"	}
+		"}",
+		"cannot_return_view",
+		35,
+	)
+}
+
+// one that borrows from the function's own variables is an error
+pub func test_one_that_borrows_from_the_function_s_own_variables_is_an_error_3 = (ref Tester t) {
+	t.expect_error(
+		"import System
+		"
+		"struct Line {
+		"	var view string text
+		"	var hits = 0
+		"
+		"	func show = (self) {
+		"		Console.write(\"\\{self.text.to_string()}/\\{self.hits} \")
+		"	}
+		"
+		"	func measure = (self, ref string s, out int) {
+		"		s = \"changed\" + s
+		"		return self.text.length
+		"	}
+		"}
+		"
+		"
+		"func cut = (view string text, int end, out Line) {
+		"	if end >= 0 && end <= text.length {
+		"		return Line(text.slice(0, end))
+		"	}
+		"	return Line(\"none\")
+		"}
+		"mv struct Doc {
+		"	mv string text
+		"	func first = (self, out Line) => cut(self.text, 4)
+		"	func grow = (ref self) {
+		"		self.text = \"q\" + self.text
+		"	}
+		"}
+		"
+		"func bad = (view string s, out Line) {
+		"const own = Doc(s.to_string())
+		"return own.first()
+		"}
+		"pub func main = (Init init) {
+		"	var doc = \"name other\".to_string() + init.args.length.to_string()
+		"	if doc.length >= 4 {
+		"		var line = Line(doc.slice(0, 4))
+		"
+		"	}
+		"}",
+		"cannot_return_view",
+		34,
+	)
+}
+
+// one that borrows from the function's own variables is an error
+pub func test_one_that_borrows_from_the_function_s_own_variables_is_an_error_4 = (ref Tester t) {
+	t.expect_error(
+		"import System
+		"
+		"struct Line {
+		"	var view string text
+		"	var hits = 0
+		"
+		"	func show = (self) {
+		"		Console.write(\"\\{self.text.to_string()}/\\{self.hits} \")
+		"	}
+		"
+		"	func measure = (self, ref string s, out int) {
+		"		s = \"changed\" + s
+		"		return self.text.length
+		"	}
+		"}
+		"
+		"
+		"func cut = (view string text, int end, out Line) {
+		"	if end >= 0 && end <= text.length {
+		"		return Line(text.slice(0, end))
+		"	}
+		"	return Line(\"none\")
+		"}
+		"mv struct Doc {
+		"	mv string text
+		"	func first = (self, out Line) => cut(self.text, 4)
+		"	func grow = (ref self) {
+		"		self.text = \"q\" + self.text
+		"	}
+		"}
+		"
+		"func bad = (view string s, out Line) {
+		"var own = s + \"x\"
+		"return if s.length > 3 -> cut(s, 1) else -> cut(own, 1)
+		"}
+		"pub func main = (Init init) {
+		"	var doc = \"name other\".to_string() + init.args.length.to_string()
+		"	if doc.length >= 4 {
+		"		var line = Line(doc.slice(0, 4))
+		"
+		"	}
+		"}",
+		"cannot_return_view",
+		34,
+	)
+}
+
+pub func test_the_caller_s_result_borrows_from_what_it_passed = (ref Tester t) {
+	t.expect_error(
+		"import System
+		"
+		"struct Line {
+		"	var view string text
+		"	var hits = 0
+		"
+		"	func show = (self) {
+		"		Console.write(\"\\{self.text.to_string()}/\\{self.hits} \")
+		"	}
+		"
+		"	func measure = (self, ref string s, out int) {
+		"		s = \"changed\" + s
+		"		return self.text.length
+		"	}
+		"}
+		"
+		"
+		"func cut = (view string text, int end, out Line) {
+		"	if end >= 0 && end <= text.length {
+		"		return Line(text.slice(0, end))
+		"	}
+		"	return Line(\"none\")
+		"}
+		"mv struct Doc {
+		"	mv string text
+		"	func first = (self, out Line) => cut(self.text, 4)
+		"	func grow = (ref self) {
+		"		self.text = \"q\" + self.text
+		"	}
+		"}
+		"
+		"pub func main = (Init init) {
+		"	var doc = \"name other\".to_string() + init.args.length.to_string()
+		"	if doc.length >= 4 {
+		"		var line = Line(doc.slice(0, 4))
+		"		const l = cut(doc, 2)
+		"doc = \"q\" + doc
+		"l.show()
+		"	}
+		"}",
+		"borrow_invalidated_mutation",
+		38,
+	)
+}
+
+// the caller's result borrows from what it passed
+pub func test_the_caller_s_result_borrows_from_what_it_passed_2 = (ref Tester t) {
+	t.expect_error(
+		"import System
+		"
+		"struct Line {
+		"	var view string text
+		"	var hits = 0
+		"
+		"	func show = (self) {
+		"		Console.write(\"\\{self.text.to_string()}/\\{self.hits} \")
+		"	}
+		"
+		"	func measure = (self, ref string s, out int) {
+		"		s = \"changed\" + s
+		"		return self.text.length
+		"	}
+		"}
+		"
+		"
+		"func cut = (view string text, int end, out Line) {
+		"	if end >= 0 && end <= text.length {
+		"		return Line(text.slice(0, end))
+		"	}
+		"	return Line(\"none\")
+		"}
+		"mv struct Doc {
+		"	mv string text
+		"	func first = (self, out Line) => cut(self.text, 4)
+		"	func grow = (ref self) {
+		"		self.text = \"q\" + self.text
+		"	}
+		"}
+		"
+		"pub func main = (Init init) {
+		"	var doc = \"name other\".to_string() + init.args.length.to_string()
+		"	if doc.length >= 4 {
+		"		var line = Line(doc.slice(0, 4))
+		"		view t = cut(doc, 2).text
+		"doc = \"q\" + doc
+		"Console.write(t.to_string())
+		"	}
+		"}",
+		"borrow_invalidated_mutation",
+		38,
+	)
+}
+
+// the caller's result borrows from what it passed
+pub func test_the_caller_s_result_borrows_from_what_it_passed_3 = (ref Tester t) {
+	t.expect_error(
+		"import System
+		"
+		"struct Line {
+		"	var view string text
+		"	var hits = 0
+		"
+		"	func show = (self) {
+		"		Console.write(\"\\{self.text.to_string()}/\\{self.hits} \")
+		"	}
+		"
+		"	func measure = (self, ref string s, out int) {
+		"		s = \"changed\" + s
+		"		return self.text.length
+		"	}
+		"}
+		"
+		"
+		"func cut = (view string text, int end, out Line) {
+		"	if end >= 0 && end <= text.length {
+		"		return Line(text.slice(0, end))
+		"	}
+		"	return Line(\"none\")
+		"}
+		"mv struct Doc {
+		"	mv string text
+		"	func first = (self, out Line) => cut(self.text, 4)
+		"	func grow = (ref self) {
+		"		self.text = \"q\" + self.text
+		"	}
+		"}
+		"
+		"pub func main = (Init init) {
+		"	var doc = \"name other\".to_string() + init.args.length.to_string()
+		"	if doc.length >= 4 {
+		"		var line = Line(doc.slice(0, 4))
+		"		var d = Doc(doc.copy())
+		"const l = d.first()
+		"d.grow()
+		"l.show()
+		"	}
+		"}",
+		"borrow_invalidated_mutation",
+		39,
+	)
+}
+
+// the caller's result borrows from what it passed
+pub func test_the_caller_s_result_borrows_from_what_it_passed_4 = (ref Tester t) {
+	t.expect_error(
+		"import System
+		"
+		"struct Line {
+		"	var view string text
+		"	var hits = 0
+		"
+		"	func show = (self) {
+		"		Console.write(\"\\{self.text.to_string()}/\\{self.hits} \")
+		"	}
+		"
+		"	func measure = (self, ref string s, out int) {
+		"		s = \"changed\" + s
+		"		return self.text.length
+		"	}
+		"}
+		"
+		"
+		"func cut = (view string text, int end, out Line) {
+		"	if end >= 0 && end <= text.length {
+		"		return Line(text.slice(0, end))
+		"	}
+		"	return Line(\"none\")
+		"}
+		"mv struct Doc {
+		"	mv string text
+		"	func first = (self, out Line) => cut(self.text, 4)
+		"	func grow = (ref self) {
+		"		self.text = \"q\" + self.text
+		"	}
+		"}
+		"
+		"pub func main = (Init init) {
+		"	var doc = \"name other\".to_string() + init.args.length.to_string()
+		"	if doc.length >= 4 {
+		"		var line = Line(doc.slice(0, 4))
+		"		{
+		"const own = doc + \"x\"
+		"line = cut(own, 2)
+		"}
+		"line.show()
+		"	}
+		"}",
+		"borrow_invalidated_mutation",
+		40,
+	)
+}

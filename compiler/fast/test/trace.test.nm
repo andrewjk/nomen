@@ -1,0 +1,91 @@
+import System
+import System::Test
+
+pub func test_assignment_arity_mismatch = (ref Tester tester) {
+	trait Speaker {
+		func say = (self, out string)
+
+		func twice = (self, out string) {
+			return self.say() + self.say()
+		}
+	}
+
+	struct Dog: Speaker {
+		pub func say = (self, out string) => "woof"
+	}
+
+	struct Counter {
+		pub var int n
+
+		pub func #init = (ref self, int start) {
+			self.n = start
+		}
+
+		pub func get = (self, out int) => self.n
+	}
+
+	func fib = (int n, out int) {
+		if n < 2 {
+			return n
+		}
+		return fib(n - 1) + fib(n - 2)
+	}
+
+	func repeat = (int n, out string) {
+		var s = ""
+		for i of 0 .. n {
+			s = "\{s}ab"
+		}
+		return s
+	}
+
+	func wait = (int n, out int) {
+		Time.sleep_ms(60)
+		return fib(n)
+	}
+
+	func many = (
+		int a,
+		int b,
+		int c,
+		int d,
+		int e,
+		int f,
+		int g,
+		int h,
+		int i,
+		float x,
+		out float
+	) {
+		return (a + b + c + d + e + f + g + h + i) as float * x
+	}
+
+	func half = (int n, out int?) {
+		if n % 2 == 1 {
+			return null
+		}
+		return n / 2
+	}
+
+	func in_background = (out int) {
+		var total = 0
+		async {
+			var a = Coroutine(wait(3)).start()
+			var b = Coroutine(wait(4)).start()
+			var t = Thread(fib(5)).start()
+			total = (a.result() !! 0) + (b.result() !! 0) + (t.result() !! 0)
+		}
+		return total
+	}
+
+	func main = () {
+		const d = Dog()
+		const c = Counter(4)
+		Console.write_line("\{fib(10)} \{c.get()} \{d.twice()}")
+		Console.write_line(repeat(5))
+		Console.write_line("\{many(1, 2, 3, 4, 5, 6, 7, 8, 9, 0.5)} \{half(3) ?? 7} \{half(4) ?? 7}")
+		Console.write_line("\{in_background()}")
+	}
+	main()
+	tester.expect_output("55 4 woofwoof\nababababab\n22.5 7 2\n10\n")
+}

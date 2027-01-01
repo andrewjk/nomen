@@ -1,0 +1,37 @@
+import System
+import System::Test
+
+enum Color {
+	case red
+	case green
+}
+func pick = (int n, out Color) { return if n > 1 -> Color.green else -> Color.red }
+func text = (int n, mv out string) { return "t\{n}" }
+func one = (int n, out int) { return n }
+var b = 3
+var eq = 4
+var lsl = one(5)
+var ret = "r"
+var add = text(2)
+var int? mov = null
+var ldr = pick(2)
+const cmp = one(6)
+const sub = 7
+func bump = () {
+	b += 1
+	eq += b
+	lsl = lsl << 1
+	ret = ret + "x"
+	mov = (mov ?? 0) + 1
+}
+func program = () {
+	for i of 0..3 { bump() }
+	if b > eq { Console.write("no") }
+	Console.write("\{b} \{eq} \{lsl} \{ret} \{add} \{mov ?? -1} \{ldr == Color.green} \{cmp} \{sub}")
+}
+
+// Alone: only file-scope names reach the assembly.
+pub func test_globals_named_like_aarch64_instructions = (ref Tester tester) {
+	tester.expect_output("6 19 40 rxxx t2 3 true 6 7")
+	program()
+}

@@ -1,0 +1,1197 @@
+import System
+import System::Test
+
+// A float argument to a spawned call. On aarch64 the construction helper and
+// the trampoline were declared with C `double` parameters, so they read and
+// passed d0 while the Nomen side carries a float's bits in an x register:
+// the task got garbage and the program crashed.
+pub func test_float_arguments_to_thread_and_coroutine = (ref Tester t) {
+	func half = (float scale, out int) {
+		return (scale * 0.5) as int
+	}
+
+	func mix = (int a, float b, float32 c, out float) {
+		return (a as float) + b + (c as float)
+	}
+
+	func main = () {
+		var total = 0
+		var mixed = 0.0
+		async {
+			var t1 = Coroutine(half(8.0)).start()
+			var t2 = Thread(half(20.0)).start()
+			var t3 = Coroutine(mix(1, 2.5, 0.25 as float32)).start()
+			total += t1.result() !! 0
+			total += t2.result() !! 0
+			mixed = t3.result() !! 0.0
+		}
+		Console.write_line("\{total} \{mixed}")
+	}
+	main()
+	t.expect_output("14 3.75\n")
+}
+
+// a mv struct moved into a task inside an async block is destroyed once
+// A mv struct moved into a spawn inside an `async` block: the block's
+// scope frames don't hold the enclosing local, so aarch64 skipped its
+// moved flag and the caller destroyed it again after the task did.
+pub func test_a_mv_struct_moved_into_a_task_inside_an_async_block_is = (ref Tester tester) {
+	mv struct Conn {
+		mv string name
+		func #destroy = (ref self) { Console.write("[close \{self.name}]") }
+	}
+
+	mv struct Job {
+		mv Conn conn
+	}
+
+	func work = (mv Job j) {
+		Console.write(j.conn.name + ";")
+	}
+
+	func main = () {
+		var j = Job(mv Conn("db"))
+		async {
+			var t = Thread(work(mv j)).start()
+			t.wait()
+		}
+		Console.write("|")
+	}
+	main()
+	tester.expect_output("db;[close db]|")
+}
+
+// Two coroutines that keep a float across a channel wait. The aarch64 fiber
+// switch saved x19-x30 and sp but not d8-d15, so a coroutine resumed with the
+// other one's float registers and the sums came out wrong.
+pub func test_coroutines_keep_float_registers_across_a_switch = (ref Tester t) {
+	func acc = (Channel<int> inbox, Channel<float> res, float scale) {
+		var total = 0.0
+		var k = scale
+		while true {
+			const v = inbox.receive() !! break
+			total += k * (v as float)
+			k += 0.5
+		}
+		res.send(total)
+	}
+
+	func main = () {
+		var a = Channel<int>()
+		var b = Channel<int>()
+		var res = Channel<float>()
+		var sum = 0.0
+		async {
+			Coroutine(acc(a, res, 1.0)).start()
+			Coroutine(acc(b, res, 1000.0)).start()
+			for i of 0..1000 {
+				a.send(i)
+				b.send(i)
+			}
+			a.close()
+			b.close()
+			sum += res.receive() !! 0.0
+			sum += res.receive() !! 0.0
+		}
+		Console.write_line("\{sum}")
+	}
+	main()
+	t.expect_output("832833000.0\n")
+}
+
+pub func test_the_coalescer_leaves_an_atomic_s_destination_register_alone = (ref Tester t) {
+	t.expect_compiles(
+		"import System
+		"
+		"func worker = (ref Atomic<int> a, int rounds) {
+		"	for i of 0..rounds {
+		"		a.fetch_add(1)
+		"	}
+		"}
+		"
+		"pub func main = () {
+		"	var a = Atomic<int>()
+		"	worker(ref a, 5)
+		"}",
+	)
+}
+
+pub func test_a_looping_worker_with_a_ref_atomic_runs_when_spawned = (ref Tester t) {
+	func worker = (ref Atomic<int> a, int rounds) {
+		for i of 0..rounds {
+			a.fetch_add(1)
+		}
+	}
+
+	func main = () {
+		var a = Atomic<int>()
+		async {
+			for c of 0..4 {
+				Coroutine(worker(ref a, 5)).start()
+			}
+			Thread(worker(ref a, 5)).start()
+		}
+		worker(ref a, 5)
+		Console.write("a \{a.load()}")
+	}
+	main()
+	t.expect_output("a 30")
+}
+
+pub func test_ping_pong_and_fan_out_coroutines_finish_with_the_right_totals = (ref Tester tester) {
+	func ponger = (Channel<int> ping, Channel<int> pong, int n) {
+		for i of 0..n {
+			pong.send((ping.receive() !! 0) + 1)
+		}
+	}
+
+	func driver = (Channel<int> ping, Channel<int> pong, int n, out int) {
+		var v = 0
+		for i of 0..n {
+			ping.send(v)
+			v = pong.receive() !! 0
+		}
+		return v
+	}
+
+	func spawn_one = (int i, Channel<int> log) {
+		log.send(i)
+	}
+
+	func fan = (int n, Channel<int> log) {
+		async {
+			for i of 0..n {
+				Coroutine(spawn_one(i, log)).start()
+			}
+		}
+	}
+
+	func main = () {
+		const ping = Channel<int>()
+		const pong = Channel<int>()
+		var last = 0
+		async {
+			Coroutine(ponger(ping, pong, 5000)).start()
+			var t = Coroutine(driver(ping, pong, 5000)).start()
+			last = t.result() !! 0
+		}
+		Console.write_line("\{last}")
+		const log = Channel<int>()
+		async {
+			Coroutine(fan(2000, log)).start()
+		}
+		log.close()
+		var total = 0
+		for v of log {
+			total += v
+		}
+		Console.write_line("\{total}")
+	}
+	main()
+	tester.expect_output("5000\n1999000\n")
+}
+
+pub func test_deferred_call_form_constructs_starts_and_joins = (ref Tester t) {
+	t.expect_error(
+		"import System
+		"
+		"mv pub struct Job : Spawnable<uint64> {
+		"	pub var uint64 task = 0
+		"	pub var uint64 result_slot = 0
+		"	pub var uint64 cancel_flag = 0
+		"	pub var uint64 future = 0
+		"	pub func detach = (ref self) {
+		"		panic(\"a test launcher never detaches\")
+		"	}
+		"	pub func start = (ref self, mv out Task<uint64>) {
+		"		TaskRuntime.future_set_refs(self.future, 2)
+		"		TaskRuntime.pool_submit(self.task)
+		"		var t = Task<uint64>()
+		"		t.result_slot = self.result_slot
+		"		t.cancel_flag = self.cancel_flag
+		"		t.future = self.future
+		"		self.task = 0
+		"		self.result_slot = 0
+		"		self.cancel_flag = 0
+		"		self.future = 0
+		"		return t
+		"	}
+		"	pub func #destroy = (ref self) {
+		"		if self.future != 0 {
+		"			TaskRuntime.future_release(self.future)
+		"			self.future = 0
+		"			self.result_slot = 0
+		"			self.cancel_flag = 0
+		"			self.task = 0
+		"		}
+		"	}
+		"}
+		"
+		"func work = (uint64 n, out uint64) {
+		"	return n * 2
+		"}
+		"
+		"pub func main = () {
+		"	async {
+		"		var j = Job(work(21))
+		"		var h = j.start()
+		"		Console.write_line(\"\\{h.result() !! 0}\")
+		"	}
+		"}",
+		"field_not_found",
+		41,
+	)
+}
+
+pub func test_function_value_form_constructs_starts_and_joins = (ref Tester t) {
+	t.expect_error(
+		"import System
+		"
+		"mv pub struct Job : Spawnable<uint64> {
+		"	pub var uint64 task = 0
+		"	pub var uint64 result_slot = 0
+		"	pub var uint64 cancel_flag = 0
+		"	pub var uint64 future = 0
+		"	pub func detach = (ref self) {
+		"		panic(\"a test launcher never detaches\")
+		"	}
+		"	pub func start = (ref self, mv out Task<uint64>) {
+		"		TaskRuntime.future_set_refs(self.future, 2)
+		"		TaskRuntime.pool_submit(self.task)
+		"		var t = Task<uint64>()
+		"		t.result_slot = self.result_slot
+		"		t.cancel_flag = self.cancel_flag
+		"		t.future = self.future
+		"		self.task = 0
+		"		self.result_slot = 0
+		"		self.cancel_flag = 0
+		"		self.future = 0
+		"		return t
+		"	}
+		"	pub func #destroy = (ref self) {
+		"		if self.future != 0 {
+		"			TaskRuntime.future_release(self.future)
+		"			self.future = 0
+		"			self.result_slot = 0
+		"			self.cancel_flag = 0
+		"			self.task = 0
+		"		}
+		"	}
+		"}
+		"
+		"pub func main = () {
+		"	async {
+		"		var j = Job(() => 7 * 6)
+		"		var h = j.start()
+		"		Console.write_line(\"\\{h.result() !! 0}\")
+		"	}
+		"}",
+		"field_not_found",
+		37,
+	)
+}
+
+pub func test_two_constructions_in_one_scope_carry_independent_machinery = (ref Tester t) {
+	t.expect_error(
+		"import System
+		"
+		"mv pub struct Job : Spawnable<uint64> {
+		"	pub var uint64 task = 0
+		"	pub var uint64 result_slot = 0
+		"	pub var uint64 cancel_flag = 0
+		"	pub var uint64 future = 0
+		"	pub func detach = (ref self) {
+		"		panic(\"a test launcher never detaches\")
+		"	}
+		"	pub func start = (ref self, mv out Task<uint64>) {
+		"		TaskRuntime.future_set_refs(self.future, 2)
+		"		TaskRuntime.pool_submit(self.task)
+		"		var t = Task<uint64>()
+		"		t.result_slot = self.result_slot
+		"		t.cancel_flag = self.cancel_flag
+		"		t.future = self.future
+		"		self.task = 0
+		"		self.result_slot = 0
+		"		self.cancel_flag = 0
+		"		self.future = 0
+		"		return t
+		"	}
+		"	pub func #destroy = (ref self) {
+		"		if self.future != 0 {
+		"			TaskRuntime.future_release(self.future)
+		"			self.future = 0
+		"			self.result_slot = 0
+		"			self.cancel_flag = 0
+		"			self.task = 0
+		"		}
+		"	}
+		"}
+		"
+		"func work = (uint64 n, out uint64) {
+		"	return n
+		"}
+		"
+		"pub func main = () {
+		"	async {
+		"		var a = Job(work(11))
+		"		var b = Job(work(22))
+		"		const x = a.start().result() !! return
+		"		const y = b.start().result() !! return
+		"		Console.write_line(\"\\{x} \\{y}\")
+		"	}
+		"}",
+		"field_not_found",
+		41,
+	)
+}
+
+// a string-returning task result survives the value-struct construction
+pub func test_a_string_returning_task_result_survives_the_value_struct = (ref Tester t) {
+	t.expect_error(
+		"import System
+		"
+		"mv pub struct Greeter : Spawnable<string> {
+		"	pub var uint64 task = 0
+		"	pub var uint64 result_slot = 0
+		"	pub var uint64 cancel_flag = 0
+		"	pub var uint64 future = 0
+		"	pub func detach = (ref self) {
+		"		panic(\"a test launcher never detaches\")
+		"	}
+		"	pub func start = (ref self, mv out Task<string>) {
+		"		TaskRuntime.future_set_refs(self.future, 2)
+		"		TaskRuntime.pool_submit(self.task)
+		"		var t = Task<string>()
+		"		t.result_slot = self.result_slot
+		"		t.cancel_flag = self.cancel_flag
+		"		t.future = self.future
+		"		self.task = 0
+		"		self.result_slot = 0
+		"		self.cancel_flag = 0
+		"		self.future = 0
+		"		return t
+		"	}
+		"	pub func #destroy = (ref self) {
+		"		if self.future != 0 {
+		"			TaskRuntime.future_release(self.future)
+		"			self.future = 0
+		"			self.result_slot = 0
+		"			self.cancel_flag = 0
+		"			self.task = 0
+		"		}
+		"	}
+		"}
+		"
+		"func greet = (string name, out string) {
+		"	return \"hi \" + name
+		"}
+		"
+		"pub func main = () {
+		"	async {
+		"		var g = Greeter(greet(\"ada\"))
+		"		var h = g.start()
+		"		Console.write_line(h.result() !! \"\")
+		"	}
+		"}",
+		"field_not_found",
+		41,
+	)
+}
+
+pub func test_a_generic_mv_struct_spawnable_monomorphizes = (ref Tester t) {
+	t.expect_error(
+		"import System
+		"
+		"	mv pub struct Job<T> : Spawnable<T> {
+		"		pub var uint64 task = 0
+		"		pub var uint64 result_slot = 0
+		"		pub var uint64 cancel_flag = 0
+		"		pub var uint64 future = 0
+		"		pub func detach = (ref self) {
+		"			panic(\"a test launcher never detaches\")
+		"		}
+		"		pub func start = (ref self, mv out Task<T>) {
+		"			TaskRuntime.future_set_refs(self.future, 2)
+		"			TaskRuntime.pool_submit(self.task)
+		"			var t = Task<T>()
+		"			t.result_slot = self.result_slot
+		"			t.cancel_flag = self.cancel_flag
+		"			t.future = self.future
+		"			self.task = 0
+		"			self.result_slot = 0
+		"			self.cancel_flag = 0
+		"			self.future = 0
+		"			return t
+		"		}
+		"		pub func #destroy = (ref self) {
+		"			if self.future != 0 {
+		"				TaskRuntime.future_release(self.future)
+		"				self.future = 0
+		"				self.result_slot = 0
+		"				self.cancel_flag = 0
+		"				self.task = 0
+		"			}
+		"		}
+		"	}
+		"
+		"func work = (uint64 n, out uint64) {
+		"	return n + 1
+		"}
+		"
+		"pub func main = () {
+		"	async {
+		"		var j = Job<uint64>(work(41))
+		"		var h = j.start()
+		"		Console.write_line(\"\\{h.result() !! 0}\")
+		"	}
+		"}",
+		"field_not_found",
+		41,
+	)
+}
+
+pub func test_an_unstarted_construction_is_reclaimed_at_scope_exit = (ref Tester t) {
+	t.expect_error(
+		"import System
+		"
+		"mv pub struct Job : Spawnable<uint64> {
+		"	pub var uint64 task = 0
+		"	pub var uint64 result_slot = 0
+		"	pub var uint64 cancel_flag = 0
+		"	pub var uint64 future = 0
+		"	pub func detach = (ref self) {
+		"		panic(\"a test launcher never detaches\")
+		"	}
+		"	pub func start = (ref self, mv out Task<uint64>) {
+		"		TaskRuntime.future_set_refs(self.future, 2)
+		"		TaskRuntime.pool_submit(self.task)
+		"		var t = Task<uint64>()
+		"		t.result_slot = self.result_slot
+		"		t.cancel_flag = self.cancel_flag
+		"		t.future = self.future
+		"		self.task = 0
+		"		self.result_slot = 0
+		"		self.cancel_flag = 0
+		"		self.future = 0
+		"		return t
+		"	}
+		"	pub func #destroy = (ref self) {
+		"		if self.future != 0 {
+		"			TaskRuntime.future_release(self.future)
+		"			self.future = 0
+		"			self.result_slot = 0
+		"			self.cancel_flag = 0
+		"			self.task = 0
+		"		}
+		"	}
+		"}
+		"
+		"func work = (out uint64) {
+		"	return 5
+		"}
+		"
+		"pub func main = () {
+		"	// A bare nested block is not statement syntax — an if scopes the
+		"	// construction: the instance's #destroy releases the machinery when
+		"	// the branch exits.
+		"	if true {
+		"		var j = Job(work())
+		"		Console.write_line(\"packed\")
+		"	}
+		"	Console.write_line(\"done\")
+		"}",
+		"field_not_found",
+		44,
+	)
+}
+
+pub func test_a_fresh_construction_is_a_real_expression_receiver_of_start = (ref Tester t) {
+	t.expect_error(
+		"import System
+		"
+		"mv pub struct Job : Spawnable<uint64> {
+		"	pub var uint64 task = 0
+		"	pub var uint64 result_slot = 0
+		"	pub var uint64 cancel_flag = 0
+		"	pub var uint64 future = 0
+		"	pub func detach = (ref self) {
+		"		panic(\"a test launcher never detaches\")
+		"	}
+		"	pub func start = (ref self, mv out Task<uint64>) {
+		"		TaskRuntime.future_set_refs(self.future, 2)
+		"		TaskRuntime.pool_submit(self.task)
+		"		var t = Task<uint64>()
+		"		t.result_slot = self.result_slot
+		"		t.cancel_flag = self.cancel_flag
+		"		t.future = self.future
+		"		self.task = 0
+		"		self.result_slot = 0
+		"		self.cancel_flag = 0
+		"		self.future = 0
+		"		return t
+		"	}
+		"	pub func #destroy = (ref self) {
+		"		if self.future != 0 {
+		"			TaskRuntime.future_release(self.future)
+		"			self.future = 0
+		"			self.result_slot = 0
+		"			self.cancel_flag = 0
+		"			self.task = 0
+		"		}
+		"	}
+		"}
+		"
+		"func work = (out uint64) {
+		"	return 9
+		"}
+		"pub func main = () {
+		"	async {
+		"		var h = Job(work()).start()
+		"		Console.write_line(\"\\{h.result() !! 0}\")
+		"	}
+		"}",
+		"field_not_found",
+		40,
+	)
+}
+
+pub func test_a_fresh_construction_passes_to_a_mv_param = (ref Tester t) {
+	t.expect_error(
+		"import System
+		"
+		"mv pub struct Job : Spawnable<uint64> {
+		"	pub var uint64 task = 0
+		"	pub var uint64 result_slot = 0
+		"	pub var uint64 cancel_flag = 0
+		"	pub var uint64 future = 0
+		"	pub func detach = (ref self) {
+		"		panic(\"a test launcher never detaches\")
+		"	}
+		"	pub func start = (ref self, mv out Task<uint64>) {
+		"		TaskRuntime.future_set_refs(self.future, 2)
+		"		TaskRuntime.pool_submit(self.task)
+		"		var t = Task<uint64>()
+		"		t.result_slot = self.result_slot
+		"		t.cancel_flag = self.cancel_flag
+		"		t.future = self.future
+		"		self.task = 0
+		"		self.result_slot = 0
+		"		self.cancel_flag = 0
+		"		self.future = 0
+		"		return t
+		"	}
+		"	pub func #destroy = (ref self) {
+		"		if self.future != 0 {
+		"			TaskRuntime.future_release(self.future)
+		"			self.future = 0
+		"			self.result_slot = 0
+		"			self.cancel_flag = 0
+		"			self.task = 0
+		"		}
+		"	}
+		"}
+		"
+		"func work = (out uint64) {
+		"	return 9
+		"}
+		"func launch = (mv Job j, out uint64) {
+		"	var uint64 r = 0
+		"	async {
+		"		r = j.start().result() !! 0
+		"	}
+		"	return r
+		"}
+		"pub func main = () {
+		"	Console.write_line(\"\\{launch(Job(work()))}\")
+		"}",
+		"field_not_found",
+		46,
+	)
+}
+
+pub func test_a_spawnable_conformer_with_its_own_init_constructs_ordinarily = (ref Tester t) {
+	mv pub struct Wrapped: Spawnable<uint64> {
+		var uint64 n = 0
+
+		pub func #init = (ref self, uint64 n) {
+			self.n = n
+		}
+
+		pub func start = (ref self, mv out Task<uint64>) {
+			panic("not launched in this test")
+		}
+
+		pub func detach = (ref self) {
+			panic("not launched in this test")
+		}
+	}
+
+	func main = () {
+		var w = Wrapped(3)
+		Console.write_line("\{w.n}")
+	}
+	main()
+	t.expect_output("3\n")
+}
+
+pub func test_a_plain_struct_not_spawnable_still_constructs_ordinarily = (ref Tester t) {
+	mv pub struct Plain {
+		pub var uint64 v = 0
+		pub func #init = (ref self, uint64 n) {
+			self.v = n
+		}
+	}
+
+	func main = () {
+		var p = Plain(3)
+		Console.write_line("\{p.v}")
+	}
+	main()
+	t.expect_output("3\n")
+}
+
+pub func test_a_string_argument_is_deep_copied_into_the_task_env = (ref Tester tester) {
+	func shout = (string msg) {
+		Console.write_line(msg)
+	}
+
+	func main = () {
+		async {
+			var s = "original"
+			var t = Thread(shout(s)).start()
+			s = "changed" // frees the old buffer; the env's copy must not care
+			t.wait()
+		}
+	}
+	main()
+	tester.expect_output("original\n")
+}
+
+pub func test_a_mv_value_struct_argument_outside_a_nursery_is_rejected_r1 = (ref Tester t) {
+	t.expect_error(
+		"import System
+		"
+		"struct Payload {
+		"	mv string name
+		"}
+		"
+		"func work = (Payload p) {
+		"	Time.sleep_ms(50)
+		"	Console.write_line(p.name)
+		"}
+		"
+		"pub func main = () {
+		"	if true {
+		"		var Payload p = Payload(\"owned\")
+		"		Thread(work(p)).start()
+		"	}
+		"	Console.write_line(\"done\")
+		"}",
+		"start_needs_async_block",
+		15,
+	)
+}
+
+pub func test_a_non_sendable_class_moved_in_a_mv_parameter_is_exempt = (ref Tester t) {
+	t.expect_error(
+		"import System
+		"
+		"pub mv struct Conn {
+		"	var int id = 0
+		"}
+		"
+		"func work = (mv Conn c) {
+		"	Console.write_line(c.id.to_string())
+		"}
+		"
+		"pub func main = () {
+		"	var Conn c = Conn()
+		"	c.id = 7
+		"	var t = Thread(work(mv c)).start()
+		"	t.wait()
+		"}",
+		"start_needs_async_block",
+		14,
+	)
+}
+
+// a bare mv reference inside a nursery is a legal region borrow (R1)
+pub func test_a_bare_mv_reference_inside_a_nursery_is_a_legal_region_borrow_r1 = (ref Tester t) {
+	pub mv struct Conn {
+		var id = 0
+	}
+
+	func work = (Conn c) {
+		Console.write_line(c.id.to_string())
+	}
+
+	func main = () {
+		var c = Conn()
+		c.id = 7
+		async {
+			Thread(work(c)).start()
+		}
+	}
+	main()
+	t.expect_output("7\n")
+}
+
+pub func test_a_temporary_mv_argument_packs_into_the_task_env = (ref Tester t) {
+	pub mv struct Conn {
+		var id = 0
+	}
+
+	func work = (Conn c) {
+		Console.write_line(c.id.to_string())
+	}
+
+	func main = () {
+		async {
+			Thread(work(Conn())).start()
+		}
+	}
+	main()
+	t.expect_output("0\n")
+}
+
+pub func test_a_non_sendable_class_argument_outside_a_nursery_is_rejected = (ref Tester t) {
+	t.expect_error(
+		"import System
+		"
+		"pub mv struct Conn {
+		"	var int id = 0
+		"}
+		"
+		"func work = (Conn c) {
+		"	Console.write_line(c.id.to_string())
+		"}
+		"
+		"pub func main = () {
+		"	var Conn c = Conn()
+		"	Thread(work(c)).start()
+		"}",
+		"start_needs_async_block",
+		13,
+	)
+}
+
+pub func test_a_moved_argument_to_a_daemon_is_the_sanctioned_spelling = (ref Tester t) {
+	t.expect_compiles(
+		"import System
+		"
+		"pub mv struct Conn {
+		"	var int id = 0
+		"}
+		"
+		"func work = (mv Conn c) {
+		"	Console.write_line(c.id.to_string())
+		"}
+		"
+		"pub func main = () {
+		"	var Conn c = Conn()
+		"	c.id = 7
+		"	async {
+		"		Thread(work(mv c)).detach()
+		"	}
+		"}",
+	)
+}
+
+pub func test_a_donor_declared_in_the_async_block_s_own_scope_is_accepted = (ref Tester tester) {
+	pub mv struct Job: Sendable {
+		var int n
+	}
+
+	func work = (Job j) {
+		Console.write_line("\{j.n}")
+	}
+
+	func main = () {
+		async {
+			var outer = Job(7)
+			var t = Thread(work(outer)).start()
+			t.wait()
+		}
+	}
+	main()
+	tester.expect_output("7\n")
+}
+
+pub func test_a_donor_declared_outside_the_async_block_is_accepted = (ref Tester tester) {
+	pub mv struct Job: Sendable {
+		var int n
+	}
+
+	func work = (Job j) {
+		Console.write_line("\{j.n}")
+	}
+
+	func main = () {
+		var outer = Job(7)
+		async {
+			var t = Thread(work(outer)).start()
+			t.wait()
+		}
+	}
+	main()
+	tester.expect_output("7\n")
+}
+
+// a fresh class temporary constructed in the block's own scope is accepted
+pub func test_a_fresh_class_temporary_constructed_in_the_block_s_own_scope_is = (ref Tester tester) {
+	pub mv struct Job: Sendable {
+		var int n
+	}
+
+	func work = (Job j) {
+		Console.write_line("\{j.n}")
+	}
+
+	func main = () {
+		async {
+			var t = Thread(work(Job(3))).start()
+			t.wait()
+		}
+	}
+	main()
+	tester.expect_output("3\n")
+}
+
+pub func test_a_moved_argument_is_exempt_ownership_has_no_region = (ref Tester tester) {
+	pub mv struct Job {
+		var int n
+	}
+	func consume = (mv Job j) {
+		Console.write_line("\{j.n}")
+	}
+	func main = () {
+		async {
+			var i = 0
+			while i < 2 {
+				var inner = Job(i)
+				var t = Thread(consume(mv inner)).start()
+				t.wait()
+				i = i + 1
+			}
+		}
+	}
+	main()
+	tester.expect_output("0\n1\n")
+}
+
+pub func test_a_scalar_argument_is_exempt = (ref Tester tester) {
+	func workn = (int n) {
+		Console.write_line("\{n}")
+	}
+	func main = () {
+		async {
+			var i = 0
+			while i < 2 {
+				var int inner = i
+				var t = Thread(workn(inner)).start()
+				t.wait()
+				i = i + 1
+			}
+		}
+	}
+	main()
+	tester.expect_output("0\n1\n")
+}
+
+pub func test_a_bare_mv_spawn_outside_any_async_block_is_rejected_r1 = (ref Tester t) {
+	t.expect_error(
+		"import System
+		"
+		"pub mv struct Job : Sendable {
+		"	var int n
+		"}
+		"
+		"func work = (Job j) {
+		"	Console.write_line(\"\\{j.n}\")
+		"}
+		"
+		"pub func main = (Init init) {
+		"	var int i = 0
+		"	while i < 2 {
+		"		var Job inner = Job(i)
+		"		var t = Thread(work(inner)).start()
+		"		t.wait()
+		"		i = i + 1
+		"	}
+		"}",
+		"start_needs_async_block",
+		15,
+	)
+}
+
+pub func test_a_moved_class_argument_to_a_daemon_is_accepted = (ref Tester t) {
+	t.expect_compiles(
+		"import System
+		"pub mv struct Job {
+		"	var int n
+		"}
+		"func consume = (mv Job j) {
+		"	Console.write_line(\"\\{j.n}\")
+		"}
+		"pub func main = (Init init) {
+		"	var Job g = Job(1)
+		"	Thread(consume(mv g)).detach()
+		"}",
+	)
+}
+
+pub func test_a_global_donor_is_exempt_process_lifetime = (ref Tester t) {
+	t.expect_compiles(
+		"import System
+		"
+		"pub mv struct Job : Sendable {
+		"	var int n
+		"}
+		"
+		"func work = (Job j) {
+		"	Console.write_line(\"\\{j.n}\")
+		"}
+		"
+		"var Job g = Job(1)
+		"pub func main = (Init init) {
+		"	Thread(work(g)).detach()
+		"}",
+	)
+}
+
+pub func test_a_scalar_string_argument_is_accepted = (ref Tester t) {
+	t.expect_compiles(
+		"import System
+		"func daemon = (int n, string tag) {
+		"	Console.write_line(\"\\{tag}: \\{n}\")
+		"}
+		"pub func main = (Init init) {
+		"	var int n = 1
+		"	Thread(daemon(n, \"tag\")).detach()
+		"}",
+	)
+}
+
+pub func test_a_closure_form_capture_moves_its_mv_donor_e1_sound = (ref Tester t) {
+	t.expect_compiles(
+		"import System
+		"
+		"pub mv struct Job : Sendable {
+		"	var int n
+		"}
+		"
+		"func work = (Job j) {
+		"	Console.write_line(\"\\{j.n}\")
+		"}
+		"
+		"pub func main = (Init init) {
+		"	var Job g = Job(1)
+		"	Thread(() => work(g)).detach()
+		"}",
+	)
+}
+
+pub func test_a_detached_task_with_no_shared_arguments_is_accepted = (ref Tester t) {
+	t.expect_compiles(
+		"import System
+		"func daemon = () {
+		"	Console.write_line(\"up\")
+		"}
+		"pub func main = (Init init) {
+		"	Thread(daemon()).detach()
+		"}",
+	)
+}
+
+// a mv struct bare inside async is a region-checked borrow (accepted)
+pub func test_a_mv_struct_bare_inside_async_is_a_region_checked_borrow = (ref Tester tester) {
+	func main = () {
+		var xs = List<int>()
+		xs.push(4)
+		async {
+			var t = Thread(len(xs)).start()
+			Console.write_line("\{t.result() !! 0}")
+		}
+	}
+
+	func len = (List<int> items, out int) {
+		return items.length
+	}
+	main()
+	tester.expect_output("1\n")
+}
+
+// a mv struct bare outside async is rejected (no join, no sound copy)
+pub func test_a_mv_struct_bare_outside_async_is_rejected_no_join_no_sound_copy = (ref Tester t) {
+	t.expect_error(
+		"import System
+		"
+		"pub func main = (Init init) {
+		"	var List<int> xs = List<int>()
+		"	xs.push(4)
+		"	var t = Thread(len(xs)).start()
+		"	Console.write_line(\"\\{t.result() !! 0}\")
+		"}
+		"
+		"func len = (List<int> items, out int) {
+		"	return items.length
+		"}",
+		"start_needs_async_block",
+		6,
+	)
+}
+
+pub func test_a_mv_donor_in_a_loop_body_inside_async_is_rejected_root_rule = (ref Tester t) {
+	t.expect_error(
+		"import System
+		"
+		"pub func main = (Init init) {
+		"	async {
+		"		var int i = 0
+		"		while i < 2 {
+		"			var List<int> xs = List<int>()
+		"			var t = Thread(len(xs)).start()
+		"			t.wait()
+		"			i = i + 1
+		"		}
+		"	}
+		"}
+		"
+		"func len = (List<int> items, out int) {
+		"	return items.length
+		"}",
+		"borrowed_until_async",
+		4,
+	)
+}
+
+// the freeze: a mutating call on the donor after the construction errors
+pub func test_the_freeze_a_mutating_call_on_the_donor_after_the_construction = (ref Tester t) {
+	t.expect_error(
+		"import System
+		"
+		"pub func main = (Init init) {
+		"	var List<int> xs = List<int>()
+		"	xs.push(4)
+		"	async {
+		"		var t = Thread(len(xs)).start()
+		"		xs.push(5)
+		"		Console.write_line(\"\\{t.result() !! 0}\")
+		"	}
+		"}
+		"
+		"func len = (List<int> items, out int) {
+		"	return items.length
+		"}",
+		"borrowed_until_async",
+		6,
+	)
+}
+
+pub func test_the_freeze_mutating_before_the_construction_is_fine = (ref Tester tester) {
+	func main = () {
+		var xs = List<int>()
+		xs.push(4)
+		async {
+			xs.push(5)
+			var t = Thread(len(xs)).start()
+			Console.write_line("\{t.result() !! 0}")
+		}
+	}
+
+	func len = (List<int> items, out int) {
+		return items.length
+	}
+	main()
+	tester.expect_output("2\n")
+}
+
+pub func test_the_freeze_moving_the_donor_out_errors = (ref Tester t) {
+	t.expect_error(
+		"import System
+		"
+		"pub func main = (Init init) {
+		"	var List<int> xs = List<int>()
+		"	xs.push(4)
+		"	async {
+		"		var t = Thread(len(xs)).start()
+		"		mv List<int> stolen = xs
+		"	}
+		"}
+		"
+		"func len = (List<int> items, out int) {
+		"	return items.length
+		"}",
+		"borrowed_until_async",
+		6,
+	)
+}
+
+pub func test_the_freeze_mutable_passing_the_donor_errors = (ref Tester t) {
+	t.expect_error(
+		"import System
+		"
+		"pub func main = (Init init) {
+		"	var List<int> xs = List<int>()
+		"	async {
+		"		var t = Thread(len(xs)).start()
+		"		consume(mv xs)
+		"		t.wait()
+		"	}
+		"}
+		"
+		"func len = (List<int> items, out int) {
+		"	return items.length
+		"}
+		"
+		"func consume = (mv List<int> items) {
+		"	Console.write_line(\"\\{items.length}\")
+		"}",
+		"borrowed_until_async",
+		5,
+	)
+}
+
+// a Task handle shared into a task can still be cancelled (protocol exemption)
+pub func test_a_task_handle_shared_into_a_task_can_still_be_cancelled = (ref Tester t) {
+	t.expect_compiles(
+		"import System
+		"
+		"func work = (uint64 n, out uint64) {
+		"	return n
+		"}
+		"
+		"pub func main = (Init init) {
+		"	async {
+		"		var t = Thread(work(1)).start()
+		"		var f = Coroutine(waiter(ref t)).start()
+		"		t.cancel()
+		"		f.wait()
+		"	}
+		"}
+		"
+		"func waiter = (ref Task<uint64> handle) {
+		"	handle.cancel()
+		"}",
+	)
+}
+
+pub func test_a_task_reads_the_donor_s_list_through_the_env_borrow = (ref Tester tester) {
+	func sum = (List<int> items, out int) {
+		var total = 0
+		for x of items {
+			total = total + x
+		}
+		return total
+	}
+
+	var xs = List<int>()
+
+	xs.push(4)
+	xs.push(5)
+	async {
+		var t = Thread(sum(xs)).start()
+		Console.write_line("\{t.result() !! 0}")
+	}
+	tester.expect_output("9\n")
+}

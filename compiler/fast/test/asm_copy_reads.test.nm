@@ -1,0 +1,39 @@
+import System
+import System::Test
+
+// Clusters that wrap past the end of the table, against a plain model.
+pub func test_a_map_and_a_set_agree_with_an_array_through_adds_and_removes = (ref Tester t) {
+	const size = 97
+	var model = Array<int>.with(-1, size)
+	var map = Map<int, int>()
+	var set = Set<int>()
+	var state = 7
+	var bad = 0
+	for step of 0..20000 {
+		state = (state * 1103515245 + 12345) & 2147483647
+		const key = (state >> 8) % size
+		if key >= 0 && key < model.length {
+			if (state >> 20) & 3 < 2 {
+				map.set(key, step)
+				set.add(key)
+				model.set(key, step)
+			} else {
+				map.remove(key)
+				set.remove(key)
+				model.set(key, -1)
+			}
+			const other = (key * 31 + step) % size
+			if other >= 0 && other < model.length {
+				const want = model.at(other)
+				if map.get_or(other, -1) != want { bad += 1 }
+				if set.has(other) != (want >= 0) { bad += 1 }
+			}
+		}
+	}
+	var live = 0
+	for value of model {
+		if value >= 0 { live += 1 }
+	}
+	Console.write("\{bad} \{live == map.length} \{live == set.length} \{live > 20}")
+	t.expect_output("0 true true true")
+}

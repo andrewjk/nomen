@@ -1,0 +1,99 @@
+import System
+import System::Test
+
+// With mv, `a` is invalidated — its anchor is skipped at scope exit.
+// The Animal survives in the list's buffer. pop() returns a valid pointer.
+// The container's destroy reclaims stored elements (the old
+// "container-stored values leak" limitation is closed — the audit
+// runtime would fail this test with `LEAK:` otherwise).
+pub func test_class_stored_in_list_survives_owner_scope_exit = (ref Tester t) {
+	mv struct Animal { var char letter }
+	var list = List<Animal>()
+	if true {
+		var a = Animal('Z')
+		list.push(mv a)
+	}
+	var Animal dead = list.pop()
+	Console.write("got: \{dead.letter}\n")
+	t.expect_output("got: Z\n")
+}
+
+pub func test_same_class_in_two_lists_requires_explicit_ownership = (ref Tester t) {
+	t.expect_error(
+		"mv struct Animal { var char letter }
+		"var List<Animal> l1 = List<Animal>()
+		"var List<Animal> l2 = List<Animal>()
+		"if true {
+		"	var Animal a = Animal('X')
+		"	l1.push(mv a)
+		"	l2.push(mv a)
+		"}
+		"var Animal x = l1.pop()
+		"var Animal y = l2.pop()
+		"Console.write(\"\\{x.letter} \\{y.letter}\\n\")",
+		"use_after_mv",
+		7,
+	)
+}
+
+pub func test_cross_container_element_pushes_are_sound_copies_r = (ref Tester t) {
+	mv struct Animal { var char letter }
+	var l1 = List<Animal>()
+	var l2 = List<Animal>()
+	l1.push(mv Animal('X'))
+	l2.push(l1.at_or_panic(0))
+	var Animal x = l2.pop()
+	Console.write("\{x.letter}\n")
+	t.expect_output("X\n")
+}
+
+pub func test_cross_container_element_pushes_are_sound_copies_r_checks = (ref Tester t) {
+	mv struct Animal { var char letter }
+	var l1 = List<Animal>()
+	var l2 = List<Animal>()
+	l1.push(mv Animal('X'))
+	l2.push(l1.at_or_panic(0))
+	var Animal x = l2.pop()
+	Console.write("\{x.letter}\n")
+	t.expect_output("X\n")
+}
+
+pub func test_an_element_copy_moved_into_another_container_is_sound = (ref Tester t) {
+	mv struct Animal { var char letter }
+	var l1 = List<Animal>()
+	var l2 = List<Animal>()
+	l1.push(mv Animal('X'))
+	var Animal borrowed = l1.at_or_panic(0)
+	l2.push(mv borrowed)
+	var Animal x = l2.pop()
+	Console.write("\{x.letter}\n")
+	t.expect_output("X\n")
+}
+
+pub func test_storing_a_borrowed_trait_value_is_rejected = (ref Tester t) {
+	t.expect_error(
+		"trait Speaker { func speak = (self, out string) }
+		"mv struct Dog : Speaker { func speak = (self, out string) { return \"woof\" } }
+		"var List<Speaker> l1 = List<Speaker>()
+		"var List<Speaker> l2 = List<Speaker>()
+		"l1.push(mv Dog())
+		"l2.push(l1.at(0))",
+		"cannot_copy_owning_value",
+		6,
+	)
+}
+
+pub func test_mv_extraction_via_items_mv_is_accepted = (ref Tester t) {
+	mv struct Animal { var char letter }
+	var src = List<Animal>()
+	src.push(mv Animal('Z'))
+	// list.pop() is the public mv-extract primitive (mv out T). After
+	// pop, the source list no longer references the Animal — moving it into
+	// another list does not create shared ownership.
+	var Animal moved = src.pop()
+	var dst = List<Animal>()
+	dst.push(mv moved)
+	var Animal x = dst.pop()
+	Console.write("\{x.letter}\n")
+	t.expect_output("Z\n")
+}

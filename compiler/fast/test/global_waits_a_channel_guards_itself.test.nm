@@ -1,0 +1,22 @@
+import System
+import System::Test
+
+var ch = Channel<int>()
+func send = () {
+	ch.send(1)
+	ch.close()
+}
+func read = () {
+	for n of ch { Console.write_line("\{n}") }
+}
+func program = () {
+	async {
+		Coroutine(read()).start()
+		Coroutine(send()).start()
+	}
+}
+
+pub func test_a_channel_guards_itself = (ref Tester t) {
+	t.expect_output("1\n")
+	program()
+}

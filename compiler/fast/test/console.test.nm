@@ -1,0 +1,17 @@
+import System
+import System::Test
+
+pub func test_writes_a_string_followed_by_a_newline = (ref Tester t) {
+	Console.write_line("hello")
+	Console.write_line("world")
+	t.expect_output("hello\nworld\n")
+}
+
+// Under the test harness stdin and stdout are pipes, not a terminal: no size,
+// no raw mode, and no resize. (The pty tests in process.test.ts cover the
+// terminal side.)
+pub func test_console_size_and_raw_mode_off_a_terminal = (ref Tester t) {
+	const s = Console.size()
+	Console.write("\{s == null} \{Console.set_raw(true)} \{Console.resized()}")
+	t.expect_output("true false false")
+}

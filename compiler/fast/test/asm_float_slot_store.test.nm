@@ -1,0 +1,32 @@
+import System
+import System::Test
+
+// float slot store -- floats copied between containers keep their values
+pub func test_float_slot_store_floats_copied_between_containers_keep_their = (ref Tester t) {
+	func total = (float[4] a, out float) {
+		var sum = 0.0
+		for i of 0 .. 4 {
+			sum = sum * 10.0 + a.at(i) * a.at(i)
+		}
+		return sum
+	}
+
+	var float[4] a = [0.0, 0.0, 0.0, 0.0]
+	var buffer = Buffer<float>()
+	buffer.alloc(8)
+	for i of 0 .. 8 {
+		if i < buffer.cap {
+			buffer.set(i, (i as float) + 0.5)
+		}
+	}
+	for start of 0 .. 3 {
+		for i of 0 .. 4 {
+			const from = start + i
+			if from >= 0 && from < buffer.cap {
+				a.set(i, buffer.load(from))
+			}
+		}
+		Console.write("\{total(a)}\n")
+	}
+	t.expect_output("549.75\n3017.75\n7707.75\n")
+}

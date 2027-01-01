@@ -1,0 +1,20 @@
+import System
+import System::Test
+
+trait Greeter { func greet = (self, out string) }
+mv struct Dog: Greeter {
+	func greet = (self, out string) { return "woof" }
+}
+var Greeter g = Dog()
+func call_greet = (out string) {
+	return g.greet()
+}
+func program = () {
+	Console.write("\{call_greet()}")
+}
+
+// a constructor-initialized trait global is readable from a function
+pub func test_a_constructor_initialized_trait_global_is_readable_from_a = (ref Tester t) {
+	t.expect_output("woof")
+	program()
+}

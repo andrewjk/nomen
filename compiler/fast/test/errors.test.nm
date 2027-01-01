@@ -1,0 +1,2577 @@
+import System
+import System::Test
+
+pub func test_an_error_enum_declares_and_matches_like_an_enum = (ref Tester t) {
+	error FetchError {
+		case notfound
+	}
+
+	func fetch = (string url, out Result<string, FetchError>) {
+		if url == "" {
+			return .fail(.notfound)
+		}
+		return .ok("body of \{url}")
+	}
+
+	var ok_result = fetch("example.com")
+	match ok_result {
+		case .ok(body) -> Console.write("\{body}\n")
+		case .fail(_) -> Console.write("failed\n")
+	}
+	t.expect_output("body of example.com\n")
+}
+
+pub func test_a_payload_carrying_error_enum_takes_the_mv_spelling = (ref Tester t) {
+	mv error MyError {
+		case dns
+		case refused(int code)
+	}
+
+	func fetch = (string url, out Result<string, MyError>) {
+		if url == "" {
+			return .fail(.refused(7))
+		}
+		return .ok("body")
+	}
+
+	var result = fetch("")
+	match result {
+		case .ok(_) -> Console.write("unexpected\n")
+		case .fail(err) {
+			match err {
+				case .refused(code) -> Console.write("refused \{code}\n")
+				case .dns -> Console.write("dns\n")
+			}
+		}
+	}
+	t.expect_output("refused 7\n")
+}
+
+// error enums are always checked: a statement-position discard is an error
+pub func test_error_enums_are_always_checked_a_statement_position_discard_is = (ref Tester t) {
+	t.expect_error(
+		"import System
+		"
+		"error FetchError {
+		"	case notfound
+		"}
+		"
+		"func fetch = (out Result<int, FetchError>) {
+		"	return .ok(5)
+		"}
+		"
+		"pub func main = () {
+		"	fetch()
+		"}",
+		"checked_value_discarded",
+		12,
+	)
+}
+
+pub func test_var_is_the_deliberate_discard = (ref Tester t) {
+	t.expect_compiles(
+		"import System
+		"
+		"error FetchError {
+		"	case notfound
+		"}
+		"
+		"func fetch = (out Result<int, FetchError>) {
+		"	return .ok(5)
+		"}
+		"
+		"var _ = fetch()",
+	)
+}
+
+// an if/switch/match expression's Result arms are its value, not discards
+pub func test_an_if_switch_match_expression_s_result_arms_are_its_value_not = (ref Tester t) {
+	error FetchError {
+		case notfound
+	}
+
+	func fetch = (int n, out Result<int, FetchError>) {
+		if n > 0 {
+			return .ok(n)
+		}
+		return .fail(.notfound)
+	}
+
+	func show = (Result<int, FetchError> r) {
+		match r {
+			case .ok(v) -> Console.write("\{v} ")
+			case .fail(e) -> Console.write("none ")
+		}
+	}
+
+	func main = () {
+		const flag = true
+		const a = if flag -> fetch(1) else -> fetch(0)
+		const b = switch {
+			case !flag -> fetch(2)
+			case _ -> fetch(0)
+		}
+		const c = match flag {
+			case true -> fetch(3)
+			case false -> fetch(0)
+		}
+		show(a)
+		show(b)
+		show(c)
+	}
+	main()
+	t.expect_output("1 none 3 ")
+}
+
+pub func test_a_statement_position_if_still_discards_its_result_arms = (ref Tester t) {
+	t.expect_error(
+		"import System
+		"
+		"error FetchError {
+		"	case notfound
+		"}
+		"
+		"func fetch = (out Result<int, FetchError>) {
+		"	return .ok(5)
+		"}
+		"
+		"pub func main = () {
+		"	const flag = true
+		"	if flag -> fetch() else -> fetch()
+		"}",
+		"checked_value_discarded",
+		13,
+	)
+}
+
+pub func test_error_is_a_reserved_word = (ref Tester t) {
+	t.expect_error(
+		"var error = 5",
+		"reserved_word",
+		1,
+	)
+}
+
+pub func test_a_bare_return_of_the_success_type_lifts_to_ok = (ref Tester t) {
+	error FetchError {
+		case notfound
+	}
+
+	func fetch = (string url, out string ! FetchError) {
+		return "body of \{url}"
+	}
+
+	var result = fetch("example.com")
+	match result {
+		case .ok(body) -> Console.write("\{body}\n")
+		case .fail(_) -> Console.write("failed\n")
+	}
+	t.expect_output("body of example.com\n")
+}
+
+pub func test_a_shorthand_case_of_the_error_enum_lifts_to_fail = (ref Tester t) {
+	error FetchError {
+		case notfound
+	}
+
+	func fetch = (string url, out string ! FetchError) {
+		if url == "" {
+			return .notfound
+		}
+		return .ok("body")
+	}
+
+	var missing = fetch("")
+	match missing {
+		case .ok(_) -> Console.write("unexpected\n")
+		case .fail(err) {
+			match err {
+				case .notfound -> Console.write("notfound\n")
+			}
+		}
+	}
+	t.expect_output("notfound\n")
+}
+
+pub func test_a_value_of_the_error_enum_type_lifts_to_fail = (ref Tester t) {
+	error FetchError {
+		case notfound
+	}
+
+	func inner = (out FetchError) {
+		return .notfound
+	}
+
+	func fetch = (out string ! FetchError) {
+		var err = inner()
+		return err
+	}
+
+	var result = fetch()
+	match result {
+		case .ok(_) -> Console.write("unexpected\n")
+		case .fail(err) {
+			match err {
+				case .notfound -> Console.write("fail: notfound\n")
+			}
+		}
+	}
+	t.expect_output("fail: notfound\n")
+}
+
+pub func test_an_explicit_result_value_passes_through_unlifted = (ref Tester t) {
+	error FetchError {
+		case notfound
+	}
+
+	func fetch = (out string ! FetchError) {
+		return .fail(.notfound)
+	}
+
+	var result = fetch()
+	match result {
+		case .ok(_) -> Console.write("unexpected\n")
+		case .fail(_) -> Console.write("explicit fail\n")
+	}
+	t.expect_output("explicit fail\n")
+}
+
+pub func test_an_arrow_body_lifts_like_any_return = (ref Tester t) {
+	error FetchError {
+		case notfound
+	}
+
+	func fetch = (string url, out string ! FetchError) => url + "!"
+
+	var result = fetch("hey")
+	match result {
+		case .ok(body) -> Console.write("\{body}\n")
+		case .fail(_) -> Console.write("failed\n")
+	}
+	t.expect_output("hey!\n")
+}
+
+pub func test_the_grammar_rejects_a_non_error_enum_with_a_teaching_error = (ref Tester t) {
+	t.expect_error(
+		"import System
+		"
+		"enum Direction {
+		"	case north
+		"}
+		"
+		"func fetch = (out string ! Direction) {
+		"	return \"x\"
+		"}",
+		"requires_error_enum",
+		7,
+	)
+}
+
+pub func test_void_cannot_be_a_result_type = (ref Tester t) {
+	t.expect_error(
+		"import System
+		"
+		"error FetchError {
+		"	case notfound
+		"}
+		"
+		"func close = (out void ! FetchError) {
+		"	return
+		"}",
+		"void_no_value",
+		7,
+	)
+}
+
+pub func test_the_ok_path_yields_the_payload_the_fail_path_the_fallback = (ref Tester t) {
+	error FetchError {
+		case notfound
+	}
+
+	func fetch = (string url, out string ! FetchError) {
+		if url == "" {
+			return .notfound
+		}
+		return "body of \{url}"
+	}
+
+	var ok_body = fetch("example.com") !! "fallback"
+	Console.write("\{ok_body}\n")
+	var failed = fetch("") !! "fallback"
+	Console.write("\{failed}\n")
+	t.expect_output("body of example.com\nfallback\n")
+}
+
+pub func test_the_fallback_may_be_any_t_expression_including_a_call = (ref Tester t) {
+	error FetchError {
+		case notfound
+	}
+
+	func fetch = (string url, out int ! FetchError) {
+		if url == "" {
+			return .notfound
+		}
+		return 7
+	}
+
+	func default_size = (out int) {
+		return 42
+	}
+
+	Console.write("\{fetch("u") !! 0}\n")
+	Console.write("\{fetch("") !! default_size()}\n")
+	t.expect_output("7\n42\n")
+}
+
+pub func test_every_string_ownership_shape_stays_balanced_under_the_audit = (ref Tester t) {
+	error FetchError {
+		case notfound
+	}
+
+	func fetch = (string url, out string ! FetchError) {
+		if url == "" {
+			return .notfound
+		}
+		return "body of \{url}"
+	}
+
+	func other_string = (out string) {
+		return "from call"
+	}
+
+	var stored = fetch("u")
+	var from_var = stored !! "var fallback"
+	Console.write("\{from_var}\n")
+	Console.write("\{stored !! other_string()}\n")
+	Console.write("\{stored !! "lit"}\n")
+	Console.write("\{fetch("v") !! "lit"}\n")
+	Console.write("\{fetch("") !! "lit"}\n")
+	t.expect_output("body of u\nbody of u\nbody of u\nbody of v\nlit\n")
+}
+
+pub func test_the_same_coalesce_runs_on_the_js_backend = (ref Tester t) {
+	error FetchError {
+		case notfound
+	}
+
+	func fetch = (string url, out string ! FetchError) {
+		if url == "" {
+			return .notfound
+		}
+		return "body"
+	}
+
+	Console.write("\{fetch("a") !! "fb"}\n")
+	Console.write("\{fetch("") !! "fb"}\n")
+	t.expect_output("body\nfb\n")
+}
+
+pub func test_rejects_a_non_result_left_operand = (ref Tester t) {
+	t.expect_error(
+		"var x = 5 !! 0",
+		"result_coalesce_not_result",
+		1,
+	)
+}
+
+pub func test_on_a_nullable_points_at_the_sibling_operator = (ref Tester t) {
+	t.expect_error(
+		"var int? a = null
+		"var b = a !! 3",
+		"result_coalesce_not_result",
+		2,
+	)
+}
+
+pub func test_on_a_result_names_the_sibling_operator = (ref Tester t) {
+	t.expect_error(
+		"import System
+		"
+		"error FetchError {
+		"	case notfound
+		"}
+		"
+		"func fetch = (out int ! FetchError) {
+		"	return 7
+		"}
+		"
+		"pub func main = () {
+		"	var x = fetch()
+		"	var y = x ?? 4
+		"}",
+		"coalesce_not_nullable",
+		13,
+	)
+}
+
+pub func test_on_a_composed_set_result_renders_the_member_enums = (ref Tester t) {
+	t.expect_error(
+		"import System
+		"
+		"error LoadError {
+		"	case offline
+		"}
+		"
+		"error ParseError {
+		"	case notfound
+		"}
+		"
+		"func load = (out int ! LoadError, ParseError) {
+		"	return 7
+		"}
+		"
+		"pub func main = () {
+		"	var x = load()
+		"	var y = x ?? 4
+		"}",
+		"coalesce_not_nullable",
+		17,
+	)
+}
+
+pub func test_rejects_a_fallback_of_the_wrong_type = (ref Tester t) {
+	t.expect_error(
+		"import System
+		"
+		"error FetchError {
+		"	case notfound
+		"}
+		"
+		"func fetch = (string u, out string ! FetchError) {
+		"	return u
+		"}
+		"
+		"pub func main = () {
+		"	var s = fetch(\"u\") !! 0
+		"}",
+		"type_mismatch",
+		12,
+	)
+}
+
+// the fail case returns from the enclosing function, the ok case yields
+pub func test_the_fail_case_returns_from_the_enclosing_function_the_ok_case = (ref Tester t) {
+	error FetchError {
+		case notfound
+		case denied
+	}
+
+	func load = (string path, out int ! FetchError) {
+		if path == "" {
+			return .notfound
+		}
+		if path == "/private" {
+			return .denied
+		}
+		return 7
+	}
+
+	func load_and_double = (string path, out int ! FetchError) {
+		var value = load(path)!
+		return value * 2
+	}
+
+	var ok = load_and_double("config.txt")
+	match ok {
+		case .ok(value) -> Console.write("\{value}\n")
+		case .fail(_) -> Console.write("unexpected\n")
+	}
+	var failed = load_and_double("")
+	match failed {
+		case .ok(_) -> Console.write("unexpected\n")
+		case .fail(err) {
+			match err {
+				case .notfound -> Console.write("propagated: notfound\n")
+				case .denied -> Console.write("propagated: denied\n")
+			}
+		}
+	}
+	var denied = load_and_double("/private")
+	match denied {
+		case .ok(_) -> Console.write("unexpected\n")
+		case .fail(err) {
+			match err {
+				case .notfound -> Console.write("wrong arm\n")
+				case .denied -> Console.write("propagated: denied\n")
+			}
+		}
+	}
+	t.expect_output("14\npropagated: notfound\npropagated: denied\n")
+}
+
+pub func test_a_return_position_propagation_composes_call_chains = (ref Tester t) {
+	error FetchError {
+		case notfound
+	}
+
+	func load = (string path, out string ! FetchError) {
+		if path == "" {
+			return .notfound
+		}
+		return "data for \{path}"
+	}
+
+	func outer = (string path, out string ! FetchError) {
+		return load(path)!
+	}
+
+	var result = outer("")
+	match result {
+		case .ok(_) -> Console.write("unexpected\n")
+		case .fail(err) {
+			match err {
+				case .notfound -> Console.write("chain propagated\n")
+			}
+		}
+	}
+	t.expect_output("chain propagated\n")
+}
+
+pub func test_outside_a_fallible_function_is_an_error = (ref Tester t) {
+	t.expect_error(
+		"import System
+		"
+		"error FetchError {
+		"	case notfound
+		"}
+		"
+		"func load = (out Result<int, FetchError>) {
+		"	return .ok(1)
+		"}
+		"
+		"pub func main = () {
+		"	var x = load()!
+		"}",
+		"propagate_needs_result_return",
+		12,
+	)
+}
+
+pub func test_on_a_non_result_value_is_an_error = (ref Tester t) {
+	t.expect_compiles(
+		"import System
+		"
+		"error FetchError {
+		"	case notfound
+		"}
+		"
+		"pub func main = () {
+		"	var x = 5
+		"}",
+	)
+}
+
+pub func test_out_t_e1_e2_declares_and_matches_by_origin = (ref Tester t) {
+	error LoadError {
+		case timeout
+		case offline
+	}
+
+	error ParseError {
+		case syntax
+		case corrupt
+	}
+
+	func load = (string path, out int ! LoadError, ParseError) {
+		if path == "/slow" {
+			return .timeout
+		}
+		if path == "/bad" {
+			return .syntax
+		}
+		return 42
+	}
+
+	var ok = load("/ok")
+	match ok {
+		case .ok(value) -> Console.write("ok \{value}\n")
+		case .fail(_) -> Console.write("unexpected\n")
+	}
+	var slow = load("/slow")
+	match slow {
+		case .ok(_) -> Console.write("unexpected\n")
+		case .fail(err) {
+			match err {
+				case .LoadError(e) {
+					match e {
+						case .timeout -> Console.write("load: timeout\n")
+						case .offline -> Console.write("load: offline\n")
+					}
+				}
+				case .ParseError(e) {
+					match e {
+						case .syntax -> Console.write("parse: syntax\n")
+						case .corrupt -> Console.write("parse: corrupt\n")
+					}
+				}
+			}
+		}
+	}
+	t.expect_output("ok 42\nload: timeout\n")
+}
+
+pub func test_a_member_enum_value_lifts_through_its_origin_tag = (ref Tester t) {
+	error LoadError {
+		case timeout
+		case offline
+	}
+
+	error ParseError {
+		case syntax
+	}
+
+	func failed = (out int ! LoadError, ParseError) {
+		var err = LoadError.offline
+		return err
+	}
+
+	var result = failed()
+	match result {
+		case .ok(_) -> Console.write("unexpected\n")
+		case .fail(err) {
+			match err {
+				case .LoadError(e) {
+					match e {
+						case .timeout -> Console.write("timeout\n")
+						case .offline -> Console.write("offline\n")
+					}
+				}
+				case .ParseError(e) {
+					match e {
+						case .syntax -> Console.write("syntax\n")
+					}
+				}
+			}
+		}
+	}
+	t.expect_output("offline\n")
+}
+
+pub func test_postfix_widens_a_member_error_into_the_enclosing_set = (ref Tester t) {
+	error LoadError {
+		case timeout
+		case offline
+	}
+
+	error ParseError {
+		case syntax
+	}
+
+	func load = (string path, out int ! LoadError) {
+		if path == "/slow" {
+			return .timeout
+		}
+		return 7
+	}
+
+	func load_all = (string path, out int ! LoadError, ParseError) {
+		var value = load(path)!
+		return value
+	}
+
+	var result = load_all("/slow")
+	match result {
+		case .ok(_) -> Console.write("unexpected\n")
+		case .fail(err) {
+			match err {
+				case .LoadError(e) {
+					match e {
+						case .timeout -> Console.write("widened: timeout\n")
+						case .offline -> Console.write("offline\n")
+					}
+				}
+				case .ParseError(e) {
+					match e {
+						case .syntax -> Console.write("syntax\n")
+					}
+				}
+			}
+		}
+	}
+	t.expect_output("widened: timeout\n")
+}
+
+pub func test_the_set_is_order_insensitive = (ref Tester t) {
+	error LoadError {
+		case timeout
+	}
+
+	error ParseError {
+		case syntax
+	}
+
+	func first = (out int ! LoadError, ParseError) {
+		return .syntax
+	}
+
+	func second = (out int ! ParseError, LoadError) {
+		return first()!
+	}
+
+	var result = second()
+	match result {
+		case .ok(_) -> Console.write("unexpected\n")
+		case .fail(err) {
+			match err {
+				case .LoadError(e) {
+					match e {
+						case .timeout -> Console.write("timeout\n")
+					}
+				}
+				case .ParseError(e) {
+					match e {
+						case .syntax -> Console.write("order-insensitive\n")
+					}
+				}
+			}
+		}
+	}
+	t.expect_output("order-insensitive\n")
+}
+
+pub func test_a_non_member_error_cannot_propagate_into_the_set = (ref Tester t) {
+	t.expect_error(
+		"import System
+		"
+		"error LoadError {
+		"	case timeout
+		"}
+		"
+		"error OtherError {
+		"	case boom
+		"}
+		"
+		"func other = (out int ! OtherError) {
+		"	return .boom
+		"}
+		"
+		"func combo = (out int ! LoadError) {
+		"	return other()!
+		"}",
+		"type_mismatch",
+		16,
+	)
+}
+
+pub func test_handles_the_error_side_the_success_value_flows_through = (ref Tester t) {
+	error FetchError {
+		case notfound
+		case offline
+	}
+
+	func fetch = (string url, out string ! FetchError) {
+		if url == "" {
+			return .notfound
+		}
+		if url == "/offline" {
+			return .offline
+		}
+		return "content:" + url
+	}
+
+	func describe = (string url, out string) {
+		return try fetch(url) catch {
+			case .notfound -> "missing"
+			case .offline -> "offline"
+		}
+	}
+
+	Console.write("\{describe("a")}\n")
+	Console.write("\{describe("")}\n")
+	Console.write("\{describe("/offline")}\n")
+	t.expect_output("content:a\nmissing\noffline\n")
+}
+
+pub func test_catch_arms_that_all_return_leave_the_function = (ref Tester t) {
+	error FetchError {
+		case notfound
+		case offline(int code)
+	}
+
+	error ParseError {
+		case syntax
+	}
+
+	mv struct Page {
+		pub mv string body
+	}
+
+	func fetch = (string url, out Page ! FetchError) {
+		if url == "" {
+			return .notfound
+		}
+		if url == "/offline" {
+			return .offline(503)
+		}
+		return Page("content:" + url)
+	}
+
+	func fetch_len = (string url, out int ! FetchError, ParseError) {
+		if url == "" {
+			return .notfound
+		}
+		if url == "/bad" {
+			return .syntax
+		}
+		return url.length
+	}
+
+	func show = (string url) {
+		const page = try fetch(url) catch {
+			case .notfound {
+				Console.write("missing\n")
+				return
+			}
+			case .offline(code) {
+				Console.write("offline \{code}\n")
+				return
+			}
+		}
+		Console.write("\{page.body}\n")
+	}
+
+	func size = (string url, out int) {
+		const n = try fetch_len(url) catch {
+			case FetchError.notfound {
+				return -1
+			}
+			case FetchError.offline(code) {
+				return -code
+			}
+			case ParseError.syntax {
+				return -2
+			}
+		}
+		return n * 10
+	}
+
+	show("a")
+	show("")
+	show("/offline")
+	Console.write("\{size("abc")} \{size("")} \{size("/bad")}\n")
+	t.expect_output("content:a\nmissing\noffline 503\n30 -1 -2\n")
+}
+
+pub func test_composed_sets_handle_by_origin_qualified_and_whole_member = (ref Tester t) {
+	error LoadError {
+		case timeout
+		case offline
+	}
+
+	error ParseError {
+		case syntax
+		case corrupt
+	}
+
+	func load = (string path, out int ! LoadError, ParseError) {
+		if path == "/slow" {
+			return .timeout
+		}
+		if path == "/bad" {
+			return .syntax
+		}
+		return 42
+	}
+
+	func describe = (string path, out int) {
+		return try load(path) catch {
+			case LoadError.timeout -> -1
+			case LoadError.offline -> -2
+			case ParseError.syntax -> -3
+			case ParseError.corrupt -> -4
+		}
+	}
+
+	Console.write("\{describe("a")}\n")
+	Console.write("\{describe("/slow")}\n")
+	Console.write("\{describe("/bad")}\n")
+	t.expect_output("42\n-1\n-3\n")
+}
+
+pub func test_a_whole_member_bind_handles_one_origin_s_cases = (ref Tester t) {
+	error LoadError {
+		case timeout
+		case offline
+	}
+
+	error ParseError {
+		case syntax
+	}
+
+	func load = (string path, out int ! LoadError, ParseError) {
+		if path == "/late" {
+			return .offline
+		}
+		if path == "/bad" {
+			return .syntax
+		}
+		return 7
+	}
+
+	func describe = (string path, out int) {
+		return try load(path) catch {
+			case LoadError(err) {
+				match err {
+					case .timeout -> -1
+					case .offline -> -2
+				}
+			}
+			case ParseError.syntax -> -3
+		}
+	}
+
+	Console.write("\{describe("a")}\n")
+	Console.write("\{describe("/late")}\n")
+	Console.write("\{describe("/bad")}\n")
+	t.expect_output("7\n-2\n-3\n")
+}
+
+pub func test_an_unqualified_case_resolves_across_the_set_when_unique = (ref Tester t) {
+	error LoadError {
+		case timeout
+	}
+
+	error ParseError {
+		case syntax
+	}
+
+	func load = (string path, out int ! LoadError, ParseError) {
+		if path == "/bad" {
+			return .syntax
+		}
+		return 1
+	}
+
+	func describe = (string path, out int) {
+		return try load(path) catch {
+			case .timeout -> -1
+			case .syntax -> -2
+		}
+	}
+
+	Console.write("\{describe("a")}\n")
+	Console.write("\{describe("/bad")}\n")
+	t.expect_output("1\n-2\n")
+}
+
+pub func test_an_ambiguous_case_names_the_origins = (ref Tester t) {
+	t.expect_error(
+		"import System
+		"
+		"error LoadError {
+		"	case timeout
+		"}
+		"
+		"error ParseError {
+		"	case timeout
+		"}
+		"
+		"func load = (out int ! LoadError, ParseError) {
+		"	return 1
+		"}
+		"
+		"pub func main = () {
+		"	var _ = try load() catch {
+		"		case .timeout -> -1
+		"	}
+		"}",
+		"non_exhaustive_match",
+		16,
+	)
+}
+
+pub func test_fail_competes_with_catch = (ref Tester t) {
+	t.expect_error(
+		"import System
+		"
+		"error FetchError {
+		"	case notfound
+		"}
+		"
+		"func fetch = (out int ! FetchError) {
+		"	return 1
+		"}
+		"
+		"pub func main = () {
+		"	var _ = try fetch() catch {
+		"		case .fail(err) -> -1
+		"		case .notfound -> -2
+		"	}
+		"}",
+		"enum_no_case",
+		13,
+	)
+}
+
+pub func test_ok_is_the_implicit_success_side = (ref Tester t) {
+	t.expect_error(
+		"import System
+		"
+		"error FetchError {
+		"	case notfound
+		"}
+		"
+		"func fetch = (out int ! FetchError) {
+		"	return 1
+		"}
+		"
+		"pub func main = () {
+		"	var _ = try fetch() catch {
+		"		case .ok(value) -> -1
+		"		case .notfound -> -2
+		"	}
+		"}",
+		"enum_no_case",
+		13,
+	)
+}
+
+pub func test_try_needs_a_result_with_a_success_value = (ref Tester t) {
+	t.expect_error(
+		"try 5 catch {
+		"	case .notfound -> 0
+		"}",
+		"try_needs_result",
+		1,
+	)
+}
+
+pub func test_a_unit_result_in_expression_position_is_still_rejected = (ref Tester t) {
+	t.expect_error(
+		"import System
+		"
+		"error FetchError {
+		"	case notfound
+		"}
+		"
+		"func close = (out ! FetchError) {
+		"}
+		"
+		"pub func main = () {
+		"	var x = try close() catch {
+		"		case .notfound -> 0
+		"	}
+		"}",
+		"try_unit_result",
+		12,
+	)
+}
+
+pub func test_a_statement_unit_try_s_arms_cannot_yield_a_value = (ref Tester t) {
+	t.expect_error(
+		"import System
+		"
+		"error FetchError {
+		"	case notfound
+		"}
+		"
+		"func close = (out ! FetchError) {
+		"}
+		"
+		"pub func main = () {
+		"	try close() catch {
+		"		case .notfound -> 0
+		"	}
+		"}",
+		"try_unit_result",
+		12,
+	)
+}
+
+pub func test_flat_error_arms_are_retired_from_plain_match = (ref Tester t) {
+	t.expect_error(
+		"import System
+		"
+		"error FetchError {
+		"	case notfound
+		"}
+		"
+		"func fetch = (out int ! FetchError) {
+		"	return 1
+		"}
+		"
+		"pub func main = () {
+		"	match fetch() {
+		"		case .ok(value) -> \"ok\"
+		"		case .notfound -> \"missing\"
+		"	}
+		"}",
+		"enum_no_case",
+		14,
+	)
+}
+
+// The variable scrutinee is owned by its declaration, which frees the
+// payload at scope exit — the try result takes an independent copy.
+pub func test_a_variable_scrutinee_copies_its_declaration_owns_the_payload = (ref Tester t) {
+	error FetchError {
+		case notfound
+	}
+
+	func load = (string url, out string ! FetchError) {
+		if url == "" {
+			return .notfound
+		}
+		return "content:" + url
+	}
+
+	var r = load("/y")
+	var via_var = try r catch {
+		case .notfound -> "missing"
+	}
+	Console.write("\{via_var}\n")
+	var empty = load("")
+	var via_empty = try empty catch {
+		case .notfound -> "missing"
+	}
+	Console.write("\{via_empty}\n")
+	t.expect_output("content:/y\nmissing\n")
+}
+
+pub func test_a_nested_fail_match_stays_the_explicit_spelling = (ref Tester t) {
+	error FetchError {
+		case notfound
+		case offline
+	}
+
+	func fetch = (string url, out string ! FetchError) {
+		if url == "" {
+			return .notfound
+		}
+		return "content:" + url
+	}
+
+	func describe = (string url, out string) {
+		return match fetch(url) {
+			case .ok(text) -> text
+			case .fail(err) {
+				match err {
+					case .notfound -> "missing"
+					case .offline -> "offline"
+				}
+			}
+		}
+	}
+
+	Console.write("\{describe("a")}\n")
+	Console.write("\{describe("")}\n")
+	t.expect_output("content:a\nmissing\n")
+}
+
+// Regression (both backends): `x = try … catch { … }` is assignment-
+// position branching (the catch desugars to a match). The C backend
+// spliced the match's scrutinee declaration into expression position
+// (clang: "expected expression"); aarch64 stored garbage. Both join the
+// branches into a temp now.
+pub func test_try_catch_assigned_to_a_string_local = (ref Tester t) {
+	error FetchError {
+		case notfound
+	}
+
+	func load = (string path, out string ! FetchError) {
+		if path == "/x" {
+			return "real"
+		}
+		return .notfound
+	}
+
+	func main_test = (out string) {
+		var label = "init"
+		label = try load("/x") catch {
+			case .notfound -> "missing"
+		}
+		return label
+	}
+
+	Console.write("\{main_test()}\n")
+	t.expect_output("real\n")
+}
+
+pub func test_try_catch_assigned_to_an_int_local = (ref Tester t) {
+	error FetchError {
+		case notfound
+	}
+
+	func load = (string path, out int ! FetchError) {
+		if path == "/x" {
+			return 7
+		}
+		return .notfound
+	}
+
+	func main_test = (out int) {
+		var n = 0
+		n = try load("/x") catch {
+			case .notfound -> -1
+		}
+		return n
+	}
+
+	Console.write("\{main_test()}\n")
+	t.expect_output("7\n")
+}
+
+pub func test_try_catch_assigned_to_a_string_field = (ref Tester t) {
+	error FetchError {
+		case notfound
+	}
+
+	mv struct Holder {
+		mv string label
+	}
+
+	func load = (string path, out string ! FetchError) {
+		if path == "/x" {
+			return "real"
+		}
+		return .notfound
+	}
+
+	func main_test = (out string) {
+		var h = Holder("init")
+		h.label = try load("/x") catch {
+			case .notfound -> "missing"
+		}
+		return h.label.copy()
+	}
+
+	Console.write("\{main_test()}\n")
+	t.expect_output("real\n")
+}
+
+pub func test_an_inline_error_enum_declares_and_matches_like_a_named_one = (ref Tester t) {
+	func fetch = (string url, out int ! [.notfound, .offline]) {
+		if url == "" {
+			return .notfound
+		}
+		if url == "/offline" {
+			return .offline
+		}
+		return 7
+	}
+
+	var missing = fetch("")
+	match missing {
+		case .ok(_) -> Console.write("unexpected\n")
+		case .fail(err) {
+			match err {
+				case .notfound -> Console.write("missing\n")
+				case .offline -> Console.write("offline\n")
+			}
+		}
+	}
+	var ok = fetch("a")
+	match ok {
+		case .ok(value) -> Console.write("ok \{value}\n")
+		case .fail(_) -> Console.write("unexpected\n")
+	}
+	t.expect_output("missing\nok 7\n")
+}
+
+pub func test_catch_arms_resolve_through_an_anonymous_error_set = (ref Tester t) {
+	func fetch = (string url, out string ! [.notfound, .offline]) {
+		if url == "" {
+			return .notfound
+		}
+		if url == "/offline" {
+			return .offline
+		}
+		return "ok:" + url
+	}
+
+	func describe = (string url, out string) {
+		return try fetch(url) catch {
+			case .notfound -> "missing"
+			case .offline -> "offline"
+		}
+	}
+
+	Console.write("\{describe("a")}\n")
+	Console.write("\{describe("")}\n")
+	Console.write("\{describe("/offline")}\n")
+	t.expect_output("ok:a\nmissing\noffline\n")
+}
+
+// The nested enum payload (Result -> anon error set -> string) is
+// reclaimed by the recursive per-backend walks.
+pub func test_payload_carrying_anonymous_error_sets_match_with_bindings = (ref Tester t) {
+	func parse = (string text, out int ! [.syntax(string)]) {
+		if text == "" {
+			return .syntax("empty input")
+		}
+		return 1
+	}
+
+	var bad = parse("")
+	match bad {
+		case .ok(_) -> Console.write("unexpected\n")
+		case .fail(err) {
+			match err {
+				case .syntax(message) -> Console.write("syntax: \{message}\n")
+			}
+		}
+	}
+	t.expect_output("syntax: empty input\n")
+}
+
+pub func test_the_original_success_enum_anonymous_error_shape = (ref Tester t) {
+	func fetch = (bool redirect, out [.ok, .redirect] ! [.notfound]) {
+		if redirect {
+			return .redirect
+		}
+		return .notfound
+	}
+
+	func main = () {
+		var result = fetch(true)
+		match result {
+			case .ok(value) {
+				match value {
+					case .ok -> Console.write("ok")
+					case .redirect -> Console.write("redirect")
+				}
+			}
+			case .fail(err) {
+				match err {
+					case .notfound -> Console.write("missing")
+				}
+			}
+		}
+	}
+	main()
+	t.expect_output("redirect")
+}
+
+pub func test_a_unit_result_returns_nothing_and_falls_through_as_success = (ref Tester t) {
+	error FetchError {
+		case notfound
+		case denied
+	}
+
+	func close = (string path, out ! FetchError) {
+		if path == "" {
+			return .notfound
+		}
+		if path == "/private" {
+			return .denied
+		}
+		// falls through: success
+	}
+
+	func describe = (string path, out string) {
+		return match close(path) {
+			case .ok -> "closed"
+			case .fail(err) {
+				match err {
+					case .notfound -> "missing"
+					case .denied -> "denied"
+				}
+			}
+		}
+	}
+
+	Console.write("\{describe("a")}\n")
+	Console.write("\{describe("")}\n")
+	Console.write("\{describe("/private")}\n")
+	t.expect_output("closed\nmissing\ndenied\n")
+}
+
+pub func test_bare_return_and_explicit_ok_are_success = (ref Tester t) {
+	error FetchError {
+		case notfound
+	}
+
+	func step = (int n, out ! FetchError) {
+		if n == 0 {
+			return
+		}
+		if n < 0 {
+			return .notfound
+		}
+		return .ok
+	}
+
+	func describe = (int n, out string) {
+		return match step(n) {
+			case .ok -> "ok"
+			case .fail(err) {
+				match err {
+					case .notfound -> "notfound"
+				}
+			}
+		}
+	}
+
+	Console.write("\{describe(1)}\n")
+	Console.write("\{describe(0)}\n")
+	Console.write("\{describe(-1)}\n")
+	t.expect_output("ok\nok\nnotfound\n")
+}
+
+pub func test_unit_results_succeed_on_fall_through_bare_return_and_discard = (ref Tester t) {
+	error CloseError {
+		case notfound
+		case denied
+	}
+
+	func close = (string path, out ! CloseError) {
+		if path == "" {
+			return .notfound
+		}
+		if path == "/private" {
+			return .denied
+		}
+	}
+
+	func close_early = (string path, out ! CloseError) {
+		if path == "x" {
+			return
+		}
+		close(path)!
+	}
+
+	func count = (string path, out int ! CloseError) {
+		if path == "" {
+			return .notfound
+		}
+		return path.length
+	}
+
+	func discard = (string path, out ! CloseError) {
+		return count(path)!
+	}
+
+	func describe = (string path, out string) {
+		try close_early(path) catch {
+			case .notfound {
+				return "missing"
+			}
+			case .denied {
+				return "denied"
+			}
+		}
+		return "ok"
+	}
+
+	Console.write("\{describe("a")} \{describe("x")} \{describe("")} \{describe("/private")} ")
+	match discard("abc") {
+		case .ok -> Console.write("d-ok ")
+		case .fail(e) -> Console.write("d-fail ")
+	}
+	match discard("") {
+		case .ok -> Console.write("d-ok ")
+		case .fail(e) -> Console.write("d-fail ")
+	}
+	var _ = close("b")
+	try close("scratch/a") catch {
+		case .notfound { Console.write("gone") }
+		case .denied { Console.write("denied") }
+	}
+	Console.write_line("closed")
+	t.expect_output("ok ok missing denied d-ok d-fail closed\n")
+}
+
+pub func test_value_less_propagation_chains_through_unit_functions = (ref Tester t) {
+	error FetchError {
+		case notfound
+	}
+
+	func close = (string path, out ! FetchError) {
+		if path == "" {
+			return .notfound
+		}
+	}
+
+	func cleanup = (string path, out ! FetchError) {
+		close(path)!
+		var _ = close(path)!
+	}
+
+	var result = cleanup("")
+	match result {
+		case .ok -> Console.write("unexpected\n")
+		case .fail(err) {
+			match err {
+				case .notfound -> Console.write("propagated\n")
+			}
+		}
+	}
+	var done = cleanup("a")
+	match done {
+		case .ok -> Console.write("ok\n")
+		case .fail(_) -> Console.write("unexpected fail\n")
+	}
+	t.expect_output("propagated\nok\n")
+}
+
+// a value result propagates into a unit function, discarding the payload
+pub func test_a_value_result_propagates_into_a_unit_function_discarding_the = (ref Tester t) {
+	error FetchError {
+		case notfound
+	}
+
+	func fetch = (string path, out int ! FetchError) {
+		if path == "" {
+			return .notfound
+		}
+		return 7
+	}
+
+	func consume = (string path, out ! FetchError) {
+		return fetch(path)!
+	}
+
+	var bad = consume("")
+	match bad {
+		case .ok -> Console.write("unexpected\n")
+		case .fail(err) {
+			match err {
+				case .notfound -> Console.write("propagated value error\n")
+			}
+		}
+	}
+	var good = consume("a")
+	match good {
+		case .ok -> Console.write("ok\n")
+		case .fail(_) -> Console.write("unexpected fail\n")
+	}
+	t.expect_output("propagated value error\nok\n")
+}
+
+pub func test_a_payload_less_case_of_an_enum_with_data_lifts = (ref Tester t) {
+	error NetError {
+		case timeout(int ms)
+		case refused
+	}
+
+	func check = (int ms, out ! NetError) {
+		if ms > 100 {
+			return .timeout(ms)
+		}
+		if ms < 0 {
+			return .refused
+		}
+		return
+	}
+
+	func describe = (int ms, out string) {
+		return match check(ms) {
+			case .ok -> "ok"
+			case .fail(err) {
+				match err {
+					case .timeout(_) -> "timeout"
+					case .refused -> "refused"
+				}
+			}
+		}
+	}
+
+	Console.write("\{describe(50)}\n")
+	Console.write("\{describe(200)}\n")
+	Console.write("\{describe(-1)}\n")
+	t.expect_output("ok\ntimeout\nrefused\n")
+}
+
+pub func test_a_composed_unit_set_widens = (ref Tester t) {
+	error LoadError {
+		case timeout
+	}
+
+	error ParseError {
+		case syntax
+	}
+
+	func load = (string path, out ! LoadError) {
+		if path == "" {
+			return .timeout
+		}
+	}
+
+	func load_all = (string path, out ! LoadError, ParseError) {
+		load(path)!
+	}
+
+	var result = load_all("")
+	match result {
+		case .ok -> Console.write("unexpected\n")
+		case .fail(err) {
+			match err {
+				case .LoadError(e) {
+					match e {
+						case .timeout -> Console.write("widened\n")
+					}
+				}
+				case .ParseError(e) {
+					match e {
+						case .syntax -> Console.write("unreachable\n")
+					}
+				}
+			}
+		}
+	}
+	t.expect_output("widened\n")
+}
+
+pub func test_var_discards_a_unit_result_deliberately = (ref Tester t) {
+	error FetchError {
+		case notfound
+	}
+
+	func close = (out ! FetchError) {
+		return .notfound
+	}
+
+	var _ = close()
+	Console.write("discarded\n")
+	t.expect_output("discarded\n")
+}
+
+pub func test_a_statement_try_handles_a_unit_result_the_ok_path_falls_through = (ref Tester t) {
+	error FetchError {
+		case notfound
+		case denied
+	}
+
+	func close = (string path, out ! FetchError) {
+		if path == "" {
+			return .notfound
+		}
+		if path == "/private" {
+			return .denied
+		}
+	}
+
+	func report = (string path) {
+		try close(path) catch {
+			case .notfound { Console.write("missing\n") }
+			case .denied { Console.write("denied\n") }
+		}
+		Console.write("closed\n")
+	}
+
+	report("a")
+	report("")
+	report("/private")
+	t.expect_output("closed\nmissing\nclosed\ndenied\nclosed\n")
+}
+
+pub func test_a_statement_try_arm_can_return_the_error_to_the_caller = (ref Tester t) {
+	error FetchError {
+		case notfound
+	}
+
+	func close = (string path, out ! FetchError) {
+		if path == "" {
+			return .notfound
+		}
+	}
+
+	func report = (string path, out ! FetchError) {
+		try close(path) catch {
+			case .notfound {
+				Console.write("missing\n")
+				return .notfound
+			}
+		}
+		Console.write("closed\n")
+	}
+
+	var ok = report("a")
+	match ok {
+		case .ok -> Console.write("ok\n")
+		case .fail(_) -> Console.write("unexpected\n")
+	}
+
+	var failed = report("")
+	match failed {
+		case .ok -> Console.write("unexpected\n")
+		case .fail(err) {
+			match err {
+				case .notfound -> Console.write("propagated\n")
+			}
+		}
+	}
+	t.expect_output("closed\nok\nmissing\npropagated\n")
+}
+
+// The scrutinee temp (`_match_val_N`) owns the fail payload's blob;
+// the arm's `msg` binding only aliases it. The match-end reclaim must
+// count nested enum-with-data payloads (the mv error inside the
+// result's fail slot) — the audit run rejects a leak.
+pub func test_a_call_scrutinee_match_reclaims_a_bound_mv_error_string_payload = (ref Tester t) {
+	mv error CloseError {
+		case notfound
+		case io(string msg)
+	}
+
+	func close_one = (string path, out ! CloseError) {
+		if path == "/bad" {
+			return .io("disk on fire")
+		}
+		if path == "/gone" {
+			return .notfound
+		}
+	}
+
+	func report = (string path) {
+		match close_one(path) {
+			case .ok {}
+			case .fail(err) {
+				match err {
+					case .notfound { Console.write("gone\n") }
+					case .io(msg) { Console.write("\{msg}\n") }
+				}
+			}
+		}
+		Console.write("closed\n")
+	}
+
+	report("/tmp/a")
+	report("/gone")
+	report("/bad")
+	t.expect_output("closed\ngone\nclosed\ndisk on fire\nclosed\n")
+}
+
+pub func test_a_statement_try_reclaims_a_bound_mv_error_string_payload = (ref Tester t) {
+	mv error CloseError {
+		case notfound
+		case io(string msg)
+	}
+
+	func close_one = (string path, out ! CloseError) {
+		if path == "/bad" {
+			return .io("disk on fire")
+		}
+		if path == "/gone" {
+			return .notfound
+		}
+	}
+
+	func report = (string path) {
+		try close_one(path) catch {
+			case .notfound { Console.write("gone\n") }
+			case .io(msg) { Console.write("\{msg}\n") }
+		}
+		Console.write("closed\n")
+	}
+
+	report("/tmp/a")
+	report("/gone")
+	report("/bad")
+	t.expect_output("closed\ngone\nclosed\ndisk on fire\nclosed\n")
+}
+
+// a catch arm yielding its payload keeps the value alive past the match
+// The arm's `msg` binding aliases the scrutinee temp's blob, whose
+// payloads are freed at match end — the yield must strdup into the
+// join INSIDE the arm, and the join result must reach the caller with
+// BOTH halves intact (the aarch64 join reload restored the pointer
+// but left the length holding a free call's return value).
+pub func test_a_catch_arm_yielding_its_payload_keeps_the_value_alive_past_the = (ref Tester t) {
+	mv error FetchError {
+		case notfound
+		case io(string msg)
+	}
+
+	func fetch = (string path, out string ! FetchError) {
+		if path == "/bad" {
+			return .io("disk on fire")
+		}
+		if path == "" {
+			return .notfound
+		}
+		return "body"
+	}
+
+	func describe = (string path, out string) {
+		return try fetch(path) catch {
+			case .notfound -> "missing"
+			case .io(msg) -> msg
+		}
+	}
+
+	Console.write("\{describe("/a")}\n")
+	Console.write("\{describe("")}\n")
+	Console.write("\{describe("/bad")}\n")
+	t.expect_output("body\nmissing\ndisk on fire\n")
+}
+
+pub func test_a_nested_match_arm_yielding_a_mv_struct_field_reaches_the_caller = (ref Tester t) {
+	mv struct Data {
+		mv string body
+	}
+
+	mv error FetchError {
+		case notfound
+		case bad(Data d)
+	}
+
+	func fetch = (string path, out ! FetchError) {
+		if path == "/bad" {
+			return .bad(Data("payload"))
+		}
+		if path == "" {
+			return .notfound
+		}
+	}
+
+	func describe = (string path, out string) {
+		return match fetch(path) {
+			case .ok -> "ok"
+			case .fail(err) {
+				match err {
+					case .notfound -> "missing"
+					case .bad(d) -> d.body
+				}
+			}
+		}
+	}
+
+	func report = (string path) {
+		var s = match fetch(path) {
+			case .ok -> "ok"
+			case .fail(err) {
+				match err {
+					case .notfound -> "missing"
+					case .bad(d) -> d.body
+				}
+			}
+		}
+		Console.write("\{s}\n")
+		Console.write("\{s}\n")
+	}
+
+	Console.write("\{describe("/a")}\n")
+	Console.write("\{describe("")}\n")
+	Console.write("\{describe("/bad")}\n")
+	report("/bad")
+	t.expect_output("ok\nmissing\npayload\npayload\npayload\n")
+}
+
+pub func test_on_a_unit_result_names_the_discard_forms = (ref Tester t) {
+	t.expect_error(
+		"import System
+		"
+		"error FetchError {
+		"	case notfound
+		"}
+		"
+		"func close = (out ! FetchError) {
+		"}
+		"
+		"pub func main = () {
+		"	var x = close() !! 0
+		"}",
+		"type_mismatch",
+		11,
+	)
+}
+
+// An error bound in a nested match and returned into a larger set moves
+// into the set's case: the outer scrutinee doesn't free it as well.
+pub func test_an_owning_error_widened_out_of_a_nested_match_is_freed_once = (ref Tester t) {
+	mv error FetchError {
+		case notfound(string why)
+	}
+
+	mv error ParseError {
+		case bad(string what)
+	}
+
+	func fetch = (bool ok, out string ! FetchError, ParseError) {
+		if !ok {
+			return FetchError.notfound("missing")
+		}
+		return "fine"
+	}
+
+	func widen = (bool ok, out string ! FetchError, ParseError, Cancelled) {
+		match fetch(ok) {
+			case .ok(v) {
+				return v
+			}
+			case .fail(e) {
+				match e {
+					case .FetchError(x) {
+						return x
+					}
+					case .ParseError(x) {
+						return x
+					}
+				}
+			}
+		}
+	}
+
+	func main = () {
+		Console.write_line(widen(false) !! "failed")
+		Console.write_line(widen(true) !! "failed")
+	}
+	main()
+	t.expect_output("failed\nfine\n")
+}
+
+pub func test_a_widened_error_is_freed_once_when_another_arm_drops_its_own = (ref Tester t) {
+	mv error FetchError {
+		case notfound(string why)
+	}
+
+	mv error ParseError {
+		case bad(string what)
+	}
+
+	func fetch = (bool ok, out string ! FetchError, ParseError) {
+		if !ok {
+			return FetchError.notfound("missing")
+		}
+		return "fine"
+	}
+
+	func parse = (bool ok, out string ! ParseError) {
+		if !ok {
+			return ParseError.bad("junk")
+		}
+		return "parsed"
+	}
+
+	func pass = (bool ok, out string ! ParseError) {
+		match parse(ok) {
+			case .ok(v) {
+				return v
+			}
+			case .fail(e) {
+				return e
+			}
+		}
+	}
+
+	func partial = (bool ok, out string ! FetchError, ParseError, Cancelled) {
+		match fetch(ok) {
+			case .ok(v) {
+				return v
+			}
+			case .fail(e) {
+				match e {
+					case .FetchError(x) {
+						return x
+					}
+					case .ParseError(x) {
+						Console.write_line("dropping a parse error")
+						return "recovered"
+					}
+				}
+			}
+		}
+	}
+
+	func main = () {
+		Console.write_line(pass(false) !! "pass failed")
+		Console.write_line(pass(true) !! "pass failed")
+		Console.write_line(partial(false) !! "partial failed")
+		Console.write_line(partial(true) !! "partial failed")
+	}
+	main()
+	t.expect_output("pass failed\nparsed\npartial failed\nfine\n")
+}
+
+pub func test_an_arm_that_drops_its_error_frees_it = (ref Tester t) {
+	mv error FetchError {
+		case notfound(string why)
+	}
+
+	mv error ParseError {
+		case bad(string what)
+	}
+
+	func fetch = (bool ok, out string ! FetchError, ParseError) {
+		if !ok {
+			return ParseError.bad("garbled")
+		}
+		return "fine"
+	}
+
+	func parse = (bool ok, out string ! ParseError) {
+		if !ok {
+			return ParseError.bad("junk")
+		}
+		return "parsed"
+	}
+
+	func pass = (bool ok, out string ! ParseError) {
+		match parse(ok) {
+			case .ok(v) {
+				return v
+			}
+			case .fail(e) {
+				return e
+			}
+		}
+	}
+
+	func partial = (bool ok, out string ! FetchError, ParseError, Cancelled) {
+		match fetch(ok) {
+			case .ok(v) {
+				return v
+			}
+			case .fail(e) {
+				match e {
+					case .FetchError(x) {
+						return x
+					}
+					case .ParseError(x) {
+						Console.write_line("dropping a parse error")
+						return "recovered"
+					}
+				}
+			}
+		}
+	}
+
+	func main = () {
+		Console.write_line(partial(false) !! "partial failed")
+	}
+	main()
+	t.expect_output("dropping a parse error\nrecovered\n")
+}
+
+pub func test_a_mv_enum_variable_donor_transfers_through_the_lifted_fail_wrap = (ref Tester t) {
+	mv error ParseError {
+		case syntax(string message)
+	}
+
+	func first = (out ParseError) {
+		return .syntax("boom")
+	}
+
+	func wrap = (out int ! ParseError) {
+		var e = first()
+		return e
+	}
+
+	var r = wrap()
+	match r {
+		case .ok(_) -> Console.write("unexpected\n")
+		case .fail(err) {
+			match err {
+				case .syntax(message) -> Console.write("syntax: \{message}\n")
+			}
+		}
+	}
+	t.expect_output("syntax: boom\n")
+}
+
+pub func test_a_composed_set_variable_donor_lifts_through_its_origin_tag = (ref Tester t) {
+	mv error LoadError {
+		case timeout(string where)
+	}
+
+	error ParseError {
+		case syntax
+	}
+
+	func wrap = (out int ! LoadError, ParseError) {
+		var e = LoadError.timeout("db")
+		return e
+	}
+
+	var r = wrap()
+	match r {
+		case .ok(_) -> Console.write("unexpected\n")
+		case .fail(err) {
+			match err {
+				case .LoadError(e) {
+					match e {
+						case .timeout(where) -> Console.write("timeout: \{where}\n")
+					}
+				}
+				case .ParseError(e) {
+					match e {
+						case .syntax -> Console.write("syntax\n")
+					}
+				}
+			}
+		}
+	}
+	t.expect_output("timeout: db\n")
+}
+
+pub func test_an_explicit_fail_donor_transfers = (ref Tester t) {
+	mv error ParseError {
+		case syntax(string message)
+	}
+
+	func wrap = (out Result<int, ParseError>) {
+		var e = ParseError.syntax("boom")
+		return .fail(e)
+	}
+
+	var r = wrap()
+	match r {
+		case .ok(_) -> Console.write("unexpected\n")
+		case .fail(err) {
+			match err {
+				case .syntax(message) -> Console.write("syntax: \{message}\n")
+			}
+		}
+	}
+	t.expect_output("syntax: boom\n")
+}
+
+pub func test_a_user_mv_enum_carrying_an_mv_enum_payload_transfers_it = (ref Tester t) {
+	mv error ParseError {
+		case syntax(string message)
+	}
+
+	mv enum Wrapper {
+		case err(ParseError p)
+	}
+
+	func wrap = (out Wrapper) {
+		var e = ParseError.syntax("boom")
+		return Wrapper.err(e)
+	}
+
+	var w = wrap()
+	match w {
+		case .err(p) {
+			match p {
+				case .syntax(message) -> Console.write("wrapped: \{message}\n")
+			}
+		}
+	}
+	t.expect_output("wrapped: boom\n")
+}
+
+pub func test_a_field_read_donor_is_rejected = (ref Tester t) {
+	t.expect_error(
+		"import System
+		"
+		"mv error ParseError {
+		"	case syntax(string message)
+		"}
+		"
+		"mv struct Holder {
+		"	var ParseError err
+		"}
+		"
+		"func make = (out Result<int, ParseError>) {
+		"	var h = Holder(ParseError.syntax(\"x\"))
+		"	return .fail(h.err)
+		"}",
+		"cannot_copy_owning_value",
+		13,
+	)
+}
+
+// A copyable success value with an owning (`mv`) error: every handling
+// form must reclaim the error's payload. The audit run rejects a leak.
+pub func test_a_scalar_result_with_an_mv_error_match_try_and = (ref Tester tester) {
+	mv error ParseError {
+		case eof
+		case syntax(string message)
+	}
+
+	func parse = (string s, out int ! ParseError) {
+		if s == "" { return .eof }
+		if s == "x" { return .syntax("bad \{s}") }
+		return 42
+	}
+
+	func twice = (string s, out int ! ParseError) {
+		const v = parse(s)!
+		return v * 2
+	}
+
+	for s of ["7", "", "x"] {
+		match parse(s) {
+			case .ok(v) -> Console.write("ok \{v} ")
+			case .fail(e) {
+				match e {
+					case .eof -> Console.write("eof ")
+					case .syntax(m) -> Console.write("\{m} ")
+				}
+			}
+		}
+		const t = try twice(s) catch {
+			case .eof -> -1
+			case .syntax(_) -> -2
+		}
+		Console.write("\{t} \{parse(s) !! 0}\n")
+	}
+	tester.expect_output("ok 42 84 42\neof -1 0\nbad x -2 0\n")
+}
+
+pub func test_reclaims_an_mv_error_s_payload_when_the_fallback_is_taken = (ref Tester t) {
+	mv error ParseError {
+		case syntax(string message)
+	}
+
+	func count = (string s, out int ! ParseError) {
+		if s == "x" { return .syntax("bad \{s}") }
+		return 1
+	}
+
+	func name = (string s, out string ! ParseError) {
+		if s == "x" { return .syntax("bad \{s}") }
+		return "ok"
+	}
+
+	Console.write("\{count("a") !! 0} \{count("x") !! 0} \{name("a") !! "-"} \{name("x") !! "-"}\n")
+	t.expect_output("1 0 ok -\n")
+}
+
+pub func test_a_copyable_struct_result_with_an_mv_error = (ref Tester t) {
+	mv error ParseError {
+		case syntax(string message)
+	}
+
+	struct Point {
+		var int x
+		var int y
+	}
+
+	func make = (int n, out Point ! ParseError) {
+		if n < 0 { return .syntax("negative \{n}") }
+		return Point(n, n + 1)
+	}
+
+	for n of [3, -1] {
+		match make(n) {
+			case .ok(p) -> Console.write("\{p.x},\{p.y}\n")
+			case .fail(e) {
+				match e {
+					case .syntax(m) -> Console.write("\{m}\n")
+				}
+			}
+		}
+	}
+	t.expect_output("3,4\nnegative -1\n")
+}
+
+pub func test_a_missed_chain_falls_back_through = (ref Tester t) {
+	mv struct Profile {
+		mv string nickname
+	}
+
+	func find = (int id, out Profile?) {
+		if id == 1 {
+			return Profile("ada")
+		}
+		return null
+	}
+
+	func label = (int id, out string) {
+		var p = find(id)
+		return p ?. nickname ?? "anonymous"
+	}
+
+	Console.write("\{label(1)}\n")
+	Console.write("\{label(2)}\n")
+	t.expect_output("ada\nanonymous\n")
+}
+
+// The chain's nullness is the TARGET's nullness here (the score field
+// is a plain int, so its own null test is always true when `p` exists).
+pub func test_chains_test_through_null_and_null = (ref Tester t) {
+	struct Profile {
+		var int score
+	}
+
+	func find = (int id, out Profile?) {
+		if id == 1 {
+			return Profile(5)
+		}
+		return null
+	}
+
+	func has = (int id, out bool) {
+		var p = find(id)
+		if p ?. score != null {
+			return true
+		}
+		return p ?. score == null
+	}
+
+	Console.write("\{has(1)}\n")
+	Console.write("\{has(2)}\n")
+	t.expect_output("true\ntrue\n")
+}
+
+pub func test_multi_hop_chains_test_every_hop = (ref Tester t) {
+	struct Inner {
+		var int value
+	}
+
+	struct Outer {
+		var Inner next
+	}
+
+	func find = (int id, out Outer?) {
+		if id == 1 {
+			return Outer(Inner(9))
+		}
+		return null
+	}
+
+	func read = (int id, out int) {
+		var o = find(id)
+		if o ?. next != null {
+			return 1
+		}
+		return 0
+	}
+
+	func read_value = (int id, out int) {
+		var o = find(id)
+		if o ?. next ?. value != null {
+			return 9
+		}
+		return 0
+	}
+
+	Console.write("\{read(1)} \{read(2)}\n")
+	Console.write("\{read_value(1)} \{read_value(2)}\n")
+	t.expect_output("1 0\n9 0\n")
+}
+
+pub func test_a_chain_lowers_as_a_value_in_every_consuming_position = (ref Tester tester) {
+	struct Profile {
+		var int score
+	}
+
+	func find = (int id, out Profile?) {
+		if id == 1 {
+			return Profile(5)
+		}
+		return null
+	}
+
+	func read = (out int?) {
+		var p = find(1)
+		return p ?. score
+	}
+
+	func main = () {
+		var p = find(1)
+		var s = p ?. score
+		if s != null {
+			Console.write("hit\n")
+		}
+		var Profile? q = null
+		var t = read()
+		if t == null {
+			Console.write("miss\n")
+		}
+	}
+	main()
+	tester.expect_output("hit\n")
+}
+
+pub func test_on_a_non_nullable_target_suggests = (ref Tester t) {
+	t.expect_error(
+		"import System
+		"
+		"struct Profile {
+		"	var int score
+		"}
+		"
+		"pub func main = () {
+		"	var p = Profile(1)
+		"	var x = p?.score ?? 0
+		"}",
+		"null_access_not_nullable",
+		9,
+	)
+}
+
+pub func test_a_generic_body_lifts_a_bare_error_case = (ref Tester t) {
+	error E {
+		case bad
+	}
+
+	func pick<T> = (T value, bool ok, out T ! E) {
+		if !ok {
+			return .bad
+		}
+		return value
+	}
+
+	func main = () {
+		Console.write_line("\{pick(5, true) !! 0} \{pick(5, false) !! 1}")
+	}
+	main()
+	t.expect_output("5 1\n")
+}
+
+pub func test_a_generic_body_lifts_a_qualified_error_case = (ref Tester t) {
+	error E {
+		case bad
+	}
+
+	func pick<T> = (T value, bool ok, out T ! E) {
+		if !ok {
+			return E.bad
+		}
+		return value
+	}
+
+	func main = () {
+		Console.write_line("\{pick(5, true) !! 0} \{pick(5, false) !! 1}")
+	}
+	main()
+	t.expect_output("5 1\n")
+}
+
+pub func test_a_generic_body_takes_an_explicit_fail_case = (ref Tester t) {
+	error E {
+		case bad
+	}
+
+	func pick<T> = (T value, bool ok, out T ! E) {
+		if !ok {
+			return .fail(.bad)
+		}
+		return value
+	}
+
+	func main = () {
+		Console.write_line("\{pick(5, true) !! 0} \{pick(5, false) !! 1}")
+	}
+	main()
+	t.expect_output("5 1\n")
+}
+
+pub func test_a_generic_body_returns_a_typed_error_binding_through_fail = (ref Tester t) {
+	error E {
+		case bad
+	}
+
+	func pick<T> = (T value, bool ok, out T ! E) {
+		if !ok {
+			const E e = .bad
+			return .fail(e)
+		}
+		return value
+	}
+
+	func main = () {
+		Console.write_line("\{pick(5, true) !! 0} \{pick(5, false) !! 1}")
+	}
+	main()
+	t.expect_output("5 1\n")
+}
+
+pub func test_a_numeric_literal_lifts_into_a_wider_success_type = (ref Tester t) {
+	error E {
+		case bad
+	}
+
+	func five = (out uint64 ! E) {
+		return 5
+	}
+
+	func half = (out float ! E) {
+		return 0.5
+	}
+
+	func main = () {
+		Console.write_line("\{five() !! 0} \{half() !! 1.0}")
+	}
+	main()
+	t.expect_output("5 0.5\n")
+}
+
+pub func test_an_array_lifts_into_an_array_success_type = (ref Tester t) {
+	error E {
+		case bad
+	}
+
+	func get = (bool ok, out int[] ! E) {
+		if !ok {
+			return .bad
+		}
+		return [1, 2]
+	}
+
+	func main = () {
+		const a = get(true) !! [0]
+		const b = get(false) !! [0, 0, 0]
+		Console.write_line("\{a.length} \{b.length}")
+	}
+	main()
+	t.expect_output("2 3\n")
+}
+
+// A returned match joins its arms' addresses: a bare payload binding used
+// to join its first word instead (aarch64).
+pub func test_returning_the_unwrapped_struct_or_enum_payload_directly = (ref Tester t) {
+	error Bad {
+		case no
+	}
+
+	mv struct Out {
+		var int code
+		mv string text
+	}
+
+	enum Shape {
+		case dot
+		case box(int w, int h)
+	}
+
+	func get = (int n, out Out ! Bad) {
+		if n < 0 {
+			return .no
+		}
+		return Out(n, "v\{n}")
+	}
+
+	func shape = (int n, out Shape ! Bad) {
+		if n < 0 {
+			return .no
+		}
+		return Shape.box(n, 2)
+	}
+
+	func coalesced = (int n, out Out) => get(n) !! Out(0, "none")
+	func matched = (int n, out Out) {
+		return match get(n) {
+			case .ok(v) -> v
+			case .fail(_) -> Out(0, "failed")
+		}
+	}
+	func shaped = (int n, out Shape) {
+		return match shape(n) {
+			case .ok(s) -> s
+			case .fail(_) -> .dot
+		}
+	}
+
+	// `mv r` hands the result over: it is read from its new name.
+	func moved = (int n) {
+		const r = get(n)
+		const z = mv r
+		match z {
+			case .ok(v) -> Console.write_line(v.text)
+			case .fail(_) -> Console.write_line("bad")
+		}
+	}
+
+	func show = (int n) {
+		const a = coalesced(n)
+		const b = matched(n)
+		Console.write_line("\{a.text} \{b.text}")
+		match shaped(n) {
+			case .dot -> Console.write_line("dot")
+			case .box(w, h) -> Console.write_line("\{w} \{h}")
+		}
+		moved(n)
+	}
+
+	func main = () {
+		show(4)
+		show(-4)
+	}
+	main()
+	t.expect_output("v4 v4\n4 2\nv4\nnone failed\ndot\nbad\n")
+}

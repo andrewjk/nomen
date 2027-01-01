@@ -1,0 +1,56 @@
+import System
+import System::Test
+
+// a nested pub func main emits under its uniquified label (single _main)
+pub func test_a_nested_pub_func_main_emits_under_its_uniquified_label_single = (ref Tester t) {
+	t.expect_compiles(
+		"pub func main = () {
+		"	var e = 1
+		"	if e < 0 { return }
+		"	Console.write(\"\\{e}\\n\")
+		"}",
+	)
+}
+
+// a bare return in main (harness-wrapped) still builds and assembles
+pub func test_a_bare_return_in_main_harness_wrapped_still_builds_and_assembles = (ref Tester t) {
+	t.expect_output("ok\n")
+	var e = 1
+	if e < 0 { return }
+	Console.write("ok\n")
+}
+
+pub func test_top_level_main_keeps_its_entry_epilogue_audit_check_x0_0 = (ref Tester t) {
+	t.expect_output("done\n")
+	var e = 1
+	if e < 0 { return }
+	Console.write("done\n")
+}
+
+// a nested pub func main compiles and runs on both backends (single entry)
+// The full-program-pasted-into-the-harness shape: the C backend used to
+// emit `int main()` twice (the nested main at its declaration point plus
+// the wrapper's) — clang rejects the redefinition. The nested main is an
+// ordinary function (`main_main`) on both backends; the wrapper main is
+// the entry, so its (empty) body runs.
+pub func test_a_nested_pub_func_main_compiles_and_runs_on_both_backends = (ref Tester t) {
+	pub func main = () {
+		var e = 1
+		if e < 0 { return }
+		Console.write("\{e}\n")
+	}
+	t.expect_output("")
+}
+
+pub func test_a_spliced_nested_free_function_computes_the_same_result = (ref Tester tester) {
+	func add3 = (int a, out int) {
+		return a + 3
+	}
+	var t = 0
+	var i = 0
+	while i < 5; i += 1 {
+		t += add3(i)
+	}
+	Console.write_line("\{t}")
+	tester.expect_output("25\n")
+}

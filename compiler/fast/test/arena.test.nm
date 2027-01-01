@@ -1,0 +1,135 @@
+import System
+import System::Test
+
+// alloc / get / free / is_valid — stale handle detected, slot reused
+pub func test_alloc_get_free_is_valid_stale_handle_detected_slot_reused = (ref Tester t) {
+	func main = () {
+		var a = Arena<string>()
+		var ArenaRef<string> r0 = a.alloc("hello")
+		var ArenaRef<string> r1 = a.alloc("world")
+		Console.write("\{a.get(r0)} \{a.get(r1)}\n")
+		a.free(r0)
+		if a.is_valid(r0) {
+			Console.write("stale-valid(bad)\n")
+		} else {
+			Console.write("r0-stale\n")
+		}
+		if a.is_valid(r1) {
+			Console.write("r1-live\n")
+		}
+		// The freed slot is reused, but the OLD handle stays stale — the
+		// generation, not the index, is what makes it safe.
+		var ArenaRef<string> r2 = a.alloc("reused")
+		Console.write("r0idx=\{r0.index} r2idx=\{r2.index}\n")
+		Console.write("r0_still_stale=\{a.is_valid(r0)}\n")
+		Console.write("\{a.get(r2)}\n")
+	}
+	main()
+	t.expect_output("hello world
+		"r0-stale
+		"r1-live
+		"r0idx=0 r2idx=0
+		"r0_still_stale=false
+		"reused
+	"")
+}
+
+// Value-struct payloads exercise the mv-struct load/binding interplay:
+// `get` is a slot borrow (the loaded copy's mv string fields alias the
+// slot — admitted by is_library_container_get), so expression temps
+// reclaim nothing and the slot keeps sole ownership through the `set`.
+pub func test_value_struct_payloads_alloc_get_set = (ref Tester t) {
+	pub mv struct Node {
+		pub var int v
+		pub mv string label
+	}
+
+	func main = () {
+		var a = Arena<Node>()
+		var n = Node(7, "seven")
+		var ArenaRef<Node> r = a.alloc(mv n)
+		Console.write("\{a.get(r).v} \{a.get(r).label}\n")
+		var m = Node(8, "eight")
+		a.set(r, mv m)
+		Console.write("\{a.get(r).v} \{a.get(r).label}\n")
+	}
+	main()
+	t.expect_output("7 seven\n8 eight\n")
+}
+
+pub func test_class_payloads_owned_instance_reclaimed_on_free = (ref Tester t) {
+	pub mv struct Box {
+		pub var int v
+	}
+
+	func main = () {
+		var a = Arena<Box>()
+		var ArenaRef<Box> r = a.alloc(Box(5))
+		Console.write("\{a.get(r).v}\n")
+		a.free(r)
+		var ArenaRef<Box> r2 = a.alloc(Box(6))
+		Console.write("\{a.get(r2).v}\n")
+	}
+	main()
+	t.expect_output("5\n6\n")
+}
+
+// A string payload's heap copy must be reclaimed when the slot is
+// freed — audit on, repeated so a leak would surface.
+pub func test_owned_value_releases_on_free_audit_clean = (ref Tester t) {
+	func main = () {
+		var a = Arena<string>()
+		var i = 0
+		while i < 8 {
+			var ArenaRef<string> r = a.alloc("payload-number-\{i}")
+			if i % 2 == 0 {
+				a.free(r)
+			}
+			i = i + 1
+		}
+		Console.write("done\n")
+	}
+	main()
+	t.expect_output("done\n")
+}
+
+// The allmark PORT blocker: `parent.children.push(node); open =
+// open.push(node)` was impossible with direct references (`List.push`
+// takes `mv T`, and a second store of the same instance is a
+// double-own / borrow invalidation). A handle owns nothing, so it
+// pushes into both lists without `mv` and stays usable.
+pub func test_an_arenaref_handle_copies_freely_the_same_node_in_two_lists = (ref Tester t) {
+	pub mv struct Node {
+		pub var int v
+	}
+
+	func main = () {
+		var arena = Arena<Node>()
+		var List<ArenaRef<Node>> children = List<ArenaRef<Node>>()
+		var List<ArenaRef<Node>> open_nodes = List<ArenaRef<Node>>()
+
+		var ArenaRef<Node> r = arena.alloc(Node(1))
+		children.push(r)
+		open_nodes.push(r)
+		Console.write("v=\{arena.get(r).v}\n")
+		Console.write("c=\{children.length} o=\{open_nodes.length}\n")
+		var ArenaRef<Node> c0 = children.at_or_panic(0)
+		var ArenaRef<Node> o0 = open_nodes.at_or_panic(0)
+		Console.write("same=\{arena.get(c0).v == arena.get(o0).v}\n")
+	}
+	main()
+	t.expect_output("v=1\nc=1 o=1\nsame=true\n")
+}
+
+// stale get / free panic (build-and-inspect: panic paths exit non-zero)
+pub func test_stale_get_free_panic_build_and_inspect_panic_paths_exit_non_zero = (ref Tester t) {
+	t.expect_panic("arena: get of a stale handle")
+	t.expect_output("")
+	func main = () {
+		var a = Arena<string>()
+		var ArenaRef<string> r = a.alloc("gone")
+		a.free(r)
+		Console.write("\{a.get(r)}\n")
+	}
+	main()
+}

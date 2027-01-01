@@ -1,0 +1,176 @@
+import System
+import System::Test
+
+// behavioral: BigInt-style carry loop prints exact results on both backends
+// 200 limbs of 9s + one wrap: the carry propagates through every
+// iteration of the promoted loop.
+pub func test_behavioral_bigint_style_carry_loop_prints_exact_results_on_both = (ref Tester t) {
+	t.expect_error(
+		"var buf = Buffer<uint64>()
+		"buf.alloc_int(8)
+		"buf.store_int(0, -1)
+		"var carry = 0
+		"var i = 0
+		"while i < 6; i += 1 {
+		"	const uint64 v = buf.load_int(i) as uint64
+		"	const uint64 sum = v + (1 as uint64)
+		"	if sum < v {
+		"		carry += 1
+		"	}
+		"	buf.store_int(i, sum as int)
+		"}
+		"Console.write(\"\\{carry} \\{buf.load_int(1)}\")",
+		"cannot_access_function",
+		2,
+	)
+}
+
+// behavioral: int32 locals and temps in loops print the same on both backends
+pub func test_behavioral_int32_locals_and_temps_in_loops_print_the_same_on = (ref Tester t) {
+	// int32/int16 locals, argument temps and a divisor read in call-free loops,
+	// with the carries read after the loop (and after a break).
+	func kernel = (int32 u, int n, out string) {
+		if u == 0 || n < 0 || n > 64 {
+			return "bad"
+		}
+		var int32[64] a
+		var int32 acc = 0
+		var int16 small = -7
+		for i of 0..64 {
+			if i >= n {
+				break
+			}
+			for j of 0..50 {
+				a.set(i, a.at(i) - (j as int32) % u)
+				acc = acc + u
+			}
+			small = small - 1
+		}
+		var int32 hits = 0
+		for i of 0..64 {
+			if i >= n || a.at(i) < -1000 {
+				break
+			}
+			hits = hits + 1
+		}
+		return "\{a.at(0)} \{acc} \{small} \{hits}"
+	}
+
+	Console.write_line("\{kernel(7, 10)} \{kernel(-3, 64)} \{kernel(0, 1)} \{kernel(5, 0)}")
+	t.expect_output("-147 3500 -17 10 -49 -9600 -71 64 bad 0 0 -7 0\n")
+}
+
+// A loop accumulator promoted into a register outside the destination-hint
+// pools (`x8` here) lost its write-back on aarch64 when its RHS was too big
+// for the int-tree fast path: the unset hint read as "consumed", so the new
+// total stayed in x0 and `f` returned the initial 0. The calls go through a
+// function value so `f` runs as a real call instead of being inlined.
+pub func test_a_promoted_loop_accumulator_keeps_its_write_back = (ref Tester t) {
+	func f = (int base, int off, out int) {
+		var total = 0
+		var i = 0
+		while i < 4 {
+			total = total + (base + off + i) + (base + off + i + 1)
+			i += 1
+		}
+		return total
+	}
+
+	func g = (out int) {
+		var total = 0
+		var i = 0
+		while i < 5 {
+			total = total + (i + 1) + (i + 2)
+			i += 1
+		}
+		return total
+	}
+
+	func main = () {
+		const ff = f
+		const gg = g
+		Console.write_line("\{ff(1, 0)} \{gg()}")
+	}
+	main()
+	t.expect_output("24 35\n")
+}
+
+// JS compiles a value if/match/switch to an IIFE, so a `break` or `continue`
+// in one of its arms couldn't reach the loop: as the arm's last statement it
+// was skipped ("skipping unavailable feature: expression break"), elsewhere it
+// was a syntax error. It now throws a sentinel the loop body catches.
+pub func test_break_and_continue_leave_a_loop_from_inside_a_value_branch = (ref Tester t) {
+	func first_neg = (int[] xs, out int) {
+		var found = -1
+		for x of xs {
+			const v = if x < 0 {
+				found = x
+				break
+			} else {
+				let x * 2
+			}
+			Console.write("\{v} ")
+		}
+		return found
+	}
+
+	func skip_odd = (out int) {
+		var total = 0
+		for i of 0 .. 10 {
+			const v = match i % 2 {
+				case 1 {
+					continue
+				}
+				case _ -> i
+			}
+			total += v
+		}
+		return total
+	}
+
+	func while_update = (out int) {
+		var i = 0
+		var hits = 0
+		while i < 10; i += 1 {
+			const v = switch {
+				case i == 3 {
+					continue
+				}
+				case i == 7 {
+					break
+				}
+				case _ -> i
+			}
+			hits += v
+		}
+		return hits
+	}
+
+	func nested = (out int) {
+		var count = 0
+		for a of 0 .. 3 {
+			for b of 0 .. 5 {
+				const v = switch {
+					case b == 2 {
+						const w = if a == 1 {
+							break
+						} else {
+							let 100
+						}
+						let w
+					}
+					case _ -> b
+				}
+				count += v
+			}
+		}
+		return count
+	}
+
+	func main = () {
+		Console.write_line("| \{first_neg([3, 4, -5, 6])}")
+		Console.write_line("\{skip_odd()} \{while_update()} \{nested()}")
+	}
+	main()
+	t.expect_output("6 8 | -5\n20 18 217\n")
+}

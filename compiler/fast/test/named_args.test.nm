@@ -1,0 +1,171 @@
+import System
+import System::Test
+
+pub func test_named_arguments_fill_parameters_by_name_and_skip_defaults = (ref Tester t) {
+	func describe = (string name, int count = 1, string unit = "item", out string) {
+		return "\{name}: \{count} \{unit}"
+	}
+
+	struct Box {
+		var width = 1
+		var height = 1
+
+		func area = (self, int scale = 1, int extra = 0, out int) {
+			return self.width * self.height * scale + extra
+		}
+	}
+
+	func main = () {
+		Console.write_line(describe("a"))
+		Console.write_line(describe("b", unit = "box"))
+		Console.write_line(describe(unit = "crate", name = "c", count = 3))
+		const b = Box()
+		Console.write_line("\{b.area(extra = 5)}")
+		Console.write_line("\{b.area(2, extra = 1)}")
+	}
+	main()
+	t.expect_output("a: 1 item\nb: 1 box\nc: 3 crate\n6\n3\n")
+}
+
+pub func test_constructors_ref_arguments_generics_and_overloads_take_names = (ref Tester t) {
+	struct Span {
+		var int lo
+		var int hi
+	}
+
+	mv struct Label {
+		mv text = ""
+		var count = 0
+
+		#init = (ref self, int n) {
+			self.text = "n"
+			self.count = n
+		}
+
+		#init = (ref self, string prefix, int n = 1) {
+			self.text = prefix.copy()
+			self.count = n
+		}
+	}
+
+	func bump = (ref int n, int by = 1) {
+		n = n + by
+	}
+
+	func pick<T> = (T a, T b, bool first = true, out T) {
+		if first {
+			return a
+		}
+		return b
+	}
+
+	func main = () {
+		const s = Span(hi = 5, lo = 1)
+		Console.write_line("\{s.lo}..\{s.hi}")
+		var x = 10
+		bump(by = 3, n = ref x)
+		bump(n = ref x)
+		Console.write_line("\{x}")
+		Console.write_line("\{pick(b = 2, a = 1)} \{pick(1, 2, first = false)}")
+		const p = Label(n = 4, prefix = "p")
+		const q = Label(prefix = "q")
+		const r = Label(7)
+		Console.write_line("\{p.text}\{p.count} \{q.text}\{q.count} \{r.text}\{r.count}")
+	}
+	main()
+	t.expect_output("1..5\n14\n1 2\np4 q1 n7\n")
+}
+
+pub func test_an_unknown_name_is_an_error = (ref Tester t) {
+	t.expect_error(
+		"import System
+		"
+		"func describe = (string name, int count = 1, out string) {
+		"	return name
+		"}
+		"
+		"pub func main = () {
+		"	const _ = describe(\"a\", size = 2)
+		"}",
+		"named_argument_mismatch",
+		8,
+	)
+}
+
+pub func test_naming_a_parameter_twice_is_an_error = (ref Tester t) {
+	t.expect_error(
+		"import System
+		"
+		"func describe = (string name, int count = 1, out string) {
+		"	return name
+		"}
+		"
+		"pub func main = () {
+		"	const _ = describe(\"a\", name = \"b\")
+		"}",
+		"named_argument_mismatch",
+		8,
+	)
+}
+
+pub func test_a_required_parameter_left_out_is_an_error = (ref Tester t) {
+	t.expect_error(
+		"import System
+		"
+		"func describe = (string name, int count = 1, out string) {
+		"	return name
+		"}
+		"
+		"pub func main = () {
+		"	const _ = describe(count = 2)
+		"}",
+		"missing_arguments",
+		8,
+	)
+}
+
+pub func test_a_function_value_takes_its_arguments_by_position = (ref Tester t) {
+	t.expect_error(
+		"import System
+		"
+		"func describe = (string name, int count = 1, out string) {
+		"	return name
+		"}
+		"
+		"pub func main = () {
+		"	var func (int, out int) f = (x) => x * 2
+		"	const _ = f(n = 1)
+		"}",
+		"named_arguments_need_direct_call",
+		9,
+	)
+}
+
+pub func test_options_are_named_with = (ref Tester t) {
+	t.expect_compiles(
+		"async(timeout = 500) {
+		"}
+		"async pool = Nursery(timeout = 500) {
+		"}",
+	)
+}
+
+pub func test_the_old_spelling_points_at = (ref Tester t) {
+	t.expect_error(
+		"import System
+		"async(timeout: 500) {
+		"}",
+		"expected_declaration",
+		2,
+	)
+}
+
+pub func test_an_unknown_option_is_an_error_and_mode_points_at_task_race = (ref Tester t) {
+	t.expect_error(
+		"import System
+		"async(limit = 5, mode = race) {
+		"}",
+		"expected_declaration",
+		2,
+	)
+}

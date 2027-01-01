@@ -1,0 +1,18 @@
+import System
+import System::Test
+
+func background = (uint64 n) {
+	Console.write_line("ran")
+}
+
+func program = () {
+	async {
+		Coroutine.set_cooperative(true)
+		Coroutine(background(0)).start()
+	}
+}
+
+pub func test_cooperative_mode_defers_execution_to_waits_or_exit = (ref Tester t) {
+	t.expect_output("ran\n")
+	program()
+}

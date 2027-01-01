@@ -1,0 +1,135 @@
+import System
+import System::Test
+
+pub func test_concrete_conformer_arms_box_the_winner = (ref Tester t) {
+	trait Speaker { func speak = (self, out string) }
+
+	mv struct Dog: Speaker {
+		mv string name
+		func speak = (self, out string) { return self.name.copy() }
+	}
+
+	func main_test = (out int) {
+		var Speaker s = match 1 {
+			case 0 -> Dog("A")
+			case 1 -> Dog("B")
+			case _ -> Dog("C")
+		}
+		Console.write_line(s.speak())
+		return 0
+	}
+
+	Console.write_line("\{main_test()}")
+	t.expect_output("B\n0\n")
+}
+
+pub func test_trait_handle_arms_join_the_handle_word = (ref Tester t) {
+	t.expect_error(
+		"trait Speaker { func speak = (self, out string) }
+		"
+		"mv struct Dog : Speaker {
+		"	mv string name
+		"	func speak = (self, out string) { return self.name.copy() }
+		"}
+		"
+		"func mk = (string n, out Speaker) {
+		"	return Dog(mv n)
+		"}
+		"
+		"func main_test = (out int) {
+		"	var Speaker s = match 1 {
+		"		case 0 -> mk(\"A\")
+		"		case 1 -> mk(\"B\")
+		"		case _ -> mk(\"C\")
+		"	}
+		"	Console.write_line(s.speak())
+		"	return 0
+		"}
+		"
+		"Console.write_line(\"\\{main_test()}\")",
+		"borrowed_parameter_transfer",
+		9,
+	)
+}
+
+// concrete conformer arms box the winner and reclaim the displaced handle
+pub func test_concrete_conformer_arms_box_the_winner_and_reclaim_the = (ref Tester t) {
+	trait Speaker { func speak = (self, out string) }
+
+	mv struct Dog: Speaker {
+		mv string name
+		func speak = (self, out string) { return self.name.copy() }
+	}
+
+	func main_test = (out int) {
+		var Speaker s = Dog("init")
+		s = match 1 {
+			case 0 -> Dog("A")
+			case 1 -> Dog("B")
+			case _ -> Dog("C")
+		}
+		Console.write_line(s.speak())
+		return 0
+	}
+
+	Console.write_line("\{main_test()}")
+	t.expect_output("B\n0\n")
+}
+
+// trait-handle arms join the handle word and reclaim the displaced handle
+pub func test_trait_handle_arms_join_the_handle_word_and_reclaim_the = (ref Tester t) {
+	t.expect_error(
+		"trait Speaker { func speak = (self, out string) }
+		"
+		"mv struct Dog : Speaker {
+		"	mv string name
+		"	func speak = (self, out string) { return self.name.copy() }
+		"}
+		"
+		"func mk = (string n, out Speaker) {
+		"	return Dog(mv n)
+		"}
+		"
+		"func main_test = (out int) {
+		"	var Speaker s = mk(\"init\")
+		"	s = match 1 {
+		"		case 0 -> mk(\"A\")
+		"		case 1 -> mk(\"B\")
+		"		case _ -> mk(\"C\")
+		"	}
+		"	Console.write_line(s.speak())
+		"	return 0
+		"}
+		"
+		"Console.write_line(\"\\{main_test()}\")",
+		"borrowed_parameter_transfer",
+		9,
+	)
+}
+
+pub func test_a_loop_reassignment_reclaims_each_displaced_handle = (ref Tester t) {
+	trait Speaker { func speak = (self, out string) }
+
+	mv struct Dog: Speaker {
+		mv string name
+		func speak = (self, out string) { return self.name.copy() }
+	}
+
+	func main_test = (out int) {
+		var Speaker s = Dog("start")
+		var i = 0
+		while i < 20 {
+			s = match i % 2 {
+				case 0 -> Dog("even")
+				case 1 -> Dog("odd")
+				case _ -> Dog("?")
+			}
+			i += 1
+		}
+		Console.write_line(s.speak())
+		return 0
+	}
+
+	Console.write_line("\{main_test()}")
+	t.expect_output("odd\n0\n")
+}
