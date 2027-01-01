@@ -582,6 +582,13 @@ pub func main = (Init init) {
 			}
 			case "--release" {
 				for_release = true
+				for_debug = false
+			}
+			case "--debug" {
+				for_debug = true
+			}
+			case "--no-debug" {
+				for_debug = false
 			}
 			case "--names" {
 				shows_names = true

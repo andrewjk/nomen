@@ -162,10 +162,18 @@ source, so:
 - A parameter that is `ref` and not used at all is "never used" rather than "only read".
 - A function that gives back a `string` from a list isn't told to lend it.
 
+### Debug information
+
+- A program has it unless `--release` or `--no-debug` is given. `--debug` gives it too.
+- The program's own functions aren't put into each other then, nor made faster, so that each line has its own
+  instructions. The library's are. A panic in library code names the line that called it.
+- A variable is there from where it has its value to the end of its block.
+
 ## Not there yet
 
 - C code in a program, and anything but macOS on arm64. The C and JavaScript targets stay with the current
   compiler.
-- Debug information, and the audit build.
+- The audit build. Debug information for what's made with `--release`.
+- In a debugger, an array in a struct shows its length and where its items are, not the items.
 - `#handle` and the UI library. A `const` lambda that calls itself has to say what it gives (`out int`).
 - Two tasks changing one global at once isn't an error. The current compiler accepts it too.

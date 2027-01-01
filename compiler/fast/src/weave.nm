@@ -33,7 +33,10 @@ const HD_HAS_CALLS = 13
  instructions take the arguments. **/
 const HD_ARGS = 14
 const HD_SLOTS = 15
-const HD_SIZE = 16
+/** Its lines and variables, for a debugger. **/
+const HD_LINES = 16
+const HD_VARS = 17
+const HD_SIZE = 18
 
 /** How far each function is: 0 for unknown. **/
 var ir_state = Vec()
@@ -118,6 +121,8 @@ func save_code = (ref Pool pool, int inst) {
 	pool.head.push(if fn_calls -> 1 else -> 0)
 	pool.head.push(fn_entry)
 	pool.head.push(slot_list.length)
+	pool.head.push(ln_at.length)
+	pool.head.push(lv.length)
 	var i = 0
 	while i < count; i += 1 {
 		pool.ins.push(i_word.at(i))
@@ -156,6 +161,7 @@ func save_code = (ref Pool pool, int inst) {
 	while i < cold.length; i += 1 {
 		pool.rest.push(cold.at(i))
 	}
+	put_shown_away(ref pool.rest)
 	i = 0
 	while i < spots.length; i += 1 {
 		pool.rest.push(spots.at(i))
@@ -175,7 +181,7 @@ func save_code = (ref Pool pool, int inst) {
 /** Whether the function in hand can be put into others, and is worth it. **/
 func can_keep = (int inst, out bool) {
 	const count = i_word.length
-	if count > most_kept() || frame_most > 0 || cold.length > 16 || fi_decl.at(inst) == 0 || !is_small_decl(fi_decl.at(inst)) {
+	if ln_at.length > 0 || count > most_kept() || frame_most > 0 || cold.length > 16 || fi_decl.at(inst) == 0 || !is_small_decl(fi_decl.at(inst)) {
 		return false
 	}
 	var i = 0
@@ -265,7 +271,7 @@ func keep = (int inst) {
 	set_state(inst, IR_KEPT)
 	ir_at.set(inst, kept.head.length)
 	save_code(ref kept, inst)
-	kept.head.set(kept.head.length - 2, base)
+	kept.head.set(kept.head.length - HD_SIZE + HD_ARGS, base)
 }
 
 func cut_last = () {
@@ -340,7 +346,7 @@ func copy_kept = (int h, int regs, int labels) {
 	while i > 0; i -= 1 {
 		cold.push(labels + kept.rest.at(r))
 		cold.push(kept.rest.at(r + 1))
-		cold.push(kept.rest.at(r + 2))
+		cold.push(own_token(kept.rest.at(r + 2)))
 		r += 3
 	}
 }
@@ -449,7 +455,9 @@ func weave = (int h, out int) {
 	const r_calls = r_fixes + fixes * 2
 	const r_refs = r_calls + pending.head.at(h + HD_CALLS) * 2
 	const r_cold = r_refs + pending.head.at(h + HD_REFS) * 3
-	const r_spots = r_cold + pending.head.at(h + HD_COLD) * 3
+	const r_shown = r_cold + pending.head.at(h + HD_COLD) * 3
+	const lines_ = pending.head.at(h + HD_LINES)
+	const r_spots = r_shown + lines_ * 2 + pending.head.at(h + HD_VARS)
 	var i = 0
 	while i < pending.head.at(h + HD_REGS); i += 1 {
 		v_float.push(pending.rest.at(r_labels - pending.head.at(h + HD_REGS) + i))
@@ -508,7 +516,9 @@ func weave = (int h, out int) {
 					}
 				}
 				is_copied.set(i, 1)
+				called_from = mark_before(pending.rest, r_shown, lines_, i)
 				copy_kept(k, regs, lab_pos.length)
+				called_from = 0
 				res = args_ + 9
 				has0 = true
 				has1 = true
@@ -586,9 +596,10 @@ func weave = (int h, out int) {
 		ref_value.push(pending.rest.at(i + 2))
 	}
 	i = r_cold
-	while i < r_spots; i += 1 {
+	while i < r_shown; i += 1 {
 		cold.push(pending.rest.at(i))
 	}
+	take_shown(pending.rest, r_shown, lines_, pending.head.at(h + HD_VARS), new_at)
 	const inst = pending.head.at(h + HD_INST)
 	fn_entry = new_at.at(pending.head.at(h + HD_ARGS))
 	fn_result = fi_result.at(inst)

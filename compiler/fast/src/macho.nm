@@ -74,6 +74,8 @@ func big64 = (ref Bytes to, int value) {
 }
 
 const HEADER_ROOM = 2048
+/** Where the code is once the program runs. **/
+pub const CODE_AT = 0x100000800
 
 /** Fill in the addresses that weren't known when the code was written. **/
 func settle_refs = (int text_from, int zero_from, int bound_from) {
@@ -144,8 +146,15 @@ pub func write_program = (string path, int entry) {
 	const data_file = up(bound_size, PAGE)
 	const zero_at = data_at + up(bound_size, 16)
 	const data_size = up(up(bound_size, 16) + zeros_length, PAGE)
-	const link_from = text_end + data_file
-	const link_at = data_at + (if data_size > data_file -> data_size else -> data_file)
+	const debug_from = text_end + data_file
+	const debug_at = data_at + (if data_size > data_file -> data_size else -> data_file)
+	const is_debug = for_debug && error_count == 0
+	if is_debug {
+		write_debug(TEXT_AT + HEADER_ROOM)
+	}
+	const debug_size = abbrevs.length + lines.length + info.length + frames.length
+	const link_from = debug_from + up(debug_size, PAGE)
+	const link_at = debug_at + up(debug_size, PAGE)
 	settle_refs(TEXT_AT + text_from, zero_at, data_at)
 	settle_runtime(TEXT_AT + HEADER_ROOM, data_at + names_size_, zero_at, data_at)
 
@@ -195,7 +204,7 @@ pub func write_program = (string path, int entry) {
 	names.push(32)
 	names.push(0)
 	var symbols = 0
-	if shows_names {
+	if shows_names || for_debug {
 		i = 1
 		while i < fi_code.length; i += 1 {
 			if fi_code.at(i) >= 0 {
@@ -237,9 +246,18 @@ pub func write_program = (string path, int entry) {
 	segment(ref head, "__TEXT", TEXT_AT, text_end, 0, text_end, 5, 2)
 	section(ref head, "__text", "__TEXT", TEXT_AT + HEADER_ROOM, code_size, HEADER_ROOM, 2, 0x80000400)
 	section(ref head, "__cstring", "__TEXT", TEXT_AT + text_from, literals.length, text_from, 0, 0)
-	segment(ref head, "__DATA", data_at, link_at - data_at, text_end, data_file, 3, 2)
+	segment(ref head, "__DATA", data_at, debug_at - data_at, text_end, data_file, 3, 2)
 	section(ref head, "__got", "__DATA", data_at, names_size_ + own_size, text_end, 3, 0)
 	section(ref head, "__bss", "__DATA", zero_at, zeros_length, 0, 4, 1)
+	if is_debug {
+		segment(ref head, "__DWARF", debug_at, up(debug_size, PAGE), debug_from, debug_size, 1, 4)
+		section(ref head, "__debug_abbrev", "__DWARF", debug_at, abbrevs.length, debug_from, 0, 0x02000000)
+		section(ref head, "__debug_line", "__DWARF", debug_at + abbrevs.length, lines.length, debug_from + abbrevs.length, 0, 0x02000000)
+		section(ref head, "__debug_info", "__DWARF", debug_at + abbrevs.length + lines.length, info.length, debug_from + abbrevs.length + lines.length, 0, 0x02000000)
+		const so_far = abbrevs.length + lines.length + info.length
+		section(ref head, "__debug_frame", "__DWARF", debug_at + so_far, frames.length, debug_from + so_far, 0, 0x02000000)
+		count += 1
+	}
 	segment(ref head, "__LINKEDIT", link_at, up(link.length + sign_size, PAGE), link_from, link.length + sign_size, 1, 0)
 	count += 4
 	// LC_DYLD_INFO_ONLY
@@ -344,6 +362,13 @@ pub func write_program = (string path, int entry) {
 		file.push_block(rt_data.address(), own_size)
 	}
 	file.zeros(data_file - bound_size)
+	if is_debug {
+		file.push_block(abbrevs.address(), abbrevs.length)
+		file.push_block(lines.address(), lines.length)
+		file.push_block(info.address(), info.length)
+		file.push_block(frames.address(), frames.length)
+		file.zeros(link_from - file.length)
+	}
 	file.push_block(link.address(), link.length)
 	// Which program this is: a hash of its code.
 	const hash = Memory.block(32)

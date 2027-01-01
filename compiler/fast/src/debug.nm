@@ -1,0 +1,927 @@
+import System
+
+// What a debugger needs: which line each instruction is from, and where the variables are. It goes in the program itself,
+// as DWARF 4.
+//
+// In a build for debugging, the program's own functions aren't put into others, and their variables stay where they are
+// until the end of their block. So each has one place, and its block starts where it has its value.
+
+/** Whether to write it down. **/
+pub var for_debug = true
+/** Whether the function that is being written is one of the program's own, in such a build. **/
+pub var is_shown = false
+
+/** For each statement: the token that it starts with. **/
+pub var starts_with = Vec()
+
+// The function in hand: from which instruction on it is at which token.
+var ln_at = Vec()
+var ln_tok = Vec()
+
+/** Its variables, LV_SIZE numbers for each. **/
+var lv = Vec()
+const LV_NAME = 0
+const LV_TYPE = 1
+const LV_KIND = 2
+const LV_AT = 3
+const LV_IS_PARAM = 4
+/** The instructions where it has its value. -1: from the next statement on, or until the end of its block. **/
+const LV_FROM = 5
+const LV_TO = 6
+const LV_SIZE = 7
+
+// All functions that were written.
+/** Which it is, where its code starts and ends, and its first line and variable here; then those of the next. **/
+var sh_funcs = Vec()
+const SH_SIZE = 5
+var sh_line_at = Vec()
+var sh_tok = Vec()
+var sh_vars = Vec()
+
+func start_shown = () {
+	ln_at.cut(0)
+	ln_tok.cut(0)
+	lv.cut(0)
+}
+
+pub func note_start = (int n, int tok) {
+	if for_debug && n >= 0 {
+		starts_with.fill_to(n + 1)
+		starts_with.set(n, tok)
+	}
+}
+
+/** The code from here on is for what starts at a token. **/
+pub func mark_line = (int tok) {
+	if !is_shown || is_dead {
+		return
+	}
+	var i = lv.length - LV_SIZE
+	while i >= 0 && lv.at(i + LV_FROM) < 0; i -= LV_SIZE {
+		lv.set(i + LV_FROM, here())
+	}
+	const last = ln_at.length - 1
+	if last >= 0 && ln_at.at(last) == here() {
+		ln_tok.set(last, tok)
+		return
+	}
+	ln_at.push(here())
+	ln_tok.push(tok)
+}
+
+pub func mark_statement = (int n) {
+	if is_shown {
+		const at = n_tok.at(n)
+		const from = if n < starts_with.length -> starts_with.at(n) else -> 0
+		// (What is there may be of a function before this one.)
+		mark_line(if from > 0 && from <= at && at - from < 2000 -> from else -> at)
+	}
+}
+
+/** A variable has its place. **/
+func show_local = (int local, int kind, int at) {
+	if !is_shown || l_name.at(local) <= 0 || l_name.at(local) == K_underscore {
+		return
+	}
+	const is_param = (l_flags.at(local) & LF_PARAM) != 0 && ln_at.length == 0
+	lv.push(l_name.at(local))
+	lv.push(l_type.at(local))
+	lv.push(kind)
+	lv.push(at)
+	lv.push(if is_param -> 1 else -> 0)
+	lv.push(if is_param -> 0 else -> -1)
+	lv.push(-1)
+}
+
+pub func shown_count = (out int) => lv.length
+
+/** A block ends, and the variables that it had. **/
+pub func end_shown = (int from) {
+	var i = from
+	while i < lv.length; i += LV_SIZE {
+		if lv.at(i + LV_TO) < 0 {
+			lv.set(i + LV_TO, here())
+		}
+	}
+}
+
+// ---- With functions that wait
+
+func put_shown_away = (ref Vec to) {
+	var i = 0
+	while i < ln_at.length; i += 1 {
+		to.push(ln_at.at(i))
+		to.push(ln_tok.at(i))
+	}
+	i = 0
+	while i < lv.length; i += 1 {
+		to.push(lv.at(i))
+	}
+}
+
+func take_shown = (Vec from, int at, int lines, int count, Vec new_at) {
+	var i = at
+	while i < at + lines * 2; i += 2 {
+		ln_at.push(new_at.at(from.at(i)))
+		ln_tok.push(from.at(i + 1))
+	}
+	const end = i + count
+	while i < end; i += LV_SIZE {
+		var k = 0
+		while k < LV_FROM; k += 1 {
+			lv.push(from.at(i + k))
+		}
+		while k < LV_SIZE; k += 1 {
+			lv.push(if from.at(i + k) < 0 -> -1 else -> new_at.at(from.at(i + k)))
+		}
+	}
+}
+
+/** The token that instruction `at` is for, of a function that waits, or 0. **/
+func mark_before = (Vec from, int first, int lines_, int at, out int) {
+	var i = first + lines_ * 2 - 2
+	while i >= first; i -= 2 {
+		if from.at(i) <= at {
+			return from.at(i + 1)
+		}
+	}
+	return 0
+}
+
+/** Where the program calls the library's function that is being put into it, or 0. **/
+var called_from = 0
+
+/** Where to say that something went wrong: where the program called the library, if it did. **/
+func own_token = (int tok, out int) => if called_from > 0 && is_library_ns(file_ns.at(file_of(start_of(tok)))) -> called_from else -> tok
+
+/** Keep the registers of variables until the end of their blocks. **/
+func keep_shown = () {
+	var i = 0
+	while i < lv.length; i += LV_SIZE {
+		const reg = lv.at(i + LV_AT) - FIRST_V
+		const kind = lv.at(i + LV_KIND)
+		if (kind == H_REG || kind == H_PTR_REG) && reg >= 0 && v_first.at(reg) >= 0 {
+			const to = if lv.at(i + LV_TO) < 0 || lv.at(i + LV_TO) >= i_word.length -> i_word.length - 1 else -> lv.at(i + LV_TO)
+			if v_last.at(reg) < to {
+				v_last.set(reg, to)
+			}
+		}
+	}
+}
+
+/** The function is written, from `start` on: put down where everything went. **/
+func note_shown = (int inst, int start) {
+	sh_funcs.push(inst)
+	sh_funcs.push(start)
+	sh_funcs.push(code.length)
+	sh_funcs.push(sh_line_at.length)
+	sh_funcs.push(sh_vars.length)
+	var i = 0
+	while i < ln_at.length; i += 1 {
+		sh_line_at.push(i_pos.at(ln_at.at(i)))
+		sh_tok.push(ln_tok.at(i))
+	}
+	i = 0
+	while i < lv.length; i += LV_SIZE {
+		var kind = lv.at(i + LV_KIND)
+		var at = lv.at(i + LV_AT)
+		const from = lv.at(i + LV_FROM)
+		if from < 0 {
+			continue
+		}
+		if kind == H_REG || kind == H_PTR_REG {
+			const reg = at - FIRST_V
+			at = if reg >= 0 -> v_at.at(reg) else -> -1
+			if at == -1 {
+				continue
+			}
+			if at < -1 {
+				kind = if kind == H_REG -> H_FRAME else -> H_PTR_FRAME
+				at = (-2 - at) * 8
+			}
+		}
+		sh_vars.push(lv.at(i + LV_NAME))
+		sh_vars.push(lv.at(i + LV_TYPE))
+		sh_vars.push(kind)
+		sh_vars.push(at)
+		sh_vars.push(lv.at(i + LV_IS_PARAM))
+		sh_vars.push(i_pos.at(from))
+		sh_vars.push(if lv.at(i + LV_TO) < 0 -> code.length else -> i_pos.at(lv.at(i + LV_TO)))
+	}
+}
+
+// ---- Frames
+
+/** For each function: where its caller's registers are, at each of its instructions. **/
+pub var frames = Bytes()
+var frame_from = 0
+/** The instruction that the records have come to. **/
+var frame_at = 0
+
+func start_frame = (int start) {
+	if !for_debug {
+		return
+	}
+	if frames.length == 0 {
+		// What is so for all: 4 bytes an instruction, 8 a place, the return address in x30, and the frame at sp.
+		frames.push32(20)
+		frames.push32(0xFFFFFFFF)
+		frames.push(4)
+		frames.push(0)
+		frames.push(8)
+		frames.push(0)
+		frames.push(4)
+		frames.push(0x78)
+		frames.push(30)
+		frames.push(0x0C)
+		frames.push(31)
+		frames.push(0)
+		frames.zeros(6)
+	}
+	frame_from = frames.length
+	frames.push32(0)
+	frames.push32(0)
+	frames.push64(CODE_AT + start * 4)
+	frames.push64(0)
+	frame_at = start
+}
+
+func frame_comes_to = () {
+	const on = code.length - frame_at
+	frame_at = code.length
+	if on == 0 {
+		return
+	}
+	if on < 64 {
+		frames.push(0x40 | on)
+	} else {
+		frames.push(4)
+		frames.push32(on)
+	}
+}
+
+/** The caller's frame is `size` bytes above sp now. **/
+func note_frame = (int size) {
+	if for_debug {
+		frame_comes_to()
+		frames.push(0x0E)
+		uleb(ref frames, size)
+	}
+}
+
+/** A register is kept `below` bytes under the caller's frame. **/
+func note_saved = (int reg, int below) {
+	if for_debug {
+		frame_comes_to()
+		const number = if reg >= F0 -> 64 + reg - F0 else -> reg
+		if number < 64 {
+			frames.push(0x80 | number)
+		} else {
+			frames.push(5)
+			uleb(ref frames, number)
+		}
+		uleb(ref frames, below / 8)
+	}
+}
+
+/** What comes after the way out is as what was before it. **/
+func note_way_out = (bool is_start) {
+	if for_debug {
+		frame_comes_to()
+		frames.push(if is_start -> 0x0A else -> 0x0B)
+	}
+}
+
+func end_frame = (int start) {
+	if for_debug {
+		while (frames.length - frame_from) % 8 != 4 {
+			frames.push(0)
+		}
+		frames.set32(frame_from, frames.length - frame_from - 4)
+		frames.set64(frame_from + 16, (code.length - start) * 4)
+	}
+}
+
+// ---- Lines
+
+var ls_from = Vec()
+/** Where each line of the program's own files starts, one file after the other. **/
+var line_starts = Vec()
+var line_now = 0
+
+/** The line that a token is on. The last one that was asked for is mostly near. **/
+func line_of_token = (int tok, int file, out int) {
+	const at = start_of(tok)
+	ls_from.fill_to(file_starts.length + 1)
+	if ls_from.at(file) == 0 {
+		// (The first is there so that none starts at 0.)
+		if line_starts.length == 0 {
+			line_starts.push(-1)
+		}
+		ls_from.set(file, line_starts.length)
+		var i = file_starts.at(file)
+		const end = if file + 1 < file_starts.length -> file_starts.at(file + 1) else -> text.length
+		line_starts.push(i)
+		while i < end; i += 1 {
+			if byte_at(i) == 10 {
+				line_starts.push(i + 1)
+			}
+		}
+		// (Nothing of this file is after this.)
+		line_starts.push(end + 1)
+		line_now = ls_from.at(file)
+	}
+	const first = ls_from.at(file)
+	var k = line_now
+	if k < first || line_starts.at(k) < file_starts.at(file) || k + 1 >= line_starts.length || line_starts.at(k) > end_of_file(file) {
+		k = first
+	}
+	while line_starts.at(k) > at && k > first; k -= 1 {}
+	while line_starts.at(k + 1) <= at; k += 1 {}
+	line_now = k
+	return k - first + 1
+}
+
+func end_of_file = (int file, out int) => if file + 1 < file_starts.length -> file_starts.at(file + 1) else -> text.length
+
+// ---- Types
+
+/** For each type: where it is in the information, or 0. **/
+var ty_shown = Vec()
+var ty_waits = Vec()
+/** Where a type is named before it is written: the place, and the type. **/
+var type_refs = Vec()
+
+pub var info = Bytes()
+pub var lines = Bytes()
+pub var abbrevs = Bytes()
+
+const A_UNIT = 1
+const A_FUNC = 2
+const A_FUNC_GIVES = 3
+const A_PARAM = 4
+const A_VAR = 5
+const A_BLOCK = 6
+const A_BASE = 7
+const A_POINTER = 8
+const A_STRUCT = 9
+const A_FIELD = 10
+const A_ENUM = 11
+const A_CASE = 12
+const A_ANY_POINTER = 13
+const A_EMPTY = 14
+const A_NAME = 15
+const A_LENGTH = 16
+const A_ITEMS = 17
+const A_RANGE = 18
+
+func abbrev = (int code_, int tag, bool has_children, Vec parts) {
+	uleb(ref abbrevs, code_)
+	uleb(ref abbrevs, tag)
+	abbrevs.push(if has_children -> 1 else -> 0)
+	var i = 0
+	while i < parts.length; i += 1 {
+		uleb(ref abbrevs, parts.at(i))
+	}
+	abbrevs.push(0)
+	abbrevs.push(0)
+}
+
+func abbrev_parts = (string text, out Vec) {
+	var parts = Vec()
+	for part of text.split(" ") {
+		parts.push(int.parse(part.to_string()))
+	}
+	return parts
+}
+
+func write_abbrevs = () {
+	// (Attributes and their forms. 3: name, 8: text; 73: type, 19: from the start; 17: address, 1; 18: length, 6; 2: place, 24.)
+	abbrev(A_UNIT, 0x11, true, abbrev_parts("37 8 19 5 3 8 27 8 16 23 17 1 18 6"))
+	abbrev(A_FUNC, 0x2E, true, abbrev_parts("3 8 58 15 59 15 17 1 18 6 64 24 63 25"))
+	abbrev(A_FUNC_GIVES, 0x2E, true, abbrev_parts("3 8 58 15 59 15 17 1 18 6 64 24 63 25 73 19"))
+	abbrev(A_PARAM, 0x05, false, abbrev_parts("3 8 73 19 2 24"))
+	abbrev(A_VAR, 0x34, false, abbrev_parts("3 8 73 19 2 24"))
+	abbrev(A_BLOCK, 0x0B, true, abbrev_parts("17 1 18 6"))
+	abbrev(A_BASE, 0x24, false, abbrev_parts("3 8 62 11 11 11"))
+	abbrev(A_POINTER, 0x0F, false, abbrev_parts("11 11 73 19"))
+	abbrev(A_STRUCT, 0x13, true, abbrev_parts("3 8 11 15"))
+	abbrev(A_FIELD, 0x0D, false, abbrev_parts("3 8 73 19 56 15"))
+	abbrev(A_ENUM, 0x04, true, abbrev_parts("3 8 11 11 73 19"))
+	abbrev(A_CASE, 0x28, false, abbrev_parts("3 8 28 15"))
+	abbrev(A_ANY_POINTER, 0x0F, false, abbrev_parts("11 11"))
+	abbrev(A_EMPTY, 0x13, false, abbrev_parts("3 8 11 15"))
+	abbrev(A_NAME, 0x16, false, abbrev_parts("3 8 73 19"))
+	abbrev(A_LENGTH, 0x34, false, abbrev_parts("3 8 52 25 73 19 2 24"))
+	abbrev(A_ITEMS, 0x01, true, abbrev_parts("73 19"))
+	abbrev(A_RANGE, 0x21, false, abbrev_parts("73 19 55 19"))
+	abbrevs.push(0)
+}
+
+func info_text = (string text) {
+	info.push_text(text)
+	info.push(0)
+}
+
+func info_type = (int type_) {
+	const is = if type_ <= 0 -> TY_VOID else -> bare(type_)
+	type_refs.push(info.length)
+	type_refs.push(is)
+	info.push32(0)
+	ty_shown.fill_to(is + 1)
+	if ty_shown.at(is) == 0 {
+		ty_shown.set(is, -1)
+		ty_waits.push(is)
+	}
+}
+
+func info_field = (string name, int type_, int at) {
+	uleb(ref info, A_FIELD)
+	info_text(name)
+	info_type(type_)
+	uleb(ref info, at)
+}
+
+func info_struct = (string name, int size) {
+	uleb(ref info, A_STRUCT)
+	info_text(name)
+	uleb(ref info, size)
+}
+
+func info_base = (string name, int encoding, int size) {
+	uleb(ref info, A_BASE)
+	info_text(name)
+	info.push(encoding)
+	info.push(size)
+}
+
+/** The cases of an enum, as numbers of `size` bytes. **/
+func info_cases = (int type_, string name, int size) {
+	uleb(ref info, A_ENUM)
+	info_text(name)
+	info.push(size)
+	info_type(if size == 8 -> TY_UINT else -> TY_UINT32)
+	var i = ty_first.at(type_)
+	const end = i + ty_count.at(type_)
+	while i < end; i += 1 {
+		uleb(ref info, A_CASE)
+		info_text(name_text(c_name.at(i)))
+		uleb(ref info, c_value.at(i))
+	}
+	info.push(0)
+}
+
+func info_ref = (int at) {
+	info.push32(at)
+}
+
+func info_enum = (int type_, string name) {
+	const is_bare = is_scalar(type_)
+	if is_bare {
+		info_cases(type_, name, size_of(type_))
+		return
+	}
+	// Which case it is, and then each case's own values, all in one place.
+	const which = info.length
+	info_cases(type_, "\{name} case", 4)
+	var at = Vec()
+	var i = ty_first.at(type_)
+	const end = i + ty_count.at(type_)
+	while i < end; i += 1 {
+		if c_count.at(i) == 0 {
+			continue
+		}
+		at.push(i)
+		at.push(info.length)
+		info_struct("\{name}.\{name_text(c_name.at(i))}", size_of(type_))
+		var k = 0
+		while k < c_count.at(i); k += 1 {
+			const field = c_first.at(i) + k
+			info_field(if f_name.at(field) > 0 -> name_text(f_name.at(field)).copy() else -> "_\{k}", f_type.at(field), f_offset.at(field))
+		}
+		info.push(0)
+	}
+	ty_shown.set(type_, info.length)
+	info_struct(name, size_of(type_))
+	uleb(ref info, A_FIELD)
+	info_text("case")
+	info_ref(which)
+	uleb(ref info, 0)
+	i = 0
+	while i < at.length; i += 2 {
+		uleb(ref info, A_FIELD)
+		info_text(name_text(c_name.at(at.at(i))))
+		info_ref(at.at(i + 1))
+		uleb(ref info, 0)
+	}
+	info.push(0)
+}
+
+/** Write what a type looks like in memory. **/
+func info_write_type = (int type_) {
+	ty_shown.set(type_, info.length)
+	const kind = ty_kind.at(type_)
+	const name = type_text(type_)
+	switch {
+		case type_ == TY_STRING || type_ == TY_TEXT || kind == TK_VIEW {
+			info_struct(name, 16)
+			info_pointer_field("ptr", if kind == TK_VIEW -> ty_a.at(type_) else -> TY_CHAR, 0)
+			info_field(if kind == TK_VIEW -> "length" else -> "len", TY_INT, 8)
+			info.push(0)
+		}
+		case type_ == TY_BOOL {
+			info_base("bool", 2, 1)
+		}
+		case type_ == TY_CHAR {
+			info_base("char", 8, 1)
+		}
+		case is_float(type_) || is_whole(type_) {
+			// (Debuggers go by the size and give it C's name, so this has its own on top.)
+			info_base(name, if is_float(type_) -> 4 else -> if is_signed(type_) -> 5 else -> 7, size_of(type_))
+			const under = ty_shown.at(type_)
+			ty_shown.set(type_, info.length)
+			uleb(ref info, A_NAME)
+			info_text(name)
+			info_ref(under)
+		}
+		case kind == TK_PTR || is_box(type_) {
+			uleb(ref info, A_POINTER)
+			info.push(8)
+			info_type(if kind == TK_PTR -> ty_a.at(type_) else -> arg_of(type_, 0))
+		}
+		case kind == TK_NULLABLE && after_null(type_) == 0 {
+			uleb(ref info, A_POINTER)
+			info.push(8)
+			info_type(arg_of(ty_a.at(type_), 0))
+		}
+		case kind == TK_NULLABLE {
+			info_struct(name, size_of(type_))
+			info_field("value", ty_a.at(type_), after_null(type_))
+			info_field("has", TY_BOOL, 0)
+			info.push(0)
+		}
+		case is_array(type_) {
+			info_struct(name, 16)
+			info_pointer_field("items", arg_of(type_, 0), 0)
+			info_field("length", TY_INT, 8)
+			info.push(0)
+		}
+		case kind == TK_FUNC || (kind == TK_STRUCT && is_trait(type_)) {
+			info_struct(name, 16)
+			info_any_field(if kind == TK_FUNC -> "code" else -> "value", 0)
+			info_any_field(if kind == TK_FUNC -> "env" else -> "type", 8)
+			info.push(0)
+		}
+		case kind == TK_RULED {
+			info_write_type(ty_b.at(type_))
+		}
+		case kind == TK_ENUM || kind == TK_NAMED {
+			lay_out(type_)
+			info_enum(type_, name)
+		}
+		case kind == TK_STRUCT || kind == TK_TUPLE {
+			lay_out(type_)
+			info_struct(name, size_of(type_))
+			var i = ty_first.at(type_)
+			const end = i + ty_count.at(type_)
+			while i < end; i += 1 {
+				if f_type.at(i) > 0 && size_of(f_type.at(i)) > 0 {
+					// (A buffer has an address, and this says of what.)
+					const is_items = kind == TK_STRUCT && f_name.at(i) == name_of("data") && is_struct_of(type_, name_of("Buffer"))
+					info_field(name_text(f_name.at(i)), if is_items -> type_of(TK_PTR, arg_of(type_, 0), 0) else -> f_type.at(i), f_offset.at(i))
+				}
+			}
+			info.push(0)
+		}
+		case _ {
+			uleb(ref info, A_EMPTY)
+			info_text(name)
+			uleb(ref info, size_of(type_))
+		}
+	}
+}
+
+func info_pointer_field = (string name, int to, int at) {
+	uleb(ref info, A_FIELD)
+	info_text(name)
+	info_type(type_of(TK_PTR, to, 0))
+	uleb(ref info, at)
+}
+
+/** A pointer to something that isn't said. **/
+var any_pointer = 0
+
+func info_any_field = (string name, int at) {
+	uleb(ref info, A_FIELD)
+	info_text(name)
+	info_ref(any_pointer)
+	uleb(ref info, at)
+}
+
+// ---- Places
+
+func info_signed = (ref Bytes to, int value) {
+	var left = value
+	while left < -64 || left > 63 {
+		to.push(left & 127 | 128)
+		left = left >> 7
+	}
+	to.push(left & 127)
+}
+
+/** What an array has: itself, as the value it is, or only its items or its length. **/
+const OF_ALL = 0
+const OF_ITEMS = 1
+const OF_LENGTH = 2
+
+/** The value, or where it is: in a register, in the frame, at an address in either, or in what a closure took. **/
+func info_place = (int kind, int at, int of_) {
+	var place = Bytes()
+	match kind {
+		case H_REG {
+			if at >= F0 {
+				place.push(0x90)
+				uleb(ref place, 64 + at - F0)
+			} else {
+				place.push(0x50 + at)
+			}
+		}
+		case H_PTR_REG {
+			place.push(0x70 + at)
+			place.push(0)
+		}
+		case H_ENV {
+			place.push(0x8F)
+			place.push(0)
+			place.push(6)
+			place.push(0x23)
+			uleb(ref place, at)
+		}
+		case _ {
+			place.push(0x8F)
+			info_signed(ref place, at)
+			if kind == H_PTR_FRAME {
+				place.push(6)
+			}
+		}
+	}
+	if of_ == OF_ITEMS {
+		place.push(6)
+	}
+	if of_ == OF_LENGTH {
+		place.push(0x23)
+		place.push(8)
+	}
+	uleb(ref info, place.length)
+	info.push_block(place.address(), place.length)
+}
+
+// ---- All of it
+
+/** Which number each file has among those of the line table, and those files. **/
+var file_number = Vec()
+var shown_files = Vec()
+
+func number_of_file = (int file, out int) {
+	file_number.fill_to(file_starts.length + 1)
+	if file_number.at(file) == 0 {
+		shown_files.push(file)
+		file_number.set(file, shown_files.length)
+	}
+	return file_number.at(file)
+}
+
+func write_lines = (ref Bytes to, int f, int code_from, int first_tok) {
+	const start = sh_funcs.at(f + 1)
+	const end = sh_funcs.at(f + 2)
+	var i = sh_funcs.at(f + 3)
+	const last = if f + SH_SIZE < sh_funcs.length -> sh_funcs.at(f + SH_SIZE + 3) else -> sh_line_at.length
+	to.push(0)
+	to.push(9)
+	to.push(2)
+	to.push64(code_from + start * 4)
+	var at = start
+	var line = 1
+	var file = 1
+	var tok = first_tok
+	var is_first = true
+	var is_body = false
+	var had_line = 0
+	while true {
+		const now_file = file_of(start_of(tok))
+		const now_line = line_of_token(tok, now_file)
+		const number = number_of_file(now_file)
+		if now_line != had_line || number != file || is_body {
+			if number != file {
+				to.push(4)
+				uleb(ref to, number)
+				file = number
+			}
+			if is_body {
+				// (Where the parameters are in their places.)
+				to.push(10)
+				is_body = false
+			}
+			const by = now_line - line
+			line = now_line
+			had_line = now_line
+			const on = if is_first -> 0 else -> (if i - 1 < sh_line_at.length -> sh_line_at.at(i - 1) - at else -> 0)
+			at += on
+			// (One byte for both, if they are small: see what the header says.)
+			if by >= -3 && by < 9 && on < 18 && (by + 3) + 12 * on + 13 < 256 {
+				to.push((by + 3) + 12 * on + 13)
+			} else {
+				if on > 0 {
+					to.push(2)
+					uleb(ref to, on)
+				}
+				if by != 0 {
+					to.push(3)
+					info_signed(ref to, by)
+				}
+				to.push(1)
+			}
+		}
+		if i >= last {
+			break
+		}
+		is_body = is_first
+		is_first = false
+		tok = sh_tok.at(i)
+		i += 1
+	}
+	to.push(2)
+	uleb(ref to, end - at)
+	to.push(0)
+	to.push(1)
+	to.push(1)
+}
+
+/** The blocks of a function with what is in each. **/
+func write_vars = (int f, int code_from) {
+	var i = sh_funcs.at(f + 4)
+	const last = if f + SH_SIZE < sh_funcs.length -> sh_funcs.at(f + SH_SIZE + 4) else -> sh_vars.length
+	var ends = Vec()
+	var starts = Vec()
+	while i < last; i += LV_SIZE {
+		const from = sh_vars.at(i + LV_FROM)
+		var to = sh_vars.at(i + LV_TO)
+		const is_param = sh_vars.at(i + LV_IS_PARAM) != 0
+		if !is_param {
+			while ends.length > 0 && ends.top() <= from {
+				ends.cut(ends.length - 1)
+				starts.cut(starts.length - 1)
+				info.push(0)
+			}
+			if ends.length > 0 && ends.top() < to {
+				to = ends.top()
+			}
+			if from >= to {
+				continue
+			}
+			if ends.length == 0 || ends.top() != to || starts.top() != from {
+				uleb(ref info, A_BLOCK)
+				info.push64(code_from + from * 4)
+				info.push32((to - from) * 4)
+				ends.push(to)
+				starts.push(from)
+			}
+		}
+		const type_ = sh_vars.at(i + LV_TYPE)
+		const kind = sh_vars.at(i + LV_KIND)
+		const at = sh_vars.at(i + LV_AT)
+		const shows_items = is_array(type_)
+		const length_at = info.length
+		if shows_items {
+			// (As an array of C whose length is in a variable, so that its items are shown. lldb looks that up by its name.)
+			uleb(ref info, A_LENGTH)
+			info_text("__\{name_text(sh_vars.at(i + LV_NAME))}_length")
+			info_type(TY_INT)
+			info_place(kind, at, OF_LENGTH)
+		}
+		const items_at = info.length
+		if shows_items {
+			uleb(ref info, A_ITEMS)
+			info_type(arg_of(type_, 0))
+			uleb(ref info, A_RANGE)
+			info_type(TY_INT)
+			info_ref(length_at)
+			info.push(0)
+		}
+		// (A debugger only looks up the length for what isn't a parameter.)
+		uleb(ref info, if is_param && !shows_items -> A_PARAM else -> A_VAR)
+		info_text(name_text(sh_vars.at(i + LV_NAME)))
+		if shows_items {
+			info_ref(items_at)
+		} else {
+			info_type(type_)
+		}
+		info_place(kind, at, if shows_items -> OF_ITEMS else -> OF_ALL)
+	}
+	while ends.length > 0 {
+		ends.cut(ends.length - 1)
+		info.push(0)
+	}
+}
+
+foreign func realpath = (string path, uint64 to, out uint64)
+
+/** The folder that paths are from. **/
+func info_folder = () {
+	const at = Memory.block(4096)
+	if realpath(".", at) != 0 {
+		var i = 0
+		while i < 4096 && Memory.load8(at, i) != 0; i += 1 {
+			info.push(Memory.load8(at, i))
+		}
+	}
+	info.push(0)
+}
+
+/** Write all of it, for code that is at `code_from` in the program. **/
+pub func write_debug = (int code_from) {
+	write_abbrevs()
+	info.push32(0)
+	info.push(4)
+	info.push(0)
+	info.push32(0)
+	info.push(8)
+	uleb(ref info, A_UNIT)
+	info_text("nomen")
+	info.push(12)
+	info.push(0)
+	info_text(file_paths.at_or_panic(file_of(start_of(d_tok.at(main_decl)))))
+	info_folder()
+	info.push32(0)
+	info.push64(code_from)
+	info.push32(code.length * 4)
+	any_pointer = info.length
+	uleb(ref info, A_ANY_POINTER)
+	info.push(8)
+	var program = Bytes()
+	var f = 0
+	while f < sh_funcs.length; f += SH_SIZE {
+		const inst = sh_funcs.at(f)
+		const tok = first_token_of(f, inst)
+		const file = file_of(start_of(tok))
+		const gives = fi_result.at(inst) != TY_VOID && fi_result.at(inst) > 0 && fi_lends.at(inst) == 0 && fi_decl.at(inst) != 0
+		uleb(ref info, if gives -> A_FUNC_GIVES else -> A_FUNC)
+		info_text(shown_name(inst))
+		uleb(ref info, number_of_file(file))
+		uleb(ref info, line_of_token(tok, file))
+		info.push64(code_from + sh_funcs.at(f + 1) * 4)
+		info.push32((sh_funcs.at(f + 2) - sh_funcs.at(f + 1)) * 4)
+		info.push(1)
+		info.push(0x6F)
+		if gives {
+			info_type(fi_result.at(inst))
+		}
+		write_vars(f, code_from)
+		info.push(0)
+		write_lines(ref program, f, code_from, tok)
+	}
+	while ty_waits.length > 0 {
+		info_write_type(ty_waits.pop())
+	}
+	info.push(0)
+	var i = 0
+	while i < type_refs.length; i += 2 {
+		info.set32(type_refs.at(i), ty_shown.at(type_refs.at(i + 1)))
+	}
+	info.set32(0, info.length - 4)
+
+	lines.push32(0)
+	lines.push(2)
+	lines.push(0)
+	lines.push32(0)
+	lines.push(4)
+	lines.push(1)
+	// (A byte from 13 on moves the line by -3 to 8, and some instructions on.)
+	lines.push(0xFD)
+	lines.push(12)
+	lines.push(13)
+	for count of [0, 1, 1, 1, 1, 0, 0, 0, 1, 0, 0, 1] {
+		lines.push(count)
+	}
+	lines.push(0)
+	i = 0
+	while i < shown_files.length; i += 1 {
+		lines.push_text(file_paths.at_or_panic(shown_files.at(i)))
+		lines.push(0)
+		lines.push(0)
+		lines.push(0)
+		lines.push(0)
+	}
+	lines.push(0)
+	lines.set32(6, lines.length - 10)
+	lines.push_block(program.address(), program.length)
+	lines.set32(0, lines.length - 4)
+}
+
+/** Where a function is in its file: its name, or the lambda. **/
+func first_token_of = (int f, int inst, out int) {
+	if fi_decl.at(inst) != 0 {
+		return name_tok(fi_decl.at(inst))
+	}
+	return if sh_funcs.at(f + 3) < sh_tok.length -> sh_tok.at(sh_funcs.at(f + 3)) else -> 1
+}

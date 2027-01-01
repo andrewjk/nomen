@@ -989,6 +989,7 @@ func parse_statements = (bool is_open, out int) {
 	while p < end {
 		const from = p
 		const made = parse_statement()
+		note_start(made, from)
 		if p > end {
 			p = end
 		}

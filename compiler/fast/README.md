@@ -10,11 +10,14 @@ is left to a check at run time.
 
 Apple M2, 16 GB, measured 2027-01-01. The program is the port of the current compiler (`compiler/src`), 422,000 lines.
 
-|                       | Fast compiler | With `--release` | Current compiler (ported) |
-| --------------------- | ------------- | ---------------- | ------------------------- |
-| Time                  | 1.10–1.12 s   | 3.35 s           | 201 s, before `clang`     |
-| Peak memory           | 140 MB        | 220 MB           | 6.6–7.0 GB                |
-| Itself (38,500 lines) | 0.10 s        |                  |                           |
+|             | Fast compiler | With `--no-debug` | With `--release` | Current compiler (ported) |
+| ----------- | ------------- | ----------------- | ---------------- | ------------------------- |
+| Time        | 0.98 s        | 1.20 s            | 3.8 s            | 201 s, before `clang`     |
+| Peak memory | 218 MB        | 180 MB            | 260 MB           | 6.6–7.0 GB                |
+| The program | 16.7 MB       | 11.1 MB           | 20.2 MB          |                           |
+
+By default a program can be stepped through in a debugger. Its own functions are then written line by line, without the
+passes that make them faster, which is why that takes less time.
 
 It uses one core. Go 1.26.3 building its own compiler from nothing (880,000 lines) takes 35.4 s on one core and
 11.5 s on all eight. Per line on one core, that is about 25,000 lines a second for Go and 380,000 here. The two
@@ -26,21 +29,21 @@ Built by itself (`--release`) instead of through `clang -O2`, the fast compiler 
 ### Speed of the programs it makes
 
 Time against the current compiler's C through `clang -O2` (best of 3; more than 1 is slower). The mean is 1.09 with
-`--release`.
+`--release`, and 1.59 by default (`mandelbrot` 6.7, `particles` 7.2, `loops` 3.9, `nbody` 2.7, the others up to 1.9).
 
-| Program       | `--release` | Default | Program          | `--release` | Default |
-| ------------- | ----------- | ------- | ---------------- | ----------- | ------- |
-| pidigits      | 0.85        | 0.83    | lru              | 1.10        | 1.34    |
-| edigits       | 0.89        | 0.92    | binarytrees      | 1.14        | 1.13    |
-| orders        | 0.91        | 0.97    | merkletrees      | 1.14        | 1.15    |
-| wordcount     | 0.96        | 1.01    | json-serde       | 1.17        | 1.33    |
-| knucleotide   | 0.97        | 1.08    | components       | 1.18        | 1.21    |
-| spectral-norm | 1.00        | 1.00    | mandelbrot       | 1.23        | 1.25    |
-| fannkuch      | 1.01        | 1.01    | fibonacci        | 1.26        | 1.26    |
-| loops         | 1.01        | 1.02    | json-serde-typed | 1.28        | 1.45    |
-| regex-redux   | 1.03        | 1.03    | carts            | 1.34        | 1.44    |
-| nsieve        | 1.08        | 1.10    | nbody            | 1.38        | 1.54    |
-| particles     | 1.08        | 1.20    |                  |             |         |
+| Program       | `--release` | `--no-debug` | Program          | `--release` | `--no-debug` |
+| ------------- | ----------- | ------------ | ---------------- | ----------- | ------------ |
+| pidigits      | 0.85        | 0.82         | lru              | 1.10        | 1.31         |
+| edigits       | 0.89        | 0.90         | binarytrees      | 1.14        | 1.15         |
+| orders        | 0.91        | 0.96         | merkletrees      | 1.14        | 1.18         |
+| wordcount     | 0.96        | 1.00         | json-serde       | 1.17        | 1.33         |
+| knucleotide   | 0.97        | 1.09         | components       | 1.18        | 1.21         |
+| spectral-norm | 1.00        | 1.01         | mandelbrot       | 1.23        | 1.26         |
+| fannkuch      | 1.01        | 1.01         | fibonacci        | 1.26        | 1.27         |
+| loops         | 1.01        | 1.02         | json-serde-typed | 1.28        | 1.45         |
+| regex-redux   | 1.03        | 1.03         | carts            | 1.34        | 1.46         |
+| nsieve        | 1.08        | 1.06         | nbody            | 1.38        | 1.52         |
+| particles     | 1.08        | 1.19         |                  |             |              |
 
 `nbody` is behind because `clang` puts unrelated sums in one vector instruction, and this doesn't.
 
@@ -48,7 +51,7 @@ Time against the current compiler's C through `clang -O2` (best of 3; more than 
 
 - The port built by it writes the same code as the port built through `clang`: C for 205 of 205 files, aarch64 for
   53 of 53.
-- Built by itself, it makes itself again byte for byte, and the same port, with and without `--release`.
+- Built by itself, it makes itself again byte for byte, and the same port, by default, with `--no-debug` and with `--release`.
 - The test programs (`dev/suite.sh`), against the current compiler:
 
   | Programs | Current compiler | Here                                       |
@@ -69,7 +72,11 @@ Time against the current compiler's C through `clang -O2` (best of 3; more than 
   reads, and one is two tasks changing one global.
 - Warnings: 8,409 over those programs match the current compiler's. Following 7,235 of the suggestions (in 2,982
   programs) leaves every program compiling, and those that lose a `.copy()` print the same.
-- 161 small programs that once went wrong (`dev/right.sh`): all print what they should.
+- 165 small programs that once went wrong (`dev/right.sh`): all print what they should.
+- Debug information: 130 programs stepped through in lldb (`dev/stops.py`) next to the current compiler's debug builds.
+  6,920 values of variables are the same and 964 aren't. Those looked at were right here: the current compiler
+  also shows variables before they are declared, and this stops at a loop's first line on every turn. `dwarfdump --verify`
+  finds nothing wrong.
 - `dev/fuzz.sh`: a minute at a time, about 37,000 functions with guarded reads each: no wrong proof.
 
 ## How it works
@@ -88,8 +95,8 @@ It needs the port first (`compiler/tools/dev/build.sh`).
 - `library.sh`, then `build.sh`: build it, to `build/nomenf`
 - `dev/library.py`: what of the library can't be shown to be right, against `library/unproven.txt` (`library.sh` runs it);
   `dev/shown.py edit`, change `build/shown`, then `dev/shown.py save`: give the library constraints of its own
-- `build/nomenf target x.nm -o x`: compile a program. `--release` takes about 3.5 times as long and makes faster
-  programs. `--times` shows where the time goes, and `--names` keeps names for crash reports.
+- `build/nomenf target x.nm -o x`: compile a program. `--release` takes about 4 times as long and makes faster
+  programs, without debug information. `--no-debug` only leaves that out. `--times` shows where the time goes, and `--names` keeps names for crash reports.
 
 In `dev/`:
 
@@ -101,4 +108,5 @@ In `dev/`:
 - `unsafe.sh`: the unsafe programs. `guard.py LIST`: programs under guard malloc. `fuzz.sh`: made-up guarded reads
 - `warned.py truth|cmp`: the warnings, against the current compiler's. `advice.py`: follow every warning in every program, and see
   that it still compiles
+- `stops.py -n COUNT -v [filter]`: step through the test programs in lldb, and compare the lines and variables
 - `unproven.sh`: what it can't prove in programs that have to compile

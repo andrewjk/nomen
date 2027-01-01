@@ -180,6 +180,7 @@ func set_home = (int local, int kind, int at) {
 	}
 	h_kind.set(local, kind)
 	h_at.set(local, at)
+	show_local(local, kind, at)
 }
 
 /** Give a variable that is one register its home, with the value in `reg`. **/
@@ -2401,6 +2402,7 @@ func gen_arm = (int n, int mode, int dest, int off, bool own) {
 	const had = cl_slot.length
 	const had_top = frame_top
 	const had_homes = home_regs.length
+	const had_shown = shown_count()
 	if n_kind.at(n) == N_BLOCK {
 		const was_mode = let_mode
 		const was_dest = let_dest
@@ -2425,8 +2427,10 @@ func gen_arm = (int n, int mode, int dest, int off, bool own) {
 		meet(end)
 	} else {
 		allow_text(n)
+		mark_statement(n)
 		gen_value(n, mode, dest, off, own, had)
 	}
+	end_shown(had_shown)
 	cut_cleanups(had)
 	frame_top = had_top
 	home_regs.cut(had_homes)
@@ -2705,6 +2709,7 @@ func gen_choice = (int n, int mode, int dest, int off, bool own) {
 				}
 				const next = new_label()
 				if n_a.at(i) >= 0 {
+					mark_statement(n_a.at(i))
 					gen_branch(n_a.at(i), next, false)
 				}
 				if !is_dead {
@@ -3105,6 +3110,8 @@ func gen_match = (int n, int mode, int dest, int off, bool own) {
 		}
 		const next = new_label()
 		const first = n_a.at(i)
+		const had_shown = shown_count()
+		mark_line(n_tok.at(n))
 		if n_next.at(first) < 0 {
 			gen_pattern(first, at, type_, next)
 			if taken {
@@ -3129,6 +3136,7 @@ func gen_match = (int n, int mode, int dest, int off, bool own) {
 			gen_arm(n_b.at(i), mode, dest, off, own)
 		}
 		jump(done)
+		end_shown(had_shown)
 		meet(next)
 		frame_top = arm_top
 		home_regs.cut(arm_homes)
@@ -3813,6 +3821,9 @@ pub func gen_statement = (int n) {
 		return
 	}
 	const kind = n_kind.at(n)
+	if kind != N_BLOCK {
+		mark_statement(n)
+	}
 	if kind == N_DECL && n_b.at(n) == K_underscore && n_a.at(n) >= 0 && n_x.at(n) != K_ref {
 		const had_ = cl_slot.length
 		gen_drop(n_a.at(n))
@@ -3831,6 +3842,7 @@ pub func gen_statement = (int n) {
 	const had = cl_slot.length
 	const had_top = frame_top
 	const had_homes = home_regs.length
+	const had_shown = shown_count()
 	match kind {
 		case N_BLOCK {
 			var i = n_a.at(n)
@@ -3857,6 +3869,7 @@ pub func gen_statement = (int n) {
 		}
 	}
 	end_cleanups(had)
+	end_shown(had_shown)
 	frame_top = had_top
 	home_regs.cut(had_homes)
 }
@@ -3876,6 +3889,7 @@ func end_loop = () {
 
 /** What a loop does after each time round. **/
 func gen_step = (int n) {
+	mark_line(n_tok.at(n))
 	const step = n_next.at(n_c.at(n))
 	if step >= 0 && !is_dead {
 		gen_statement(step)
@@ -3892,6 +3906,7 @@ func gen_while = (int n) {
 	gen_statement(n_b.at(n))
 	end_loop()
 	meet(next)
+	mark_line(n_tok.at(n))
 	if n_c.at(n) >= 0 && !is_dead {
 		gen_statement(n_c.at(n))
 	}
@@ -4278,6 +4293,7 @@ func begin_function = () {
 	lp_next.cut(0)
 	lp_clean.cut(0)
 	is_dead = false
+	is_shown = false
 	fn_calls = false
 	fn_entry = 0
 	fn_exit = new_label()
@@ -4317,6 +4333,10 @@ func write_cold = () {
 				cold.set(j, -1)
 			}
 		}
+		if ln_at.length > 0 {
+			ln_at.push(here())
+			ln_tok.push(cold.at(i + 2))
+		}
 		address_of(0, REF_TEXT, cold.at(i + 1))
 		address_of(1, REF_TEXT, path_place(file_of(at)))
 		move_int(2, line_of(at))
@@ -4347,7 +4367,12 @@ func name_place = (int name, out int) {
 
 /** Write the function that is done, or let it wait for the ones it calls. **/
 func end_function = (int inst) {
+	const was_dead = is_dead
 	meet(fn_exit)
+	if was_dead && ln_tok.length > 0 {
+		// (For those that come here with a result.)
+		mark_line(end_tok)
+	}
 	put_ins(0, IS_END, -1, -1, -1)
 	if is_rehearsal {
 		forget_code()
@@ -4424,6 +4449,7 @@ pub func write_body = (int inst, int body) {
 	waiting.cut(0)
 	near_known = false
 	begin_function()
+	is_shown = for_debug && !in_library()
 	take_result_place()
 	take_params(0, fi_count.at(inst))
 	fn_entry = here()
@@ -4434,11 +4460,19 @@ pub func write_body = (int inst, int body) {
 	}
 }
 
+/** The last token of the function in hand, or 0. **/
+var end_tok = 0
+
 func finish_function = (int inst, int body) {
 	if n_kind.at(body) == N_BLOCK {
 		gen_statement_open(body)
 	} else {
 		gen_statement(body)
+	}
+	const last = if n_kind.at(body) == N_BLOCK -> value_of(n_tok.at(body)) else -> 0
+	end_tok = last
+	if last > 0 {
+		mark_line(last)
 	}
 	if !is_dead {
 		if fn_result != TY_VOID {
@@ -4681,6 +4715,7 @@ func write_lambda = (int n, int inst) {
 	fn_lends = n_x.at(n) != 0
 	fn_depth = n_d.at(n)
 	begin_function()
+	is_shown = for_debug && !in_library()
 	// What it took with it.
 	const slot = take_slot(8)
 	store_word(X15, SP, slot)
@@ -4695,6 +4730,7 @@ func write_lambda = (int n, int inst) {
 		place = round_up(place, align_of(l_type.at(local)))
 		h_kind.set(local, H_ENV)
 		h_at.set(local, place)
+		show_local(local, H_ENV, place)
 		place += size_of(l_type.at(local))
 	}
 	const first = n_a.at(n)
