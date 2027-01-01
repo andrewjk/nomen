@@ -3,7 +3,7 @@
  * Parses every Nomen source in the repository with the tree-sitter grammar
  * and reports any ERROR / MISSING nodes:
  *
- *   - every `.nm` file under core/, demos/ and bench/
+ *   - every `.nm` file under core/, demos/ and bench/, and of the new compiler (compiler/fast)
  *   - every ```nomen (or unlabelled) fenced code block in README.md and
  *     SPEC.md
  *
@@ -42,13 +42,32 @@ const libdir =
  * reported input names (a repo-relative path, or `FILE.md:LINE` for a code
  * block, where LINE is the fence's opening line).
  */
-const KNOWN_GAPS = {};
+const KNOWN_GAPS = {
+	"compiler/fast/test/fast/turns.test.nm":
+		"a field without `var`, which looks like two names in a row",
+	"compiler/fast/test/right/closure_shares.test.nm":
+		"a field without `var`, which looks like two names in a row",
+	"compiler/fast/test/right/global_handler.test.nm":
+		"a field without `var`, which looks like two names in a row",
+	"compiler/fast/test/right/small.test.nm":
+		"a field without `var`, which looks like two names in a row",
+	"compiler/fast/test/right/h1.test.nm":
+		"a field without `var`, which looks like two names in a row",
+	"compiler/fast/test/right/h9.test.nm":
+		"a field without `var`, which looks like two names in a row",
+	"compiler/fast/test/right/k3.test.nm":
+		"a field without `var`, which looks like two names in a row",
+	"compiler/fast/test/right/w2.test.nm": "fields on one line, with a comma between",
+	"compiler/fast/test/spawn.test.nm": "`mv` before `pub` or `private` in front of a type",
+	"compiler/fast/test/with_locked.test.nm": "a function named `with`",
+	"compiler/fast/test/flow_operands.test.nm": "a tail call in brackets, as a statement",
+};
 
 /** @returns {string[]} */
 function find_nm(dir) {
 	const out = [];
 	for (const entry of fs.readdirSync(dir, { withFileTypes: true })) {
-		if (entry.name === "node_modules" || entry.name.startsWith(".")) continue;
+		if (["node_modules", "build"].includes(entry.name) || entry.name.startsWith(".")) continue;
 		const full = path.join(dir, entry.name);
 		if (entry.isDirectory()) out.push(...find_nm(full));
 		else if (entry.name.endsWith(".nm")) out.push(full);
@@ -83,17 +102,27 @@ function extract_blocks(markdown) {
 }
 
 const inputs = []; // { name, file, line_offset }
-for (const dir of ["core", "demos", "bench"]) {
+const places = ["core", "demos", "bench"];
+const documents = ["README.md", "SPEC.md"];
+// The new compiler: its sources and tests, and its documents.
+const fast = "compiler/fast";
+if (fs.existsSync(path.join(repo_root, fast))) {
+	places.push(`${fast}/src`, `${fast}/core`, `${fast}/test`);
+	for (const name of fs.readdirSync(path.join(repo_root, fast, "docs"))) {
+		if (name.endsWith(".md")) documents.push(`${fast}/docs/${name}`);
+	}
+}
+for (const dir of places) {
 	for (const file of find_nm(path.join(repo_root, dir)).sort()) {
 		inputs.push({ name: path.relative(repo_root, file), file, line_offset: 0 });
 	}
 }
 
 const tmp = fs.mkdtempSync(path.join(os.tmpdir(), "nomen-ts-"));
-for (const md of ["README.md", "SPEC.md"]) {
+for (const md of documents) {
 	const text = fs.readFileSync(path.join(repo_root, md), "utf8");
 	for (const block of extract_blocks(text)) {
-		const file = path.join(tmp, `${md.replace(".md", "")}-${block.line}.nm`);
+		const file = path.join(tmp, `${md.replace(".md", "").replaceAll("/", "-")}-${block.line}.nm`);
 		fs.writeFileSync(file, block.code);
 		inputs.push({ name: `${md}:${block.line}`, file, line_offset: block.line });
 	}

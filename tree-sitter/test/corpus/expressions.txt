@@ -530,3 +530,75 @@ describe("c", unit = "crate", count = ref n)
           (identifier)
           (unary_expression
             (identifier)))))))
+
+================================================================================
+Type arguments on a method, and what arrows give
+================================================================================
+
+const m = b.map<int?>((mv x) => x)
+const n = take(parse(id) !! return "-")
+const f = func (int y) => y * 4
+const g = (ref int c) => c = 5
+const c = '\101'
+
+--------------------------------------------------------------------------------
+
+(source_file
+  (variable_declaration
+    (declaration_kind)
+    (identifier)
+    (call_expression
+      (member_expression
+        (identifier)
+        (field_identifier)
+        (type_arguments
+          (nullable_type
+            (type_identifier))))
+      (argument_list
+        (lambda_expression
+          (lambda_parameters
+            (lambda_parameter
+              (identifier)))
+          (identifier)))))
+  (variable_declaration
+    (declaration_kind)
+    (identifier)
+    (call_expression
+      (identifier)
+      (argument_list
+        (binary_expression
+          (call_expression
+            (identifier)
+            (argument_list
+              (identifier)))
+          (return_statement
+            (string
+              (string_content)))))))
+  (variable_declaration
+    (declaration_kind)
+    (identifier)
+    (function_literal
+      (parameter_list
+        (parameter
+          (type_identifier)
+          (identifier)))
+      (expression_body
+        (binary_expression
+          (identifier)
+          (number)))))
+  (variable_declaration
+    (declaration_kind)
+    (identifier)
+    (lambda_expression
+      (lambda_parameters
+        (lambda_parameter
+          (reference_type
+            (type_identifier))
+          (identifier)))
+      (assignment_statement
+        (identifier)
+        (number))))
+  (variable_declaration
+    (declaration_kind)
+    (identifier)
+    (char)))

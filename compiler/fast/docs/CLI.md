@@ -6,7 +6,7 @@ Install it with `npm i -g nomen-lang`. It writes programs itself, so you don't n
 
 ## Synopsis
 
-```
+```text
 nomen <command> [options]
 nomen <command> --in <file|folder> [options]
 ```
@@ -167,7 +167,7 @@ nomen init myapp                 # scaffold ./myapp
 
 Creates a project that's ready to run:
 
-```
+```text
 myapp/
 ├── .gitignore       # ignores build/ and .nomen/
 ├── package.jsonc    # entry: src/main.nm
@@ -271,7 +271,7 @@ Code can ask which it is for with [`META.arch`](../SPEC.md#compile-time-conditio
 nomen run --in app/main.nm --release --trace
 ```
 
-```
+```text
 Time by function (27.7 ms in all)
 
  self %       self      total        calls  self/call  function

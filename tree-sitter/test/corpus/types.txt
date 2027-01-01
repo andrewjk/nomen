@@ -135,3 +135,53 @@ type.x()
         (identifier)
         (field_identifier))
       (argument_list))))
+
+================================================================================
+A result as a type
+================================================================================
+
+func show = (string ! LoadError r, mv List<int ! Bad> all, out [int, string ! Bad]) {
+}
+var Option<int>.some o = .some(4)
+
+--------------------------------------------------------------------------------
+
+(source_file
+  (function_declaration
+    (identifier)
+    (parameter_list
+      (parameter
+        (result_type
+          (type_identifier)
+          (type_identifier))
+        (identifier))
+      (parameter
+        (move_type
+          (generic_type
+            (type_identifier)
+            (type_arguments
+              (result_type
+                (type_identifier)
+                (type_identifier)))))
+        (identifier))
+      (return_parameter
+        (tuple_type
+          (type_identifier)
+          (result_type
+            (type_identifier)
+            (type_identifier)))))
+    (block))
+  (variable_declaration
+    (declaration_kind)
+    (scoped_type
+      (generic_type
+        (type_identifier)
+        (type_arguments
+          (type_identifier)))
+      (identifier))
+    (identifier)
+    (call_expression
+      (enum_shorthand
+        (identifier))
+      (argument_list
+        (number)))))

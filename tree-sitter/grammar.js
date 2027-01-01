@@ -205,7 +205,7 @@ module.exports = grammar({
 				),
 			),
 
-		expression_body: ($) => seq("=>", $._expression),
+		expression_body: ($) => prec.right(seq("=>", choice($._expression, $.assignment_statement))),
 
 		_func_name: ($) => choice($.identifier, $.hash_identifier, $.template_name),
 
@@ -248,7 +248,7 @@ module.exports = grammar({
 		parameter: ($) =>
 			seq(
 				optional(field("attributes", $.attribute_list)),
-				optional(field("type", $._type)),
+				optional(field("type", $._type_or_result)),
 				field("name", $._decl_name),
 				optional($.constraint),
 				optional(seq("=", field("default", $._expression))),
@@ -390,7 +390,7 @@ module.exports = grammar({
 				field("kind", $.declaration_kind),
 				choice(
 					seq(
-						field("type", $._type),
+						field("type", $._type_or_result),
 						field("name", $._decl_name),
 						optional($.constraint),
 						optional(seq("=", field("value", $._expression))),
@@ -613,11 +613,23 @@ module.exports = grammar({
 
 		_type_identifier: ($) => alias($.identifier, $.type_identifier),
 
+		// `string ! LoadError`: what a function that can fail gives, kept as a value
+		_type_or_result: ($) => choice($._type, $.result_type),
+
+		result_type: ($) => seq(field("value", $._type), "!", field("error", $._type)),
+
 		qualified_type: ($) => prec.right(seq($.identifier, repeat1(seq("::", $.identifier)))),
 
-		// `Res.ok` — a case-typed enum value
+		// `Res.ok`, `Option<int>.some` — a case-typed enum value
 		scoped_type: ($) =>
-			prec(1, seq(field("enum", $._type_identifier), ".", field("case", $.identifier))),
+			prec(
+				1,
+				seq(
+					field("enum", choice($._type_identifier, $.generic_type)),
+					".",
+					field("case", $.identifier),
+				),
+			),
 
 		generic_type: ($) =>
 			prec(
@@ -628,7 +640,7 @@ module.exports = grammar({
 				),
 			),
 
-		type_arguments: ($) => seq($._type_args_start, commaSep1($._type), ">"),
+		type_arguments: ($) => seq($._type_args_start, commaSep1($._type_or_result), ">"),
 
 		nullable_type: ($) => prec(2, seq($._type, "?")),
 
@@ -643,7 +655,7 @@ module.exports = grammar({
 
 		pointer_type: ($) => prec.right(seq("ptr", $._type)),
 
-		tuple_type: ($) => seq("[", commaSep1($._type), "]"),
+		tuple_type: ($) => seq("[", commaSep1($._type_or_result), "]"),
 
 		anonymous_enum_type: ($) => seq("[", commaSep1($.enum_variant), "]"),
 
@@ -671,7 +683,7 @@ module.exports = grammar({
 			),
 
 		// `func (T a, T b, out bool)`: a parameter's name documents it
-		_function_type_parameter: ($) => seq($._type, optional(field("name", $.identifier))),
+		_function_type_parameter: ($) => seq($._type_or_result, optional(field("name", $.identifier))),
 
 		// ------------------------------------------------------------------
 		// Expressions
@@ -735,7 +747,7 @@ module.exports = grammar({
 				),
 			),
 
-		char: (_) => token(seq("'", choice(/[^'\\\n]/, /\\x[0-9a-fA-F]+/, /\\./), "'")),
+		char: (_) => token(seq("'", choice(/[^'\\\n]/, /\\x[0-9a-fA-F]+/, /\\[0-7]{1,3}/, /\\./), "'")),
 
 		string: ($) =>
 			seq(
@@ -819,6 +831,8 @@ module.exports = grammar({
 					field("object", $._expression),
 					choice(".", "?."),
 					field("property", alias($.identifier, $.field_identifier)),
+					// `list.map<string>((x) => …)`
+					optional(field("type_arguments", $.type_arguments)),
 				),
 			),
 
@@ -867,7 +881,7 @@ module.exports = grammar({
 					PREC.coalesce,
 					seq(
 						field("left", $._expression),
-						field("operator", "??"),
+						field("operator", choice("??", "!!")),
 						field("right", choice($.return_statement, $.break_statement, $.continue_statement)),
 					),
 				),
@@ -901,7 +915,11 @@ module.exports = grammar({
 		lambda_expression: ($) =>
 			prec.right(
 				PREC.lambda,
-				seq(field("parameters", $.lambda_parameters), "=>", field("body", $._expression)),
+				seq(
+					field("parameters", $.lambda_parameters),
+					"=>",
+					field("body", choice($._expression, $.assignment_statement)),
+				),
 			),
 
 		lambda_parameters: ($) =>
@@ -916,12 +934,20 @@ module.exports = grammar({
 				")",
 			),
 
-		// `x`, or typed: `int x`
-		lambda_parameter: ($) => seq(optional(field("type", $._type)), field("name", $.identifier)),
+		// `x`, `mv x`, or typed: `int x`
+		lambda_parameter: ($) =>
+			seq(optional(choice("mv", field("type", $._type))), field("name", $.identifier)),
 
-		// `func (x, out int) { return x * 4 }`
+		// `func (x, out int) { return x * 4 }`, `func (int x) => x * 4`
 		function_literal: ($) =>
-			seq("func", field("parameters", $.parameter_list), field("body", $.block)),
+			prec.right(
+				PREC.lambda,
+				seq(
+					"func",
+					field("parameters", $.parameter_list),
+					field("body", choice($.block, $.expression_body)),
+				),
+			),
 
 		if_expression: ($) =>
 			prec.right(

@@ -213,6 +213,10 @@ static bool scan_type_args_start(TSLexer *lexer) {
 			}
 		} else if (c == '<') {
 			depth++;
+		} else if (c == '!') {
+			// `List<string ! LoadError>`, but not `a <b != c> d`.
+			advance(lexer);
+			if (lexer->lookahead != ' ') return false;
 		} else if (!(is_word(c) || c == ' ' || c == '\t' || c == ',' || c == '.' || c == ':' ||
 		             c == '?' || c == '[' || c == ']' || c == '#' || c == '{' || c == '}' ||
 		             c == '(' || c == ')' || c == '+')) {

@@ -1054,6 +1054,10 @@
         {
           "type": "_expression",
           "named": true
+        },
+        {
+          "type": "assignment_statement",
+          "named": true
         }
       ]
     }
@@ -1307,6 +1311,10 @@
           {
             "type": "block",
             "named": true
+          },
+          {
+            "type": "expression_body",
+            "named": true
           }
         ]
       },
@@ -1343,6 +1351,10 @@
       "types": [
         {
           "type": "_type",
+          "named": true
+        },
+        {
+          "type": "result_type",
           "named": true
         },
         {
@@ -1609,6 +1621,10 @@
           {
             "type": "_expression",
             "named": true
+          },
+          {
+            "type": "assignment_statement",
+            "named": true
           }
         ]
       },
@@ -1830,6 +1846,16 @@
             "named": true
           }
         ]
+      },
+      "type_arguments": {
+        "multiple": false,
+        "required": false,
+        "types": [
+          {
+            "type": "type_arguments",
+            "named": true
+          }
+        ]
       }
     }
   },
@@ -2008,6 +2034,10 @@
         "types": [
           {
             "type": "_type",
+            "named": true
+          },
+          {
+            "type": "result_type",
             "named": true
           }
         ]
@@ -2355,6 +2385,32 @@
     }
   },
   {
+    "type": "result_type",
+    "named": true,
+    "fields": {
+      "error": {
+        "multiple": false,
+        "required": true,
+        "types": [
+          {
+            "type": "_type",
+            "named": true
+          }
+        ]
+      },
+      "value": {
+        "multiple": false,
+        "required": true,
+        "types": [
+          {
+            "type": "_type",
+            "named": true
+          }
+        ]
+      }
+    }
+  },
+  {
     "type": "return_parameter",
     "named": true,
     "fields": {
@@ -2427,6 +2483,10 @@
         "multiple": false,
         "required": true,
         "types": [
+          {
+            "type": "generic_type",
+            "named": true
+          },
           {
             "type": "type_identifier",
             "named": true
@@ -2814,6 +2874,10 @@
         {
           "type": "_type",
           "named": true
+        },
+        {
+          "type": "result_type",
+          "named": true
         }
       ]
     }
@@ -2828,6 +2892,10 @@
       "types": [
         {
           "type": "_type",
+          "named": true
+        },
+        {
+          "type": "result_type",
           "named": true
         }
       ]
@@ -3002,6 +3070,10 @@
         "types": [
           {
             "type": "_type",
+            "named": true
+          },
+          {
+            "type": "result_type",
             "named": true
           }
         ]
