@@ -1412,7 +1412,10 @@ pub func undo_to = (int from) {
 /** A sum, if it fits its type; if not, it is any number. **/
 const ROOM = 1048576
 
-pub func fit = (int sum, int from, out int) {
+pub func fit = (int sum, int from, out int) => fit_ends(sum, from, false, false)
+
+/** The same, if it is certain already that it isn't too low, or not too high. **/
+func fit_ends = (int sum, int from, bool has_low, bool has_high, out int) {
 	const type_ = not_null(from)
 	if sum == 0 {
 		return number_of(type_)
@@ -1446,7 +1449,7 @@ pub func fit = (int sum, int from, out int) {
 	const upper = if more < 0 && high == MOST -> add_fixed(sum, 0 - more) else -> sum
 	const under = if more > 0 && low < 0 -> add_fixed(sum, 0 - more) else -> sum
 	// (Again with some room, so that what is found on the way fits as well.)
-	const is_fine = (holds(from_fixed(
+	const is_fine = (has_high || holds(from_fixed(
 				high,
 				upper,
 			)) || high == MOST && holds(from_fixed(
@@ -1455,7 +1458,7 @@ pub func fit = (int sum, int from, out int) {
 			)) || high == MOST && is_within(
 			sum,
 			1,
-		)) && (holds(add_fixed(
+		)) && (has_low || holds(add_fixed(
 				under,
 				0 - low,
 			)) || low == 0 - MOST && holds(add_fixed(
@@ -1613,12 +1616,22 @@ func remain = (int a, int b, int type_, out int) {
 func is_not_below_0 = (int sum, out bool) => sum != 0 && holds(sum)
 
 /** A sum or difference of two: if there is no telling whether it fits, more is found out about them. **/
-func fit_sum = (int sum, int a, int b, int type_, out int) {
-	if sum != 0 && !is_fixed_sum(sum) && (highest(sum) == MOST || lowest(sum) == LEAST) {
-		tighten(a)
-		tighten(b)
+func fit_sum = (int sum, int a, int b, int type_, bool is_plus, out int) {
+	if sum == 0 || is_fixed_sum(sum) || highest(sum) != MOST && lowest(sum) != LEAST {
+		return fit(sum, type_)
 	}
-	return fit(sum, type_)
+	tighten(a)
+	tighten(b)
+	if type_ != TY_INT {
+		return fit(sum, type_)
+	}
+	// (What is 0 or more can't make any number too low, however low that is; nor too high, taken from it.)
+	return fit_ends(
+		sum,
+		type_,
+		holds(a) || is_plus && holds(b),
+		if is_plus -> false else -> holds(b),
+	)
 }
 
 pub func do_math = (int op, int a, int b, int from, out int) {
@@ -1628,10 +1641,10 @@ pub func do_math = (int op, int a, int b, int from, out int) {
 	}
 	match op {
 		case T_PLUS {
-			return fit_sum(add_times(a, b, 1), a, b, type_)
+			return fit_sum(add_times(a, b, 1), a, b, type_, true)
 		}
 		case T_MINUS {
-			return fit_sum(add_times(a, b, -1), a, b, type_)
+			return fit_sum(add_times(a, b, -1), a, b, type_, false)
 		}
 		case T_STAR {
 			return multiply(a, b, type_)

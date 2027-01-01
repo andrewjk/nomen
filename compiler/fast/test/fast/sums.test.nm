@@ -1,0 +1,150 @@
+import System
+import System::Test
+
+pub func test_index_that_is_a_sum_shift_1 = (ref Tester t) {
+	func save = (ref List<int> v, int base, int w) {
+		if base < 0 || base > v.length || w > v.length || base + w > v.length {
+			return
+		}
+		for k of 0 .. w {
+			v.set(base + k, k)
+		}
+	}
+	func run = () {}
+	run()
+	t.expect_output("")
+}
+
+pub func test_index_that_is_a_sum_shift_2 = (ref Tester t) {
+	func save = (ref List<int> v, int base, int w) {
+		if base < 0 || w < 0 || base > v.length - w {
+			return
+		}
+		for k of 0 .. w {
+			v.set(base + k, k)
+		}
+	}
+	func run = () {}
+	run()
+	t.expect_output("")
+}
+
+pub func test_index_that_is_a_sum_shift_3 = (ref Tester t) {
+	func save = (ref List<int> v, int base, int w) {
+		if base < 0 || w < 0 || w > v.length || base > v.length - w {
+			return
+		}
+		var k = 0
+		while k < w; k += 1 {
+			v.set(base + k, k)
+		}
+	}
+	func run = () {}
+	run()
+	t.expect_output("")
+}
+
+pub func test_index_that_is_a_sum_shift_small = (ref Tester t) {
+	func save = (ref List<int> v, int base, int w) {
+		if base < 0 || base > 1000000 || w > 1000000 || base + w > v.length {
+			return
+		}
+		for k of 0 .. w {
+			v.set(base + k, k)
+		}
+	}
+	func run = () {}
+	run()
+	t.expect_output("")
+}
+
+pub func test_index_that_is_a_sum_shift_length_known = (ref Tester t) {
+	func save = (ref List<int> v, int base, int w) {
+		if base < 0 || base > v.length || w < 0 || w > v.length {
+			return
+		}
+		if base + w > v.length {
+			return
+		}
+		for k of 0 .. w {
+			v.set(base + k, k)
+		}
+	}
+	func run = () {}
+	run()
+	t.expect_output("")
+}
+
+pub func test_index_that_is_a_sum_not_over = (ref Tester t) {
+	t.expect_error(
+		"import System
+		"
+		"func save = (ref List<int> v, int base, int w) {
+		"	if base < 0 || w < 0 || base + w > v.length {
+		"		return
+		"	}
+		"	for k of 0 .. w {
+		"		v.set(base + k, k)
+		"	}
+		"}
+		"pub func main = () {}",
+		"parameter_constraint_not_verified",
+		8,
+	)
+}
+
+pub func test_index_that_is_a_sum_not_under = (ref Tester t) {
+	t.expect_error(
+		"import System
+		"
+		"func at = (int[] xs, int a, int b) {
+		"	if a <= 0 && b <= 0 && a + b >= 0 && a + b < xs.length {
+		"		Console.write_line(\"\\{xs.at(0 - a)}\")
+		"	}
+		"}
+		"pub func main = () {}",
+		"parameter_constraint_not_verified",
+		5,
+	)
+}
+
+pub func test_index_that_is_a_sum_minus = (ref Tester t) {
+	t.expect_error(
+		"import System
+		"
+		"func at = (int[] xs, int a, int b) {
+		"	if b >= 0 && a < xs.length && a - b >= 0 {
+		"		Console.write_line(\"\\{xs.at(a - b)}\")
+		"	}
+		"}
+		"pub func main = () {}",
+		"parameter_constraint_not_verified",
+		5,
+	)
+}
+
+pub func test_index_that_is_a_sum_not_minus = (ref Tester t) {
+	t.expect_error(
+		"import System
+		"
+		"func at = (int[] xs, int a, int b) {
+		"	if b >= 0 && a < xs.length && a - b >= 0 {
+		"		Console.write_line(\"\\{xs.at(a)}\")
+		"	}
+		"}
+		"pub func main = () {}",
+		"parameter_constraint_not_verified",
+		5,
+	)
+}
+
+pub func test_index_that_is_a_sum_plus = (ref Tester t) {
+	func at = (int[] xs, int a, int b) {
+		if a >= 0 && a < xs.length && b < 0 && a + b >= 0 {
+			Console.write_line("\{xs.at(a + b)}")
+		}
+	}
+	func run = () {}
+	run()
+	t.expect_output("")
+}
