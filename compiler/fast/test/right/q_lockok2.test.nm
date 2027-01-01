@@ -1,0 +1,14 @@
+import System
+import System::Test
+
+const jobs = Locked(0)
+func work = (Locked<int> lock) { with(lock) (ref n) { n += 1 } }
+func program = () { with(jobs) (ref n) { Thread(work(jobs)).detach()
+		n += 1 }
+	Time.sleep_ms(20)
+	with(jobs) (ref n) { Console.write("\{n}") } }
+
+pub func test_q_lockok2 = (ref Tester t) {
+	program()
+	t.expect_output("2")
+}

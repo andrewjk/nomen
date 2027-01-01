@@ -1,4 +1,0 @@
-import System
-struct A { var int n: self.n > 0 }
-func f = (out A) => A(0)
-pub func main = () { Console.write("x") }

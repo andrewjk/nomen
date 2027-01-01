@@ -1,8 +1,0 @@
-import System
-struct Line { var view string text
- var n = 0 }
-func mk = (int n, out string) => "text\{n}"
-func wrap = (view string t, out Line) => Line(t)
-func pick = (view string a, view string b, out view string) => if a.length > b.length -> a else -> b
-func f = (out Line) => wrap(mk(1))
-pub func main = () { Console.write("\{f().text}") }

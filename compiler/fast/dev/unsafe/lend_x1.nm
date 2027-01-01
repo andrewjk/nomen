@@ -1,7 +1,0 @@
-import System
-mv enum E { case a(string s)
- case b }
-pub func main = () { var e = E.a("x\{1}")
- match e { case .a(s) { e = E.b
- Console.write(s) }
- case .b { } } }

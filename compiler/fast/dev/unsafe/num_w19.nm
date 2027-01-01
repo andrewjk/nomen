@@ -1,5 +1,0 @@
-import System
-func f = (view int[] a, float x, out int) { const k = x as int
- if x >= 0.0 && x < 2.0 && a.length == 2 { return a.at(k) }
- return -1 }
-pub func main = () { Console.write("\{f([1, 2], 1.5)}") }

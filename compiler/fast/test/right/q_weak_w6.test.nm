@@ -1,0 +1,24 @@
+import System
+import System::Test
+
+mv struct Nod {
+	var int id
+	var WeakHandle<Box<Nod>>? up
+	mv List<Box<Nod>> kids
+}
+func depth = (Nod n, out int) {
+	const h = n.up
+	if h == null { return 0 }
+	const up = h.get()
+	return if up == null -> 0 else -> depth(up) + 1
+}
+func program = () {
+	var root = Box<Nod>(Nod(1, null, List<Box<Nod>>()))
+	root.kids.push(Box<Nod>(Nod(2, WeakHandle<Box<Nod>>(root), List<Box<Nod>>())))
+	if root.kids.length > 0 { Console.write("\{depth(root.kids.at(0))}\{depth(root)}") }
+}
+
+pub func test_q_weak_w6 = (ref Tester t) {
+	program()
+	t.expect_output("10")
+}

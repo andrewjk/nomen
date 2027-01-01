@@ -1,8 +1,0 @@
-import System
-var a = [[1, 2], [3, 4]]
-func put = () { a.set(1, [7, 8]) }
-pub func main = () {
-	const r = a.at(1)
-	put()
-	Console.write("\{r.at_or(0, 0)}")
-}

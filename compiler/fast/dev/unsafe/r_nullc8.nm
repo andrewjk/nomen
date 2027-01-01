@@ -1,5 +1,0 @@
-import System
-struct P { var int? a: a > 0 = null }
-pub func main = () { var p = P()
- for i of 0..3 { p.a = if i == 1 -> 0 else -> null }
- Console.write("\{p.a ?? 1}") }

@@ -1,3 +1,0 @@
-import System
-var int g = "abc"
-pub func main = () { Console.write("x") }

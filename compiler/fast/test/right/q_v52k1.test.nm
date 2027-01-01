@@ -1,0 +1,15 @@
+import System
+import System::Test
+
+mv struct Tag: Copyable { mv string name
+	func copy = (self, out Tag) { Console.write("copy ") return Tag(self.name.copy()) } }
+func program = () {
+	var a = [Tag("x".copy())]
+	a.set(0, Tag("z".copy()))
+	Console.write(a.at(0).name)
+}
+
+pub func test_q_v52k1 = (ref Tester t) {
+	program()
+	t.expect_output("z")
+}

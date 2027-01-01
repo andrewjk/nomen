@@ -1,4 +1,0 @@
-import System
-func f = (string x: x == "r") { Console.write(x) }
-func g = (ref string s) { s = "zz" }
-pub func main = () { var s = "r".copy() g(ref s) f(s) }

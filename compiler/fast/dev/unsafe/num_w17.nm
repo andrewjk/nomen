@@ -1,6 +1,0 @@
-import System
-func f = (view int[] a, int i, out int) { var k = i
- k += 1
- if k < a.length && i >= 0 { return a.at(k) }
- return -1 }
-pub func main = () { Console.write("\{f([1, 2], 9223372036854775807)}") }

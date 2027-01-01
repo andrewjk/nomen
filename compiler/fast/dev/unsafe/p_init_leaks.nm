@@ -1,5 +1,0 @@
-import System
-struct S { var int n: n > 0
-	func #init = (ref self, int k) { self.n = k } }
-pub func main = () { const s = S(0)
-	Console.write("\{10 / s.n}") }

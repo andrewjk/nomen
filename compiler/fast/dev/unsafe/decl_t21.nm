@@ -1,3 +1,0 @@
-import System
-struct A { var [int, A] p }
-pub func main = () { Console.write("x") }

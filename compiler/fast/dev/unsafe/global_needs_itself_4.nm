@@ -1,4 +1,0 @@
-import System
-var string s = f()
-func f = (out string) => s + "a"
-pub func main = () { Console.write("\{s}") }

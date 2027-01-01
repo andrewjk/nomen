@@ -1,7 +1,0 @@
-import System
-var names = List<string>()
-func show = (List<string> items, func () f) { for n of items { f()
- Console.write_line("\{n}") } }
-pub func main = () { names.push("a\{1}")
- names.push("a\{2}")
- show(names, () => names.clear()) }

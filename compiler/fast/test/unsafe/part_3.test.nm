@@ -1,0 +1,2590 @@
+import System
+import System::Test
+
+pub func test_lend_y20 = (ref Tester t) {
+	t.expect_error(
+		"import System
+		"
+		"pub func main = () { var l = List<List<int>>()
+		" l.push(List<int>())
+		" if l.length > 0 { ref r = l.at(0)
+		" l.push(List<int>())
+		" r.push(2) }
+		" Console.write(\"\\{l.length}\") }",
+		"borrow_invalidated_mutation",
+		7,
+	)
+}
+
+pub func test_lend_y21 = (ref Tester t) {
+	t.expect_error(
+		"import System
+		"
+		"pub func main = () { var l = List<List<int>>()
+		" l.push(List<int>())
+		" if l.length > 0 { ref r = l.at(0)
+		" const moved = mv l
+		" r.push(1) } }",
+		"borrow_invalidated_mutation",
+		7,
+	)
+}
+
+pub func test_lend_y26 = (ref Tester t) {
+	t.expect_error(
+		"import System
+		"
+		"pub func main = () { var n = 0
+		" var l = List<int>()
+		" l.push(1)
+		" l.push(2)
+		" while n < l.length { const x = l.at(n)
+		" l.clear()
+		" Console.write(\"\\{l.at(n)}\")
+		" n += 1 } }",
+		"parameter_constraint_not_satisfied",
+		9,
+	)
+}
+
+pub func test_lend_y27 = (ref Tester t) {
+	t.expect_error(
+		"import System
+		"
+		"func grow = (ref List<int> l, int n) { l.push(n) }
+		"pub func main = () { var l = List<int>()
+		" l.push(1)
+		" const view v = l.slice(0, 1)
+		" grow(ref l, 3)
+		" if v.length > 0 { Console.write(\"\\{v.at(0)}\") } }",
+		"borrow_invalidated_mutation",
+		8,
+	)
+}
+
+pub func test_lend_y28 = (ref Tester t) {
+	t.expect_error(
+		"import System
+		"
+		"mv struct N { mv List<int> l = List<int>()
+		" func all = (self, out view int[]) => self.l.slice(0, self.l.length)
+		" func wipe = (ref self) { self.l.clear() } }
+		"pub func main = () { var n = N()
+		" n.l.push(1)
+		" const view v = n.all()
+		" n.wipe()
+		" if v.length > 0 { Console.write(\"\\{v.at(0)}\") } }",
+		"borrow_invalidated_mutation",
+		10,
+	)
+}
+
+pub func test_lend_y29 = (ref Tester t) {
+	t.expect_error(
+		"import System
+		"
+		"mv struct N { mv List<int> l = List<int>()
+		" func all = (self, out view int[]) => self.l.slice(0, self.l.length) }
+		"func g = (out view int[]) { var n = N()
+		" n.l.push(1)
+		" return n.all() }
+		"pub func main = () { const view v = g()
+		" if v.length > 0 { Console.write(\"\\{v.at(0)}\") } }",
+		"cannot_return_view",
+		7,
+	)
+}
+
+pub func test_lend_y30 = (ref Tester t) {
+	t.expect_error(
+		"import System
+		"
+		"struct V { view string t }
+		"func g = (out V) { const s = \"ab\\{Time.now_ms()}\"
+		" return V(s) }
+		"pub func main = () { const v = g()
+		" Console.write(v.t.copy()) }",
+		"cannot_return_view",
+		5,
+	)
+}
+
+pub func test_lend_y31 = (ref Tester t) {
+	t.expect_error(
+		"import System
+		"
+		"struct V { view string t }
+		"func put = (ref V v, view string s) { v.t = s }
+		"pub func main = () { var v = V(\"a\")
+		" if true { const s = \"ab\\{Time.now_ms()}\"
+		" put(ref v, s) }
+		" Console.write(v.t.copy()) }",
+		"borrow_invalidated_mutation",
+		8,
+	)
+}
+
+pub func test_lend_y32 = (ref Tester t) {
+	t.expect_error(
+		"import System
+		"
+		"struct V { view string t }
+		"func put = (ref List<V> l, view string s) { l.push(V(s)) }
+		"pub func main = () { var l = List<V>()
+		" if true { const s = \"ab\\{Time.now_ms()}\"
+		" put(ref l, s) }
+		" if l.length > 0 { Console.write(l.at(0).t.copy()) } }",
+		"borrow_invalidated_mutation",
+		8,
+	)
+}
+
+pub func test_lend_y33 = (ref Tester t) {
+	t.expect_error(
+		"import System
+		"
+		"func mk = (int n, mv out string) => \"ab\\{n}\"
+		"pub func main = () { var view string v = \"q\"
+		" for i of 0..2 { const s = mk(i)
+		" Console.write(v.copy())
+		" v = s } }",
+		"borrow_invalidated_mutation",
+		6,
+	)
+}
+
+pub func test_lend_y35 = (ref Tester t) {
+	t.expect_error(
+		"import System
+		"
+		"func mk = (int n, mv out string) => \"ab\\{n}\"
+		"pub func main = () { var view string v = \"q\"
+		" v = mk(1).slice(0, 1)
+		" const z = mk(2)
+		" Console.write(v.copy()) }",
+		"borrow_temporary_freed",
+		5,
+	)
+}
+
+pub func test_lend_y36 = (ref Tester t) {
+	t.expect_error(
+		"import System
+		"
+		"func mk = (int n, mv out string) => \"ab\\{n}\"
+		"pub func main = () { var view string v = \"q\"
+		" for i of 0..3 { v = mk(i).slice(0, 3)
+		" if i == 1 { break } }
+		" const z = mk(2)
+		" Console.write(v.copy()) }",
+		"borrow_temporary_freed",
+		5,
+	)
+}
+
+pub func test_lend_y37 = (ref Tester t) {
+	t.expect_error(
+		"import System
+		"
+		"mv struct B { mv string s }
+		"pub func main = () { var b = Box<B>(B(\"ab\\{Time.now_ms()}\"))
+		" const view v = b.s.slice(0, 1)
+		" b = Box<B>(B(\"z\"))
+		" Console.write(v.copy()) }",
+		"borrow_invalidated_mutation",
+		7,
+	)
+}
+
+pub func test_lend_y38 = (ref Tester t) {
+	t.expect_error(
+		"import System
+		"
+		"mv struct B { mv string s }
+		"pub func main = () { var Box<B>? b = Box<B>(B(\"ab\\{Time.now_ms()}\"))
+		" if b != null { const view v = b.s.slice(0, 1)
+		" b = null
+		" Console.write(v.copy()) } }",
+		"borrow_invalidated_mutation",
+		7,
+	)
+}
+
+pub func test_lend_y8 = (ref Tester t) {
+	t.expect_error(
+		"import System
+		"
+		"func mk = (int n, mv out string) => \"ab\\{n}\"
+		"pub func main = () { var l = List<string>()
+		" l.push(mk(1))
+		" for s of l { l.clear()
+		" Console.write(s.copy()) } }",
+		"borrow_invalidated_mutation",
+		7,
+	)
+}
+
+pub func test_lent_var_const_el = (ref Tester t) {
+	t.expect_error(
+		"import System
+		"
+		"mv struct H { mv string name }
+		"pub func main = () { var list = List<H>()
+		" list.push(H(\"a\"+\"b\"))
+		" var x = list.at_or_panic(0)
+		" x.name = \"changed\"
+		" Console.write(\"\\{list.at_or_panic(0).name}\") }",
+		"cannot_mutate_through",
+		7,
+	)
+}
+
+pub func test_lent_var_map = (ref Tester t) {
+	t.expect_error(
+		"import System
+		"
+		"func one = (mv out List<int>) { var l = List<int>()
+		" l.push(1)
+		" l.push(2)
+		" return l }
+		"pub func main = () { var o = Map<string, List<int>>()
+		" o.set(\"a\", one())
+		" var x = o.get_or_panic(\"a\")
+		" x.push(3)
+		" Console.write(\"\\{o.get_or_panic(\"a\").length}\") }",
+		"cannot_mutate_through",
+		10,
+	)
+}
+
+pub func test_lent_var_method = (ref Tester t) {
+	t.expect_error(
+		"import System
+		"
+		"func one = (mv out List<int>) { var l = List<int>()
+		" l.push(1)
+		" l.push(2)
+		" return l }
+		"pub func main = () { var o = List<List<int>>()
+		" o.push(one())
+		" var x = o.at_or_panic(0)
+		" x.push(3)
+		" Console.write(\"\\{o.at_or_panic(0).length}\") }",
+		"cannot_mutate_through",
+		10,
+	)
+}
+
+pub func test_lent_var_tuple = (ref Tester t) {
+	t.expect_error(
+		"import System
+		"
+		"pub func main = () { var o = List<[string, int]>()
+		" o.push([\"a\" + \"b\", 1])
+		" var x = o.at_or_panic(0)
+		" x._1 = 4
+		" Console.write(\"\\{o.at_or_panic(0)._1}\") }",
+		"cannot_mutate_through",
+		6,
+	)
+}
+
+pub func test_list_of_views = (ref Tester t) {
+	t.expect_error(
+		"import System
+		"
+		"mv struct Item {
+		"	mv string name
+		"	var int n = 0
+		"	func shown = (self, out view string) {
+		"		return self.name.slice(0, self.name.length)
+		"	}
+		"	func rename = (ref self, string to) {
+		"		self.name = \"\\{to}!\"
+		"	}
+		"}
+		"mv struct Bag {
+		"	mv items = List<Item>()
+		"	mv Box<Item>? top = null
+		"	mv string label = \"\"
+		"	func first = (ref self: self.items.length > 0, ref out Item) {
+		"		return self.items.at(0)
+		"	}
+		"}
+		"func make = (int n, out Item) {
+		"	return Item(\"item \\{n}\")
+		"}
+		"func bag = (out Bag) {
+		"	var b = Bag()
+		"	b.items.push(make(1))
+		"	b.items.push(make(2))
+		"	return b
+		"}
+		"pub func main = () {
+		"	var parts = List<view string>()
+		"	if true {
+		"		const s = \"hello \\{parts.length}\"
+		"		parts.push(s.slice(0, 5))
+		"	}
+		"	for p of parts {
+		"		Console.write_line(\"\\{p}\")
+		"	}
+		"}",
+		"borrow_invalidated_mutation",
+		36,
+	)
+}
+
+pub func test_loop_key = (ref Tester t) {
+	t.expect_error(
+		"import System
+		"
+		"pub func main = () {
+		"	var m = Map<string, int>()
+		"	m.set(\"a\", 1)
+		"	for [k, _] of m {
+		"		k = \"z\".to_string()
+		"	}
+		"	Console.write_line(\"\\{m.has(\"a\")}\")
+		"}",
+		"update_const",
+		7,
+	)
+}
+
+pub func test_loop_nested_call = (ref Tester t) {
+	t.expect_error(
+		"import System
+		"
+		"mv struct Item {
+		"	mv string name
+		"	var int n = 0
+		"	func shown = (self, out view string) {
+		"		return self.name.slice(0, self.name.length)
+		"	}
+		"	func rename = (ref self, string to) {
+		"		self.name = \"\\{to}!\"
+		"	}
+		"}
+		"mv struct Bag {
+		"	mv items = List<Item>()
+		"	mv Box<Item>? top = null
+		"	mv string label = \"\"
+		"	func first = (ref self: self.items.length > 0, ref out Item) {
+		"		return self.items.at(0)
+		"	}
+		"}
+		"func make = (int n, out Item) {
+		"	return Item(\"item \\{n}\")
+		"}
+		"func bag = (out Bag) {
+		"	var b = Bag()
+		"	b.items.push(make(1))
+		"	b.items.push(make(2))
+		"	return b
+		"}
+		"func grow = (ref Bag b) {
+		"	b.items.push(make(9))
+		"}
+		"pub func main = () {
+		"	var b = bag()
+		"	for x of b.items {
+		"		grow(ref b)
+		"		Console.write_line(x.name)
+		"	}
+		"}",
+		"borrow_invalidated_mutation",
+		37,
+	)
+}
+
+pub func test_loop_push = (ref Tester t) {
+	t.expect_error(
+		"import System
+		"
+		"mv struct Item {
+		"	mv string name
+		"	var int n = 0
+		"	func shown = (self, out view string) {
+		"		return self.name.slice(0, self.name.length)
+		"	}
+		"	func rename = (ref self, string to) {
+		"		self.name = \"\\{to}!\"
+		"	}
+		"}
+		"mv struct Bag {
+		"	mv items = List<Item>()
+		"	mv Box<Item>? top = null
+		"	mv string label = \"\"
+		"	func first = (ref self: self.items.length > 0, ref out Item) {
+		"		return self.items.at(0)
+		"	}
+		"}
+		"func make = (int n, out Item) {
+		"	return Item(\"item \\{n}\")
+		"}
+		"func bag = (out Bag) {
+		"	var b = Bag()
+		"	b.items.push(make(1))
+		"	b.items.push(make(2))
+		"	return b
+		"}
+		"pub func main = () {
+		"	var b = bag()
+		"	for x of b.items {
+		"		b.items.push(make(4))
+		"		Console.write_line(x.name)
+		"	}
+		"}",
+		"borrow_invalidated_mutation",
+		34,
+	)
+}
+
+pub func test_m_boxf = (ref Tester t) {
+	t.expect_error(
+		"import System
+		"
+		"mv struct H { mv Box<int> b }
+		"mv struct G { mv H h }
+		"pub func main = () {
+		"	var g = Box(H(Box(5)))
+		"	var x = mv g.b
+		"	Console.write_line(\"\\{g.b}\")
+		"}",
+		"mv_field_needs_swap",
+		7,
+	)
+}
+
+pub func test_m_clos = (ref Tester t) {
+	t.expect_error(
+		"import System
+		"
+		"mv struct H { mv Box<int> b }
+		"func call = (func () f) { f()
+		" f() }
+		"pub func main = () {
+		"	var g = H(Box(5))
+		"	call(func () { var x = mv g.b })
+		"}",
+		"closure_gives_away_capture",
+		8,
+	)
+}
+
+pub func test_m_clos2 = (ref Tester t) {
+	t.expect_error(
+		"import System
+		"
+		"mv struct H { mv Box<int> b }
+		"pub func main = () {
+		"	var g = H(Box(5))
+		"	const f = func () { var x = mv g }
+		"	f()
+		"	f()
+		"}",
+		"closure_gives_away_capture",
+		6,
+	)
+}
+
+pub func test_m_deep = (ref Tester t) {
+	t.expect_error(
+		"import System
+		"
+		"mv struct H { mv Box<int> b }
+		"mv struct G { mv H h }
+		"pub func main = () {
+		"	var g = G(H(Box(5)))
+		"	var x = mv g.h.b
+		"	var y = mv g.h.b
+		"	Console.write_line(\"\\{x} \\{y}\")
+		"}",
+		"mv_field_needs_swap",
+		7,
+	)
+}
+
+pub func test_m_deep2 = (ref Tester t) {
+	t.expect_error(
+		"import System
+		"
+		"mv struct H { mv Box<int> b }
+		"mv struct G { mv H h }
+		"func f = (ref G g) { var x = mv g.h.b }
+		"pub func main = () {
+		"	var g = G(H(Box(5)))
+		"	f(ref g)
+		"	Console.write_line(\"\\{g.h.b}\")
+		"}",
+		"mv_field_needs_swap",
+		5,
+	)
+}
+
+pub func test_m_elem = (ref Tester t) {
+	t.expect_error(
+		"import System
+		"
+		"mv struct H { mv Box<int> b }
+		"mv struct G { mv H h }
+		"pub func main = () {
+		"	var xs = List<H>()
+		"	xs.push(H(Box(5)))
+		"	if xs.length > 0 {
+		"		var x = mv xs.at(0)
+		"		Console.write_line(\"\\{xs.at(0).b}\")
+		"	}
+		"}",
+		"mv_field_needs_swap",
+		9,
+	)
+}
+
+pub func test_m_elemf = (ref Tester t) {
+	t.expect_error(
+		"import System
+		"
+		"mv struct H { mv Box<int> b }
+		"mv struct G { mv H h }
+		"pub func main = () {
+		"	var xs = List<H>()
+		"	xs.push(H(Box(5)))
+		"	if xs.length > 0 {
+		"		var x = mv xs.at(0).b
+		"		Console.write_line(\"\\{xs.at(0).b}\")
+		"	}
+		"}",
+		"mv_field_needs_swap",
+		9,
+	)
+}
+
+pub func test_m_forref = (ref Tester t) {
+	t.expect_error(
+		"import System
+		"
+		"mv struct H { mv Box<int> b }
+		"pub func main = () {
+		"	var xs = List<H>()
+		"	xs.push(H(Box(5)))
+		"	for ref h of xs { var x = mv h }
+		"	for h of xs { Console.write_line(\"\\{h.b}\") }
+		"}",
+		"mv_of_ref",
+		7,
+	)
+}
+
+pub func test_m_glob = (ref Tester t) {
+	t.expect_error(
+		"import System
+		"
+		"mv struct H { mv Box<int> b }
+		"mv struct G { mv H h }
+		"var g = H(Box(5))
+		"pub func main = () {
+		"	var x = mv g.b
+		"	Console.write_line(\"\\{g.b}\")
+		"}",
+		"mv_field_needs_swap",
+		7,
+	)
+}
+
+pub func test_m_glob2 = (ref Tester t) {
+	t.expect_error(
+		"import System
+		"
+		"mv struct H { mv Box<int> b }
+		"mv struct G { mv H h }
+		"var g = H(Box(5))
+		"pub func main = () {
+		"	var x = mv g
+		"	Console.write_line(\"\\{g.b}\")
+		"}",
+		"mv_field_needs_swap",
+		7,
+	)
+}
+
+pub func test_m_globloop = (ref Tester t) {
+	t.expect_error(
+		"import System
+		"
+		"var xs = List<int>()
+		"func eat = (mv List<int> s) {}
+		"pub func main = () {
+		"	xs.push(1)
+		"	if xs.length > 0 {
+		"		for i of 0..3 {
+		"			Console.write_line(\"\\{xs.at(0)}\")
+		"			eat(mv xs)
+		"		}
+		"	}
+		"}",
+		"parameter_constraint_not_verified",
+		9,
+	)
+}
+
+pub func test_m_lenglob = (ref Tester t) {
+	t.expect_error(
+		"import System
+		"
+		"var xs = List<int>()
+		"func eat = (mv List<int> s) {}
+		"pub func main = () {
+		"	xs.push(1)
+		"	if xs.length > 0 {
+		"		eat(mv xs)
+		"		Console.write_line(\"\\{xs.at(0)}\")
+		"	}
+		"}",
+		"parameter_constraint_not_verified",
+		9,
+	)
+}
+
+pub func test_m_loopf = (ref Tester t) {
+	t.expect_error(
+		"import System
+		"
+		"mv struct H { mv Box<int> b }
+		"mv struct G { mv H h }
+		"pub func main = () {
+		"	var xs = List<H>()
+		"	xs.push(H(Box(5)))
+		"	for ref h of xs { var x = mv h.b }
+		"	for h of xs { Console.write_line(\"\\{h.b}\") }
+		"}",
+		"mv_of_ref",
+		8,
+	)
+}
+
+pub func test_m_matchmv = (ref Tester t) {
+	t.expect_error(
+		"import System
+		"
+		"mv struct H { mv Box<int> b }
+		"mv enum M { case a(H h)
+		" case b }
+		"func f = (ref M m) {
+		"	match m {
+		"		case .a(h) { var x = mv h.b }
+		"		case .b {}
+		"	}
+		"}
+		"pub func main = () {
+		"	var g = M.a(H(Box(5)))
+		"	f(ref g)
+		"	f(ref g)
+		"}",
+		"borrows_payload_still",
+		8,
+	)
+}
+
+pub func test_m_nul = (ref Tester t) {
+	t.expect_error(
+		"import System
+		"
+		"mv struct H { mv Box<int> b }
+		"mv struct G { mv H h }
+		"pub func main = () {
+		"	var H? g = H(Box(5))
+		"	if g != null {
+		"		var x = mv g.b
+		"		Console.write_line(\"\\{g.b}\")
+		"	}
+		"}",
+		"mv_field_needs_swap",
+		8,
+	)
+}
+
+pub func test_m_plain = (ref Tester t) {
+	t.expect_error(
+		"import System
+		"
+		"mv struct H { mv Box<int> b }
+		"mv struct G { mv H h }
+		"func take = (H h, out int) {
+		"	var x = mv h.b
+		"	return 1
+		"}
+		"pub func main = () {
+		"	var h = H(Box(5))
+		"	Console.write_line(\"\\{take(h)}\")
+		"	Console.write_line(\"\\{h.b}\")
+		"}",
+		"borrowed_parameter_transfer",
+		6,
+	)
+}
+
+pub func test_m_ret = (ref Tester t) {
+	t.expect_error(
+		"import System
+		"
+		"mv struct H { mv Box<int> b }
+		"mv struct G { mv H h }
+		"func f = (ref H h, bool c) {
+		"	var x = mv h.b
+		"	if c { return }
+		"	h.b = Box(1)
+		"}
+		"pub func main = () {
+		"	var g = H(Box(5))
+		"	f(ref g, true)
+		"	Console.write_line(\"\\{g.b}\")
+		"}",
+		"lent_value_moved",
+		7,
+	)
+}
+
+pub func test_m_selff = (ref Tester t) {
+	t.expect_error(
+		"import System
+		"
+		"mv struct H { mv Box<int> b }
+		"mv struct G { mv H h }
+		"mv struct K { mv Box<int> b
+		"	func f = (ref self, out Box<int>) { return mv self.b }
+		"}
+		"pub func main = () {
+		"	var g = K(Box(5))
+		"	var x = g.f()
+		"	Console.write_line(\"\\{g.b}\")
+		"}",
+		"lent_value_moved",
+		6,
+	)
+}
+
+pub func test_m_tryexit = (ref Tester t) {
+	t.expect_error(
+		"import System
+		"
+		"mv struct H { mv Box<int> b }
+		"error E { case no }
+		"func m = (int i, out int ! E) {
+		"	if i > 0 { return .no }
+		"	return 1
+		"}
+		"func f = (ref H h, out int ! E) {
+		"	var x = mv h.b
+		"	const k = m(1)!
+		"	h.b = Box(1)
+		"	return k
+		"}
+		"pub func main = () {
+		"	var g = H(Box(5))
+		"	const _ = f(ref g)
+		"	Console.write_line(\"\\{g.b}\")
+		"}",
+		"lent_value_moved",
+		11,
+	)
+}
+
+pub func test_m_unpack = (ref Tester t) {
+	t.expect_error(
+		"import System
+		"
+		"mv struct H { mv Box<int> b }
+		"mv struct G { mv H h }
+		"func f = (G g) {
+		"	var [mv h] = g
+		"}
+		"pub func main = () {
+		"	var g = G(H(Box(5)))
+		"	f(g)
+		"	Console.write_line(\"\\{g.h.b}\")
+		"}",
+		"borrowed_parameter_transfer",
+		6,
+	)
+}
+
+pub func test_m_unpack2 = (ref Tester t) {
+	t.expect_error(
+		"import System
+		"
+		"mv struct H { mv Box<int> b }
+		"mv struct G { mv H h }
+		"func f = (ref G g) {
+		"	var [mv h] = g
+		"}
+		"pub func main = () {
+		"	var g = G(H(Box(5)))
+		"	f(ref g)
+		"	Console.write_line(\"\\{g.h.b}\")
+		"}",
+		"lent_value_moved",
+		5,
+	)
+}
+
+pub func test_m_whole = (ref Tester t) {
+	t.expect_error(
+		"import System
+		"
+		"mv struct H { mv Box<int> b }
+		"mv struct G { mv H h }
+		"func eat = (mv H h) {}
+		"func f = (ref H g) { eat(mv g) }
+		"pub func main = () {
+		"	var g = H(Box(5))
+		"	f(ref g)
+		"	Console.write_line(\"\\{g.b}\")
+		"}",
+		"lent_value_moved",
+		6,
+	)
+}
+
+pub func test_map_get = (ref Tester t) {
+	t.expect_error(
+		"import System
+		"
+		"mv struct Item {
+		"	mv string name
+		"	var int n = 0
+		"	func shown = (self, out view string) {
+		"		return self.name.slice(0, self.name.length)
+		"	}
+		"	func rename = (ref self, string to) {
+		"		self.name = \"\\{to}!\"
+		"	}
+		"}
+		"mv struct Bag {
+		"	mv items = List<Item>()
+		"	mv Box<Item>? top = null
+		"	mv string label = \"\"
+		"	func first = (ref self: self.items.length > 0, ref out Item) {
+		"		return self.items.at(0)
+		"	}
+		"}
+		"func make = (int n, out Item) {
+		"	return Item(\"item \\{n}\")
+		"}
+		"func bag = (out Bag) {
+		"	var b = Bag()
+		"	b.items.push(make(1))
+		"	b.items.push(make(2))
+		"	return b
+		"}
+		"pub func main = () {
+		"	var m = Map<string, Item>()
+		"	m.set(\"a\", make(1))
+		"	if m.has(\"a\") {
+		"		ref x = m.get_or_panic(\"a\")
+		"		m.set(\"b\", make(2))
+		"		Console.write_line(x.name)
+		"	}
+		"}",
+		"borrow_invalidated_mutation",
+		36,
+	)
+}
+
+pub func test_match_lent = (ref Tester t) {
+	t.expect_error(
+		"import System
+		"
+		"mv struct Node {
+		"	mv string name
+		"}
+		"mv enum Pick {
+		"	case some(Node node)
+		"	case num(int n)
+		"	case none
+		"}
+		"func spoil = (Pick p) {
+		"	match p {
+		"		case .some(b) {
+		"			b.name = \"changed \\{b.name}\"
+		"		}
+		"		case .num(n) {
+		"			n = 7
+		"		}
+		"		case .none {}
+		"	}
+		"}
+		"func show = (Pick p) {
+		"	match p {
+		"		case .some(b) {
+		"			Console.write_line(b.name)
+		"		}
+		"		case .num(n) {
+		"			Console.write_line(\"\\{n}\")
+		"		}
+		"		case .none {}
+		"	}
+		"}
+		"pub func main = () {
+		"	const p = Pick.some(Node(\"a\"))
+		"	spoil(p)
+		"	show(p)
+		"	const q = Pick.num(1)
+		"	spoil(q)
+		"	show(q)
+		"}",
+		"cannot_mutate_field",
+		14,
+	)
+}
+
+pub func test_match_payload = (ref Tester t) {
+	t.expect_error(
+		"import System
+		"
+		"mv struct Item {
+		"	mv string name
+		"	var int n = 0
+		"	func shown = (self, out view string) {
+		"		return self.name.slice(0, self.name.length)
+		"	}
+		"	func rename = (ref self, string to) {
+		"		self.name = \"\\{to}!\"
+		"	}
+		"}
+		"mv struct Bag {
+		"	mv items = List<Item>()
+		"	mv Box<Item>? top = null
+		"	mv string label = \"\"
+		"	func first = (ref self: self.items.length > 0, ref out Item) {
+		"		return self.items.at(0)
+		"	}
+		"}
+		"func make = (int n, out Item) {
+		"	return Item(\"item \\{n}\")
+		"}
+		"func bag = (out Bag) {
+		"	var b = Bag()
+		"	b.items.push(make(1))
+		"	b.items.push(make(2))
+		"	return b
+		"}
+		"mv enum Shape {
+		"	case named(string s)
+		"	case none
+		"}
+		"pub func main = () {
+		"	var e = Shape.named(\"abc\\{1 + 1}\")
+		"	match e {
+		"		case .named(s) {
+		"			e = Shape.none
+		"			Console.write_line(s)
+		"		}
+		"		case .none {}
+		"	}
+		"}",
+		"borrow_invalidated_mutation",
+		39,
+	)
+}
+
+pub func test_move_in_loop = (ref Tester t) {
+	t.expect_error(
+		"import System
+		"
+		"mv struct Item {
+		"	mv string name
+		"	var int n = 0
+		"	func shown = (self, out view string) {
+		"		return self.name.slice(0, self.name.length)
+		"	}
+		"	func rename = (ref self, string to) {
+		"		self.name = \"\\{to}!\"
+		"	}
+		"}
+		"mv struct Bag {
+		"	mv items = List<Item>()
+		"	mv Box<Item>? top = null
+		"	mv string label = \"\"
+		"	func first = (ref self: self.items.length > 0, ref out Item) {
+		"		return self.items.at(0)
+		"	}
+		"}
+		"func make = (int n, out Item) {
+		"	return Item(\"item \\{n}\")
+		"}
+		"func bag = (out Bag) {
+		"	var b = Bag()
+		"	b.items.push(make(1))
+		"	b.items.push(make(2))
+		"	return b
+		"}
+		"func eat = (mv Bag b) {
+		"	Console.write_line(\"\\{b.items.length}\")
+		"}
+		"pub func main = () {
+		"	var b = bag()
+		"	var i = 0
+		"	while i < 2; i += 1 {
+		"		eat(mv b)
+		"	}
+		"}",
+		"use_after_mv",
+		37,
+	)
+}
+
+pub func test_move_while_borrowed = (ref Tester t) {
+	t.expect_error(
+		"import System
+		"
+		"mv struct Item {
+		"	mv string name
+		"	var int n = 0
+		"	func shown = (self, out view string) {
+		"		return self.name.slice(0, self.name.length)
+		"	}
+		"	func rename = (ref self, string to) {
+		"		self.name = \"\\{to}!\"
+		"	}
+		"}
+		"mv struct Bag {
+		"	mv items = List<Item>()
+		"	mv Box<Item>? top = null
+		"	mv string label = \"\"
+		"	func first = (ref self: self.items.length > 0, ref out Item) {
+		"		return self.items.at(0)
+		"	}
+		"}
+		"func make = (int n, out Item) {
+		"	return Item(\"item \\{n}\")
+		"}
+		"func bag = (out Bag) {
+		"	var b = Bag()
+		"	b.items.push(make(1))
+		"	b.items.push(make(2))
+		"	return b
+		"}
+		"func eat = (mv Bag b) {
+		"	Console.write_line(\"\\{b.items.length}\")
+		"}
+		"pub func main = () {
+		"	var b = bag()
+		"	if b.items.length > 0 {
+		"		ref x = b.items.at(0)
+		"		eat(mv b)
+		"		Console.write_line(x.name)
+		"	}
+		"}",
+		"borrow_invalidated_mutation",
+		38,
+	)
+}
+
+pub func test_named_021 = (ref Tester t) {
+	t.expect_error(
+		"import System
+		"
+		"// an unproved value is rejected: an argument
+		"import System
+		"
+		"type Month = uint8: self >= 1 && self <= 12
+		"func need = (Month m) {
+		"}
+		"func f = (uint8 n) {
+		"	need(n)
+		"}
+		"
+		"pub func main = () {
+		"}",
+		"parameter_constraint_not_verified",
+		10,
+	)
+}
+
+pub func test_named_022 = (ref Tester t) {
+	t.expect_error(
+		"import System
+		"
+		"// an unproved value is rejected: a literal out of range
+		"import System
+		"
+		"type Month = uint8: self >= 1 && self <= 12
+		"func need = (Month m) {
+		"}
+		"func f = () {
+		"	need(13)
+		"}
+		"
+		"pub func main = () {
+		"}",
+		"parameter_constraint_not_satisfied",
+		10,
+	)
+}
+
+pub func test_named_023 = (ref Tester t) {
+	t.expect_error(
+		"import System
+		"
+		"// an unproved value is rejected: a method added to a library type
+		"import System
+		"
+		"type Month = uint8: self >= 1 && self <= 12
+		"extend struct List<T> {
+		"	func pick = (self, Month m) {
+		"	}
+		"}
+		"func f = (List<int> xs, uint8 n) {
+		"	xs.pick(n)
+		"}
+		"
+		"pub func main = () {
+		"}",
+		"parameter_constraint_not_verified",
+		12,
+	)
+}
+
+pub func test_named_024 = (ref Tester t) {
+	t.expect_error(
+		"import System
+		"
+		"// an unproved value is rejected: arithmetic on one
+		"import System
+		"
+		"type Month = uint8: self >= 1 && self <= 12
+		"func need = (Month m) {
+		"}
+		"func f = (Month m) {
+		"	need(m + 1)
+		"}
+		"
+		"pub func main = () {
+		"}",
+		"parameter_constraint_not_verified",
+		10,
+	)
+}
+
+pub func test_named_025 = (ref Tester t) {
+	t.expect_error(
+		"import System
+		"
+		"// an unproved value is rejected: a sum that wraps
+		"import System
+		"
+		"type Month = uint8: self >= 1 && self <= 12
+		"func need = (Month m) {
+		"}
+		"func f = (uint8 n) {
+		"	if n > 250 {
+		"		need(n + 6)
+		"	}
+		"}
+		"
+		"pub func main = () {
+		"}",
+		"parameter_constraint_not_verified",
+		11,
+	)
+}
+
+pub func test_named_026 = (ref Tester t) {
+	t.expect_error(
+		"import System
+		"
+		"// an unproved value is rejected: a narrowing cast
+		"import System
+		"
+		"type Month = uint8: self >= 1 && self <= 12
+		"func need = (Month m) {
+		"}
+		"func f = (int n) {
+		"	if n > 0 {
+		"		need(n as uint8)
+		"	}
+		"}
+		"
+		"pub func main = () {
+		"}",
+		"parameter_constraint_not_verified",
+		11,
+	)
+}
+
+pub func test_named_027 = (ref Tester t) {
+	t.expect_error(
+		"import System
+		"
+		"// an unproved value is rejected: a float cast
+		"import System
+		"
+		"type Month = uint8: self >= 1 && self <= 12
+		"func need = (Month m) {
+		"}
+		"func f = (float x) {
+		"	if x > 0.0 && x < 12.0 {
+		"		need(x as uint8)
+		"	}
+		"}
+		"
+		"pub func main = () {
+		"}",
+		"parameter_constraint_not_verified",
+		11,
+	)
+}
+
+pub func test_named_028 = (ref Tester t) {
+	t.expect_error(
+		"import System
+		"
+		"// an unproved value is rejected: a check with a bad fallback
+		"import System
+		"
+		"type Month = uint8: self >= 1 && self <= 12
+		"func need = (Month m) {
+		"}
+		"func f = (int n) {
+		"	need(Month.check(n) ?? 0)
+		"}
+		"
+		"pub func main = () {
+		"}",
+		"parameter_constraint_not_verified",
+		10,
+	)
+}
+
+pub func test_named_029 = (ref Tester t) {
+	t.expect_error(
+		"import System
+		"
+		"// an unproved value is rejected: a variable
+		"import System
+		"
+		"type Month = uint8: self >= 1 && self <= 12
+		"func f = (uint8 n) {
+		"	var Month m = n
+		"}
+		"
+		"pub func main = () {
+		"}",
+		"constraint_not_verified",
+		8,
+	)
+}
+
+pub func test_named_030 = (ref Tester t) {
+	t.expect_error(
+		"import System
+		"
+		"// an unproved value is rejected: an assignment
+		"import System
+		"
+		"type Month = uint8: self >= 1 && self <= 12
+		"func f = (uint8 n) {
+		"	var Month m = 1
+		"	m = n
+		"}
+		"
+		"pub func main = () {
+		"}",
+		"constraint_not_verified",
+		9,
+	)
+}
+
+pub func test_named_031 = (ref Tester t) {
+	t.expect_error(
+		"import System
+		"
+		"// an unproved value is rejected: an update
+		"import System
+		"
+		"type Month = uint8: self >= 1 && self <= 12
+		"func f = () {
+		"	var Month m = 12
+		"	m += 1
+		"}
+		"
+		"pub func main = () {
+		"}",
+		"constraint_not_satisfied",
+		9,
+	)
+}
+
+pub func test_named_032 = (ref Tester t) {
+	t.expect_error(
+		"import System
+		"
+		"// an unproved value is rejected: a result
+		"import System
+		"
+		"type Month = uint8: self >= 1 && self <= 12
+		"func f = (uint8 n, out Month) {
+		"	return n
+		"}
+		"
+		"pub func main = () {
+		"}",
+		"return_constraint_not_verified",
+		8,
+	)
+}
+
+pub func test_named_033 = (ref Tester t) {
+	t.expect_error(
+		"import System
+		"
+		"// an unproved value is rejected: a field's first value
+		"import System
+		"
+		"type Month = uint8: self >= 1 && self <= 12
+		"struct P {
+		"	var Month m
+		"}
+		"func f = (uint8 n, out P) {
+		"	return P(n)
+		"}
+		"
+		"pub func main = () {
+		"}",
+		"constraint_not_verified",
+		11,
+	)
+}
+
+pub func test_named_034 = (ref Tester t) {
+	t.expect_error(
+		"import System
+		"
+		"// an unproved value is rejected: a field write
+		"import System
+		"
+		"type Month = uint8: self >= 1 && self <= 12
+		"struct P {
+		"	var Month m
+		"}
+		"func f = (ref P p, uint8 n) {
+		"	p.m = n
+		"}
+		"
+		"pub func main = () {
+		"}",
+		"constraint_not_verified",
+		11,
+	)
+}
+
+pub func test_named_035 = (ref Tester t) {
+	t.expect_error(
+		"import System
+		"
+		"// an unproved value is rejected: a field's default
+		"import System
+		"
+		"type Month = uint8: self >= 1 && self <= 12
+		"struct P {
+		"	var Month m = 0
+		"}
+		"
+		"pub func main = () {
+		"}",
+		"constraint_not_satisfied",
+		8,
+	)
+}
+
+pub func test_named_036 = (ref Tester t) {
+	t.expect_error(
+		"import System
+		"
+		"// an unproved value is rejected: a field `#init` forgets
+		"import System
+		"
+		"type Month = uint8: self >= 1 && self <= 12
+		"struct P {
+		"	var Month m
+		"	#init = (ref self) {
+		"	}
+		"}
+		"
+		"pub func main = () {
+		"}",
+		"field_not_assigned",
+		9,
+	)
+}
+
+pub func test_named_037 = (ref Tester t) {
+	t.expect_error(
+		"import System
+		"
+		"// an unproved value is rejected: a `ref` to its base type
+		"import System
+		"
+		"type Month = uint8: self >= 1 && self <= 12
+		"func bad = (ref uint8 n) {
+		"	n = 40
+		"}
+		"func f = () {
+		"	var Month m = 1
+		"	bad(ref m)
+		"}
+		"
+		"pub func main = () {
+		"}",
+		"constraint_not_verified",
+		12,
+	)
+}
+
+pub func test_named_038 = (ref Tester t) {
+	t.expect_error(
+		"import System
+		"
+		"// an unproved value is rejected: a `ref` to a field
+		"import System
+		"
+		"type Month = uint8: self >= 1 && self <= 12
+		"func bad = (ref uint8 n) {
+		"	n = 40
+		"}
+		"struct P {
+		"	var Month m
+		"}
+		"func f = (ref P p) {
+		"	bad(ref p.m)
+		"}
+		"
+		"pub func main = () {
+		"}",
+		"constraint_not_verified",
+		14,
+	)
+}
+
+pub func test_named_039 = (ref Tester t) {
+	t.expect_error(
+		"import System
+		"
+		"// an unproved value is rejected: an element's field
+		"import System
+		"
+		"type Month = uint8: self >= 1 && self <= 12
+		"struct P {
+		"	var Month m
+		"}
+		"func f = (uint8 n) {
+		"	var ps = List<P>()
+		"	ps.push(P(3))
+		"	for ref p of ps {
+		"		p.m = n
+		"	}
+		"}
+		"
+		"pub func main = () {
+		"}",
+		"constraint_not_verified",
+		14,
+	)
+}
+
+pub func test_named_040 = (ref Tester t) {
+	t.expect_error(
+		"import System
+		"
+		"// an unproved value is rejected: a captured variable
+		"import System
+		"
+		"type Month = uint8: self >= 1 && self <= 12
+		"func each = (func (uint8) g) {
+		"	g(99)
+		"}
+		"func f = () {
+		"	var Month m = 3
+		"	each(func (uint8 n) { m = n })
+		"}
+		"
+		"pub func main = () {
+		"}",
+		"constraint_not_verified",
+		12,
+	)
+}
+
+pub func test_named_041 = (ref Tester t) {
+	t.expect_error(
+		"import System
+		"
+		"// an unproved value is rejected: a default argument that is used
+		"import System
+		"
+		"type Month = uint8: self >= 1 && self <= 12
+		"func g = (Month m = 13) {
+		"}
+		"func f = () {
+		"	g()
+		"}
+		"
+		"pub func main = () {
+		"}",
+		"parameter_constraint_not_satisfied",
+		7,
+	)
+}
+
+pub func test_named_042 = (ref Tester t) {
+	t.expect_error(
+		"import System
+		"
+		"// an unproved value is rejected: a generic's zero value
+		"import System
+		"
+		"type Month = uint8: self >= 1 && self <= 12
+		"struct P {
+		"	var Month m
+		"}
+		"func zero = (type T, out T) {
+		"	return T()
+		"}
+		"func f = () {
+		"	const p = zero(P)
+		"}
+		"
+		"pub func main = () {
+		"}",
+		"constraint_not_satisfied",
+		11,
+	)
+}
+
+pub func test_named_043 = (ref Tester t) {
+	t.expect_error(
+		"import System
+		"
+		"// an unproved value is rejected: a reflected write
+		"import System
+		"
+		"type Month = uint8: self >= 1 && self <= 12
+		"struct P {
+		"	var Month m
+		"}
+		"func zero = (type T, ref T x) {
+		"	#for field of META.info(T).fields {
+		"		field.set(x, 0)
+		"	}
+		"}
+		"func f = () {
+		"	var p = P(3)
+		"	zero(P, ref p)
+		"}
+		"
+		"pub func main = () {
+		"}",
+		"constraint_not_satisfied",
+		12,
+	)
+}
+
+pub func test_named_044 = (ref Tester t) {
+	t.expect_error(
+		"import System
+		"
+		"// an unproved value is rejected: a function that would lose it
+		"import System
+		"
+		"type Month = uint8: self >= 1 && self <= 12
+		"func need = (Month m) {
+		"}
+		"func f = () {
+		"	const g = need
+		"}
+		"
+		"pub func main = () {
+		"}",
+		"constraint_lost_in_conversion",
+		10,
+	)
+}
+
+pub func test_named_045 = (ref Tester t) {
+	t.expect_error(
+		"import System
+		"
+		"// an unproved value is rejected: a conformer with a looser result
+		"import System
+		"
+		"type Month = uint8: self >= 1 && self <= 12
+		"trait T {
+		"	func a = (self, out Month)
+		"}
+		"struct S: T {
+		"	func a = (self, out uint8) {
+		"		return 40
+		"	}
+		"}
+		"
+		"pub func main = () {
+		"}",
+		"trait_return_constraint",
+		11,
+	)
+}
+
+pub func test_named_046 = (ref Tester t) {
+	t.expect_error(
+		"import System
+		"
+		"// an unproved value is rejected: a trait's field its conformer doesn't constrain
+		"import System
+		"
+		"type Month = uint8: self >= 1 && self <= 12
+		"func need = (Month m) {
+		"}
+		"trait T {
+		"	var Month m
+		"}
+		"struct S: T {
+		"	var uint8 m
+		"}
+		"func f = (T t) {
+		"	need(t.m)
+		"}
+		"
+		"pub func main = () {
+		"}",
+		"trait_field_constraint",
+		12,
+	)
+}
+
+pub func test_named_048 = (ref Tester t) {
+	t.expect_error(
+		"import System
+		"
+		"// a value nothing set: a fixed array starts at zero
+		"import System
+		"
+		"type Month = uint8: self >= 1 && self <= 12
+		"struct P {
+		"	var int m: m >= 1
+		"	var int k: k >= 1
+		"}
+		"func f = () {
+		"	var P[3] ps
+		"}
+		"
+		"pub func main = () {
+		"}",
+		"constraint_not_satisfied",
+		12,
+	)
+}
+
+pub func test_named_049 = (ref Tester t) {
+	t.expect_error(
+		"import System
+		"
+		"// a value nothing set: a fixed array starts at zero
+		"import System
+		"
+		"type Month = uint8: self >= 1 && self <= 12
+		"struct P {
+		"	var int m: m >= 1
+		"	var int k: k >= 1
+		"}
+		"struct Q {
+		"	var P p
+		"}
+		"func f = () {
+		"	var Q[3] qs
+		"}
+		"
+		"pub func main = () {
+		"}",
+		"constraint_not_satisfied",
+		15,
+	)
+}
+
+pub func test_named_054 = (ref Tester t) {
+	t.expect_error(
+		"import System
+		"
+		"// a value nothing set: an `if` that may not return
+		"import System
+		"
+		"type Month = uint8: self >= 1 && self <= 12
+		"func f = (int n, out Month) {
+		"	if n > 0 {
+		"		return 3
+		"	}
+		"}
+		"
+		"pub func main = () {
+		"}",
+		"missing_return",
+		7,
+	)
+}
+
+pub func test_named_055 = (ref Tester t) {
+	t.expect_error(
+		"import System
+		"
+		"// a value nothing set: a `switch` that may not return
+		"import System
+		"
+		"type Month = uint8: self >= 1 && self <= 12
+		"func f = (int n, out Month) {
+		"	switch {
+		"		case n > 1 {
+		"			return 3
+		"		}
+		"	}
+		"}
+		"
+		"pub func main = () {
+		"}",
+		"missing_return",
+		7,
+	)
+}
+
+pub func test_named_056 = (ref Tester t) {
+	t.expect_error(
+		"import System
+		"
+		"// a value nothing set: a `match` on ranges that may not return
+		"import System
+		"
+		"type Month = uint8: self >= 1 && self <= 12
+		"func f = (int n, out Month) {
+		"	match n {
+		"		case 1..=2 {
+		"			return 3
+		"		}
+		"	}
+		"}
+		"
+		"pub func main = () {
+		"}",
+		"non_exhaustive_match",
+		8,
+	)
+}
+
+pub func test_named_057 = (ref Tester t) {
+	t.expect_error(
+		"import System
+		"
+		"// a value nothing set: a loop that may not return
+		"import System
+		"
+		"type Month = uint8: self >= 1 && self <= 12
+		"func f = (int n, out Month) {
+		"	while n > 3 {
+		"		return 3
+		"	}
+		"}
+		"
+		"pub func main = () {
+		"}",
+		"missing_return",
+		7,
+	)
+}
+
+pub func test_named_058 = (ref Tester t) {
+	t.expect_error(
+		"import System
+		"
+		"// a value nothing set: a loop with a way out that may not return
+		"import System
+		"
+		"type Month = uint8: self >= 1 && self <= 12
+		"func f = (int n, out Month) {
+		"	while true {
+		"		if n > 3 {
+		"			break
+		"		}
+		"	}
+		"	if n > 9 {
+		"		return 3
+		"	}
+		"}
+		"
+		"pub func main = () {
+		"}",
+		"missing_return",
+		7,
+	)
+}
+
+pub func test_named_073 = (ref Tester t) {
+	t.expect_error(
+		"import System
+		"
+		"// an element of a named type: pushed has to be proved
+		"import System
+		"
+		"type Month = uint8: self >= 1 && self <= 12
+		"func f = (ref List<Month> ms, uint8 k) {
+		"	ms.push(k)
+		"}
+		"
+		"pub func main = () {
+		"}",
+		"parameter_constraint_not_verified",
+		8,
+	)
+}
+
+pub func test_named_074 = (ref Tester t) {
+	t.expect_error(
+		"import System
+		"
+		"// an element of a named type: pushed, a literal has to be proved
+		"import System
+		"
+		"type Month = uint8: self >= 1 && self <= 12
+		"func f = (ref List<Month> ms) {
+		"	ms.push(13)
+		"}
+		"
+		"pub func main = () {
+		"}",
+		"parameter_constraint_not_satisfied",
+		8,
+	)
+}
+
+pub func test_named_075 = (ref Tester t) {
+	t.expect_error(
+		"import System
+		"
+		"// an element of a named type: pushed on a copy has to be proved
+		"import System
+		"
+		"type Month = uint8: self >= 1 && self <= 12
+		"func f = (List<Month> ms) {
+		"	var c = ms.copy()
+		"	c.push(0)
+		"}
+		"
+		"pub func main = () {
+		"}",
+		"parameter_constraint_not_satisfied",
+		9,
+	)
+}
+
+pub func test_named_076 = (ref Tester t) {
+	t.expect_error(
+		"import System
+		"
+		"// an element of a named type: set in an array has to be proved
+		"import System
+		"
+		"type Month = uint8: self >= 1 && self <= 12
+		"func f = (ref Month[] ms: ms.length > 0, uint8 k) {
+		"	ms.set(0, k)
+		"}
+		"
+		"pub func main = () {
+		"}",
+		"parameter_constraint_not_verified",
+		8,
+	)
+}
+
+pub func test_named_077 = (ref Tester t) {
+	t.expect_error(
+		"import System
+		"
+		"// an element of a named type: in an array literal has to be proved
+		"import System
+		"
+		"type Month = uint8: self >= 1 && self <= 12
+		"func f = () {
+		"	const Month[] ms = [1, 0]
+		"}
+		"
+		"pub func main = () {
+		"}",
+		"constraint_not_satisfied",
+		8,
+	)
+}
+
+pub func test_named_078 = (ref Tester t) {
+	t.expect_error(
+		"import System
+		"
+		"// an element of a named type: in a nested literal has to be proved
+		"import System
+		"
+		"type Month = uint8: self >= 1 && self <= 12
+		"func f = () {
+		"	const Array<Array<Month>> ms = [[1], [0]]
+		"}
+		"
+		"pub func main = () {
+		"}",
+		"constraint_not_satisfied",
+		8,
+	)
+}
+
+pub func test_named_079 = (ref Tester t) {
+	t.expect_error(
+		"import System
+		"
+		"// an element of a named type: in a filled array has to be proved
+		"import System
+		"
+		"type Month = uint8: self >= 1 && self <= 12
+		"func f = (uint8 k) {
+		"	const ms = Array<Month>.with(k, 3)
+		"}
+		"
+		"pub func main = () {
+		"}",
+		"parameter_constraint_not_verified",
+		8,
+	)
+}
+
+pub func test_named_080 = (ref Tester t) {
+	t.expect_error(
+		"import System
+		"
+		"// an element of a named type: in a tuple has to be proved
+		"import System
+		"
+		"type Month = uint8: self >= 1 && self <= 12
+		"func f = (uint8 k, out [Month, int]) {
+		"	return [k, 2]
+		"}
+		"
+		"pub func main = () {
+		"}",
+		"constraint_not_verified",
+		8,
+	)
+}
+
+pub func test_named_081 = (ref Tester t) {
+	t.expect_error(
+		"import System
+		"
+		"// an element of a named type: in a payload has to be proved
+		"import System
+		"
+		"type Month = uint8: self >= 1 && self <= 12
+		"enum E {
+		"	case on(Month m)
+		"	case off
+		"}
+		"func f = (uint8 k) {
+		"	const e = E.on(k)
+		"}
+		"
+		"pub func main = () {
+		"}",
+		"constraint_not_verified",
+		12,
+	)
+}
+
+pub func test_named_082 = (ref Tester t) {
+	t.expect_error(
+		"import System
+		"
+		"// an element of a named type: in an option has to be proved
+		"import System
+		"
+		"type Month = uint8: self >= 1 && self <= 12
+		"func f = (uint8 k, out Option<Month>) {
+		"	return .some(k)
+		"}
+		"
+		"pub func main = () {
+		"}",
+		"constraint_not_verified",
+		8,
+	)
+}
+
+pub func test_named_083 = (ref Tester t) {
+	t.expect_error(
+		"import System
+		"
+		"// an element of a named type: a map's value has to be proved
+		"import System
+		"
+		"type Month = uint8: self >= 1 && self <= 12
+		"func f = (ref Map<string, Month> ms, uint8 k) {
+		"	ms.set(\"a\", k)
+		"}
+		"
+		"pub func main = () {
+		"}",
+		"parameter_constraint_not_verified",
+		8,
+	)
+}
+
+pub func test_named_084 = (ref Tester t) {
+	t.expect_error(
+		"import System
+		"
+		"// an element of a named type: a map's key has to be proved
+		"import System
+		"
+		"type Month = uint8: self >= 1 && self <= 12
+		"func f = (ref Map<Month, int> ms, uint8 k) {
+		"	ms.set(k, 1)
+		"}
+		"
+		"pub func main = () {
+		"}",
+		"parameter_constraint_not_verified",
+		8,
+	)
+}
+
+pub func test_named_085 = (ref Tester t) {
+	t.expect_error(
+		"import System
+		"
+		"// an element of a named type: a fallback has to be proved
+		"import System
+		"
+		"type Month = uint8: self >= 1 && self <= 12
+		"func f = (List<Month> ms, uint8 k) {
+		"	const m = ms.at_or(0, k)
+		"}
+		"
+		"pub func main = () {
+		"}",
+		"parameter_constraint_not_verified",
+		8,
+	)
+}
+
+pub func test_named_086 = (ref Tester t) {
+	t.expect_error(
+		"import System
+		"
+		"// an element of a named type: a nullable one has to be proved
+		"import System
+		"
+		"type Month = uint8: self >= 1 && self <= 12
+		"func f = (ref List<Month?> ms, uint8 k) {
+		"	ms.push(k)
+		"}
+		"
+		"pub func main = () {
+		"}",
+		"parameter_constraint_not_verified",
+		8,
+	)
+}
+
+pub func test_named_087 = (ref Tester t) {
+	t.expect_error(
+		"import System
+		"
+		"// an element of a named type: sent has to be proved
+		"import System
+		"
+		"type Month = uint8: self >= 1 && self <= 12
+		"func f = (ref Channel<Month> c, uint8 k) {
+		"	c.send(k)
+		"}
+		"
+		"pub func main = () {
+		"}",
+		"parameter_constraint_not_verified",
+		8,
+	)
+}
+
+pub func test_named_088 = (ref Tester t) {
+	t.expect_error(
+		"import System
+		"
+		"// an element of a named type: a generic struct's field has to be proved
+		"import System
+		"
+		"type Month = uint8: self >= 1 && self <= 12
+		"struct Pair<A, B> {
+		"	var A a
+		"	var B b
+		"}
+		"func f = (ref Pair<Month, int> p, uint8 k) {
+		"	p.a = k
+		"}
+		"
+		"pub func main = () {
+		"}",
+		"constraint_not_verified",
+		12,
+	)
+}
+
+pub func test_named_089 = (ref Tester t) {
+	t.expect_error(
+		"import System
+		"
+		"// an element of a named type: what a lambda returns has to be proved
+		"import System
+		"
+		"type Month = uint8: self >= 1 && self <= 12
+		"func apply<T> = (T x, func (T a, out T) g, out T) {
+		"	return g(x)
+		"}
+		"func f = (Month m) {
+		"	const r = apply<Month>(m, (a) => 0)
+		"}
+		"
+		"pub func main = () {
+		"}",
+		"constraint_not_satisfied",
+		11,
+	)
+}
+
+pub func test_named_090 = (ref Tester t) {
+	t.expect_error(
+		"import System
+		"
+		"// an element of a named type: made by a generic body has to be proved
+		"import System
+		"
+		"type Month = uint8: self >= 1 && self <= 12
+		"func make<T> = (out T) {
+		"	return T()
+		"}
+		"func f = () {
+		"	const m = make<Month>()
+		"}
+		"
+		"pub func main = () {
+		"}",
+		"return_constraint_not_satisfied",
+		8,
+	)
+}
+
+pub func test_named_091 = (ref Tester t) {
+	t.expect_error(
+		"import System
+		"
+		"// an element of a named type: written through `ref` has to be proved
+		"import System
+		"
+		"type Month = uint8: self >= 1 && self <= 12
+		"func z = (ref uint8 q) {
+		"	q = 0
+		"}
+		"func f = (ref Month[] ms: ms.length > 0) {
+		"	z(ref ms.at(0))
+		"}
+		"
+		"pub func main = () {
+		"}",
+		"named_type_changed_in_place",
+		11,
+	)
+}
+
+pub func test_named_092 = (ref Tester t) {
+	t.expect_error(
+		"import System
+		"
+		"// an element of a named type: a fixed array nobody filled has to be proved
+		"import System
+		"
+		"type Month = uint8: self >= 1 && self <= 12
+		"func f = () {
+		"	var Month[3] ms
+		"}
+		"
+		"pub func main = () {
+		"}",
+		"constraint_not_satisfied",
+		8,
+	)
+}
+
+pub func test_named_094 = (ref Tester t) {
+	t.expect_error(
+		"import System
+		"
+		"// an element of a named type: a list of the base type isn't the same type
+		"import System
+		"
+		"type Month = uint8: self >= 1 && self <= 12
+		"type Hour = uint8: self <= 23
+		"func y = (List<Month> m) {
+		"}
+		"func z = (List<uint8> b) {
+		"}
+		"func f = (List<uint8> b) {
+		"	y(b)
+		"}
+		"
+		"pub func main = () {
+		"}",
+		"type_mismatch",
+		13,
+	)
+}
+
+pub func test_named_095 = (ref Tester t) {
+	t.expect_error(
+		"import System
+		"
+		"// an element of a named type: one passed as the base type isn't the same type
+		"import System
+		"
+		"type Month = uint8: self >= 1 && self <= 12
+		"type Hour = uint8: self <= 23
+		"func y = (List<Month> m) {
+		"}
+		"func z = (List<uint8> b) {
+		"}
+		"func f = (List<Month> m) {
+		"	z(m)
+		"}
+		"
+		"pub func main = () {
+		"}",
+		"type_mismatch",
+		13,
+	)
+}
+
+pub func test_named_096 = (ref Tester t) {
+	t.expect_error(
+		"import System
+		"
+		"// an element of a named type: a copy of one isn't the same type
+		"import System
+		"
+		"type Month = uint8: self >= 1 && self <= 12
+		"type Hour = uint8: self <= 23
+		"func y = (List<Month> m) {
+		"}
+		"func z = (List<uint8> b) {
+		"}
+		"func f = (List<Month> m) {
+		"	z(m.copy())
+		"}
+		"
+		"pub func main = () {
+		"}",
+		"type_mismatch",
+		13,
+	)
+}
+
+pub func test_named_097 = (ref Tester t) {
+	t.expect_error(
+		"import System
+		"
+		"// an element of a named type: a list of another named type isn't the same type
+		"import System
+		"
+		"type Month = uint8: self >= 1 && self <= 12
+		"type Hour = uint8: self <= 23
+		"func y = (List<Month> m) {
+		"}
+		"func z = (List<uint8> b) {
+		"}
+		"func f = (List<Hour> h) {
+		"	y(h)
+		"}
+		"
+		"pub func main = () {
+		"}",
+		"type_mismatch",
+		13,
+	)
+}
+
+pub func test_named_098 = (ref Tester t) {
+	t.expect_error(
+		"import System
+		"
+		"// an element of a named type: can't be borrowed to write to: a list
+		"import System
+		"
+		"type Month = uint8: self >= 1 && self <= 12
+		"func f = (ref List<Month> ms) {
+		"	for ref m of ms {
+		"	m = 0
+		"	}
+		"}
+		"
+		"pub func main = () {
+		"}",
+		"ref_iteration_not_supported_over",
+		8,
+	)
+}
+
+pub func test_named_099 = (ref Tester t) {
+	t.expect_error(
+		"import System
+		"
+		"// an element of a named type: can't be borrowed to write to: a list's element
+		"import System
+		"
+		"type Month = uint8: self >= 1 && self <= 12
+		"func f = (ref List<Month> ms: ms.length > 0) {
+		"	ref m = ms.at(0)
+		"	m = 0
+		"}
+		"
+		"pub func main = () {
+		"}",
+		"named_type_changed_in_place",
+		8,
+	)
+}
+
+pub func test_named_100 = (ref Tester t) {
+	t.expect_error(
+		"import System
+		"
+		"// an element of a named type: can't be borrowed to write to: an array
+		"import System
+		"
+		"type Month = uint8: self >= 1 && self <= 12
+		"func f = () {
+		"	var Month[2] ms = [1, 2]
+		"	for ref m of ms {
+		"	m = 0
+		"	}
+		"}
+		"
+		"pub func main = () {
+		"}",
+		"ref_iteration_not_supported_over",
+		9,
+	)
+}
+
+pub func test_named_101 = (ref Tester t) {
+	t.expect_error(
+		"import System
+		"
+		"// an element of a named type: a cast can't make a List<Month>
+		"import System
+		"
+		"type Month = uint8: self >= 1 && self <= 12
+		"func f = (List<uint8> b) {
+		"	const c = b as List<Month>
+		"}
+		"
+		"pub func main = () {
+		"}",
+		"type_mismatch",
+		8,
+	)
+}
+
+pub func test_named_102 = (ref Tester t) {
+	t.expect_error(
+		"import System
+		"
+		"// an element of a named type: a cast can't make a List<int>
+		"import System
+		"
+		"type Month = uint8: self >= 1 && self <= 12
+		"func f = (List<uint8> b) {
+		"	const c = b as List<int>
+		"}
+		"
+		"pub func main = () {
+		"}",
+		"type_mismatch",
+		8,
+	)
+}
+
+pub func test_named_103 = (ref Tester t) {
+	t.expect_error(
+		"import System
+		"
+		"// an element of a named type: a cast can't make a List<uint8?>
+		"import System
+		"
+		"type Month = uint8: self >= 1 && self <= 12
+		"func f = (List<uint8> b) {
+		"	const c = b as List<uint8?>
+		"}
+		"
+		"pub func main = () {
+		"}",
+		"type_mismatch",
+		8,
+	)
+}
+
+pub func test_named_104 = (ref Tester t) {
+	t.expect_error(
+		"import System
+		"
+		"// where a named type can't be used: a variadic parameter
+		"import System
+		"
+		"type Month = uint8: self >= 1 && self <= 12
+		"func f = (...Month ms) {
+		"}
+		"
+		"pub func main = () {
+		"}",
+		"named_type_not_allowed_here",
+		7,
+	)
+}
+
+pub func test_named_105 = (ref Tester t) {
+	t.expect_error(
+		"import System
+		"
+		"// where a named type can't be used: a function type
+		"import System
+		"
+		"type Month = uint8: self >= 1 && self <= 12
+		"func f = (func (Month) g) {
+		"}
+		"
+		"pub func main = () {
+		"}",
+		"named_type_not_allowed_here",
+		7,
+	)
+}
+
+pub func test_named_106 = (ref Tester t) {
+	t.expect_error(
+		"import System
+		"
+		"// where a named type can't be used: a cast
+		"import System
+		"
+		"type Month = uint8: self >= 1 && self <= 12
+		"func f = (uint8 n) {
+		"	const m = n as Month
+		"}
+		"
+		"pub func main = () {
+		"}",
+		"named_type_not_allowed_here",
+		8,
+	)
+}
+
+pub func test_named_107 = (ref Tester t) {
+	t.expect_error(
+		"import System
+		"
+		"// where a named type can't be used: a constructor
+		"import System
+		"
+		"type Month = uint8: self >= 1 && self <= 12
+		"func f = () {
+		"	const m = Month(5)
+		"}
+		"
+		"pub func main = () {
+		"}",
+		"named_type_not_allowed_here",
+		8,
+	)
+}
+
+pub func test_named_108 = (ref Tester t) {
+	t.expect_error(
+		"import System
+		"
+		"// where a named type can't be used: another method
+		"import System
+		"
+		"type Month = uint8: self >= 1 && self <= 12
+		"func f = () {
+		"	const m = Month.parse(5)
+		"}
+		"
+		"pub func main = () {
+		"}",
+		"named_type_not_allowed_here",
+		8,
+	)
+}
+
+pub func test_named_109 = (ref Tester t) {
+	t.expect_error(
+		"import System
+		"
+		"// where a named type can't be used: a type argument
+		"import System
+		"
+		"type Month = uint8: self >= 1 && self <= 12
+		"func z = (type T, out T) {
+		"	return T()
+		"}
+		"func f = () {
+		"	const m = z(Month)
+		"}
+		"
+		"pub func main = () {
+		"}",
+		"return_constraint_not_satisfied",
+		8,
+	)
+}
+
+pub func test_named_110 = (ref Tester t) {
+	t.expect_error(
+		"import System
+		"
+		"// declaring a named type: no constraint
+		"import System
+		"
+		"type Month = uint8: self >= 1 && self <= 12
+		"type A = uint8
+		"
+		"pub func main = () {
+		"}",
+		"named_type_needs_constraint",
+		7,
+	)
+}
+
+pub func test_named_111 = (ref Tester t) {
+	t.expect_error(
+		"import System
+		"
+		"// declaring a named type: a base that isn't a number or string
+		"import System
+		"
+		"type Month = uint8: self >= 1 && self <= 12
+		"type A = bool: self == true
+		"
+		"pub func main = () {
+		"}",
+		"named_type_base",
+		7,
+	)
+}

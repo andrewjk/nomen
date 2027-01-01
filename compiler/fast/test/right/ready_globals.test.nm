@@ -1,0 +1,14 @@
+import System
+import System::Test
+
+var a = f()
+var n = 4
+var string? s = null
+const t = "abc"
+func f = (out int) => n + t.length + (s ?. length ?? 1)
+func program = () { Console.write("\{a}") }
+
+pub func test_ready_globals = (ref Tester t) {
+	program()
+	t.expect_output("8")
+}

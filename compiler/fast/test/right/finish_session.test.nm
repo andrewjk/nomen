@@ -1,0 +1,23 @@
+import System
+import System::Test
+
+mv struct Tx {
+	mv string name
+	final func commit = (self) { Console.write("c\{self.name} ") }
+	final func rollback = (self) { Console.write("r\{self.name} ") }
+	func peek = (self, out int) => self.name.length
+}
+func begin = (int n, out Tx) => Tx("t\{n}")
+func may = (int n, out UnitResult<string>) { if n > 3 { return .fail("no".copy()) }
+	return .ok }
+mv struct Session { mv Tx tx
+	final func close = (self) { const tx = mv self.tx
+		tx.commit() } }
+func program = () { const s = Session(begin(1))
+	s.close()
+	begin(5).commit() }
+
+pub func test_finish_session = (ref Tester t) {
+	program()
+	t.expect_output("ct1 ct5 ")
+}

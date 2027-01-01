@@ -1,0 +1,22 @@
+import System
+import System::Test
+
+mv struct W { var int id mv string name }
+func program = () {
+	const out_ = Box<W>(W(9, "x" + "y"))
+	var h = WeakHandle<Box<W>>(out_)
+	var total = ""
+	for i of 0..2 {
+		const c = Box<W>(W(1, "a" + "b"))
+		const live = h.get()
+		if live != null { total = total + live.name }
+		h = WeakHandle<Box<W>>(c)
+	}
+	const last = h.get()
+	Console.write("\{total}\{last == null}")
+}
+
+pub func test_q_weak_x5 = (ref Tester t) {
+	program()
+	t.expect_output("xytrue")
+}

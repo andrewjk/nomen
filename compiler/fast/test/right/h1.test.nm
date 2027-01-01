@@ -1,0 +1,17 @@
+import System
+import System::Test
+
+mv struct Handle { int n
+	func #destroy = (self) { pool.back(self.n) } }
+mv struct Pool { mv held = List<Handle>()
+	var count = 0
+	func back = (ref self { count }, int n) { self.count += n } }
+var pool = Pool()
+func program = () { pool.held.push(Handle(2))
+	pool.held.clear()
+	Console.write("\{pool.count}") }
+
+pub func test_h1 = (ref Tester t) {
+	program()
+	t.expect_output("2")
+}

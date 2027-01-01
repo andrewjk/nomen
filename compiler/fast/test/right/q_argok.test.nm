@@ -1,0 +1,14 @@
+import System
+import System::Test
+
+var names = List<string>()
+func wipe = () { names.clear() }
+func show = (string first) { wipe()
+	Console.write_line("\{first.length}") }
+func program = () { names.push("a\{1}")
+	if names.length > 0 { show(names.at(0).copy()) } }
+
+pub func test_q_argok = (ref Tester t) {
+	program()
+	t.expect_output("2\n")
+}

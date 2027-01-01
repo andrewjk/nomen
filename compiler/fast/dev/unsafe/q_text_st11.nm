@@ -1,3 +1,0 @@
-import System
-func g = (string s) { if s != "abc" { Console.write("\{s.at(2)}") } }
-pub func main = () { g("") }

@@ -1,6 +1,0 @@
-import System
-func run = (func (out int) f, out int) => f()
-var h = run(() => later)
-var later = make()
-func make = (out int) => 3
-pub func main = () { Console.write("\{h}") }

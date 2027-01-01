@@ -1,0 +1,14 @@
+import System
+import System::Test
+
+mv struct Item { mv s = "hi" }
+mv struct C { pub var int[][] a = [
+		[5],
+		[6],
+	] pub var Array<Array<Item>> b = [[Item()], [Item(), Item()]] }
+func program = () { var c = C() const d = c.copy() Console.write("\{d.a.at(1).at(0)}") }
+
+pub func test_q_rows_d1 = (ref Tester t) {
+	program()
+	t.expect_output("6")
+}

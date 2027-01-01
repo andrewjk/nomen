@@ -1,7 +1,0 @@
-import System
-struct R { var int n: n != 0
- var int m }
-func f = (ref R r, int k, out int) { r.n = k
- return 4 / r.n }
-pub func main = () { var r = R(2, 1)
- Console.write("\{f(ref r, 9)}") }

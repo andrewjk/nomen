@@ -1,8 +1,0 @@
-import System
-struct R { var int b
- var int k
- func setup = (ref self, bool x) { self.k = 1
- if x { self.b = 5 } }
- func #init = (ref self, int n) { self.setup(n > 3) } }
-pub func main = () { const r = R(1)
- Console.write("\{r.b}") }

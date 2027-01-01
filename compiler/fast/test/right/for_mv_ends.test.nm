@@ -1,0 +1,24 @@
+import System
+import System::Test
+
+mv struct D { mv string name
+	#destroy = (self) { Console.write("~\{self.name} ") } }
+mv struct H { mv List<D> ds }
+func run = (int stop) { var xs = List<D>()
+	for i of 0..4 { xs.push(D("n\{i}")) }
+	for mv x of xs { if x.name.length + stop == 3 { break }
+		if x.name == "n1" && stop == 0 { return } }
+	Console.write("after ")
+	var h = H(List<D>())
+	h.ds.push(D("h\{stop}"))
+	h.ds.push(D("i\{stop}"))
+	for mv x of h.ds { break }
+	Console.write("end ") }
+func program = () { run(1)
+	run(0)
+	run(5) }
+
+pub func test_for_mv_ends = (ref Tester t) {
+	program()
+	t.expect_output("~n0 ~n1 ~n2 ~n3 after ~h1 ~i1 end ~n0 ~n2 ~n3 ~n1 ~n0 ~n1 ~n2 ~n3 after ~h5 ~i5 end ")
+}

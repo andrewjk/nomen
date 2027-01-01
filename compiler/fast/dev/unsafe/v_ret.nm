@@ -1,8 +1,0 @@
-import System
-struct Line { var view string text
- var n = 0 }
-mv struct S { mv string s }
-func mk = (int n, out string) => "text\{n}"
-func bad = (out Line) { const s = mk(1)
- return Line(s) }
-pub func main = () { Console.write("\{bad().text}") }

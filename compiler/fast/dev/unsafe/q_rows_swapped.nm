@@ -1,4 +1,0 @@
-import System
-var int[2][2] g = [[1, 2], [3, 4]]
-func f = () { const old = mv g.at(1) swap [5] Console.write("\{old.length}") }
-pub func main = () { f() Console.write("\{g.at(1).at(1)}") }

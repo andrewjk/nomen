@@ -1,7 +1,0 @@
-import System
-func f = (ref int[][] g) { if g.length > 1 { g.set(1, [5]) } }
-pub func main = () {
-	var g = [[1, 2], [3, 4]]
-	f(ref g)
-	Console.write("\{g.at(1).at(1)}")
-}

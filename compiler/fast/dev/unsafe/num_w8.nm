@@ -1,5 +1,0 @@
-import System
-func f = (view int[] a, int i, out int) { const k = i % 4
- if a.length > 3 { return a.at(k) }
- return -1 }
-pub func main = () { Console.write("\{f([1, 2, 3, 4], -1)}") }

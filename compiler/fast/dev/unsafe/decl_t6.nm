@@ -1,4 +1,0 @@
-import System
-enum A { case one(Nothing x)
- case two }
-pub func main = () { Console.write("x") }

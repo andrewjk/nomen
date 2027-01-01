@@ -1,0 +1,10 @@
+import System
+import System::Test
+
+mv struct P { mv string m: m == "r" || m == "w" = "r" }
+func program = () { var p = P() p.m = "w" Console.write(p.m) }
+
+pub func test_q_text_st9 = (ref Tester t) {
+	program()
+	t.expect_output("w")
+}

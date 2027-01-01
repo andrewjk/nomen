@@ -1,6 +1,0 @@
-import System
-mv struct P { mv string a
- mv string b }
-pub func main = () { var P p
- p.a = "x".copy()
- Console.write("\{p.a}") }

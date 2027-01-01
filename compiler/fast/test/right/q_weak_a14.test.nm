@@ -1,0 +1,17 @@
+import System
+import System::Test
+
+struct P { var int x var int y }
+mv struct W { var P p mv string name }
+func program = () {
+	var c = Box<W>(W(P(1, 2), "a" + "b"))
+	const h = WeakHandle<Box<W>>(c)
+	const a = [1, 2, 3]
+	const live = h.get()
+	if live != null { const q = live.p if q.x >= 0 && q.x < a.length { c.p.x = 1000000 Console.write("\{a.at(q.x)}") } }
+}
+
+pub func test_q_weak_a14 = (ref Tester t) {
+	program()
+	t.expect_output("2")
+}

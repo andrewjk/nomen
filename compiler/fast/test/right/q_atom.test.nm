@@ -1,0 +1,18 @@
+import System
+import System::Test
+
+mv struct Server { var Atomic<int> n = Atomic<int>() }
+func f = (Server s) {
+	const was = s.n.fetch_add(1)
+	s.n.store(4)
+}
+func program = () {
+	var s = Server()
+	f(s)
+	Console.write("\{s.n.load()}")
+}
+
+pub func test_q_atom = (ref Tester t) {
+	program()
+	t.expect_output("4")
+}

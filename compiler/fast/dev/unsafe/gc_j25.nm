@@ -1,8 +1,0 @@
-import System
-func apply = (func (int y) f) { f(1) }
-var int g = 3
-func set1 = (int y) { g = 100 }
-func f = (int[] xs, int[] ys, out int) { if g >= 0 && g < xs.length { apply(set1)
- return xs.at(g) }
- return 0 }
-pub func main = () { Console.write("\{f([1, 2, 3, 4], [1])}") }

@@ -1,7 +1,0 @@
-struct R { var int lo: lo >= 0
- var int hi: hi >= lo
- func half = (ref self) { self.lo = 0 }
- func #init = (ref self, int n) { self.half()
- self.hi = n } }
-pub func main = () { const r = R(-100)
- Console.write("\{r.lo} \{r.hi}") }

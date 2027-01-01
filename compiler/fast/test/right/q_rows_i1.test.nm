@@ -1,0 +1,13 @@
+import System
+import System::Test
+
+mv struct D { pub var string[][] w = [["a", "b"]] pub var int[][] g = [[1], [2, 3]] }
+func program = () { var d = D() d.g.at(1).set(
+		0,
+		9,
+	) d.w.at(0).set(0, "z") Console.write("\{d.g.at(1).at(0)}") }
+
+pub func test_q_rows_i1 = (ref Tester t) {
+	program()
+	t.expect_output("9")
+}

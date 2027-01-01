@@ -1,0 +1,22 @@
+import System
+import System::Test
+
+error Bad { case no }
+mv struct Out { var int code mv string text }
+func get = (
+	string arg,
+	int n,
+	out Out ! Bad
+) { if n < 0 { return .no } return Out(n, "\{arg}\{n}") }
+func matched = (string arg, int n, out Out) {
+	return match async { let Thread(get(arg, n)).start() } {
+		case .ok(v) -> v
+		case .fail(_) -> Out(0, "failed")
+	}
+}
+func program = () { Console.write(matched("x", 3).text + matched("x", -3).text) }
+
+pub func test_q_v60a1 = (ref Tester t) {
+	program()
+	t.expect_output("x3failed")
+}

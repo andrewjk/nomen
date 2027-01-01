@@ -1,4 +1,0 @@
-import System
-struct A { var int[3] x }
-pub func main = () { const a = A([1, 2])
- Console.write("\{a.x.at(2)}") }

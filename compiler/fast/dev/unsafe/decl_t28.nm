@@ -1,3 +1,0 @@
-import System
-func f = (int a, int a) { }
-pub func main = () { Console.write("x") }

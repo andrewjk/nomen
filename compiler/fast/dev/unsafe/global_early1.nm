@@ -1,5 +1,0 @@
-import System
-var first = early()
-const names = List<string>()
-func early = (out int) { return names.length }
-pub func main = () { Console.write("\{first}") }

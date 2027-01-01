@@ -1,9 +1,0 @@
-import System
-func f = (int[] xs, out int) {
-	var i = 0
-	while i < xs.length; i += 1 {
-		if xs.at(i) == 3 { i = 99
-			break }
-	}
-	return if i > 0 && i != xs.length -> xs.at(i) else -> 0 }
-pub func main = () { Console.write("\{f([3])}") }

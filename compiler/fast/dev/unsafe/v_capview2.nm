@@ -1,8 +1,0 @@
-import System
-func mk = (int n, out string) => "text\{n}"
-func showt = (view string l) { Console.write("\{l}") }
-pub func main = () { var func () f = () => Console.write("x")
- if true { const s = [mk(1), mk(2)]
- view t = s.slice(0, 2)
- f = () => Console.write("\{t.at(0)}") }
- f() }

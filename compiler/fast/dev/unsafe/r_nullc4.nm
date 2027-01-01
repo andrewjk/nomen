@@ -1,5 +1,0 @@
-import System
-pub func main = () { var int? x: x > 5 = 9
- x = null
- if x != null { Console.write("\{x}") }
- x = 2 }

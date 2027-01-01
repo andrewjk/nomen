@@ -1,7 +1,0 @@
-import System
-mv struct Server { var Atomic<int> n = Atomic<int>() }
-func f = (Server s) { s.n = Atomic<int>() }
-pub func main = () {
-	var s = Server()
-	f(s)
-}

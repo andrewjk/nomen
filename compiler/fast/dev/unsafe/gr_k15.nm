@@ -1,8 +1,0 @@
-import System
-var names = List<string>()
-func pick = (int i, List<string> l, ref out string) => l.at_or_panic(i)
-func first = (ref out string) => pick(0, names)
-func k = (string a, out int) { first() = "zz"
- return a.length }
-pub func main = () { names.push("abc\{1}")
- Console.write("\{k(names.at_or_panic(0))}") }

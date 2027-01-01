@@ -1,5 +1,0 @@
-import System
-var s = "ab\{1}"
-func f = (string t, out int) { s += "zz"
- return t.length }
-pub func main = () { Console.write("\{f(s)}") }

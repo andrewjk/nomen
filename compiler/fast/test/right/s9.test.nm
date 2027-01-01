@@ -1,0 +1,17 @@
+import System
+import System::Test
+
+struct P { var int x
+	var int y
+	var int z }
+struct Q { var P p
+	var int k }
+var g = Q(P(1, 2, 3), 4)
+func f = (P p, out int) { g.k = 5
+	return p.x }
+func program = () { Console.write("\{f(g.p)}") }
+
+pub func test_s9 = (ref Tester t) {
+	program()
+	t.expect_output("1")
+}

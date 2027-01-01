@@ -1,0 +1,16 @@
+import System
+import System::Test
+
+mv struct Both { pub mv names = List<string>(), pub mv List<int> counts = List<int>() }
+func program = () {
+	var both = Both()
+	both.names.push("a")
+	both.names.push("b")
+	both.counts.push(1)
+	Console.write_line("\{both.names.length} \{both.counts.length}")
+}
+
+pub func test_w2 = (ref Tester t) {
+	program()
+	t.expect_output("2 1\n")
+}

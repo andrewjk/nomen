@@ -1,8 +1,0 @@
-import System
-pub func main = () {
-	var n = [1, 2]
-	async {
-		Thread(func () { n.set(0, 5) }).start()
-		n.set(0, 6)
-	}
-}

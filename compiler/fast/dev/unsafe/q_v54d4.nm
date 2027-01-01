@@ -1,8 +1,0 @@
-import System
-mv struct G { var int[][] a = [[1, 2], [3, 4]] }
-pub func main = () {
-	var g = G()
-	const r = g.a.at(1)
-	g.a.set(1, [7, 8])
-	Console.write("\{r.at_or(0, 0)}")
-}

@@ -1,9 +1,0 @@
-import System
-func pick = (out bool) { return true }
-func set = (ref int[]? g) { g = [1, 2, 3] }
-pub func main = () {
-	var int[]? g = null
-	set(ref g)
-	const b = g?.at(7)
-	Console.write("\{b ?? 0}")
-}

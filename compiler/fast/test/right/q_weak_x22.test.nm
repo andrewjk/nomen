@@ -1,0 +1,22 @@
+import System
+import System::Test
+
+mv struct W { var int id mv string name }
+mv struct Own { mv Box<W> w }
+func make = (
+	ref WeakHandle<Box<W>> h,
+	mv Own o,
+	out int
+) { h = WeakHandle<Box<W>>(o.w) return o.w.id }
+func program = () {
+	var c = Box<W>(W(1, "a" + "b"))
+	var h = WeakHandle<Box<W>>(c)
+	const n = make(ref h, Own(Box<W>(W(2, "a" + "b"))))
+	const live = h.get()
+	Console.write("\{n}\{live == null}")
+}
+
+pub func test_q_weak_x22 = (ref Tester t) {
+	program()
+	t.expect_output("2true")
+}

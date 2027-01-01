@@ -1,0 +1,23 @@
+import System
+import System::Test
+
+mv struct W { var int id mv string name }
+func program = () {
+	const o = Box<W>(W(7, "o" + "o"))
+	var h = WeakHandle<Box<W>>(o)
+	var text = "none"
+	for i of 0..3 {
+		const c = Box<W>(W(i, "a" + "b"))
+		h = WeakHandle<Box<W>>(c)
+		const live = h.get()
+		if live != null { text = live.name.copy() }
+		if i == 1 { break }
+	}
+	const live = h.get()
+	Console.write("\{text}\{live == null}")
+}
+
+pub func test_q_weak_x27 = (ref Tester t) {
+	program()
+	t.expect_output("abtrue")
+}

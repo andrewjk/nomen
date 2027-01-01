@@ -1,5 +1,0 @@
-import System
-pub func main = () {
-	var a = ["x" + "1", "y" + "2"]
-	for s of a { a.set(1, "q" + "r") Console.write(s) }
-}

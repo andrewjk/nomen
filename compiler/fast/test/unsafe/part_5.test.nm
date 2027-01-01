@@ -1,0 +1,1903 @@
+import System
+import System::Test
+
+pub func test_q_rows_h3 = (ref Tester t) {
+	t.expect_error(
+		"import System
+		"
+		"mv struct C { pub var int[] a = [5, 6]
+		"	pub func #init = (ref self, int n) { cut(ref self) } }
+		"func cut = (ref C c) { c.a = [] }
+		"pub func main = () { const c = C(4) Console.write(\"\\{c.a.at(1)}\") }",
+		"parameter_constraint_not_verified",
+		6,
+	)
+}
+
+pub func test_q_rows_h5 = (ref Tester t) {
+	t.expect_error(
+		"import System
+		"
+		"mv struct C { pub var int[] a = [5, 6] pub var n = 0
+		"	pub func #init = (ref self, int n) { self.n = n } }
+		"pub func main = () { var c = C(4) c.a = [1] Console.write(\"\\{c.a.at(1)}\") }",
+		"parameter_constraint_not_satisfied",
+		5,
+	)
+}
+
+pub func test_q_rows_h6 = (ref Tester t) {
+	t.expect_error(
+		"import System
+		"
+		"mv struct C { pub var int[] a = [5, 6] pub var n = 0
+		"	pub func #init = (ref self, int n) { const f = func () { self.a = [] } f() } }
+		"pub func main = () { var c = C(4) Console.write(\"\\{c.a.at(1)}\") }",
+		"parameter_constraint_not_verified",
+		5,
+	)
+}
+
+pub func test_q_rows_i3 = (ref Tester t) {
+	t.expect_error(
+		"import System
+		"
+		"mv struct D { pub var string[][] w = [[\"a\", \"b\"]] pub var int[][] g = [[1], [2, 3]] }
+		"pub func main = () { var d = D() d.w.at(0) = [] Console.write(\"\\{d.g.at(1).at(0)}\\{d.w.at(0).at(0)}\") }",
+		"parameter_constraint_not_verified",
+		4,
+	)
+}
+
+pub func test_q_rows_i5 = (ref Tester t) {
+	t.expect_error(
+		"import System
+		"
+		"mv struct E { pub var string[][] w = [[\"a\", \"b\"]] }
+		"mv struct D { mv e = E() mv f = E() }
+		"pub func main = () { var d = D() d.e.w.at(0) = [] Console.write(\"\\{d.e.w.at(0).at(1)}\") }",
+		"parameter_constraint_not_satisfied",
+		5,
+	)
+}
+
+pub func test_q_rows_i6 = (ref Tester t) {
+	t.expect_error(
+		"import System
+		"
+		"mv struct E { pub var string[][] w = [[\"a\", \"b\"]] }
+		"pub func main = () { var Array<E> d = [E(), E()] d.at(1).w.at(0) = [] Console.write(\"\\{d.at(1).w.at(0).at(1)}\") }",
+		"parameter_constraint_not_verified",
+		4,
+	)
+}
+
+pub func test_q_rows_i7 = (ref Tester t) {
+	t.expect_error(
+		"import System
+		"
+		"mv struct E { pub var string[][] w = [[\"a\", \"b\"]] }
+		"pub func main = () { var Array<E> d = [E(), E()] var i = 1 i = if d.length > 1 -> 1 else -> 0 d.at(i).w.at(0) = [] Console.write(\"\\{d.at(1).w.at(0).at(1)}\") }",
+		"parameter_constraint_not_verified",
+		4,
+	)
+}
+
+pub func test_q_rows_local2 = (ref Tester t) {
+	t.expect_error(
+		"import System
+		"
+		"func f = (ref int[][] g) { if g.length > 1 { g.set(1, [5]) } }
+		"pub func main = () {
+		"	var g = [[1, 2], [3, 4]]
+		"	f(ref g)
+		"	Console.write(\"\\{g.at(1).at(1)}\")
+		"}",
+		"parameter_constraint_not_verified",
+		7,
+	)
+}
+
+pub func test_q_rows_local3 = (ref Tester t) {
+	t.expect_error(
+		"import System
+		"
+		"func f = (ref int[][] g) { if g.length > 1 { g.set(1, [5]) } }
+		"pub func main = () {
+		"	var int[2][2] g = [[1, 2], [3, 4]]
+		"	f(ref g)
+		"	Console.write(\"\\{g.at(1).at(1)}\")
+		"}",
+		"array_length_unproven",
+		6,
+	)
+}
+
+pub func test_q_rows_refname = (ref Tester t) {
+	t.expect_error(
+		"import System
+		"
+		"var int[2][2] g = [[1, 2], [3, 4]]
+		"func f = () { ref r = g.at(1)
+		" r = [5] }
+		"pub func main = () { f() Console.write(\"\\{g.at(1).at(1)}\") }",
+		"array_length_unproven",
+		5,
+	)
+}
+
+pub func test_q_rows_refparam = (ref Tester t) {
+	t.expect_error(
+		"import System
+		"
+		"struct S { var int[2][2] g }
+		"func f = (ref int[][] s) { if s.length > 1 { s.set(1, [5]) } }
+		"pub func main = () { var s = S([[1, 2], [3, 4]]) f(ref s.g) Console.write(\"\\{s.g.at(1).at(1)}\") }",
+		"array_length_unproven",
+		5,
+	)
+}
+
+pub func test_q_rows_swapped = (ref Tester t) {
+	t.expect_error(
+		"import System
+		"
+		"var int[2][2] g = [[1, 2], [3, 4]]
+		"func f = () { const old = mv g.at(1) swap [5] Console.write(\"\\{old.length}\") }
+		"pub func main = () { f() Console.write(\"\\{g.at(1).at(1)}\") }",
+		"array_length_unproven",
+		4,
+	)
+}
+
+pub func test_q_rows_varidx = (ref Tester t) {
+	t.expect_error(
+		"import System
+		"
+		"var int[2][2] g = [[1, 2], [3, 4]]
+		"func f = (int i) { if i >= 0 && i < 2 { g.set(i, [5]) } }
+		"pub func main = () { f(1) Console.write(\"\\{g.at(1).at(1)}\") }",
+		"array_length_unproven",
+		4,
+	)
+}
+
+pub func test_q_rule = (ref Tester t) {
+	t.expect_error(
+		"import System
+		"
+		"struct Rule { var func (int, out int) f }
+		"pub func main = () {
+		"	const k = \"a\" + \"b\"
+		"	const r = Rule((x) => x + k.length)
+		"	const q = r
+		"	Console.write(\"\\{q.f(1)}\\{r.f(2)}\")
+		"}",
+		"capturing_closure_in_value_struct",
+		6,
+	)
+}
+
+pub func test_q_rule_e6 = (ref Tester t) {
+	t.expect_error(
+		"import System
+		"
+		"enum Color { case red case blue }
+		"struct P { var Color c: c == Color.red = Color.red }
+		"pub func main = () { var p = P() p.c = Color.blue Console.write(\"ok\") }",
+		"constraint_not_satisfied",
+		5,
+	)
+}
+
+pub func test_q_rule_e7 = (ref Tester t) {
+	t.expect_error(
+		"import System
+		"
+		"enum Color { case red case blue }
+		"pub func main = () {
+		"	const xs = [1, 2, 3]
+		"	var c = Color.red
+		"	for i of 0..3 { if c == Color.red { c = Color.blue } else { c = Color.red } }
+		"	var i = 5
+		"	if c == Color.red { i = 1 }
+		"	if c == Color.red { Console.write(\"\\{xs.at(i)}\") } else { Console.write(\"no\") }
+		"}",
+		"parameter_constraint_not_verified",
+		10,
+	)
+}
+
+pub func test_q_rule_e8 = (ref Tester t) {
+	t.expect_error(
+		"import System
+		"
+		"enum Color { case red case blue }
+		"func f = (Color x: x == Color.red) { Console.write(\"red\") }
+		"func g = (Color? c) { if c != null && c == Color.red { f(c) } f(c ?? Color.red) }
+		"pub func main = () { g(Color.blue) }",
+		"parameter_constraint_not_verified",
+		5,
+	)
+}
+
+pub func test_q_rule_enumrule2 = (ref Tester t) {
+	t.expect_error(
+		"import System
+		"
+		"enum Color { case red case blue }
+		"func f = (Color x: x == Color.red) { Console.write(\"red\") }
+		"pub func main = () { f(Color.blue) }",
+		"parameter_constraint_not_satisfied",
+		5,
+	)
+}
+
+pub func test_q_setup4 = (ref Tester t) {
+	t.expect_error(
+		"import System
+		"
+		"struct R { var int lo: lo >= 0
+		" var int hi: hi >= lo
+		" func reset = (ref self) { self.lo = 2 }
+		" func #init = (ref self, int n) { self.hi = 0
+		" self.reset() } }
+		"pub func main = () { const r = R(3)
+		" Console.write(\"\\{r.hi}\") }",
+		"constraint_not_verified",
+		7,
+	)
+}
+
+pub func test_q_setupbad1 = (ref Tester t) {
+	t.expect_error(
+		"import System
+		"
+		"struct R { var int lo
+		" var int hi: hi >= lo && hi <= 5
+		" func finish = (ref self) { self.hi = 5 }
+		" func #init = (ref self, int n) { self.lo = n
+		" self.finish() } }
+		"pub func main = () { const r = R(100)
+		" Console.write(\"\\{r.lo} \\{r.hi}\") }",
+		"constraint_not_verified",
+		7,
+	)
+}
+
+pub func test_q_setupbad2 = (ref Tester t) {
+	t.expect_error(
+		"import System
+		"
+		"struct R { var int lo: lo >= 0
+		" var int hi: hi >= lo
+		" func half = (ref self) { self.lo = 0 }
+		" func #init = (ref self, int n) { self.half()
+		" self.hi = n } }
+		"pub func main = () { const r = R(-100)
+		" Console.write(\"\\{r.lo} \\{r.hi}\") }",
+		"constraint_not_verified",
+		6,
+	)
+}
+
+pub func test_q_slicechg = (ref Tester t) {
+	t.expect_error(
+		"import System
+		"
+		"pub func main = () {
+		"	var g = [[1, 2], [3], [4, 5, 6]]
+		"	ref v = g.at(1)
+		"	g.set(1, [5])
+		"	Console.write(\"\\{g.slice(1, 3).at(1).at(2)}\\{g.slice(1, 3).at(0).at(1)}\")
+		"}",
+		"parameter_constraint_not_satisfied",
+		7,
+	)
+}
+
+pub func test_q_slicelow = (ref Tester t) {
+	t.expect_error(
+		"import System
+		"
+		"pub func main = () {
+		"	const g = [[1, 2], [3], [4, 5, 6]]
+		"	view v = g.slice(1, 3)
+		"	Console.write(\"\\{v.at(0).at(1)}\")
+		"}",
+		"parameter_constraint_not_satisfied",
+		6,
+	)
+}
+
+pub func test_q_slicevar = (ref Tester t) {
+	t.expect_error(
+		"import System
+		"
+		"func pick = (out int) { return 1 }
+		"pub func main = () {
+		"	const g = [[1, 2], [3], [4, 5, 6]]
+		"	const i = pick()
+		"	if i >= 0 && i < 2 {
+		"		view v = g.slice(i, 3)
+		"		Console.write(\"\\{v.at(0).at(1)}\")
+		"	}
+		"}",
+		"parameter_constraint_not_verified",
+		9,
+	)
+}
+
+pub func test_q_text_st10 = (ref Tester t) {
+	t.expect_error(
+		"import System
+		"
+		"mv struct P { mv string m: m == \"r\" || m == \"w\" = \"r\" }
+		"pub func main = () { var p = P() p.m = \"x\" Console.write(p.m) }",
+		"constraint_not_satisfied",
+		4,
+	)
+}
+
+pub func test_q_text_st11 = (ref Tester t) {
+	t.expect_error(
+		"import System
+		"
+		"func g = (string s) { if s != \"abc\" { Console.write(\"\\{s.at(2)}\") } }
+		"pub func main = () { g(\"\") }",
+		"parameter_constraint_not_verified",
+		3,
+	)
+}
+
+pub func test_q_text_st12 = (ref Tester t) {
+	t.expect_error(
+		"import System
+		"
+		"func f = (string x: x < \"r\") { Console.write(x) }
+		"pub func main = () { f(\"a\") }",
+		"constraint_not_supported",
+		3,
+	)
+}
+
+pub func test_q_text_st4 = (ref Tester t) {
+	t.expect_error(
+		"import System
+		"
+		"func f = (string x: x == \"r\" || x == \"w\") { Console.write(x) }
+		"pub func main = () {
+		"	var s = \"r\"
+		"	s = s + \"q\"
+		"	f(s)
+		"}",
+		"parameter_constraint_not_verified",
+		7,
+	)
+}
+
+pub func test_q_text_st8 = (ref Tester t) {
+	t.expect_error(
+		"import System
+		"
+		"func f = (string x: x == \"r\") { Console.write(x) }
+		"func g = (ref string s) { s = \"zz\" }
+		"pub func main = () { var s = \"r\".copy() g(ref s) f(s) }",
+		"parameter_constraint_not_verified",
+		5,
+	)
+}
+
+pub func test_q_text_strrule2 = (ref Tester t) {
+	t.expect_error(
+		"import System
+		"
+		"func f = (string x: x == \"r\" || x == \"w\") { Console.write(x) }
+		"pub func main = () { f(\"q\") }",
+		"parameter_constraint_not_satisfied",
+		4,
+	)
+}
+
+pub func test_q_tuple = (ref Tester t) {
+	t.expect_error(
+		"import System
+		"
+		"mv struct S {
+		"	mv string t = \"\"
+		"}
+		"func take = (mv string s) { Console.write(s) }
+		"func look = (string s) { Console.write(s) }
+		"pub func main = () {
+		"	const w = \"abcd\"
+		"	view v = w.slice(0, 2)
+		"	const [string, int] s = [v, 1]
+		"	Console.write(s._0)
+		"}",
+		"cannot_pass_view",
+		11,
+	)
+}
+
+pub func test_q_v50bad1 = (ref Tester t) {
+	t.expect_error(
+		"import System
+		"
+		"struct R { var int pos: pos > 0 = 1
+		" var int k = 0
+		" func setup = (ref self) { self.k = 2 }
+		" func #init = (ref self, int n) { if n > 5 { self.setup() self.pos = n - 6 } } }
+		"pub func main = () { Console.write(\"\\{R(6).pos}\") }",
+		"constraint_not_verified",
+		6,
+	)
+}
+
+pub func test_q_v50bad2 = (ref Tester t) {
+	t.expect_error(
+		"import System
+		"
+		"struct R { var int pos: pos > 0
+		" func setup = (ref self) { self.pos = 2 }
+		" func #init = (ref self, int n) { if n > 5 { self.setup() } } }
+		"pub func main = () { Console.write(\"\\{R(3).pos}\") }",
+		"field_not_assigned",
+		5,
+	)
+}
+
+pub func test_q_v51sw3 = (ref Tester t) {
+	t.expect_error(
+		"import System
+		"
+		"pub func main = () {
+		"	var int f
+		"	var b = true
+		"	var c = false
+		"	switch { case b == true { f = 1 } case c == false { f = 2 } }
+		"	Console.write(\"\\{f}\")
+		"}",
+		"variable_not_initialized",
+		8,
+	)
+}
+
+pub func test_q_v51sw4 = (ref Tester t) {
+	t.expect_error(
+		"import System
+		"
+		"pub func main = () {
+		"	var int f
+		"	var b = true
+		"	switch { case b == true { f = 1 } case b != false { f = 2 } }
+		"	Console.write(\"\\{f}\")
+		"}",
+		"variable_not_initialized",
+		7,
+	)
+}
+
+pub func test_q_v52k5 = (ref Tester t) {
+	t.expect_error(
+		"import System
+		"
+		"pub func main = () {
+		"	var a = [\"x\", \"y\"]
+		"	a.set(2, \"q\" + \"r\")
+		"}",
+		"parameter_constraint_not_satisfied",
+		5,
+	)
+}
+
+pub func test_q_v52k6 = (ref Tester t) {
+	t.expect_error(
+		"import System
+		"
+		"pub func main = () {
+		"	const a = [\"x\", \"y\"]
+		"	a.set(1, \"q\" + \"r\")
+		"	Console.write(a.at(1))
+		"}",
+		"update_const",
+		5,
+	)
+}
+
+pub func test_q_v52k7 = (ref Tester t) {
+	t.expect_error(
+		"import System
+		"
+		"pub func main = () {
+		"	var a = [\"x\", \"y\"]
+		"	view v = a.at(1)
+		"	a.set(1, \"q\" + \"r\")
+		"	Console.write(v)
+		"}",
+		"borrow_invalidated_mutation",
+		7,
+	)
+}
+
+pub func test_q_v53b1 = (ref Tester t) {
+	t.expect_error(
+		"import System
+		"
+		"pub func main = () {
+		"	var a = [\"x\" + \"1\", \"y\" + \"2\"]
+		"	view v = a.at(1)
+		"	a.at(1) = \"q\" + \"r\"
+		"	Console.write(v)
+		"}",
+		"borrow_invalidated_mutation",
+		7,
+	)
+}
+
+pub func test_q_v53b2 = (ref Tester t) {
+	t.expect_error(
+		"import System
+		"
+		"pub func main = () {
+		"	var a = List<string>()
+		"	a.push(\"x\" + \"y\")
+		"	if a.length > 0 {
+		"		view v = a.at(0)
+		"		a.at(0) = \"q\" + \"r\"
+		"		Console.write(v)
+		"	}
+		"}",
+		"borrow_invalidated_mutation",
+		9,
+	)
+}
+
+pub func test_q_v53b3 = (ref Tester t) {
+	t.expect_error(
+		"import System
+		"
+		"mv struct P { mv string n }
+		"pub func main = () {
+		"	var a = List<P>()
+		"	a.push(P(\"x\" + \"y\"))
+		"	if a.length > 0 {
+		"		view v = a.at(0).n
+		"		a.at(0).n = \"q\" + \"r\"
+		"		Console.write(v)
+		"	}
+		"}",
+		"borrow_invalidated_mutation",
+		10,
+	)
+}
+
+pub func test_q_v53b4 = (ref Tester t) {
+	t.expect_error(
+		"import System
+		"
+		"mv struct P { mv string n }
+		"pub func main = () {
+		"	var a = List<P>()
+		"	a.push(P(\"x\" + \"y\"))
+		"	if a.length > 0 {
+		"		ref v = a.at(0)
+		"		a.at(0) = P(\"q\" + \"r\")
+		"		Console.write(v.n)
+		"	}
+		"}",
+		"borrow_invalidated_mutation",
+		10,
+	)
+}
+
+pub func test_q_v53b5 = (ref Tester t) {
+	t.expect_error(
+		"import System
+		"
+		"pub func main = () {
+		"	var a = [\"x\" + \"1\", \"y\" + \"2\"]
+		"	for s of a { a.at(1) = \"q\" + \"r\" Console.write(s) }
+		"}",
+		"borrow_invalidated_mutation",
+		5,
+	)
+}
+
+pub func test_q_v54c1 = (ref Tester t) {
+	t.expect_error(
+		"import System
+		"
+		"pub func main = () {
+		"	var a = [\"x\" + \"1\", \"y\" + \"2\"]
+		"	view v = a.at(1)
+		"	a.set(1, \"q\" + \"r\")
+		"	Console.write(v)
+		"}",
+		"borrow_invalidated_mutation",
+		7,
+	)
+}
+
+pub func test_q_v54c10 = (ref Tester t) {
+	t.expect_error(
+		"import System
+		"
+		"pub func main = () {
+		"	var a = [[1, 2], [3, 4]]
+		"	const r = a.at(1)
+		"	a.set(1, [7, 8])
+		"	Console.write(\"\\{r.at(0)}\")
+		"}",
+		"borrow_invalidated_mutation",
+		7,
+	)
+}
+
+pub func test_q_v54c2 = (ref Tester t) {
+	t.expect_error(
+		"import System
+		"
+		"pub func main = () {
+		"	var a = [\"x\", \"y\"]
+		"	view v = a.at(1)
+		"	a.at(1) = \"q\" + \"r\"
+		"	Console.write(v)
+		"}",
+		"borrow_invalidated_mutation",
+		7,
+	)
+}
+
+pub func test_q_v54c3 = (ref Tester t) {
+	t.expect_error(
+		"import System
+		"
+		"pub func main = () {
+		"	var a = [\"x\" + \"1\", \"y\" + \"2\"]
+		"	view v = a.at(1)
+		"	const t = \"q\" + \"r\"
+		"	a.set(1, t)
+		"	Console.write(v)
+		"}",
+		"borrow_invalidated_mutation",
+		8,
+	)
+}
+
+pub func test_q_v54c4 = (ref Tester t) {
+	t.expect_error(
+		"import System
+		"
+		"mv struct P { mv string n }
+		"func put = (ref P[] a: a.length > 1) { a.set(1, P(\"new\" + \"er\")) }
+		"pub func main = () {
+		"	var a = [P(\"x\" + \"1\"), P(\"y\" + \"2\")]
+		"	ref v = a.at(1)
+		"	put(ref a)
+		"	Console.write(v.n)
+		"}",
+		"borrow_invalidated_mutation",
+		9,
+	)
+}
+
+pub func test_q_v54c5 = (ref Tester t) {
+	t.expect_error(
+		"import System
+		"
+		"mv struct P { mv string n }
+		"pub func main = () {
+		"	var a = [P(\"x\" + \"1\"), P(\"y\" + \"2\")]
+		"	ref v = a.at(1)
+		"	a.set(1, P(\"new\" + \"er\"))
+		"	Console.write(v.n)
+		"}",
+		"borrow_invalidated_mutation",
+		8,
+	)
+}
+
+pub func test_q_v54c6 = (ref Tester t) {
+	t.expect_error(
+		"import System
+		"
+		"pub func main = () {
+		"	var a = [\"x\" + \"1\", \"y\" + \"2\"]
+		"	for s of a { a.set(1, \"q\" + \"r\") Console.write(s) }
+		"}",
+		"borrow_invalidated_mutation",
+		5,
+	)
+}
+
+pub func test_q_v54c8 = (ref Tester t) {
+	t.expect_error(
+		"import System
+		"
+		"mv struct P { mv string n }
+		"func make = (out P) => P(\"k\" + \"l\")
+		"pub func main = () {
+		"	var a = [P(\"x\" + \"1\"), P(\"y\" + \"2\")]
+		"	view v = a.at(1).n
+		"	a.set(make().n.length - 2, make())
+		"	Console.write(v)
+		"}",
+		"borrow_invalidated_mutation",
+		9,
+	)
+}
+
+pub func test_q_v54d1 = (ref Tester t) {
+	t.expect_error(
+		"import System
+		"
+		"pub func main = () {
+		"	var a = [[1, 2], [3, 4]]
+		"	for r of a { a.set(1, [7, 8]) Console.write(\"\\{r.at_or(0, 0)}\") }
+		"}",
+		"borrow_invalidated_mutation",
+		5,
+	)
+}
+
+pub func test_q_v54d10 = (ref Tester t) {
+	t.expect_error(
+		"import System
+		"
+		"pub func main = () {
+		"	var a = List<int[]>()
+		"	a.push([1, 2])
+		"	if a.length > 0 {
+		"		const r = a.at(0)
+		"		a.set(0, [7, 8])
+		"		Console.write(\"\\{r.at_or(0, 0)}\")
+		"	}
+		"}",
+		"borrow_invalidated_mutation",
+		9,
+	)
+}
+
+pub func test_q_v54d2 = (ref Tester t) {
+	t.expect_error(
+		"import System
+		"
+		"func put = (ref int[][] a: a.length > 1) { a.set(1, [7, 8]) }
+		"pub func main = () {
+		"	var a = [[1, 2], [3, 4]]
+		"	const r = a.at(1)
+		"	put(ref a)
+		"	Console.write(\"\\{r.at_or(0, 0)}\")
+		"}",
+		"borrow_invalidated_mutation",
+		8,
+	)
+}
+
+pub func test_q_v54d4 = (ref Tester t) {
+	t.expect_error(
+		"import System
+		"
+		"mv struct G { var int[][] a = [[1, 2], [3, 4]] }
+		"pub func main = () {
+		"	var g = G()
+		"	const r = g.a.at(1)
+		"	g.a.set(1, [7, 8])
+		"	Console.write(\"\\{r.at_or(0, 0)}\")
+		"}",
+		"borrow_invalidated_mutation",
+		8,
+	)
+}
+
+pub func test_q_v54d7 = (ref Tester t) {
+	t.expect_error(
+		"import System
+		"
+		"pub func main = () {
+		"	var a = [[1, 2], [3, 4]]
+		"	const r = a.at(1)
+		"	a.at(1) = [7, 8]
+		"	Console.write(\"\\{r.at_or(0, 0)}\")
+		"}",
+		"borrow_invalidated_mutation",
+		7,
+	)
+}
+
+pub func test_q_v54d8 = (ref Tester t) {
+	t.expect_error(
+		"import System
+		"
+		"pub func main = () {
+		"	var a = [[1, 2], [3, 4]]
+		"	const r = a.at(1)
+		"	const was = mv a swap [[5, 6]]
+		"	Console.write(\"\\{r.at_or(0, 0)}\")
+		"}",
+		"borrow_invalidated_mutation",
+		7,
+	)
+}
+
+pub func test_q_v54d9 = (ref Tester t) {
+	t.expect_error(
+		"import System
+		"
+		"var a = [[1, 2], [3, 4]]
+		"func put = () { a.set(1, [7, 8]) }
+		"pub func main = () {
+		"	const r = a.at(1)
+		"	put()
+		"	Console.write(\"\\{r.at_or(0, 0)}\")
+		"}",
+		"borrow_invalidated_mutation",
+		8,
+	)
+}
+
+pub func test_q_v56e1 = (ref Tester t) {
+	t.expect_error(
+		"import System
+		"
+		"pub func main = () {
+		"	var pairs = [[1, \"a\" + \"b\"]]
+		"	var [n, s] = pairs.at(0)
+		"	pairs.set(0, [2, \"c\" + \"d\"])
+		"	Console.write(\"\\{n}\\{s}\")
+		"}",
+		"borrow_invalidated_mutation",
+		7,
+	)
+}
+
+pub func test_q_v56e2 = (ref Tester t) {
+	t.expect_error(
+		"import System
+		"
+		"pub func main = () {
+		"	var pairs = [[1, \"a\" + \"b\"]]
+		"	var [n, s] = pairs.at(0)
+		"	Console.write(\"\\{n}\\{s}\")
+		"	s = \"q\" + \"r\"
+		"	Console.write(\"\\{pairs.at(0)._1}\\{s}\")
+		"}",
+		"update_const",
+		7,
+	)
+}
+
+pub func test_q_v56e3 = (ref Tester t) {
+	t.expect_error(
+		"import System
+		"
+		"func give = (string s, out string) { var [n, t] = [1, s] return t }
+		"pub func main = () {
+		"	const a = \"a\" + \"b\"
+		"	Console.write(give(a) + a)
+		"}",
+		"cannot_copy_string",
+		3,
+	)
+}
+
+pub func test_q_v58m2 = (ref Tester t) {
+	t.expect_error(
+		"import System
+		"
+		"pub func main = () {
+		"	var p = [1, \"a\" + \"b\"]
+		"	var [n, s] = p
+		"	s = \"q\" + \"r\"
+		"	n = 5
+		"	Console.write(\"\\{p._0}\\{p._1}\")
+		"}",
+		"update_const",
+		6,
+	)
+}
+
+pub func test_q_v58m3 = (ref Tester t) {
+	t.expect_error(
+		"import System
+		"
+		"mv struct Q { mv pair = [1, \"a\" + \"b\"] }
+		"pub func main = () {
+		"	var q = Q()
+		"	var [n, s] = q.pair
+		"	s = \"q\" + \"r\"
+		"	n = 5
+		"	Console.write(\"\\{q.pair._0}\\{q.pair._1}\")
+		"}",
+		"update_const",
+		7,
+	)
+}
+
+pub func test_q_v58m5 = (ref Tester t) {
+	t.expect_error(
+		"import System
+		"
+		"func f = ([int, string] p) { var [n, s] = p  n = 5 s = \"q\" + \"r\" }
+		"pub func main = () {
+		"	var p = [1, \"a\" + \"b\"]
+		"	f(p)
+		"	Console.write(\"\\{p._0}\\{p._1}\")
+		"}",
+		"update_const",
+		3,
+	)
+}
+
+pub func test_q_v59o5 = (ref Tester t) {
+	t.expect_error(
+		"import System
+		"
+		"func pick = (out int) => 1
+		"pub func main = () {
+		"	var t = [[\"a\", \"b\"], [\"c\", \"d\"]]
+		"	const i = pick()
+		"	if i >= 0 && i < 2 { t.set(i, [\"q\"]) }
+		"	Console.write(t.at(1).at(1))
+		"}",
+		"parameter_constraint_not_verified",
+		8,
+	)
+}
+
+pub func test_q_v59o6 = (ref Tester t) {
+	t.expect_error(
+		"import System
+		"
+		"func pick = (out int) => 1
+		"pub func main = () {
+		"	var t = [[[1], [2, 3]], [[4], [5, 6]]]
+		"	const i = pick()
+		"	if i >= 0 && i < 2 { t.at(i).set(1, [7]) }
+		"	Console.write(\"\\{t.at(1).at(1).at(1)}\")
+		"}",
+		"parameter_constraint_not_verified",
+		7,
+	)
+}
+
+pub func test_q_v59o7 = (ref Tester t) {
+	t.expect_error(
+		"import System
+		"
+		"pub func main = () {
+		"	var t = [[[1], [2, 3]], [[4], [5, 6]]]
+		"	t.at(0).set(1, [7])
+		"	t.at(1).set(0, [7])
+		"	Console.write(\"\\{t.at(0).at(1).at(1)}\")
+		"}",
+		"parameter_constraint_not_satisfied",
+		7,
+	)
+}
+
+pub func test_q_v59o8 = (ref Tester t) {
+	t.expect_error(
+		"import System
+		"
+		"pub func main = () {
+		"	var t = [[[1], [2, 3]], [[4], [5, 6]]]
+		"	ref r = t.at(0)
+		"	r.set(1, [7])
+		"	Console.write(\"\\{t.at(0).at(1).at(1)}\")
+		"}",
+		"parameter_constraint_not_satisfied",
+		7,
+	)
+}
+
+pub func test_q_v62g3 = (ref Tester t) {
+	t.expect_error(
+		"import System
+		"
+		"mv struct Keys<T: Hashable> { mv xs = List<T>() }
+		"pub func main = () { var k = Keys<int[]>() Console.write(\"\\{k.xs.length}\") }",
+		"type_argument_not_conform",
+		4,
+	)
+}
+
+pub func test_q_v62g6 = (ref Tester t) {
+	t.expect_error(
+		"import System
+		"
+		"func half = (int x: x % 2 == 0, out int) { return x / 2 }
+		"pub func main = () { Console.write(\"\\{half(3)}\") }",
+		"parameter_constraint_not_satisfied",
+		4,
+	)
+}
+
+pub func test_q_v63h1 = (ref Tester t) {
+	t.expect_error(
+		"import System
+		"
+		"struct P { var int x }
+		"mv struct Keys<T: Hashable> { mv xs = List<T>() }
+		"pub func main = () { var k = Keys<P>() Console.write(\"\\{k.xs.length}\") }",
+		"type_argument_not_conform",
+		5,
+	)
+}
+
+pub func test_q_v63h2 = (ref Tester t) {
+	t.expect_error(
+		"import System
+		"
+		"struct P { var int x }
+		"pub func main = () { var k = Set<P>() Console.write(\"\\{k.length}\") }",
+		"type_argument_not_conform",
+		4,
+	)
+}
+
+pub func test_q_v63h3 = (ref Tester t) {
+	t.expect_error(
+		"import System
+		"
+		"func f<T: Hashable> = (T a) { Console.write(\"x\") }
+		"pub func main = () { f([1]) }",
+		"type_argument_not_conform",
+		4,
+	)
+}
+
+pub func test_q_v63h6 = (ref Tester t) {
+	t.expect_error(
+		"import System
+		"
+		"pub func main = () { var k = Set<int[]?>() Console.write(\"\\{k.length}\") }",
+		"type_argument_not_conform",
+		3,
+	)
+}
+
+pub func test_q_weak_a1 = (ref Tester t) {
+	t.expect_error(
+		"import System
+		"
+		"mv struct W { var int i mv string name }
+		"pub func main = () {
+		"	var c = Box<W>(W(1, \"a\" + \"b\"))
+		"	const h = WeakHandle<Box<W>>(c)
+		"	const a = [1, 2, 3]
+		"	const live = h.get()
+		"	if live != null { if live.i >= 0 && live.i < a.length { c.i = 1000000 Console.write(\"\\{a.at(live.i)}\") } }
+		"}",
+		"borrow_invalidated_mutation",
+		9,
+	)
+}
+
+pub func test_q_weak_a11 = (ref Tester t) {
+	t.expect_error(
+		"import System
+		"
+		"mv struct W { var int i var int[3] at }
+		"func set = (ref int[3] xs, WeakHandle<Box<W>> h) {
+		"	const a = [1, 2, 3]
+		"	const live = h.get()
+		"	if live != null { if live.at.at(0) >= 0 && live.at.at(0) < a.length { xs.at(0) = 1000000 Console.write(\"\\{a.at(live.at.at(0))}\") } }
+		"}
+		"pub func main = () {
+		"	var c = Box<W>(W(1, [0, 1, 2]))
+		"	const h = WeakHandle<Box<W>>(c)
+		"	set(ref c.at, h)
+		"}",
+		"borrow_invalidated_mutation",
+		7,
+	)
+}
+
+pub func test_q_weak_a12 = (ref Tester t) {
+	t.expect_error(
+		"import System
+		"
+		"mv struct W { var int i var int[3] at }
+		"pub func main = () {
+		"	var c = Box<W>(W(1, [0, 1, 2]))
+		"	const h = WeakHandle<Box<W>>(c)
+		"	const a = [1, 2, 3]
+		"	const live = h.get()
+		"	if live != null { if live.at.at(0) >= 0 && live.at.at(0) < a.length { for ref x of c.at { x = 1000000 } Console.write(\"\\{a.at(live.at.at(0))}\") } }
+		"}",
+		"borrow_invalidated_mutation",
+		9,
+	)
+}
+
+pub func test_q_weak_a13 = (ref Tester t) {
+	t.expect_error(
+		"import System
+		"
+		"mv struct W { var int i mv string name }
+		"pub func main = () {
+		"	var c = Box<W>(W(1, \"a\" + \"b\"))
+		"	const h = WeakHandle<Box<W>>(c)
+		"	const a = [1, 2, 3]
+		"	const live = h.get()
+		"	if live != null { if live.i >= 0 && live.i < a.length { ref r = c.i r = 1000000 Console.write(\"\\{a.at(live.i)}\") } }
+		"}",
+		"borrow_invalidated_mutation",
+		9,
+	)
+}
+
+pub func test_q_weak_a3 = (ref Tester t) {
+	t.expect_error(
+		"import System
+		"
+		"mv struct W { var int i mv string name }
+		"func put = (ref int i) { i = 1000000 }
+		"pub func main = () {
+		"	var c = Box<W>(W(1, \"a\" + \"b\"))
+		"	const h = WeakHandle<Box<W>>(c)
+		"	const a = [1, 2, 3]
+		"	const live = h.get()
+		"	if live != null { if live.i >= 0 && live.i < a.length { put(ref c.i) Console.write(\"\\{a.at(live.i)}\") } }
+		"}",
+		"borrow_invalidated_mutation",
+		10,
+	)
+}
+
+pub func test_q_weak_a4 = (ref Tester t) {
+	t.expect_error(
+		"import System
+		"
+		"mv struct W { var int i mv string name }
+		"func see = (ref W w, WeakHandle<Box<W>> h) {
+		"	const a = [1, 2, 3]
+		"	const live = h.get()
+		"	if live != null { if live.i >= 0 && live.i < a.length { w.i = 1000000 Console.write(\"\\{a.at(live.i)}\") } }
+		"}
+		"pub func main = () {
+		"	var c = Box<W>(W(1, \"a\" + \"b\"))
+		"	const h = WeakHandle<Box<W>>(c)
+		"	see(ref c, h)
+		"}",
+		"borrow_invalidated_mutation",
+		7,
+	)
+}
+
+pub func test_q_weak_a5 = (ref Tester t) {
+	t.expect_error(
+		"import System
+		"
+		"struct W { var int i var int j }
+		"pub func main = () {
+		"	var c = Box<W>(W(1, 2))
+		"	const h = WeakHandle<Box<W>>(c)
+		"	const a = [1, 2, 3]
+		"	const live = h.get()
+		"	if live != null { if live.i >= 0 && live.i < a.length { c = Box<W>(W(1000000, 2)) Console.write(\"\\{a.at(live.i)}\") } }
+		"}",
+		"borrow_invalidated_mutation",
+		9,
+	)
+}
+
+pub func test_q_weak_a6 = (ref Tester t) {
+	t.expect_error(
+		"import System
+		"
+		"mv struct W { var int i mv string name func bump = (ref self) { self.i = 1000000 } }
+		"func see = (ref int i, WeakHandle<Box<W>> h) {
+		"	const a = [1, 2, 3]
+		"	const live = h.get()
+		"	if live != null { if live.i >= 0 && live.i < a.length { i = 1000000 Console.write(\"\\{a.at(live.i)}\") } }
+		"}
+		"pub func main = () {
+		"	var c = Box<W>(W(1, \"a\" + \"b\"))
+		"	const h = WeakHandle<Box<W>>(c)
+		"	see(ref c.i, h)
+		"}",
+		"borrow_invalidated_mutation",
+		7,
+	)
+}
+
+pub func test_q_weak_a7 = (ref Tester t) {
+	t.expect_error(
+		"import System
+		"
+		"mv struct W { var int i mv string name func bump = (ref self, WeakHandle<Box<W>> h) {
+		"	const a = [1, 2, 3]
+		"	const live = h.get()
+		"	if live != null { if live.i >= 0 && live.i < a.length { self.i = 1000000 Console.write(\"\\{a.at(live.i)}\") } } } }
+		"pub func main = () {
+		"	var c = Box<W>(W(1, \"a\" + \"b\"))
+		"	const h = WeakHandle<Box<W>>(c)
+		"	c.bump(h)
+		"}",
+		"borrow_invalidated_mutation",
+		6,
+	)
+}
+
+pub func test_q_weak_a8 = (ref Tester t) {
+	t.expect_error(
+		"import System
+		"
+		"mv struct W { mv items = List<int>() }
+		"pub func main = () {
+		"	var c = Box<W>(W())
+		"	c.items.push(1)
+		"	const h = WeakHandle<Box<W>>(c)
+		"	const a = [1, 2, 3]
+		"	const live = h.get()
+		"	if live != null { if live.items.length == 1 { c.items.clear() Console.write(\"\\{live.items.at(0)}\") } }
+		"}",
+		"borrow_invalidated_mutation",
+		10,
+	)
+}
+
+pub func test_q_weak_a9 = (ref Tester t) {
+	t.expect_error(
+		"import System
+		"
+		"mv struct W { var int i mv string name }
+		"mv struct P { var int n mv Box<W> w func see = (ref self, WeakHandle<Box<W>> h) { const live = h.get() if live != null { self.n += 1 Console.write(\"\\{live.i}\") } } }
+		"pub func main = () {
+		"	var p = P(1, Box<W>(W(1, \"a\" + \"b\")))
+		"	const h = WeakHandle<Box<W>>(p.w)
+		"	p.see(h)
+		"}",
+		"borrow_invalidated_mutation",
+		4,
+	)
+}
+
+pub func test_q_weak_u1 = (ref Tester t) {
+	t.expect_error(
+		"import System
+		"
+		"mv struct W { var int id mv string name }
+		"pub func main = () {
+		"	var c = Box<W>(W(1, \"a\" + \"b\"))
+		"	const h = WeakHandle<Box<W>>(c)
+		"	const live = h.get()
+		"	if live != null { var d = Box<W>(W(2, \"a\" + \"b\")) d = mv c swap Box<W>(W(3, \"x\" + \"y\")) d = Box<W>(W(4, \"x\" + \"y\")) Console.write(live.name) }
+		"}",
+		"borrow_invalidated_mutation",
+		8,
+	)
+}
+
+pub func test_q_weak_u4 = (ref Tester t) {
+	t.expect_error(
+		"import System
+		"
+		"mv struct W { var int id mv string name }
+		"pub func main = () {
+		"	const o = Box<W>(W(0, \"o\" + \"o\"))
+		"	var h = WeakHandle<Box<W>>(o)
+		"	var i = 0
+		"	while i < 2; i += 1 {
+		"		const first = h.get()
+		"		var d = Box<W>(W(1, \"a\" + \"b\"))
+		"		h = WeakHandle<Box<W>>(d)
+		"		const live = h.get()
+		"		d = Box<W>(W(2, \"c\" + \"d\"))
+		"		if first != null { Console.write(first.name) }
+		"		if live != null { Console.write(live.name) }
+		"	}
+		"}",
+		"borrow_invalidated_mutation",
+		14,
+	)
+}
+
+pub func test_q_weak_v1 = (ref Tester t) {
+	t.expect_error(
+		"import System
+		"
+		"mv struct W { var int id mv string name }
+		"pub func main = () {
+		"	var c = Box<W>(W(1, \"a\" + \"b\"))
+		"	const h = WeakHandle<Box<W>>(c)
+		"	const live = h.get() ?? c
+		"	c = Box<W>(W(2, \"a\" + \"b\"))
+		"	Console.write(live.name)
+		"}",
+		"weakhandle_object_lent",
+		7,
+	)
+}
+
+pub func test_q_weak_v10 = (ref Tester t) {
+	t.expect_error(
+		"import System
+		"
+		"mv struct W { var int id mv string name }
+		"func both = (func () f, WeakHandle<Box<W>> h) {
+		"	const live = h.get()
+		"	if live != null { f() Console.write(live.name) }
+		"}
+		"pub func main = () {
+		"	var c = Box<W>(W(1, \"a\" + \"b\"))
+		"	const h = WeakHandle<Box<W>>(c)
+		"	both(func () { c = Box<W>(W(2, \"z\" + \"z\")) }, h)
+		"}",
+		"borrow_invalidated_mutation",
+		6,
+	)
+}
+
+pub func test_q_weak_v11 = (ref Tester t) {
+	t.expect_error(
+		"import System
+		"
+		"mv struct W { var int id mv string name func set = (ref self) { self.name = \"q\" + \"q\" } }
+		"pub func main = () {
+		"	var c = Box<W>(W(1, \"a\" + \"b\"))
+		"	const h = WeakHandle<Box<W>>(c)
+		"	const live = h.get()
+		"	if live != null { live.set() }
+		"}",
+		"cannot_mutate_field",
+		8,
+	)
+}
+
+pub func test_q_weak_v12 = (ref Tester t) {
+	t.expect_error(
+		"import System
+		"
+		"mv struct W { var int id mv string name }
+		"mv struct Two { mv Box<W> w mv string s }
+		"func free_two = (mv Two t) {}
+		"pub func main = () {
+		"	var t = Two(Box<W>(W(1, \"a\" + \"b\")), \"s\" + \"s\")
+		"	const h = WeakHandle<Box<W>>(t.w)
+		"	const live = h.get()
+		"	if live != null { free_two(mv t) Console.write(live.name) }
+		"}",
+		"borrow_invalidated_mutation",
+		10,
+	)
+}
+
+pub func test_q_weak_v15 = (ref Tester t) {
+	t.expect_error(
+		"import System
+		"
+		"mv struct W { var int id mv string name }
+		"pub func main = () {
+		"	var c = Box<W>(W(1, \"a\" + \"b\"))
+		"	const h = WeakHandle<Box<W>>(c)
+		"	const live = h.get()
+		"	if live != null { for i of 0..2 { Console.write(live.name) if i == 0 { c = Box<W>(W(i, \"a\" + \"b\")) } } }
+		"}",
+		"borrow_invalidated_mutation",
+		8,
+	)
+}
+
+pub func test_q_weak_v2 = (ref Tester t) {
+	t.expect_error(
+		"import System
+		"
+		"mv struct W { var int id mv string name }
+		"pub func main = () {
+		"	var c = Box<W>(W(1, \"a\" + \"b\"))
+		"	const h = WeakHandle<Box<W>>(c)
+		"	const live = if c.id == 1 -> h.get() else -> null
+		"	c = Box<W>(W(2, \"a\" + \"b\"))
+		"	if live != null { Console.write(live.name) }
+		"}",
+		"weakhandle_object_lent",
+		7,
+	)
+}
+
+pub func test_q_weak_v3 = (ref Tester t) {
+	t.expect_error(
+		"import System
+		"
+		"mv struct W { var int id mv string name }
+		"mv struct Keep { var Box<W>? w }
+		"pub func main = () {
+		"	var c = Box<W>(W(1, \"a\" + \"b\"))
+		"	const h = WeakHandle<Box<W>>(c)
+		"	var k = Keep(null)
+		"	const live = h.get()
+		"	k.w = live
+		"	c = Box<W>(W(2, \"a\" + \"b\"))
+		"}",
+		"weakhandle_object_lent",
+		10,
+	)
+}
+
+pub func test_q_weak_v4 = (ref Tester t) {
+	t.expect_error(
+		"import System
+		"
+		"mv struct W { var int id mv string name }
+		"pub func main = () {
+		"	var c = Box<W>(W(1, \"a\" + \"b\"))
+		"	const h = WeakHandle<Box<W>>(c)
+		"	const live = h.get()
+		"	if live != null {
+		"		const again = live
+		"		c = Box<W>(W(2, \"a\" + \"b\"))
+		"		Console.write(again.name)
+		"	}
+		"}",
+		"borrow_invalidated_mutation",
+		11,
+	)
+}
+
+pub func test_q_weak_v6 = (ref Tester t) {
+	t.expect_error(
+		"import System
+		"
+		"mv struct W { var int id mv string name }
+		"func make = (out Box<W>) => Box<W>(W(4, \"m\" + \"m\"))
+		"pub func main = () {
+		"	var h = WeakHandle<Box<W>>(make())
+		"	Console.write(\"x\")
+		"}",
+		"weakhandle_tracks_object",
+		6,
+	)
+}
+
+pub func test_q_weak_v9 = (ref Tester t) {
+	t.expect_error(
+		"import System
+		"
+		"trait Gone { func go = (ref self) }
+		"mv struct W { var int id mv string name }
+		"mv struct K: Gone { mv Box<W> w func go = (ref self) { self.w = Box<W>(W(2, \"z\" + \"z\")) } }
+		"func both = (ref Gone g, WeakHandle<Box<W>> h) {
+		"	const live = h.get()
+		"	if live != null { g.go() Console.write(live.name) }
+		"}
+		"pub func main = () {
+		"	var k = K(Box<W>(W(1, \"a\" + \"b\")))
+		"	const h = WeakHandle<Box<W>>(k.w)
+		"	both(ref k, h)
+		"}",
+		"borrow_invalidated_mutation",
+		8,
+	)
+}
+
+pub func test_q_weak_w2 = (ref Tester t) {
+	t.expect_error(
+		"import System
+		"
+		"mv struct Widget { var int id mv string name }
+		"pub func main = () {
+		"	var child = Box<Widget>(Widget(2, \"a\" + \"b\"))
+		"	const h = WeakHandle<Box<Widget>>(child)
+		"	const live = h.get()
+		"	if live != null {
+		"		child = Box<Widget>(Widget(3, \"c\" + \"d\"))
+		"		Console.write(\"\\{live.id}\")
+		"	}
+		"}",
+		"borrow_invalidated_mutation",
+		10,
+	)
+}
+
+pub func test_q_weak_w3 = (ref Tester t) {
+	t.expect_error(
+		"import System
+		"
+		"mv struct Widget { var int id mv string name }
+		"func set = (ref Box<Widget> w) { w = Box<Widget>(Widget(3, \"c\" + \"d\")) }
+		"pub func main = () {
+		"	var child = Box<Widget>(Widget(2, \"a\" + \"b\"))
+		"	const h = WeakHandle<Box<Widget>>(child)
+		"	const live = h.get()
+		"	if live != null {
+		"		set(ref child)
+		"		Console.write(\"\\{live.id}\")
+		"	}
+		"}",
+		"borrow_invalidated_mutation",
+		11,
+	)
+}
+
+pub func test_q_weak_w4 = (ref Tester t) {
+	t.expect_error(
+		"import System
+		"
+		"mv struct Widget { var int id mv string name }
+		"pub func main = () {
+		"	var child = Box<Widget>(Widget(2, \"a\" + \"b\"))
+		"	const h = WeakHandle<Box<Widget>>(child)
+		"	const live = h.get()
+		"	if live != null {
+		"		const t = live.name
+		"		child.name = \"zz\" + \"y\"
+		"		Console.write(t)
+		"	}
+		"}",
+		"borrow_invalidated_mutation",
+		11,
+	)
+}
+
+pub func test_q_weak_x1 = (ref Tester t) {
+	t.expect_error(
+		"import System
+		"
+		"mv struct W { var int id mv string name }
+		"func esc = (WeakHandle<Box<W>> h, ref out Box<W>?) { const live = h.get() return live }
+		"pub func main = () { var c = Box<W>(W(1, \"a\" + \"b\")) const h = WeakHandle<Box<W>>(c) const l = esc(h) c = Box<W>(W(2, \"c\" + \"d\")) if l != null { Console.write(l.name) } }",
+		"weakhandle_object_lent",
+		4,
+	)
+}
+
+pub func test_q_weak_x10 = (ref Tester t) {
+	t.expect_error(
+		"import System
+		"
+		"mv struct W { var int id mv string name }
+		"func both = (Box<W> a, ref Box<W> b) { b = Box<W>(W(5, \"n\" + \"n\")) Console.write(a.name) }
+		"pub func main = () {
+		"	var c = Box<W>(W(1, \"a\" + \"b\"))
+		"	const h = WeakHandle<Box<W>>(c)
+		"	const live = h.get()
+		"	if live != null { both(live, ref c) }
+		"}",
+		"weakhandle_object_lent",
+		9,
+	)
+}
+
+pub func test_q_weak_x11 = (ref Tester t) {
+	t.expect_error(
+		"import System
+		"
+		"mv struct W { var int id mv string name }
+		"pub func main = () {
+		"	var c = Box<W>(W(1, \"a\" + \"b\"))
+		"	const h = WeakHandle<Box<W>>(c)
+		"	const n = mv c.name
+		"	const live = h.get()
+		"	if live != null { Console.write(live.name + n) }
+		"}",
+		"mv_field_needs_swap",
+		7,
+	)
+}
+
+pub func test_q_weak_x12 = (ref Tester t) {
+	t.expect_error(
+		"import System
+		"
+		"mv struct W { var int id mv string name }
+		"func rename = (ref string s, WeakHandle<Box<W>> h) {
+		"	const live = h.get()
+		"	if live != null { const t = live.name s = \"zz\" + \"z\" Console.write(t) }
+		"}
+		"pub func main = () {
+		"	var c = Box<W>(W(1, \"a\" + \"b\"))
+		"	const h = WeakHandle<Box<W>>(c)
+		"	rename(ref c.name, h)
+		"}",
+		"borrow_invalidated_mutation",
+		6,
+	)
+}
+
+pub func test_q_weak_x13 = (ref Tester t) {
+	t.expect_error(
+		"import System
+		"
+		"mv struct W { var int id mv string name }
+		"func work = (WeakHandle<Box<W>> h, out int) { const live = h.get() return if live == null -> 0 else -> live.id }
+		"pub func main = () {
+		"	var c = Box<W>(W(1, \"a\" + \"b\"))
+		"	const h = WeakHandle<Box<W>>(c)
+		"	async {
+		"		var t = Thread(work(h)).start()
+		"		c = Box<W>(W(2, \"a\" + \"b\"))
+		"		t.wait()
+		"	}
+		"}",
+		"weakhandle_in_task",
+		9,
+	)
+}
+
+pub func test_q_weak_x14 = (ref Tester t) {
+	t.expect_error(
+		"import System
+		"
+		"mv struct W { var int id mv string name }
+		"func eat = (mv Box<W> c, out int) => c.id
+		"pub func main = () {
+		"	var c = Box<W>(W(1, \"a\" + \"b\"))
+		"	const h = WeakHandle<Box<W>>(c)
+		"	async {
+		"		var t = Thread(eat(mv c)).start()
+		"		const live = h.get()
+		"		if live != null { Console.write(live.name) }
+		"		t.wait()
+		"	}
+		"}",
+		"weakhandle_in_task",
+		9,
+	)
+}
+
+pub func test_q_weak_x16 = (ref Tester t) {
+	t.expect_error(
+		"import System
+		"
+		"mv struct W { var int id mv items = List<string>() }
+		"pub func main = () {
+		"	var c = Box<W>(W(1))
+		"	c.items.push(\"a\" + \"b\")
+		"	c.items.push(\"c\" + \"d\")
+		"	const h = WeakHandle<Box<W>>(c)
+		"	const live = h.get()
+		"	if live != null { for s of live.items { c = Box<W>(W(2)) Console.write(\"x\") } }
+		"}",
+		"weakhandle_object_lent",
+		10,
+	)
+}
+
+pub func test_q_weak_x17 = (ref Tester t) {
+	t.expect_error(
+		"import System
+		"
+		"mv struct W { var int id mv string name }
+		"pub func main = () {
+		"	var c = Box<W>(W(1, \"a\" + \"b\"))
+		"	const h = WeakHandle<Box<W>>(c)
+		"	var l = List<Box<W>>()
+		"	const live = h.get()
+		"	if live != null { l.push(live) }
+		"}",
+		"missing_mv_keyword",
+		9,
+	)
+}
+
+pub func test_q_weak_x2 = (ref Tester t) {
+	t.expect_error(
+		"import System
+		"
+		"mv struct W { var int id mv string name }
+		"func esc = (WeakHandle<Box<W>> h, out view string?) { const live = h.get() if live != null { return live.name.slice(0, live.name.length) } return null }
+		"pub func main = () { var c = Box<W>(W(1, \"a\" + \"b\")) const h = WeakHandle<Box<W>>(c) const l = esc(h) c = Box<W>(W(2, \"c\" + \"d\")) if l != null { Console.write(l.to_string()) } }",
+		"weakhandle_object_lent",
+		4,
+	)
+}
+
+pub func test_q_weak_x20 = (ref Tester t) {
+	t.expect_error(
+		"import System
+		"
+		"struct P { var int x }
+		"pub func main = () { var p = P(1) var h = WeakHandle<P>(p) Console.write(\"x\") }",
+		"weakhandle_tracks_heap",
+		4,
+	)
+}
+
+pub func test_q_weak_x23 = (ref Tester t) {
+	t.expect_error(
+		"import System
+		"
+		"mv struct W { var int id mv string name }
+		"var all = List<Box<W>>()
+		"func drop_all = (out int) { all.clear() return 1 }
+		"func add = (int a, int b, out int) => a + b
+		"pub func main = () {
+		"	all.push(Box<W>(W(1, \"a\" + \"b\")))
+		"	if all.length > 0 {
+		"		const h = WeakHandle<Box<W>>(all.at(0))
+		"		const live = h.get()
+		"		if live != null {
+		"			Console.write(\"\\{add(live.id, drop_all())}\")
+		"			Console.write(live.name)
+		"		}
+		"	}
+		"}",
+		"borrow_invalidated_mutation",
+		14,
+	)
+}
+
+pub func test_q_weak_x24 = (ref Tester t) {
+	t.expect_error(
+		"import System
+		"
+		"mv struct W { var int id mv string name }
+		"var all = List<Box<W>>()
+		"func drop_all = (out int) { all.clear() return 1 }
+		"func add = (string a, int b, out int) => a.length + b
+		"pub func main = () {
+		"	all.push(Box<W>(W(1, \"a\" + \"b\")))
+		"	if all.length > 0 {
+		"		const h = WeakHandle<Box<W>>(all.at(0))
+		"		const live = h.get()
+		"		if live != null { Console.write(\"\\{add(live.name, drop_all())}\") }
+		"	}
+		"}",
+		"weakhandle_object_lent",
+		12,
+	)
+}
+
+pub func test_q_weak_x25 = (ref Tester t) {
+	t.expect_error(
+		"import System
+		"
+		"mv struct W { var int id mv string name }
+		"pub func main = () {
+		"	var c = Box<W>(W(1, \"a\" + \"b\"))
+		"	const h = WeakHandle<Box<W>>(c)
+		"	const live = h.get()
+		"	if live != null {
+		"		const kill = func () { c = Box<W>(W(2, \"a\" + \"b\")) }
+		"		kill()
+		"		Console.write(live.name)
+		"	}
+		"}",
+		"borrow_invalidated_mutation",
+		11,
+	)
+}
+
+pub func test_q_weak_x28 = (ref Tester t) {
+	t.expect_error(
+		"import System
+		"
+		"mv struct W { var int id mv string name }
+		"pub func main = () {
+		"	var a = Box<W>(W(1, \"a\" + \"b\"))
+		"	const h = WeakHandle<Box<W>>(a)
+		"	const live = h.get()
+		"	if live != null { const b = mv a swap Box<W>(W(2, \"c\" + \"d\")) Console.write(live.name) Console.write(b.name) }
+		"}",
+		"borrow_invalidated_mutation",
+		8,
+	)
+}
+
+pub func test_q_weak_x3 = (ref Tester t) {
+	t.expect_error(
+		"import System
+		"
+		"mv struct W { var int id mv string name }
+		"pub func main = () {
+		"	var l = List<Box<W>>()
+		"	l.push(Box<W>(W(1, \"a\" + \"b\")))
+		"	if l.length > 0 {
+		"		const h = WeakHandle<Box<W>>(l.at(0))
+		"		const live = h.get()
+		"		if live != null { l.clear() Console.write(live.name) }
+		"	}
+		"}",
+		"borrow_invalidated_mutation",
+		10,
+	)
+}
+
+pub func test_q_weak_x30 = (ref Tester t) {
+	t.expect_error(
+		"import System
+		"
+		"mv struct W { var int id mv string name }
+		"func pick = (Box<W> a, ref out Box<W>) => a
+		"pub func main = () {
+		"	var a = Box<W>(W(1, \"a\" + \"b\"))
+		"	const h = WeakHandle<Box<W>>(a)
+		"	const live = h.get()
+		"	if live != null { const p = pick(live) a = Box<W>(W(2, \"a\" + \"b\")) Console.write(p.name) }
+		"}",
+		"borrow_invalidated_mutation",
+		9,
+	)
+}
+
+pub func test_q_weak_x31 = (ref Tester t) {
+	t.expect_error(
+		"import System
+		"
+		"mv struct W { var int id mv string name }
+		"var g = Box<W>(W(1, \"a\" + \"b\"))
+		"func tick = () { Console.write(\".\") }
+		"pub func main = () {
+		"	const h = WeakHandle<Box<W>>(g)
+		"	async { Thread(tick()).start() }
+		"	const live = h.get()
+		"	if live != null { Console.write(live.name) }
+		"}",
+		"weakhandle_in_global",
+		4,
+	)
+}
+
+pub func test_q_weak_x33 = (ref Tester t) {
+	t.expect_error(
+		"import System
+		"
+		"mv struct W { var int id mv string name }
+		"func run = (func () f) { f() }
+		"pub func main = () {
+		"	var c = Box<W>(W(1, \"a\" + \"b\"))
+		"	const h = WeakHandle<Box<W>>(c)
+		"	const live = h.get()
+		"	if live != null { run(func () { Console.write(live.name) c = Box<W>(W(2, \"a\" + \"b\")) Console.write(live.name) }) }
+		"}",
+		"weakhandle_object_lent",
+		9,
+	)
+}
+
+pub func test_q_weak_x34 = (ref Tester t) {
+	t.expect_error(
+		"import System
+		"
+		"mv struct W { var int id mv string name }
+		"func run = (func (int) f) { f(1) f(2) }
+		"pub func main = () {
+		"	var c = Box<W>(W(1, \"a\" + \"b\"))
+		"	const h = WeakHandle<Box<W>>(c)
+		"	const live = h.get()
+		"	if live != null { run(func (i) { Console.write(live.name) c = Box<W>(W(2, \"a\" + \"b\")) }) }
+		"}",
+		"weakhandle_object_lent",
+		9,
+	)
+}
+
+pub func test_q_weak_x35 = (ref Tester t) {
+	t.expect_error(
+		"import System
+		"
+		"mv struct W { var int id mv string name }
+		"mv struct Tree { mv Box<W> w func kill = (ref self) { self.w = Box<W>(W(2, \"a\" + \"b\")) } func see = (ref self, WeakHandle<Box<W>> h) { const live = h.get() if live != null { self.kill() Console.write(live.name) } } }
+		"pub func main = () {
+		"	var c = Tree(Box<W>(W(1, \"a\" + \"b\")))
+		"	const h = WeakHandle<Box<W>>(c.w)
+		"	c.see(h)
+		"}",
+		"borrow_invalidated_mutation",
+		4,
+	)
+}
+
+pub func test_q_weak_x36 = (ref Tester t) {
+	t.expect_error(
+		"import System
+		"
+		"mv struct W { var int id mv string name }
+		"pub func main = () {
+		"	var c = Box<W>(W(1, \"a\" + \"b\"))
+		"	const h = WeakHandle<Box<W>>(c)
+		"	const ch = Channel<Box<W>>(2)
+		"	ch.send(mv c)
+		"	const live = h.get()
+		"	if live != null {
+		"		match ch.receive() { case null {} case _ {} }
+		"		Console.write(live.name)
+		"	}
+		"}",
+		"borrow_invalidated_mutation",
+		12,
+	)
+}

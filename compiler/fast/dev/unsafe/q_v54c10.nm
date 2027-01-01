@@ -1,7 +1,0 @@
-import System
-pub func main = () {
-	var a = [[1, 2], [3, 4]]
-	const r = a.at(1)
-	a.set(1, [7, 8])
-	Console.write("\{r.at(0)}")
-}

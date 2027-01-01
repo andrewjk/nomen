@@ -1,0 +1,13 @@
+import System
+import System::Test
+
+mv struct C { pub var int[][] a = [[5], [6]] pub var n = 0 }
+func program = () { var c = C() const d = c.copy() c.a.at(1).set(
+		0,
+		9,
+	) Console.write("\{d.a.at(1).at(0)}") }
+
+pub func test_q_rows_c1 = (ref Tester t) {
+	program()
+	t.expect_output("6")
+}

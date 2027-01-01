@@ -1,7 +1,0 @@
-import System
-func f = (view int[] a, int i, out int) { const k = i as int8
- if i >= 0 && i < a.length { return a.at(k as int) }
- return -1 }
-pub func main = () { var l = List<int>()
- for i of 0..300 { l.push(i) }
- Console.write("\{f(l.to_array(), 200)}") }

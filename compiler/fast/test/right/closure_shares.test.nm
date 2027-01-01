@@ -1,0 +1,30 @@
+import System
+import System::Test
+
+mv struct D { var int n
+	#destroy = (self) { Console.write("~\{self.n} ") } }
+mv struct H { func(out int) f }
+func use = (func(out int) f, out int) => f()
+func make = (int n, out func(out int)) { const d = D(n)
+	return func(out int) { return d.n } }
+func program = () {
+	const f = make(1)
+	var g = f.copy()
+	var hs = List<H>()
+	hs.push(H(f.copy()))
+	hs.push(H(g.copy()))
+	g = make(2)
+	Console.write("\{f()} \{g()} \{hs.length} ")
+	for h of hs { Console.write("\{h.f()} ") }
+	hs.clear()
+	Console.write("cleared ")
+	const d = D(5)
+	Console.write("\{use(() => d.n)} ")
+	if true { const k = f.copy()
+		Console.write("k\{k()} ") }
+	Console.write("end ") }
+
+pub func test_closure_shares = (ref Tester t) {
+	program()
+	t.expect_output("1 2 2 1 1 cleared 5 k1 end ~1 ~2 ~5 ")
+}

@@ -1,0 +1,19 @@
+import System
+import System::Test
+
+mv struct Widget { var int id
+	#destroy = (self) { Console.write("gone.") } }
+func program = () {
+	var child = Box<Widget>(Widget(2))
+	var h = WeakHandle<Box<Widget>>(child)
+	var Box<Widget>? live = h.get()
+	if live != null { Console.write("\{live.id} ") }
+	child = Box<Widget>(Widget(3))
+	const after = h.get()
+	Console.write("\{after == null}")
+}
+
+pub func test_q_weak_weak = (ref Tester t) {
+	program()
+	t.expect_output("2 gone.truegone.")
+}

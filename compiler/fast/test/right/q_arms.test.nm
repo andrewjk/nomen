@@ -1,0 +1,19 @@
+import System
+import System::Test
+
+error Bad { case no }
+mv struct Out { mv string text }
+func get = (int n, out Out ! Bad) { if n < 0 { return .no } return Out("v\{n}") }
+func m = (int n, out Out) { return match get(n) { case .ok(v) -> v case .fail(_) -> Out("none") } }
+func program = () {
+	Console.write(m(3).text + m(-1).text)
+	const s = match get(4) { case .ok(v) -> v.text.copy() case .fail(_) -> "no" }
+	const r = get(7)
+	const k = match r { case .ok(v) -> v.text.copy() case .fail(_) -> "no" }
+	Console.write(s + k)
+}
+
+pub func test_q_arms = (ref Tester t) {
+	program()
+	t.expect_output("v3nonev4v7")
+}

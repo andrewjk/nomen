@@ -1,9 +1,0 @@
-import System
-pub func main = () { var n = 0
- var l = List<int>()
- l.push(1)
- l.push(2)
- while n < l.length { const x = l.at(n)
- l.clear()
- Console.write("\{l.at(n)}")
- n += 1 } }

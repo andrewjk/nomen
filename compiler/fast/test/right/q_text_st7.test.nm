@@ -1,0 +1,11 @@
+import System
+import System::Test
+
+const MODE = "r"
+func f = (string x: x == MODE) { Console.write(x) }
+func program = () { f("r") f(MODE) }
+
+pub func test_q_text_st7 = (ref Tester t) {
+	program()
+	t.expect_output("rr")
+}

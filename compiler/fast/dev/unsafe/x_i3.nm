@@ -1,8 +1,0 @@
-import System
-mv struct R { mv func (out int) b
- var int k
- func show = (self, out int) => self.b()
- func #init = (ref self, int n) { self.k = self.show()
- self.b = () => 5 } }
-pub func main = () { const r = R(1)
- Console.write("\{r.k}") }

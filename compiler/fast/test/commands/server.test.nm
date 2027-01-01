@@ -1,0 +1,617 @@
+import System
+import System::Test
+
+pub func test_a_method = (ref Tester t) {
+	const it = Workplace.make()
+	it.file("main.nm",
+		"import System
+		"
+		"struct Point {
+		"\tvar int x
+		"\tvar int y
+		"
+		"\t/** The sum of both coordinates. */
+		"\tpub func total = (ref self, out int) {
+		"\t\treturn self.x + self.y
+		"\t}
+		"}
+		"
+		"pub func main = (Init init) {
+		"\tvar p = Point(2, 3)
+		"\tConsole.write(\"\\{p.total()}\\n\")
+		"}\n")
+	edits(ref t, it,
+		"open main.nm
+		"wait 1
+		"hover main.nm 14 22
+		"hover main.nm 1 0
+		"definition main.nm 14 22
+		"references main.nm 7 11 declared
+		"references main.nm 7 11
+		"codeLens main.nm
+		"formatting main.nm
+		"codeAction main.nm 7 24",
+		"{\"method\":\"textDocument/publishDiagnostics\",\"params\":{\"uri\":\"file://@/main.nm\",\"version\":1,\"diagnostics\":[{\"range\":7:19-7:22,\"message\":\"Method receiver 'self' is never mutated — use bare 'self' instead of 'ref self'\",\"code\":\"receiver_never_mutated\",\"severity\":2,\"source\":\"nomen\"}]}}
+		"{\"id\":4,\"result\":{\"contents\":{\"kind\":\"markdown\",\"value\":\"```nomen\\npub func total = (ref self, out int)\\n```\\n_method of `Point`_\\n\\nThe sum of both coordinates.\"},\"range\":14:20-14:25}}
+		"{\"id\":5,\"result\":null}
+		"{\"id\":6,\"result\":{\"uri\":\"file://@/main.nm\",\"range\":7:10-7:15}}
+		"{\"id\":7,\"result\":[{\"uri\":\"file://@/main.nm\",\"range\":7:10-7:15},{\"uri\":\"file://@/main.nm\",\"range\":14:20-14:25}]}
+		"{\"id\":8,\"result\":[{\"uri\":\"file://@/main.nm\",\"range\":14:20-14:25}]}
+		"{\"id\":9,\"result\":[{\"range\":12:0-12:29,\"command\":{\"title\":\"Run\",\"command\":\"nomen.run\",\"arguments\":[\"file://@/main.nm\"]}},{\"range\":12:0-12:29,\"command\":{\"title\":\"Audit\",\"command\":\"nomen.audit\",\"arguments\":[\"file://@/main.nm\"]}}]}
+		"{\"id\":10,\"result\":[]}
+		"{\"id\":11,\"result\":[]}
+		"{\"id\":12,\"result\":null}")
+}
+
+pub func test_kinds_of_names = (ref Tester t) {
+	const it = Workplace.make()
+	it.file("main.nm",
+		"import System
+		"
+		"/** How a day went. **/
+		"enum Mood {
+		"\t/** Well. **/
+		"\tcase good
+		"\tcase bad(int why)
+		"}
+		"
+		"/** Anything that says what it is. **/
+		"trait Named {
+		"\tfunc name = (self, out string)
+		"}
+		"
+		"struct Day: Named {
+		"\tvar Mood mood = .good
+		"\tpub var int hours = 24
+		"\tfunc name = (self, out string) => \"day\"
+		"}
+		"
+		"type Count = int: self >= 1
+		"
+		"const MOST = 5
+		"
+		"func say = (Day day, Count times = 1) {
+		"\tfor i of 0..times {
+		"\t\tmatch day.mood {
+		"\t\t\tcase .good -> Console.write_line(\"\\{i} \\{day.name()}\")
+		"\t\t\tcase .bad(why) -> Console.write_line(\"\\{why}\")
+		"\t\t}
+		"\t}
+		"}
+		"
+		"pub func main = () {
+		"\tconst today = Day()
+		"\tsay(today, MOST)
+		"\tconst hours = today.hours
+		"\tconst twice = (int n, out int) => n * hours
+		"\tConsole.write_line(\"\\{twice(2)}\")
+		"}\n")
+	edits(ref t, it,
+		"open main.nm
+		"wait 1
+		"hover main.nm 3 5
+		"hover main.nm 5 6
+		"hover main.nm 6 6
+		"hover main.nm 10 6
+		"hover main.nm 14 12
+		"hover main.nm 15 10
+		"hover main.nm 16 13
+		"hover main.nm 20 5
+		"hover main.nm 22 6
+		"hover main.nm 9 18
+		"hover main.nm 24 16
+		"hover main.nm 25 13
+		"hover main.nm 26 12
+		"hover main.nm 27 9
+		"hover main.nm 28 43
+		"hover main.nm 27 48
+		"hover main.nm 34 7
+		"hover main.nm 35 12
+		"hover main.nm 37 7
+		"hover main.nm 37 35",
+		"{\"method\":\"textDocument/publishDiagnostics\",\"params\":{\"uri\":\"file://@/main.nm\",\"version\":1,\"diagnostics\":[{\"range\":16:9-16:12,\"message\":\"Type annotation on 'hours' is redundant — 'int' is already inferred; run 'nomen format' to drop it\",\"code\":\"type_annotation_redundant\",\"severity\":2,\"source\":\"nomen\"}]}}
+		"{\"id\":4,\"result\":{\"contents\":{\"kind\":\"markdown\",\"value\":\"```nomen\\nenum Mood\\n```\\nHow a day went.\"},\"range\":3:5-3:9}}
+		"{\"id\":5,\"result\":{\"contents\":{\"kind\":\"markdown\",\"value\":\"```nomen\\nMood.good\\n```\\n_case of `Mood`_\\n\\nWell.\"},\"range\":5:6-5:10}}
+		"{\"id\":6,\"result\":{\"contents\":{\"kind\":\"markdown\",\"value\":\"```nomen\\nMood.bad(int why)\\n```\\n_case of `Mood`_\\n\\n\"},\"range\":6:6-6:9}}
+		"{\"id\":7,\"result\":{\"contents\":{\"kind\":\"markdown\",\"value\":\"```nomen\\ntrait Named\\n```\\nAnything that says what it is.\"},\"range\":10:6-10:11}}
+		"{\"id\":8,\"result\":{\"contents\":{\"kind\":\"markdown\",\"value\":\"```nomen\\ntrait Named\\n```\\nAnything that says what it is.\"},\"range\":14:12-14:17}}
+		"{\"id\":9,\"result\":{\"contents\":{\"kind\":\"markdown\",\"value\":\"```nomen\\nvar Mood mood\\n```\\n_field of `Day`_\\n\\n\"},\"range\":15:10-15:14}}
+		"{\"id\":10,\"result\":{\"contents\":{\"kind\":\"markdown\",\"value\":\"```nomen\\npub var int hours\\n```\\n_field of `Day`_\\n\\n\"},\"range\":16:13-16:18}}
+		"{\"id\":11,\"result\":{\"contents\":{\"kind\":\"markdown\",\"value\":\"```nomen\\ntype Count = int: self >= 1\\n```\\n\"},\"range\":20:5-20:10}}
+		"{\"id\":12,\"result\":{\"contents\":{\"kind\":\"markdown\",\"value\":\"```nomen\\nconst int MOST\\n```\\n\"},\"range\":22:6-22:10}}
+		"{\"id\":13,\"result\":null}
+		"{\"id\":14,\"result\":{\"contents\":{\"kind\":\"markdown\",\"value\":\"```nomen\\nDay day\\n```\\n\"},\"range\":24:16-24:19}}
+		"{\"id\":15,\"result\":{\"contents\":{\"kind\":\"markdown\",\"value\":\"```nomen\\nCount times\\n```\\n\"},\"range\":25:13-25:18}}
+		"{\"id\":16,\"result\":{\"contents\":{\"kind\":\"markdown\",\"value\":\"```nomen\\nvar Mood mood\\n```\\n_field of `Day`_\\n\\n\"},\"range\":26:12-26:16}}
+		"{\"id\":17,\"result\":{\"contents\":{\"kind\":\"markdown\",\"value\":\"```nomen\\nMood.good\\n```\\n_case of `Mood`_\\n\\nWell.\"},\"range\":27:9-27:13}}
+		"{\"id\":18,\"result\":{\"contents\":{\"kind\":\"markdown\",\"value\":\"```nomen\\nconst int why\\n```\\n\"},\"range\":28:43-28:46}}
+		"{\"id\":19,\"result\":{\"contents\":{\"kind\":\"markdown\",\"value\":\"```nomen\\nfunc name = (self, out string)\\n```\\n_method of `Day`_\\n\\n\"},\"range\":27:48-27:52}}
+		"{\"id\":20,\"result\":{\"contents\":{\"kind\":\"markdown\",\"value\":\"```nomen\\nconst Day today\\n```\\n\"},\"range\":34:7-34:12}}
+		"{\"id\":21,\"result\":{\"contents\":{\"kind\":\"markdown\",\"value\":\"```nomen\\nconst int MOST\\n```\\n\"},\"range\":35:12-35:16}}
+		"{\"id\":22,\"result\":{\"contents\":{\"kind\":\"markdown\",\"value\":\"```nomen\\nconst func (int, out int) twice\\n```\\n\"},\"range\":37:7-37:12}}
+		"{\"id\":23,\"result\":{\"contents\":{\"kind\":\"markdown\",\"value\":\"```nomen\\nint n\\n```\\n\"},\"range\":37:35-37:36}}
+		"{\"id\":24,\"result\":null}")
+}
+
+pub func test_declarations = (ref Tester t) {
+	const it = Workplace.make()
+	it.file("main.nm",
+		"import System
+		"
+		"/** How a day went. **/
+		"enum Mood {
+		"\t/** Well. **/
+		"\tcase good
+		"\tcase bad(int why)
+		"}
+		"
+		"/** Anything that says what it is. **/
+		"trait Named {
+		"\tfunc name = (self, out string)
+		"}
+		"
+		"struct Day: Named {
+		"\tvar Mood mood = .good
+		"\tpub var int hours = 24
+		"\tfunc name = (self, out string) => \"day\"
+		"}
+		"
+		"type Count = int: self >= 1
+		"
+		"const MOST = 5
+		"
+		"func say = (Day day, Count times = 1) {
+		"\tfor i of 0..times {
+		"\t\tmatch day.mood {
+		"\t\t\tcase .good -> Console.write_line(\"\\{i} \\{day.name()}\")
+		"\t\t\tcase .bad(why) -> Console.write_line(\"\\{why}\")
+		"\t\t}
+		"\t}
+		"}
+		"
+		"pub func main = () {
+		"\tconst today = Day()
+		"\tsay(today, MOST)
+		"\tconst hours = today.hours
+		"\tconst twice = (int n, out int) => n * hours
+		"\tConsole.write_line(\"\\{twice(2)}\")
+		"}\n")
+	edits(ref t, it,
+		"open main.nm
+		"wait 1
+		"definition main.nm 15 5
+		"definition main.nm 14 12
+		"definition main.nm 24 12
+		"definition main.nm 24 21
+		"definition main.nm 26 8
+		"definition main.nm 26 12
+		"definition main.nm 27 9
+		"definition main.nm 28 9
+		"definition main.nm 28 43
+		"definition main.nm 27 48
+		"definition main.nm 35 5
+		"definition main.nm 35 12
+		"definition main.nm 37 39
+		"definition main.nm 38 23",
+		"{\"method\":\"textDocument/publishDiagnostics\",\"params\":{\"uri\":\"file://@/main.nm\",\"version\":1,\"diagnostics\":[{\"range\":16:9-16:12,\"message\":\"Type annotation on 'hours' is redundant — 'int' is already inferred; run 'nomen format' to drop it\",\"code\":\"type_annotation_redundant\",\"severity\":2,\"source\":\"nomen\"}]}}
+		"{\"id\":4,\"result\":{\"uri\":\"file://@/main.nm\",\"range\":3:5-3:9}}
+		"{\"id\":5,\"result\":{\"uri\":\"file://@/main.nm\",\"range\":10:6-10:11}}
+		"{\"id\":6,\"result\":{\"uri\":\"file://@/main.nm\",\"range\":14:7-14:10}}
+		"{\"id\":7,\"result\":{\"uri\":\"file://@/main.nm\",\"range\":20:5-20:10}}
+		"{\"id\":8,\"result\":{\"uri\":\"file://@/main.nm\",\"range\":24:16-24:19}}
+		"{\"id\":9,\"result\":{\"uri\":\"file://@/main.nm\",\"range\":15:10-15:14}}
+		"{\"id\":10,\"result\":{\"uri\":\"file://@/main.nm\",\"range\":5:6-5:10}}
+		"{\"id\":11,\"result\":{\"uri\":\"file://@/main.nm\",\"range\":6:6-6:9}}
+		"{\"id\":12,\"result\":{\"uri\":\"file://@/main.nm\",\"range\":28:13-28:16}}
+		"{\"id\":13,\"result\":{\"uri\":\"file://@/main.nm\",\"range\":17:6-17:10}}
+		"{\"id\":14,\"result\":{\"uri\":\"file://@/main.nm\",\"range\":34:7-34:12}}
+		"{\"id\":15,\"result\":{\"uri\":\"file://@/main.nm\",\"range\":22:6-22:10}}
+		"{\"id\":16,\"result\":{\"uri\":\"file://@/main.nm\",\"range\":36:7-36:12}}
+		"{\"id\":17,\"result\":{\"uri\":\"file://@/main.nm\",\"range\":37:7-37:12}}
+		"{\"id\":18,\"result\":null}")
+}
+
+pub func test_uses = (ref Tester t) {
+	const it = Workplace.make()
+	it.file("main.nm",
+		"import System
+		"
+		"/** How a day went. **/
+		"enum Mood {
+		"\t/** Well. **/
+		"\tcase good
+		"\tcase bad(int why)
+		"}
+		"
+		"/** Anything that says what it is. **/
+		"trait Named {
+		"\tfunc name = (self, out string)
+		"}
+		"
+		"struct Day: Named {
+		"\tvar Mood mood = .good
+		"\tpub var int hours = 24
+		"\tfunc name = (self, out string) => \"day\"
+		"}
+		"
+		"type Count = int: self >= 1
+		"
+		"const MOST = 5
+		"
+		"func say = (Day day, Count times = 1) {
+		"\tfor i of 0..times {
+		"\t\tmatch day.mood {
+		"\t\t\tcase .good -> Console.write_line(\"\\{i} \\{day.name()}\")
+		"\t\t\tcase .bad(why) -> Console.write_line(\"\\{why}\")
+		"\t\t}
+		"\t}
+		"}
+		"
+		"pub func main = () {
+		"\tconst today = Day()
+		"\tsay(today, MOST)
+		"\tconst hours = today.hours
+		"\tconst twice = (int n, out int) => n * hours
+		"\tConsole.write_line(\"\\{twice(2)}\")
+		"}\n")
+	edits(ref t, it,
+		"open main.nm
+		"wait 1
+		"references main.nm 3 5
+		"references main.nm 5 6
+		"references main.nm 17 6
+		"references main.nm 15 10
+		"references main.nm 24 16
+		"references main.nm 16 13
+		"references main.nm 36 21
+		"references main.nm 24 5",
+		"{\"method\":\"textDocument/publishDiagnostics\",\"params\":{\"uri\":\"file://@/main.nm\",\"version\":1,\"diagnostics\":[{\"range\":16:9-16:12,\"message\":\"Type annotation on 'hours' is redundant — 'int' is already inferred; run 'nomen format' to drop it\",\"code\":\"type_annotation_redundant\",\"severity\":2,\"source\":\"nomen\"}]}}
+		"{\"id\":4,\"result\":[{\"uri\":\"file://@/main.nm\",\"range\":15:5-15:9}]}
+		"{\"id\":5,\"result\":[{\"uri\":\"file://@/main.nm\",\"range\":15:18-15:22},{\"uri\":\"file://@/main.nm\",\"range\":27:9-27:13}]}
+		"{\"id\":6,\"result\":[{\"uri\":\"file://@/main.nm\",\"range\":27:48-27:52}]}
+		"{\"id\":7,\"result\":[{\"uri\":\"file://@/main.nm\",\"range\":26:12-26:16}]}
+		"{\"id\":8,\"result\":[{\"uri\":\"file://@/main.nm\",\"range\":26:8-26:11},{\"uri\":\"file://@/main.nm\",\"range\":27:44-27:47}]}
+		"{\"id\":9,\"result\":[{\"uri\":\"file://@/main.nm\",\"range\":36:21-36:26}]}
+		"{\"id\":10,\"result\":[{\"uri\":\"file://@/main.nm\",\"range\":36:21-36:26}]}
+		"{\"id\":11,\"result\":[{\"uri\":\"file://@/main.nm\",\"range\":35:1-35:4}]}
+		"{\"id\":12,\"result\":null}")
+}
+
+pub func test_completion = (ref Tester t) {
+	const it = Workplace.make()
+	it.file("main.nm",
+		"import System
+		"
+		"struct Point {
+		"\tvar int x
+		"\tvar int y
+		"
+		"\t/** The sum of both coordinates. */
+		"\tpub func total = (ref self, out int) {
+		"\t\treturn self.x + self.y
+		"\t}
+		"}
+		"
+		"pub func main = (Init init) {
+		"\tvar p = Point(2, 3)
+		"\tConsole.write(\"\\{p.total()}\\n\")
+		"}\n")
+	edits(ref t, it,
+		"open main.nm
+		"wait 1
+		"change main.nm 13 20 \\n\\tp.
+		"completion main.nm 14 3
+		"wait 2",
+		"{\"method\":\"textDocument/publishDiagnostics\",\"params\":{\"uri\":\"file://@/main.nm\",\"version\":1,\"diagnostics\":[{\"range\":7:19-7:22,\"message\":\"Method receiver 'self' is never mutated — use bare 'self' instead of 'ref self'\",\"code\":\"receiver_never_mutated\",\"severity\":2,\"source\":\"nomen\"}]}}
+		"{\"id\":5,\"result\":[{\"label\":\"x\",\"kind\":5,\"detail\":\"var int x\"},{\"label\":\"y\",\"kind\":5,\"detail\":\"var int y\"},{\"label\":\"total\",\"kind\":2,\"detail\":\"pub func total = (ref self, out int)\",\"documentation\":{\"kind\":\"markdown\",\"value\":\"The sum of both coordinates.\"},\"insertText\":\"total($0)\",\"insertTextFormat\":2}]}
+		"{\"method\":\"textDocument/publishDiagnostics\",\"params\":{\"uri\":\"file://@/main.nm\",\"version\":2,\"diagnostics\":[{\"range\":14:2-14:3,\"message\":\"Point has no field 'Console'\",\"code\":\"field_not_found\",\"severity\":1,\"source\":\"nomen\"}]}}
+		"{\"id\":6,\"result\":null}")
+}
+
+pub func test_completion_at_the_end = (ref Tester t) {
+	const it = Workplace.make()
+	it.file("main.nm",
+		"struct Point {
+		"\tvar int x
+		"\tvar int y
+		"}
+		"
+		"pub func main = () {
+		"\tvar p = Point(2, 3)
+		"\tp.x = 4
+		"}\n")
+	edits(ref t, it,
+		"open main.nm
+		"wait 1
+		"change main.nm 7 8 \\n\\tp.
+		"completion main.nm 8 3",
+		"{\"method\":\"textDocument/publishDiagnostics\",\"params\":{\"uri\":\"file://@/main.nm\",\"version\":1,\"diagnostics\":[]}}
+		"{\"id\":5,\"result\":[{\"label\":\"x\",\"kind\":5,\"detail\":\"var int x\"},{\"label\":\"y\",\"kind\":5,\"detail\":\"var int y\"}]}
+		"{\"id\":6,\"result\":null}")
+}
+
+pub func test_completion_never_right = (ref Tester t) {
+	const it = Workplace.make()
+	it.file("main.nm",
+		"struct Point {
+		"\tvar int x
+		"\tvar int y
+		"}
+		"
+		"pub func main = () {
+		"\tvar p = Point(2, 3)
+		"\tp.x = 4
+		"\tp.
+		"}\n")
+	edits(ref t, it,
+		"open main.nm
+		"wait 1
+		"completion main.nm 8 3",
+		"{\"method\":\"textDocument/publishDiagnostics\",\"params\":{\"uri\":\"file://@/main.nm\",\"version\":1,\"diagnostics\":[{\"range\":9:0-9:1,\"message\":\"Expected a name\",\"code\":\"expected_token\",\"severity\":1,\"source\":\"nomen\"}]}}
+		"{\"id\":4,\"result\":[{\"label\":\"x\",\"kind\":5,\"detail\":\"var int x\"},{\"label\":\"y\",\"kind\":5,\"detail\":\"var int y\"}]}
+		"{\"id\":5,\"result\":null}")
+}
+
+pub func test_completion_of_cases = (ref Tester t) {
+	const it = Workplace.make()
+	it.file("main.nm",
+		"import System
+		"
+		"/** How a day went. **/
+		"enum Mood {
+		"\t/** Well. **/
+		"\tcase good
+		"\tcase bad(int why)
+		"}
+		"
+		"/** Anything that says what it is. **/
+		"trait Named {
+		"\tfunc name = (self, out string)
+		"}
+		"
+		"struct Day: Named {
+		"\tvar Mood mood = .good
+		"\tpub var int hours = 24
+		"\tfunc name = (self, out string) => \"day\"
+		"}
+		"
+		"type Count = int: self >= 1
+		"
+		"const MOST = 5
+		"
+		"func say = (Day day, Count times = 1) {
+		"\tfor i of 0..times {
+		"\t\tmatch day.mood {
+		"\t\t\tcase .good -> Console.write_line(\"\\{i} \\{day.name()}\")
+		"\t\t\tcase .bad(why) -> Console.write_line(\"\\{why}\")
+		"\t\t}
+		"\t}
+		"}
+		"
+		"pub func main = () {
+		"\tconst today = Day()
+		"\tMood.
+		"\tsay(today, MOST)
+		"\tconst hours = today.hours
+		"\tconst twice = (int n, out int) => n * hours
+		"\tConsole.write_line(\"\\{twice(2)}\")
+		"}\n")
+	edits(ref t, it,
+		"open main.nm
+		"wait 1
+		"completion main.nm 35 6",
+		"{\"method\":\"textDocument/publishDiagnostics\",\"params\":{\"uri\":\"file://@/main.nm\",\"version\":1,\"diagnostics\":[{\"range\":35:5-35:6,\"message\":\"Mood has no function 'say'\",\"code\":\"function_not_found\",\"severity\":1,\"source\":\"nomen\"}]}}
+		"{\"id\":4,\"result\":[{\"label\":\"good\",\"kind\":20,\"detail\":\"Mood.good\",\"documentation\":{\"kind\":\"markdown\",\"value\":\"Well.\"}},{\"label\":\"bad\",\"kind\":20,\"detail\":\"Mood.bad(int why)\"}]}
+		"{\"id\":5,\"result\":null}")
+}
+
+pub func test_formatting = (ref Tester t) {
+	const it = Workplace.make()
+	it.file("main.nm",
+		"import System
+		"pub func main = () {
+		"const x = 1
+		"  Console.write(\"\\{x}\")
+		"}\n")
+	edits(ref t, it,
+		"open main.nm
+		"wait 1
+		"formatting main.nm
+		"command main.nm nomen.server.forceFormat
+		"close main.nm",
+		"{\"method\":\"textDocument/publishDiagnostics\",\"params\":{\"uri\":\"file://@/main.nm\",\"version\":1,\"diagnostics\":[]}}
+		"{\"id\":4,\"result\":[{\"range\":0:0-5:0,\"newText\":\"import System\\npub func main = () {\\n\\tconst x = 1\\n\\tConsole.write(\\\"\\\\{x}\\\")\\n}\\n\"}]}
+		"{\"id\":\"nomen-1\",\"method\":\"workspace/applyEdit\",\"params\":{\"label\":\"Force format\",\"edit\":{\"changes\":{\"file://@/main.nm\":[{\"range\":0:0-5:0,\"newText\":\"import System\\npub func main = () {\\n\\tconst x = 1\\n\\tConsole.write(\\\"\\\\{x}\\\")\\n}\\n\"}]}}}}
+		"{\"id\":5,\"result\":null}
+		"{\"method\":\"textDocument/publishDiagnostics\",\"params\":{\"uri\":\"file://@/main.nm\",\"diagnostics\":[]}}
+		"{\"id\":7,\"result\":null}")
+}
+
+pub func test_no_end = (ref Tester t) {
+	const it = Workplace.make()
+	it.file("main.nm",
+		"import System
+		"
+		"pub func main = (Init init) {
+		"\tconst q = 1 +
+		"}\n")
+	edits(ref t, it,
+		"open main.nm
+		"wait 1",
+		"{\"method\":\"textDocument/publishDiagnostics\",\"params\":{\"uri\":\"file://@/main.nm\",\"version\":1,\"diagnostics\":[{\"range\":4:0-4:1,\"message\":\"Expected a value\",\"code\":\"expected_token\",\"severity\":1,\"source\":\"nomen\"}]}}
+		"{\"id\":4,\"result\":null}")
+}
+
+pub func test_no_brace = (ref Tester t) {
+	const it = Workplace.make()
+	it.file("main.nm",
+		"import System
+		"
+		"pub func main = (Init init) {
+		"\tif true {
+		"\t\tconst a = 1
+		"}\n")
+	edits(ref t, it,
+		"open main.nm
+		"wait 1",
+		"{\"method\":\"textDocument/publishDiagnostics\",\"params\":{\"uri\":\"file://@/main.nm\",\"version\":1,\"diagnostics\":[{\"range\":2:28-2:29,\"message\":\"This bracket has no match\",\"code\":\"unmatched_bracket\",\"severity\":1,\"source\":\"nomen\"}]}}
+		"{\"id\":4,\"result\":null}")
+}
+
+pub func test_broken_sibling = (ref Tester t) {
+	const it = Workplace.make()
+	it.file("main.nm",
+		"import System
+		"
+		"pub func main = (Init init) {
+		"\tConsole.write(\"hi\")
+		"}\n")
+	it.file("broken.nm",
+		"func helper = () {
+		"\tconst q = 1 +\n")
+	edits(ref t, it,
+		"open main.nm
+		"wait 1",
+		"{\"method\":\"textDocument/publishDiagnostics\",\"params\":{\"uri\":\"file://@/main.nm\",\"version\":1,\"diagnostics\":[]}}
+		"{\"id\":4,\"result\":null}")
+}
+
+pub func test_sibling_comes = (ref Tester t) {
+	const it = Workplace.make()
+	it.file("main.nm",
+		"func f = (out int) {
+		"\treturn helper()
+		"}
+		"pub func main = () {
+		"\tvar _ = f()
+		"}\n")
+	it.file("ready",
+		"func helper = (out int) {
+		"\treturn 1
+		"}\n")
+	edits(ref t, it,
+		"open main.nm
+		"wait 1
+		"shell mv ready helper.nm
+		"watched helper.nm
+		"wait 2
+		"definition main.nm 1 9
+		"hover main.nm 1 9",
+		"{\"method\":\"textDocument/publishDiagnostics\",\"params\":{\"uri\":\"file://@/main.nm\",\"version\":1,\"diagnostics\":[{\"range\":1:8-1:14,\"message\":\"Unknown name: helper\",\"code\":\"function_not_found\",\"severity\":1,\"source\":\"nomen\"}]}}
+		"{\"method\":\"textDocument/publishDiagnostics\",\"params\":{\"uri\":\"file://@/main.nm\",\"version\":1,\"diagnostics\":[]}}
+		"{\"id\":5,\"result\":{\"uri\":\"file://@/helper.nm\",\"range\":0:5-0:11}}
+		"{\"id\":6,\"result\":{\"contents\":{\"kind\":\"markdown\",\"value\":\"```nomen\\nfunc helper = (out int)\\n```\\n\"},\"range\":1:8-1:14}}
+		"{\"id\":7,\"result\":null}")
+}
+
+pub func test_imports = (ref Tester t) {
+	const it = Workplace.make()
+	it.file("main.nm",
+		"import System
+		"import things::deep
+		"
+		"pub func main = () {
+		"\tconst it = Thing(1)
+		"\tConsole.write_line(\"\\{it.size}\")
+		"}\n")
+	it.file("things/deep/thing.nm",
+		"/** What it is about. **/
+		"pub struct Thing {
+		"\tpub var int size
+		"}\n")
+	edits(ref t, it,
+		"open main.nm
+		"wait 1
+		"hover main.nm 4 13
+		"definition main.nm 4 13
+		"definition main.nm 5 27",
+		"{\"method\":\"textDocument/publishDiagnostics\",\"params\":{\"uri\":\"file://@/main.nm\",\"version\":1,\"diagnostics\":[]}}
+		"{\"id\":4,\"result\":{\"contents\":{\"kind\":\"markdown\",\"value\":\"```nomen\\npub struct Thing\\n```\\nWhat it is about.\"},\"range\":4:12-4:17}}
+		"{\"id\":5,\"result\":{\"uri\":\"file://@/things/deep/thing.nm\",\"range\":1:11-1:16}}
+		"{\"id\":6,\"result\":{\"uri\":\"file://@/things/deep/thing.nm\",\"range\":2:13-2:17}}
+		"{\"id\":7,\"result\":null}")
+}
+
+pub func test_settings = (ref Tester t) {
+	const it = Workplace.make()
+	it.file("main.nm",
+		"import System
+		"
+		"struct Point {
+		"\tvar int x
+		"\tvar int y
+		"
+		"\t/** The sum of both coordinates. */
+		"\tpub func total = (ref self, out int) {
+		"\t\treturn self.x + self.y
+		"\t}
+		"}
+		"
+		"pub func main = (Init init) {
+		"\tvar p = Point(2, 3)
+		"\tConsole.write(\"\\{p.total()}\\n\")
+		"}\n")
+	edits(ref t, it,
+		"open main.nm
+		"wait 1
+		"settings {\"diagnostics\":\"off\"}
+		"wait 2
+		"settings {\"diagnostics\":\"onType\"}
+		"wait 3",
+		"{\"method\":\"textDocument/publishDiagnostics\",\"params\":{\"uri\":\"file://@/main.nm\",\"version\":1,\"diagnostics\":[{\"range\":7:19-7:22,\"message\":\"Method receiver 'self' is never mutated — use bare 'self' instead of 'ref self'\",\"code\":\"receiver_never_mutated\",\"severity\":2,\"source\":\"nomen\"}]}}
+		"{\"method\":\"textDocument/publishDiagnostics\",\"params\":{\"uri\":\"file://@/main.nm\",\"version\":1,\"diagnostics\":[]}}
+		"{\"method\":\"textDocument/publishDiagnostics\",\"params\":{\"uri\":\"file://@/main.nm\",\"version\":1,\"diagnostics\":[{\"range\":7:19-7:22,\"message\":\"Method receiver 'self' is never mutated — use bare 'self' instead of 'ref self'\",\"code\":\"receiver_never_mutated\",\"severity\":2,\"source\":\"nomen\"}]}}
+		"{\"id\":6,\"result\":null}")
+}
+
+pub func test_a_test_file = (ref Tester t) {
+	const it = Workplace.make()
+	it.file("main.test.nm",
+		"import System
+		"import System::Test
+		"
+		"pub func test_it = (ref Tester t) {
+		"\tt.equal(half(4), 2)
+		"}\n")
+	it.file("src/half.nm", "func half = (int n, out int) => n / 2\n")
+	edits(ref t, it,
+		"open main.test.nm
+		"wait 1
+		"definition main.test.nm 4 10
+		"codeLens main.test.nm",
+		"{\"method\":\"textDocument/publishDiagnostics\",\"params\":{\"uri\":\"file://@/main.test.nm\",\"version\":1,\"diagnostics\":[]}}
+		"{\"id\":4,\"result\":{\"uri\":\"file://@/src/half.nm\",\"range\":0:5-0:9}}
+		"{\"id\":5,\"result\":[]}
+		"{\"id\":6,\"result\":null}")
+}
+
+pub func test_unknown = (ref Tester t) {
+	const it = Workplace.make()
+	it.file("main.nm",
+		"import System
+		"
+		"struct Point {
+		"\tvar int x
+		"\tvar int y
+		"
+		"\t/** The sum of both coordinates. */
+		"\tpub func total = (ref self, out int) {
+		"\t\treturn self.x + self.y
+		"\t}
+		"}
+		"
+		"pub func main = (Init init) {
+		"\tvar p = Point(2, 3)
+		"\tConsole.write(\"\\{p.total()}\\n\")
+		"}\n")
+	edits(ref t, it,
+		"rename main.nm 1 1
+		"hover main.nm 1 1
+		"open main.nm
+		"rename main.nm 1 1",
+		"{\"id\":3,\"result\":[]}
+		"{\"id\":4,\"result\":null}
+		"{\"method\":\"textDocument/publishDiagnostics\",\"params\":{\"uri\":\"file://@/main.nm\",\"version\":1,\"diagnostics\":[{\"range\":7:19-7:22,\"message\":\"Method receiver 'self' is never mutated — use bare 'self' instead of 'ref self'\",\"code\":\"receiver_never_mutated\",\"severity\":2,\"source\":\"nomen\"}]}}
+		"{\"id\":6,\"result\":[]}
+		"{\"id\":7,\"result\":null}")
+}

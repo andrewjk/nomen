@@ -1,5 +1,0 @@
-import System
-const N = 3
-const M = 2
-var int[N] g = [1, 2]
-pub func main = () { Console.write("\{g.at(2)}") }

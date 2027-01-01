@@ -1,9 +1,0 @@
-import System
-mv struct N { mv string s }
-mv struct R { mv Box<N> b
- var int k
- func show = (self, out int) => self.b.s.length
- func #init = (ref self, int n) { self.k = self.show()
- self.b = Box(N("a")) } }
-pub func main = () { const r = R(1)
- Console.write("\{r.k}") }

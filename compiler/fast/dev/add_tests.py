@@ -31,11 +31,13 @@ for part in re.split(r"^=== ", open(sys.argv[1]).read(), flags=re.M)[1:]:
     open(f"{work}/main.nm", "w").write(source)
     made = subprocess.run([nomen, "target", f"{work}/main.nm", "-o", f"{work}/out"], cwd=os.path.join(here, "build"), capture_output=True, text=True)
     said = re.sub(r"\x1b\[\d+m", "", made.stdout + made.stderr)
-    errors = re.findall(r"^Error: [^\n]*\n File: [^\n]*?:(\d+):\d+\n.*?#(\w+)$", said, flags=re.M | re.S)
+    errors = re.findall(r"^Error: [^\n]*\n File: ([^\n]*?):(\d+):\d+\n.*?#(\w+)$", said, flags=re.M | re.S)
+    # (A line in the library isn't one of the program's.)
+    errors = [("0" if at.startswith("target/") else line, code) for at, line, code in errors]
     body = [f"\npub func {name} = (ref Tester t) {{"]
     if made.returncode:
         for line, code in errors[:1]:
-            body += ["\tt.expect_error(", literal(source) + ",", f'\t\t"{code}",', f"\t\t{line},", "\t)"]
+            body += ["\tt.expect_error(", literal(source) + ",", f'\t\t"{code}",'] + ([] if line == "0" else [f"\t\t{line},"]) + ["\t)"]
         print(name, "has", errors)
     else:
         ran = subprocess.run([f"{work}/out"], capture_output=True, text=True, timeout=20)

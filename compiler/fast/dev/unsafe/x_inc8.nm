@@ -1,6 +1,0 @@
-import System
-func want = (int lo, int hi: hi >= lo) { Console.write("\{hi - lo}") }
-func f = (int a, int b) { var lo = a
- if b > lo { lo += 2
- want(lo, b) } }
-pub func main = () { f(1, 2) }

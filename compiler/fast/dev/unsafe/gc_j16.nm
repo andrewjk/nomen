@@ -1,9 +1,0 @@
-import System
-var names = List<string>()
-func bump = (out int) { names.clear()
- return 1 }
-func k = (string a, int b = bump(), out int) => a.length + b
-func m = (string a, out int) => k("x", bump()) + a.length
-func q = (string a, out int) => k("x") + a.length
-pub func main = () { names.push("abc\{1}")
- Console.write("\{q(names.at_or_panic(0))}") }

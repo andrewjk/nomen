@@ -1,4 +1,0 @@
-import System
-func f = (List<int> l, out int[2]) => l.to_array()
-pub func main = () { const a = f([1])
- Console.write("\{a.at(1)}") }

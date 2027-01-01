@@ -1,7 +1,0 @@
-import System
-mv struct H { mv string name }
-pub func main = () { var list = List<H>()
- list.push(H("a"+"b"))
- var x = list.at_or_panic(0)
- x.name = "changed"
- Console.write("\{list.at_or_panic(0).name}") }

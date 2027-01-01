@@ -1,0 +1,15 @@
+import System
+import System::Test
+
+mv struct P { var int x
+	mv string name
+	var int z }
+var g = P(1, "a\{1}", 3)
+func f = (string s, out int) { g.x = 5
+	return s.length }
+func program = () { Console.write("\{f(g.name)}") }
+
+pub func test_s4 = (ref Tester t) {
+	program()
+	t.expect_output("2")
+}

@@ -1,5 +1,0 @@
-import System
-const jobs = Locked(0)
-func work = () { with(jobs) (ref n) { n += 1 } }
-pub func main = () { with(jobs) (ref n) { async { Coroutine(work()).start() }
- n += 1 } }

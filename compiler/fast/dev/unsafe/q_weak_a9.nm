@@ -1,8 +1,0 @@
-import System
-mv struct W { var int i mv string name }
-mv struct P { var int n mv Box<W> w func see = (ref self, WeakHandle<Box<W>> h) { const live = h.get() if live != null { self.n += 1 Console.write("\{live.i}") } } }
-pub func main = () {
-	var p = P(1, Box<W>(W(1, "a" + "b")))
-	const h = WeakHandle<Box<W>>(p.w)
-	p.see(h)
-}

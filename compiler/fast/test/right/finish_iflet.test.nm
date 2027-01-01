@@ -1,0 +1,23 @@
+import System
+import System::Test
+
+mv struct Tx {
+	mv string name
+	final func commit = (self) { Console.write("c\{self.name} ") }
+	final func rollback = (self) { Console.write("r\{self.name} ") }
+	func peek = (self, out int) => self.name.length
+}
+func begin = (int n, out Tx) => Tx("t\{n}")
+func may = (int n, out UnitResult<string>) { if n > 3 { return .fail("no".copy()) }
+	return .ok }
+func program = () { const n = 3
+	const t = if n > 2 -> begin(1) else -> begin(2)
+	t.commit()
+	const u = if n > 2 { let begin(1) } else { const z = begin(2)
+		let z }
+	u.commit() }
+
+pub func test_finish_iflet = (ref Tester t) {
+	program()
+	t.expect_output("ct1 ct1 ")
+}

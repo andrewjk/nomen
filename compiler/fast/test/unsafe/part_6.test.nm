@@ -1,0 +1,2553 @@
+import System
+import System::Test
+
+pub func test_q_weak_x4 = (ref Tester t) {
+	t.expect_error(
+		"import System
+		"
+		"mv struct W { var int id mv string name }
+		"pub func main = () {
+		"	var h = WeakHandle<Box<W>>(Box<W>(W(1, \"a\" + \"b\")))
+		"	const live = h.get()
+		"	if live != null { Console.write(live.name) }
+		"}",
+		"weakhandle_tracks_object",
+		5,
+	)
+}
+
+pub func test_q_weak_x6 = (ref Tester t) {
+	t.expect_error(
+		"import System
+		"
+		"mv struct W { var int id mv string name }
+		"var keep = Box<W>(W(1, \"a\" + \"b\"))
+		"func swap_it = () { keep = Box<W>(W(2, \"c\" + \"d\")) }
+		"pub func main = () {
+		"	const h = WeakHandle<Box<W>>(keep)
+		"	const live = h.get()
+		"	if live != null { swap_it() Console.write(live.name) }
+		"}",
+		"borrow_invalidated_mutation",
+		9,
+	)
+}
+
+pub func test_q_weak_x7 = (ref Tester t) {
+	t.expect_error(
+		"import System
+		"
+		"mv struct W { var int id mv string name }
+		"pub func main = () {
+		"	var c = Box<W>(W(1, \"a\" + \"b\"))
+		"	const h = WeakHandle<Box<W>>(c)
+		"	const live = h.get()
+		"	if live != null { live.name = \"q\" + \"r\" }
+		"}",
+		"cannot_mutate_field",
+		8,
+	)
+}
+
+pub func test_q_weak_x9 = (ref Tester t) {
+	t.expect_error(
+		"import System
+		"
+		"mv struct W { var int id mv string name }
+		"mv struct K { mv func (out int) f }
+		"pub func main = () {
+		"	var c = Box<W>(W(1, \"a\" + \"b\"))
+		"	const h = WeakHandle<Box<W>>(c)
+		"	const live = h.get()
+		"	if live != null { const k = K(() => live.id) c = Box<W>(W(2, \"a\" + \"b\")) Console.write(\"\\{k.f()}\") }
+		"}",
+		"cannot_copy_owning_value",
+		9,
+	)
+}
+
+pub func test_q_weak_y4 = (ref Tester t) {
+	t.expect_error(
+		"import System
+		"
+		"mv struct W { var int id mv string name }
+		"func see = (WeakHandle<Box<W>> h, out Box<W>) {
+		"	const live = h.get()
+		"	if live == null { return Box<W>(W(9, \"n\" + \"n\")) }
+		"	return live
+		"}
+		"pub func main = () {
+		"	var c = Box<W>(W(1, \"a\" + \"b\"))
+		"	const r = see(WeakHandle<Box<W>>(c))
+		"	Console.write(r.name)
+		"}",
+		"cannot_copy_owning_value",
+		7,
+	)
+}
+
+pub func test_r_divf3 = (ref Tester t) {
+	t.expect_error(
+		"import System
+		"
+		"struct R { var int n: n != 0
+		" var int m }
+		"func f = (ref R r, int k, out int) { r.n = k
+		" return 4 / r.n }
+		"pub func main = () { var r = R(2, 1)
+		" Console.write(\"\\{f(ref r, 9)}\") }",
+		"constraint_not_verified",
+		5,
+	)
+}
+
+pub func test_r_nullc10 = (ref Tester t) {
+	t.expect_error(
+		"import System
+		"
+		"struct P { var int? a: a > 0 = 0 - 5 }
+		"pub func main = () { var p = P()
+		" Console.write(\"\\{p.a ?? 1}\") }",
+		"constraint_not_satisfied",
+		4,
+	)
+}
+
+pub func test_r_nullc2 = (ref Tester t) {
+	t.expect_error(
+		"import System
+		"
+		"pub func main = () { var int? x: x > 5 = null
+		" x = 3
+		" Console.write(\"\\{x ?? 1}\") }",
+		"constraint_not_satisfied",
+		4,
+	)
+}
+
+pub func test_r_nullc4 = (ref Tester t) {
+	t.expect_error(
+		"import System
+		"
+		"pub func main = () { var int? x: x > 5 = 9
+		" x = null
+		" if x != null { Console.write(\"\\{x}\") }
+		" x = 2 }",
+		"constraint_not_satisfied",
+		6,
+	)
+}
+
+pub func test_r_nullc7 = (ref Tester t) {
+	t.expect_error(
+		"import System
+		"
+		"struct P { var int? a: a > 0 = null }
+		"pub func main = () { var p = P()
+		" p.a = 0
+		" Console.write(\"\\{p.a ?? 1}\") }",
+		"constraint_not_satisfied",
+		5,
+	)
+}
+
+pub func test_r_nullc8 = (ref Tester t) {
+	t.expect_error(
+		"import System
+		"
+		"struct P { var int? a: a > 0 = null }
+		"pub func main = () { var p = P()
+		" for i of 0..3 { p.a = if i == 1 -> 0 else -> null }
+		" Console.write(\"\\{p.a ?? 1}\") }",
+		"constraint_not_verified",
+		5,
+	)
+}
+
+pub func test_r_setup4 = (ref Tester t) {
+	t.expect_error(
+		"import System
+		"
+		"struct R { var int lo: lo >= 0
+		" var int hi: hi >= lo
+		" func reset = (ref self) { self.lo = 2 }
+		" func #init = (ref self, int n) { self.hi = 0
+		" self.reset() } }
+		"pub func main = () { const r = R(3)
+		" Console.write(\"\\{r.hi}\") }",
+		"constraint_not_verified",
+		7,
+	)
+}
+
+pub func test_r_setupbad1 = (ref Tester t) {
+	t.expect_error(
+		"import System
+		"
+		"struct R { var int lo
+		" var int hi: hi >= lo && hi <= 5
+		" func finish = (ref self) { self.hi = 5 }
+		" func #init = (ref self, int n) { self.lo = n
+		" self.finish() } }
+		"pub func main = () { const r = R(100)
+		" Console.write(\"\\{r.lo} \\{r.hi}\") }",
+		"constraint_not_verified",
+		7,
+	)
+}
+
+pub func test_r_setupbad2 = (ref Tester t) {
+	t.expect_error(
+		"import System
+		"
+		"struct R { var int lo: lo >= 0
+		" var int hi: hi >= lo
+		" func half = (ref self) { self.lo = 0 }
+		" func #init = (ref self, int n) { self.half()
+		" self.hi = n } }
+		"pub func main = () { const r = R(-100)
+		" Console.write(\"\\{r.lo} \\{r.hi}\") }",
+		"constraint_not_verified",
+		6,
+	)
+}
+
+pub func test_r_splitv2 = (ref Tester t) {
+	t.expect_error(
+		"import System
+		"
+		"struct Split { var view string rest
+		" func next = (ref self, out view string) => self.rest.slice(0, 0) }
+		"pub func main = () { var view string last = \"\"
+		" if true { var csv = \"ann\\{3}\"
+		" var f = Split(csv)
+		" last = f.next() }
+		" Console.write(\"\\{last}\") }",
+		"borrow_invalidated_mutation",
+		9,
+	)
+}
+
+pub func test_r_splitv3 = (ref Tester t) {
+	t.expect_error(
+		"import System
+		"
+		"struct Split { var view string rest
+		" func next = (ref self, out view string) => self.rest.slice(0, 0) }
+		"pub func main = () { var csv = \"ann\\{3}\"
+		" var f = Split(csv)
+		" const last = f.next()
+		" csv = \"b\\{1}\"
+		" Console.write(\"\\{last}\") }",
+		"view_binding_needs_view",
+		7,
+	)
+}
+
+pub func test_r_splitv4 = (ref Tester t) {
+	t.expect_error(
+		"import System
+		"
+		"struct Split { var view string rest
+		" func next = (ref self, out view string) => self.rest }
+		"func g = (Split s, out view string) { var t = s
+		" return t.next() }
+		"pub func main = () { var csv = \"ann\\{3}\"
+		" const last = g(Split(csv))
+		" csv = \"b\\{1}\"
+		" Console.write(\"\\{last}\") }",
+		"view_binding_needs_view",
+		8,
+	)
+}
+
+pub func test_r_splitv5 = (ref Tester t) {
+	t.expect_error(
+		"import System
+		"
+		"struct Split { var view string rest
+		" func next = (ref self, out view string) => self.rest }
+		"pub func main = () { var view string last = \"\"
+		" var f = Split(\"a\")
+		" if true { var csv = \"ann\\{3}\"
+		" f.rest = csv
+		" last = f.next()
+		" f = Split(\"b\") }
+		" Console.write(\"\\{last}\") }",
+		"borrow_invalidated_mutation",
+		11,
+	)
+}
+
+pub func test_r_viewt2 = (ref Tester t) {
+	t.expect_error(
+		"import System
+		"
+		"mv struct N { mv string tag }
+		"pub func main = () { var n = N(\"abc\")
+		" view string t = n.tag
+		" n.tag = \"x\\{1}\"
+		" Console.write(t) }",
+		"borrow_invalidated_mutation",
+		7,
+	)
+}
+
+pub func test_ref_out_method = (ref Tester t) {
+	t.expect_error(
+		"import System
+		"
+		"mv struct Item {
+		"	mv string name
+		"	var int n = 0
+		"	func shown = (self, out view string) {
+		"		return self.name.slice(0, self.name.length)
+		"	}
+		"	func rename = (ref self, string to) {
+		"		self.name = \"\\{to}!\"
+		"	}
+		"}
+		"mv struct Bag {
+		"	mv items = List<Item>()
+		"	mv Box<Item>? top = null
+		"	mv string label = \"\"
+		"	func first = (ref self: self.items.length > 0, ref out Item) {
+		"		return self.items.at(0)
+		"	}
+		"}
+		"func make = (int n, out Item) {
+		"	return Item(\"item \\{n}\")
+		"}
+		"func bag = (out Bag) {
+		"	var b = Bag()
+		"	b.items.push(make(1))
+		"	b.items.push(make(2))
+		"	return b
+		"}
+		"pub func main = () {
+		"	var b = bag()
+		"	if b.items.length == 0 {
+		"		return
+		"	}
+		"	ref x = b.first()
+		"	b.items.clear()
+		"	Console.write_line(x.name)
+		"}",
+		"borrow_invalidated_mutation",
+		37,
+	)
+}
+
+pub func test_ref_then_push = (ref Tester t) {
+	t.expect_error(
+		"import System
+		"
+		"mv struct Item {
+		"	mv string name
+		"	var int n = 0
+		"	func shown = (self, out view string) {
+		"		return self.name.slice(0, self.name.length)
+		"	}
+		"	func rename = (ref self, string to) {
+		"		self.name = \"\\{to}!\"
+		"	}
+		"}
+		"mv struct Bag {
+		"	mv items = List<Item>()
+		"	mv Box<Item>? top = null
+		"	mv string label = \"\"
+		"	func first = (ref self: self.items.length > 0, ref out Item) {
+		"		return self.items.at(0)
+		"	}
+		"}
+		"func make = (int n, out Item) {
+		"	return Item(\"item \\{n}\")
+		"}
+		"func bag = (out Bag) {
+		"	var b = Bag()
+		"	b.items.push(make(1))
+		"	b.items.push(make(2))
+		"	return b
+		"}
+		"pub func main = () {
+		"	var b = bag()
+		"	if b.items.length > 0 {
+		"		ref x = b.items.at(0)
+		"		b.items.push(make(3))
+		"		Console.write_line(x.name)
+		"	}
+		"}",
+		"borrow_invalidated_mutation",
+		35,
+	)
+}
+
+pub func test_return_local_view = (ref Tester t) {
+	t.expect_error(
+		"import System
+		"
+		"mv struct Item {
+		"	mv string name
+		"	var int n = 0
+		"	func shown = (self, out view string) {
+		"		return self.name.slice(0, self.name.length)
+		"	}
+		"	func rename = (ref self, string to) {
+		"		self.name = \"\\{to}!\"
+		"	}
+		"}
+		"mv struct Bag {
+		"	mv items = List<Item>()
+		"	mv Box<Item>? top = null
+		"	mv string label = \"\"
+		"	func first = (ref self: self.items.length > 0, ref out Item) {
+		"		return self.items.at(0)
+		"	}
+		"}
+		"func make = (int n, out Item) {
+		"	return Item(\"item \\{n}\")
+		"}
+		"func bag = (out Bag) {
+		"	var b = Bag()
+		"	b.items.push(make(1))
+		"	b.items.push(make(2))
+		"	return b
+		"}
+		"func bad = (out view string) {
+		"	const s = \"abc\".copy()
+		"	return s.slice(0, 2)
+		"}
+		"pub func main = () {
+		"	view v = bad()
+		"	Console.write_line(\"\\{v}\")
+		"}",
+		"cannot_return_view",
+		32,
+	)
+}
+
+pub func test_sort_during = (ref Tester t) {
+	t.expect_error(
+		"import System
+		"
+		"mv struct Item {
+		"	mv string name
+		"	var int n = 0
+		"	func shown = (self, out view string) {
+		"		return self.name.slice(0, self.name.length)
+		"	}
+		"	func rename = (ref self, string to) {
+		"		self.name = \"\\{to}!\"
+		"	}
+		"}
+		"mv struct Bag {
+		"	mv items = List<Item>()
+		"	mv Box<Item>? top = null
+		"	mv string label = \"\"
+		"	func first = (ref self: self.items.length > 0, ref out Item) {
+		"		return self.items.at(0)
+		"	}
+		"}
+		"func make = (int n, out Item) {
+		"	return Item(\"item \\{n}\")
+		"}
+		"func bag = (out Bag) {
+		"	var b = Bag()
+		"	b.items.push(make(1))
+		"	b.items.push(make(2))
+		"	return b
+		"}
+		"pub func main = () {
+		"	var b = bag()
+		"	b.items.sort_by(func (x, y) {
+		"		b.items.clear()
+		"		return x.n < y.n
+		"	})
+		"}",
+		"closure_change_lost",
+		33,
+	)
+}
+
+pub func test_swap_items = (ref Tester t) {
+	t.expect_error(
+		"import System
+		"
+		"mv struct Item {
+		"	mv string name
+		"	var int n = 0
+		"	func shown = (self, out view string) {
+		"		return self.name.slice(0, self.name.length)
+		"	}
+		"	func rename = (ref self, string to) {
+		"		self.name = \"\\{to}!\"
+		"	}
+		"}
+		"mv struct Bag {
+		"	mv items = List<Item>()
+		"	mv Box<Item>? top = null
+		"	mv string label = \"\"
+		"	func first = (ref self: self.items.length > 0, ref out Item) {
+		"		return self.items.at(0)
+		"	}
+		"}
+		"func make = (int n, out Item) {
+		"	return Item(\"item \\{n}\")
+		"}
+		"func bag = (out Bag) {
+		"	var b = Bag()
+		"	b.items.push(make(1))
+		"	b.items.push(make(2))
+		"	return b
+		"}
+		"pub func main = () {
+		"	var b = bag()
+		"	if b.items.length > 1 {
+		"		ref x = b.items.at(0)
+		"		b.items.set(0, make(8))
+		"		Console.write_line(x.name)
+		"	}
+		"}",
+		"borrow_invalidated_mutation",
+		35,
+	)
+}
+
+pub func test_swap_lent = (ref Tester t) {
+	t.expect_error(
+		"import System
+		"
+		"mv struct Info { mv markup = \"\" }
+		"func steal = (ref List<Info> list, Info p) {
+		"	const Info slot = mv p swap Info()
+		"	list.push(mv slot)
+		"}
+		"pub func main = () {
+		"	var list = List<Info>()
+		"	var a = Info()
+		"	a.markup = \"x\".to_string()
+		"	steal(ref list, a)
+		"	Console.write_line(\"'\\{a.markup}'\")
+		"}",
+		"cannot_mutate_field",
+		5,
+	)
+}
+
+pub func test_swap_two = (ref Tester t) {
+	t.expect_error(
+		"import System
+		"
+		"mv struct Item {
+		"	mv string name
+		"	var int n = 0
+		"	func shown = (self, out view string) {
+		"		return self.name.slice(0, self.name.length)
+		"	}
+		"	func rename = (ref self, string to) {
+		"		self.name = \"\\{to}!\"
+		"	}
+		"}
+		"mv struct Bag {
+		"	mv items = List<Item>()
+		"	mv Box<Item>? top = null
+		"	mv string label = \"\"
+		"	func first = (ref self: self.items.length > 0, ref out Item) {
+		"		return self.items.at(0)
+		"	}
+		"}
+		"func make = (int n, out Item) {
+		"	return Item(\"item \\{n}\")
+		"}
+		"func bag = (out Bag) {
+		"	var b = Bag()
+		"	b.items.push(make(1))
+		"	b.items.push(make(2))
+		"	return b
+		"}
+		"pub func main = () {
+		"	var a = make(1)
+		"	var b = make(2)
+		"	ref r = a
+		"	a = mv b
+		"	Console.write_line(\"\\{r.name} \\{b.name}\")
+		"}",
+		"borrow_invalidated_mutation",
+		35,
+	)
+}
+
+pub func test_task_of_other_type = (ref Tester t) {
+	t.expect_error(
+		"import System
+		"
+		"func run<T> = (mv Coroutine<T> c, out T ! Cancelled) {
+		"	async {
+		"		var t = c.start()
+		"		return t.result()!
+		"	}
+		"}
+		"
+		"func ident<T> = (T v, out T) => v
+		"
+		"func work = (int v, out int) => v * 2
+		"
+		"pub func main = () {
+		"	const s = run<string>(Coroutine(work(5))) !! \"\"
+		"	const a = ident<int, int>(3)
+		"}",
+		"type_mismatch",
+		15,
+	)
+}
+
+pub func test_thread_data_race = (ref Tester t) {
+	t.expect_error(
+		"import System
+		"
+		"mv struct Item {
+		"	mv string name
+		"	var int n = 0
+		"	func shown = (self, out view string) {
+		"		return self.name.slice(0, self.name.length)
+		"	}
+		"	func rename = (ref self, string to) {
+		"		self.name = \"\\{to}!\"
+		"	}
+		"}
+		"mv struct Bag {
+		"	mv items = List<Item>()
+		"	mv Box<Item>? top = null
+		"	mv string label = \"\"
+		"	func first = (ref self: self.items.length > 0, ref out Item) {
+		"		return self.items.at(0)
+		"	}
+		"}
+		"func make = (int n, out Item) {
+		"	return Item(\"item \\{n}\")
+		"}
+		"func bag = (out Bag) {
+		"	var b = Bag()
+		"	b.items.push(make(1))
+		"	b.items.push(make(2))
+		"	return b
+		"}
+		"func work = (ref Item i) {
+		"	i.rename(\"x\")
+		"}
+		"pub func main = () {
+		"	var i = make(1)
+		"	async {
+		"		Thread(work(ref i)).start()
+		"		Console.write_line(i.name)
+		"	}
+		"}",
+		"borrowed_until_async",
+		37,
+	)
+}
+
+pub func test_thread_two_refs = (ref Tester t) {
+	t.expect_error(
+		"import System
+		"
+		"mv struct Item {
+		"	mv string name
+		"	var int n = 0
+		"	func shown = (self, out view string) {
+		"		return self.name.slice(0, self.name.length)
+		"	}
+		"	func rename = (ref self, string to) {
+		"		self.name = \"\\{to}!\"
+		"	}
+		"}
+		"mv struct Bag {
+		"	mv items = List<Item>()
+		"	mv Box<Item>? top = null
+		"	mv string label = \"\"
+		"	func first = (ref self: self.items.length > 0, ref out Item) {
+		"		return self.items.at(0)
+		"	}
+		"}
+		"func make = (int n, out Item) {
+		"	return Item(\"item \\{n}\")
+		"}
+		"func bag = (out Bag) {
+		"	var b = Bag()
+		"	b.items.push(make(1))
+		"	b.items.push(make(2))
+		"	return b
+		"}
+		"func work = (ref Item i) {
+		"	i.rename(\"x\")
+		"}
+		"pub func main = () {
+		"	var i = make(1)
+		"	async {
+		"		Thread(work(ref i)).start()
+		"		Thread(work(ref i)).start()
+		"	}
+		"}",
+		"borrowed_until_async",
+		37,
+	)
+}
+
+pub func test_try_move = (ref Tester t) {
+	t.expect_error(
+		"import System
+		"
+		"mv struct Item {
+		"	mv string name
+		"	var int n = 0
+		"	func shown = (self, out view string) {
+		"		return self.name.slice(0, self.name.length)
+		"	}
+		"	func rename = (ref self, string to) {
+		"		self.name = \"\\{to}!\"
+		"	}
+		"}
+		"mv struct Bag {
+		"	mv items = List<Item>()
+		"	mv Box<Item>? top = null
+		"	mv string label = \"\"
+		"	func first = (ref self: self.items.length > 0, ref out Item) {
+		"		return self.items.at(0)
+		"	}
+		"}
+		"func make = (int n, out Item) {
+		"	return Item(\"item \\{n}\")
+		"}
+		"func bag = (out Bag) {
+		"	var b = Bag()
+		"	b.items.push(make(1))
+		"	b.items.push(make(2))
+		"	return b
+		"}
+		"func eat = (mv Item b, out int ! Problem) {
+		"	return b.n
+		"}
+		"enum Problem : Error {
+		"	case bad
+		"}
+		"pub func main = () {
+		"	var a = make(1)
+		"	const r = eat(mv a) !! 0
+		"	Console.write_line(\"\\{a.name} \\{r}\")
+		"}",
+		"requires_error_enum",
+		30,
+	)
+}
+
+pub func test_tuple_short = (ref Tester t) {
+	t.expect_error(
+		"import System
+		"
+		"pub func main = () {
+		"	var [int, string] things = [42]
+		"	const [a, b] = things
+		"	Console.write_line(\"\\{a} \\{b}\")
+		"}",
+		"type_mismatch",
+		4,
+	)
+}
+
+pub func test_v_atset = (ref Tester t) {
+	t.expect_error(
+		"import System
+		"
+		"struct Line { var view string text
+		" var n = 0 }
+		"mv struct S { mv string s }
+		"func mk = (int n, out string) => \"text\\{n}\"
+		"func show = (Line l) { Console.write(\"\\{l.text}\") }
+		"func showt = (view string l) { Console.write(\"\\{l}\") }
+		"pub func main = () { var ls = [Line(\"a\")]
+		" if true { const s = mk(1)
+		" ls.at(0).text = s }
+		" Console.write(\"\\{ls.at(0).text}\") }",
+		"borrow_invalidated_mutation",
+		12,
+	)
+}
+
+pub func test_v_box = (ref Tester t) {
+	t.expect_error(
+		"import System
+		"
+		"struct Cur { var view string text
+		" func reset = (ref self, view string text) { self.text = text }
+		" func from = (ref self, Cur o) { self.text = o.text } }
+		"struct Line { var view string text
+		" var n = 0 }
+		"mv struct S { mv string s }
+		"func set_it = (ref Line l, view string t) { l.text = t }
+		"func pass = (Line l, out Line) => l
+		"func wrap = (view string t, out Line) => Line(t)
+		"func two = (view string t, out Line[]) => [Line(t), Line(t)]
+		"func opt = (view string t, out Line?) => Line(t)
+		"func tup = (view string t, out [Line, int]) => [Line(t), 1]
+		"func mk = (int n, out string) => \"text\\{n}\"
+		"
+		"pub func main = () { var b = Box<Line>(Line(\"a\"))
+		" if true { const s = mk(1)
+		" b.text = s }
+		" Console.write(\"\\{b.text}\") }",
+		"borrow_invalidated_mutation",
+		20,
+	)
+}
+
+pub func test_v_boxf = (ref Tester t) {
+	t.expect_error(
+		"import System
+		"
+		"struct Cur { var view string text
+		" func reset = (ref self, view string text) { self.text = text }
+		" func from = (ref self, Cur o) { self.text = o.text } }
+		"struct Line { var view string text
+		" var n = 0 }
+		"mv struct S { mv string s }
+		"func set_it = (ref Line l, view string t) { l.text = t }
+		"func pass = (Line l, out Line) => l
+		"func wrap = (view string t, out Line) => Line(t)
+		"func two = (view string t, out Line[]) => [Line(t), Line(t)]
+		"func opt = (view string t, out Line?) => Line(t)
+		"func tup = (view string t, out [Line, int]) => [Line(t), 1]
+		"func mk = (int n, out string) => \"text\\{n}\"
+		"
+		"pub func main = () { var b = Box<Line>(Line(\"a\"))
+		" if true { const s = mk(1)
+		" set_it(ref b, s) }
+		" Console.write(\"\\{b.text}\") }",
+		"borrow_invalidated_mutation",
+		20,
+	)
+}
+
+pub func test_v_capture = (ref Tester t) {
+	t.expect_error(
+		"import System
+		"
+		"struct Cur { var view string text
+		" func reset = (ref self, view string text) { self.text = text }
+		" func from = (ref self, Cur o) { self.text = o.text } }
+		"struct Line { var view string text
+		" var n = 0 }
+		"mv struct S { mv string s }
+		"func set_it = (ref Line l, view string t) { l.text = t }
+		"func pass = (Line l, out Line) => l
+		"func wrap = (view string t, out Line) => Line(t)
+		"func two = (view string t, out Line[]) => [Line(t), Line(t)]
+		"func opt = (view string t, out Line?) => Line(t)
+		"func tup = (view string t, out [Line, int]) => [Line(t), 1]
+		"func mk = (int n, out string) => \"text\\{n}\"
+		"
+		"pub func main = () { var func () f = () => Console.write(\"x\")
+		" if true { const s = mk(1)
+		" const l = Line(s)
+		" f = () => Console.write(\"\\{l.text}\") }
+		" f() }",
+		"cannot_capture_closure",
+		20,
+	)
+}
+
+pub func test_v_capview = (ref Tester t) {
+	t.expect_error(
+		"import System
+		"
+		"func mk = (int n, out string) => \"text\\{n}\"
+		"func showt = (view string l) { Console.write(\"\\{l}\") }
+		"pub func main = () { var func () f = () => Console.write(\"x\")
+		" if true { const s = mk(1)
+		" if s.length > 2 { view t = s.slice(0, 2)
+		" f = () => Console.write(\"\\{t}\") } }
+		" f() }",
+		"cannot_capture_closure",
+		8,
+	)
+}
+
+pub func test_v_capview2 = (ref Tester t) {
+	t.expect_error(
+		"import System
+		"
+		"func mk = (int n, out string) => \"text\\{n}\"
+		"func showt = (view string l) { Console.write(\"\\{l}\") }
+		"pub func main = () { var func () f = () => Console.write(\"x\")
+		" if true { const s = [mk(1), mk(2)]
+		" view t = s.slice(0, 2)
+		" f = () => Console.write(\"\\{t.at(0)}\") }
+		" f() }",
+		"cannot_capture_closure",
+		8,
+	)
+}
+
+pub func test_v_chan = (ref Tester t) {
+	t.expect_error(
+		"import System
+		"
+		"struct Line { var view string text
+		" var n = 0 }
+		"mv struct S { mv string s }
+		"func mk = (int n, out string) => \"text\\{n}\"
+		"pub func main = () { const c = Channel<Line>()
+		" if true { const s = mk(1)
+		" c.send(Line(s)) }
+		" Console.write(\"\\{(c.receive() !! Line(\"z\")).text}\") }",
+		"borrow_escapes_scope_use",
+		9,
+	)
+}
+
+pub func test_v_closureret = (ref Tester t) {
+	t.expect_error(
+		"import System
+		"
+		"struct Line { var view string text
+		" var n = 0 }
+		"mv struct S { mv string s }
+		"func mk = (int n, out string) => \"text\\{n}\"
+		"func bad3 = (out func ()) { const s = mk(1)
+		" const l = Line(s)
+		" return () => Console.write(\"\\{l.text}\") }
+		"pub func main = () { const f = bad3()
+		" f() }",
+		"cannot_capture_closure",
+		9,
+	)
+}
+
+pub func test_v_elem = (ref Tester t) {
+	t.expect_error(
+		"import System
+		"
+		"struct Cur { var view string text
+		" func reset = (ref self, view string text) { self.text = text }
+		" func from = (ref self, Cur o) { self.text = o.text } }
+		"struct Line { var view string text
+		" var n = 0 }
+		"mv struct S { mv string s }
+		"func set_it = (ref Line l, view string t) { l.text = t }
+		"func pass = (Line l, out Line) => l
+		"func wrap = (view string t, out Line) => Line(t)
+		"func two = (view string t, out Line[]) => [Line(t), Line(t)]
+		"func opt = (view string t, out Line?) => Line(t)
+		"func tup = (view string t, out [Line, int]) => [Line(t), 1]
+		"func mk = (int n, out string) => \"text\\{n}\"
+		"
+		"pub func main = () { var xs = List<string>()
+		" xs.push(mk(1))
+		" const l = Line(xs.at(0))
+		" xs.clear()
+		" Console.write(\"\\{l.text}\") }",
+		"borrow_invalidated_mutation",
+		21,
+	)
+}
+
+pub func test_v_elem2 = (ref Tester t) {
+	t.expect_error(
+		"import System
+		"
+		"struct Cur { var view string text
+		" func reset = (ref self, view string text) { self.text = text }
+		" func from = (ref self, Cur o) { self.text = o.text } }
+		"struct Line { var view string text
+		" var n = 0 }
+		"mv struct S { mv string s }
+		"func set_it = (ref Line l, view string t) { l.text = t }
+		"func pass = (Line l, out Line) => l
+		"func wrap = (view string t, out Line) => Line(t)
+		"func two = (view string t, out Line[]) => [Line(t), Line(t)]
+		"func opt = (view string t, out Line?) => Line(t)
+		"func tup = (view string t, out [Line, int]) => [Line(t), 1]
+		"func mk = (int n, out string) => \"text\\{n}\"
+		"
+		"pub func main = () { var xs = [Line(\"a\"), Line(\"b\")]
+		" if true { const s = mk(1)
+		" xs.set(0, Line(s)) }
+		" Console.write(\"\\{xs.at(0).text}\") }",
+		"borrow_invalidated_mutation",
+		20,
+	)
+}
+
+pub func test_v_enum = (ref Tester t) {
+	t.expect_error(
+		"import System
+		"
+		"struct Line { var view string text
+		" var n = 0 }
+		"mv struct S { mv string s }
+		"func mk = (int n, out string) => \"text\\{n}\"
+		"enum E { case some(view string t)
+		" case none }
+		"pub func main = () { var E e = .none
+		" if true { const s = mk(1)
+		" e = .some(s) }
+		" match e { case .some(t) -> Console.write(\"\\{t}\")
+		" case .none -> Console.write(\"n\") } }",
+		"borrow_invalidated_mutation",
+		12,
+	)
+}
+
+pub func test_v_field = (ref Tester t) {
+	t.expect_error(
+		"import System
+		"
+		"struct Cur { var view string text
+		" func reset = (ref self, view string text) { self.text = text }
+		" func from = (ref self, Cur o) { self.text = o.text } }
+		"struct Line { var view string text
+		" var n = 0 }
+		"mv struct S { mv string s }
+		"func set_it = (ref Line l, view string t) { l.text = t }
+		"func pass = (Line l, out Line) => l
+		"func wrap = (view string t, out Line) => Line(t)
+		"func two = (view string t, out Line[]) => [Line(t), Line(t)]
+		"func opt = (view string t, out Line?) => Line(t)
+		"func tup = (view string t, out [Line, int]) => [Line(t), 1]
+		"func mk = (int n, out string) => \"text\\{n}\"
+		"
+		"pub func main = () { var a = S(mk(1))
+		" const l = Line(a.s)
+		" a.s = mk(2)
+		" Console.write(\"\\{l.text}\") }",
+		"borrow_invalidated_mutation",
+		20,
+	)
+}
+
+pub func test_v_fieldref = (ref Tester t) {
+	t.expect_error(
+		"import System
+		"
+		"struct Cur { var view string text
+		" func reset = (ref self, view string text) { self.text = text }
+		" func from = (ref self, Cur o) { self.text = o.text } }
+		"struct Line { var view string text
+		" var n = 0 }
+		"mv struct S { mv string s }
+		"func set_it = (ref Line l, view string t) { l.text = t }
+		"func pass = (Line l, out Line) => l
+		"func wrap = (view string t, out Line) => Line(t)
+		"func two = (view string t, out Line[]) => [Line(t), Line(t)]
+		"func opt = (view string t, out Line?) => Line(t)
+		"func tup = (view string t, out [Line, int]) => [Line(t), 1]
+		"func mk = (int n, out string) => \"text\\{n}\"
+		"
+		"pub func main = () { var l = Line(\"a\")
+		" if true { const s = mk(1)
+		" ref r = l
+		" r.text = s }
+		" Console.write(\"\\{l.text}\") }",
+		"borrow_invalidated_mutation",
+		21,
+	)
+}
+
+pub func test_v_fieldref2 = (ref Tester t) {
+	t.expect_error(
+		"import System
+		"
+		"struct Cur { var view string text
+		" func reset = (ref self, view string text) { self.text = text }
+		" func from = (ref self, Cur o) { self.text = o.text } }
+		"struct Line { var view string text
+		" var n = 0 }
+		"mv struct S { mv string s }
+		"func set_it = (ref Line l, view string t) { l.text = t }
+		"func pass = (Line l, out Line) => l
+		"func wrap = (view string t, out Line) => Line(t)
+		"func two = (view string t, out Line[]) => [Line(t), Line(t)]
+		"func opt = (view string t, out Line?) => Line(t)
+		"func tup = (view string t, out [Line, int]) => [Line(t), 1]
+		"func mk = (int n, out string) => \"text\\{n}\"
+		"
+		"pub func main = () { var l = Line(\"a\")
+		" if true { const s = mk(1)
+		" ref r = l.text
+		" r = s }
+		" Console.write(\"\\{l.text}\") }",
+		"borrow_invalidated_mutation",
+		21,
+	)
+}
+
+pub func test_v_forref = (ref Tester t) {
+	t.expect_error(
+		"import System
+		"
+		"struct Line { var view string text
+		" var n = 0 }
+		"mv struct S { mv string s }
+		"func mk = (int n, out string) => \"text\\{n}\"
+		"func show = (Line l) { Console.write(\"\\{l.text}\") }
+		"func showt = (view string l) { Console.write(\"\\{l}\") }
+		"pub func main = () { var ls = [Line(\"a\")]
+		" if true { const s = mk(1)
+		" for ref l of ls { l.text = s } }
+		" Console.write(\"\\{ls.at(0).text}\") }",
+		"borrow_invalidated_mutation",
+		12,
+	)
+}
+
+pub func test_v_from = (ref Tester t) {
+	t.expect_error(
+		"import System
+		"
+		"struct Cur { var view string text
+		" func reset = (ref self, view string text) { self.text = text }
+		" func from = (ref self, Cur o) { self.text = o.text } }
+		"struct Line { var view string text
+		" var n = 0 }
+		"mv struct S { mv string s }
+		"func set_it = (ref Line l, view string t) { l.text = t }
+		"func pass = (Line l, out Line) => l
+		"func wrap = (view string t, out Line) => Line(t)
+		"func two = (view string t, out Line[]) => [Line(t), Line(t)]
+		"func opt = (view string t, out Line?) => Line(t)
+		"func tup = (view string t, out [Line, int]) => [Line(t), 1]
+		"func mk = (int n, out string) => \"text\\{n}\"
+		"
+		"pub func main = () { var c = Cur(\"a\")
+		" if true { const s = mk(1)
+		" var d = Cur(s)
+		" c.from(d) }
+		" Console.write(\"\\{c.text}\") }",
+		"borrow_invalidated_mutation",
+		21,
+	)
+}
+
+pub func test_v_glob = (ref Tester t) {
+	t.expect_error(
+		"import System
+		"
+		"struct Cur { var view string text
+		" func reset = (ref self, view string text) { self.text = text }
+		" func from = (ref self, Cur o) { self.text = o.text } }
+		"struct Line { var view string text
+		" var n = 0 }
+		"mv struct S { mv string s }
+		"func set_it = (ref Line l, view string t) { l.text = t }
+		"func pass = (Line l, out Line) => l
+		"func wrap = (view string t, out Line) => Line(t)
+		"func two = (view string t, out Line[]) => [Line(t), Line(t)]
+		"func opt = (view string t, out Line?) => Line(t)
+		"func tup = (view string t, out [Line, int]) => [Line(t), 1]
+		"func mk = (int n, out string) => \"text\\{n}\"
+		"var g = Line(\"q\")
+		"pub func main = () { if true { const s = mk(1)
+		" g = Line(s) }
+		" Console.write(\"\\{g.text}\") }",
+		"borrow_escapes_scope_use",
+		18,
+	)
+}
+
+pub func test_v_ifarm = (ref Tester t) {
+	t.expect_error(
+		"import System
+		"
+		"struct Line { var view string text
+		" var n = 0 }
+		"mv struct S { mv string s }
+		"func mk = (int n, out string) => \"text\\{n}\"
+		"pub func main = () { var Line l = Line(\"a\")
+		" if true { const s = mk(1)
+		" l = if s.length > 2 -> Line(s) else -> Line(\"c\") }
+		" Console.write(\"\\{l.text}\") }",
+		"borrow_invalidated_mutation",
+		10,
+	)
+}
+
+pub func test_v_list = (ref Tester t) {
+	t.expect_error(
+		"import System
+		"
+		"struct Cur { var view string text
+		" func reset = (ref self, view string text) { self.text = text }
+		" func from = (ref self, Cur o) { self.text = o.text } }
+		"struct Line { var view string text
+		" var n = 0 }
+		"mv struct S { mv string s }
+		"func set_it = (ref Line l, view string t) { l.text = t }
+		"func pass = (Line l, out Line) => l
+		"func wrap = (view string t, out Line) => Line(t)
+		"func two = (view string t, out Line[]) => [Line(t), Line(t)]
+		"func opt = (view string t, out Line?) => Line(t)
+		"func tup = (view string t, out [Line, int]) => [Line(t), 1]
+		"func mk = (int n, out string) => \"text\\{n}\"
+		"
+		"pub func main = () { var ls = List<Line>()
+		" if true { const s = mk(1)
+		" ls.push(Line(s)) }
+		" Console.write(\"\\{ls.at_or_panic(0).text}\") }",
+		"borrow_invalidated_mutation",
+		20,
+	)
+}
+
+pub func test_v_lockglob = (ref Tester t) {
+	t.expect_error(
+		"import System
+		"
+		"struct Line { var view string text
+		" var n = 0 }
+		"mv struct S { mv string s }
+		"func mk = (int n, out string) => \"text\\{n}\"
+		"const g = Locked(Line(\"a\"))
+		"pub func main = () { if true { const s = mk(1)
+		" with(g) (ref l) { l.text = s } }
+		" with(g) (ref l) { Console.write(\"\\{l.text}\") } }",
+		"borrow_escapes_scope_use",
+		9,
+	)
+}
+
+pub func test_v_lockout = (ref Tester t) {
+	t.expect_error(
+		"import System
+		"
+		"struct Line { var view string text
+		" var n = 0 }
+		"mv struct S { mv string s }
+		"func mk = (int n, out string) => \"text\\{n}\"
+		"pub func main = () { const k = Locked(S(mk(1)))
+		" var view string t = \"\"
+		" with(k) (ref l) { t = l.s }
+		" with(k) (ref l) { l.s = mk(2) }
+		" Console.write(\"\\{t}\") }",
+		"borrow_invalidated_mutation",
+		11,
+	)
+}
+
+pub func test_v_locksview = (ref Tester t) {
+	t.expect_error(
+		"import System
+		"
+		"struct Line { var view string text
+		" var n = 0 }
+		"mv struct S { mv string s }
+		"func mk = (int n, out string) => \"text\\{n}\"
+		"pub func main = () { const k = Locked(Line(\"a\"))
+		" if true { const s = mk(1)
+		" with(k) (ref l) { l.text = s } }
+		" with(k) (ref l) { Console.write(\"\\{l.text}\") } }",
+		"borrow_invalidated_mutation",
+		10,
+	)
+}
+
+pub func test_v_mapkey = (ref Tester t) {
+	t.expect_error(
+		"import System
+		"
+		"struct Line { var view string text
+		" var n = 0 }
+		"mv struct S { mv string s }
+		"func mk = (int n, out string) => \"text\\{n}\"
+		"pub func main = () { var m = Map<string, Line>()
+		" m.set(\"a\", Line(\"b\"))
+		" if true { const s = mk(1)
+		" ref l = m.get_or_panic(\"a\")
+		" l.text = s }
+		" Console.write(\"\\{m.get_or_panic(\"a\").text}\") }",
+		"borrow_invalidated_mutation",
+		12,
+	)
+}
+
+pub func test_v_mapview = (ref Tester t) {
+	t.expect_error(
+		"import System
+		"
+		"struct Line { var view string text
+		" var n = 0 }
+		"mv struct S { mv string s }
+		"func mk = (int n, out string) => \"text\\{n}\"
+		"pub func main = () { var m = Map<string, Line>()
+		" if true { const s = mk(1)
+		" m.set(\"a\", Line(s)) }
+		" Console.write(\"\\{m.get_or_panic(\"a\").text}\") }",
+		"borrow_invalidated_mutation",
+		10,
+	)
+}
+
+pub func test_v_matchref = (ref Tester t) {
+	t.expect_error(
+		"import System
+		"
+		"struct Line { var view string text
+		" var n = 0 }
+		"mv struct S { mv string s }
+		"func mk = (int n, out string) => \"text\\{n}\"
+		"func show = (Line l) { Console.write(\"\\{l.text}\") }
+		"func showt = (view string l) { Console.write(\"\\{l}\") }
+		"pub func main = () { var Line? l = Line(\"a\")
+		" if true { const s = mk(1)
+		" if l != null { l.text = s } }
+		" if l != null { Console.write(\"\\{l.text}\") } }",
+		"borrow_invalidated_mutation",
+		12,
+	)
+}
+
+pub func test_v_opt = (ref Tester t) {
+	t.expect_error(
+		"import System
+		"
+		"struct Cur { var view string text
+		" func reset = (ref self, view string text) { self.text = text }
+		" func from = (ref self, Cur o) { self.text = o.text } }
+		"struct Line { var view string text
+		" var n = 0 }
+		"mv struct S { mv string s }
+		"func set_it = (ref Line l, view string t) { l.text = t }
+		"func pass = (Line l, out Line) => l
+		"func wrap = (view string t, out Line) => Line(t)
+		"func two = (view string t, out Line[]) => [Line(t), Line(t)]
+		"func opt = (view string t, out Line?) => Line(t)
+		"func tup = (view string t, out [Line, int]) => [Line(t), 1]
+		"func mk = (int n, out string) => \"text\\{n}\"
+		"
+		"pub func main = () { var l = opt(\"a\")
+		" if true { const s = mk(1)
+		" l = opt(s) }
+		" if l != null { Console.write(\"\\{l.text}\") } }",
+		"borrow_invalidated_mutation",
+		20,
+	)
+}
+
+pub func test_v_param = (ref Tester t) {
+	t.expect_error(
+		"import System
+		"
+		"struct Line { var view string text
+		" var n = 0 }
+		"mv struct S { mv string s }
+		"func mk = (int n, out string) => \"text\\{n}\"
+		"func show = (Line l) { Console.write(\"\\{l.text}\") }
+		"func showt = (view string l) { Console.write(\"\\{l}\") }
+		"pub func main = () { const s = mk(1)
+		" var l = Line(\"a\")
+		" ref r = l
+		" ref q = r
+		" if true { const z = mk(5)
+		" q.text = z }
+		" Console.write(\"\\{l.text}\") }",
+		"borrow_invalidated_mutation",
+		15,
+	)
+}
+
+pub func test_v_pass = (ref Tester t) {
+	t.expect_error(
+		"import System
+		"
+		"struct Cur { var view string text
+		" func reset = (ref self, view string text) { self.text = text }
+		" func from = (ref self, Cur o) { self.text = o.text } }
+		"struct Line { var view string text
+		" var n = 0 }
+		"mv struct S { mv string s }
+		"func set_it = (ref Line l, view string t) { l.text = t }
+		"func pass = (Line l, out Line) => l
+		"func wrap = (view string t, out Line) => Line(t)
+		"func two = (view string t, out Line[]) => [Line(t), Line(t)]
+		"func opt = (view string t, out Line?) => Line(t)
+		"func tup = (view string t, out [Line, int]) => [Line(t), 1]
+		"func mk = (int n, out string) => \"text\\{n}\"
+		"
+		"pub func main = () { var l = Line(\"a\")
+		" if true { const s = mk(1)
+		" l = pass(Line(s)) }
+		" Console.write(\"\\{l.text}\") }",
+		"borrow_invalidated_mutation",
+		20,
+	)
+}
+
+pub func test_v_reset = (ref Tester t) {
+	t.expect_error(
+		"import System
+		"
+		"struct Cur { var view string text
+		" func reset = (ref self, view string text) { self.text = text }
+		" func from = (ref self, Cur o) { self.text = o.text } }
+		"struct Line { var view string text
+		" var n = 0 }
+		"mv struct S { mv string s }
+		"func set_it = (ref Line l, view string t) { l.text = t }
+		"func pass = (Line l, out Line) => l
+		"func wrap = (view string t, out Line) => Line(t)
+		"func two = (view string t, out Line[]) => [Line(t), Line(t)]
+		"func opt = (view string t, out Line?) => Line(t)
+		"func tup = (view string t, out [Line, int]) => [Line(t), 1]
+		"func mk = (int n, out string) => \"text\\{n}\"
+		"
+		"pub func main = () { var c = Cur(\"a\")
+		" if true { const s = mk(1)
+		" c.reset(s) }
+		" const z = mk(22)
+		" Console.write(\"\\{c.text}\") }",
+		"borrow_invalidated_mutation",
+		21,
+	)
+}
+
+pub func test_v_reset2 = (ref Tester t) {
+	t.expect_error(
+		"import System
+		"
+		"struct Cur { var view string text
+		" func reset = (ref self, view string text) { self.text = text }
+		" func from = (ref self, Cur o) { self.text = o.text } }
+		"struct Line { var view string text
+		" var n = 0 }
+		"mv struct S { mv string s }
+		"func set_it = (ref Line l, view string t) { l.text = t }
+		"func pass = (Line l, out Line) => l
+		"func wrap = (view string t, out Line) => Line(t)
+		"func two = (view string t, out Line[]) => [Line(t), Line(t)]
+		"func opt = (view string t, out Line?) => Line(t)
+		"func tup = (view string t, out [Line, int]) => [Line(t), 1]
+		"func mk = (int n, out string) => \"text\\{n}\"
+		"
+		"pub func main = () { var c = Cur(\"a\")
+		" var s = mk(1)
+		" c.reset(s)
+		" s = mk(2)
+		" Console.write(\"\\{c.text}\") }",
+		"borrow_invalidated_mutation",
+		21,
+	)
+}
+
+pub func test_v_ret = (ref Tester t) {
+	t.expect_error(
+		"import System
+		"
+		"struct Line { var view string text
+		" var n = 0 }
+		"mv struct S { mv string s }
+		"func mk = (int n, out string) => \"text\\{n}\"
+		"func bad = (out Line) { const s = mk(1)
+		" return Line(s) }
+		"pub func main = () { Console.write(\"\\{bad().text}\") }",
+		"cannot_return_view",
+		8,
+	)
+}
+
+pub func test_v_ret2 = (ref Tester t) {
+	t.expect_error(
+		"import System
+		"
+		"struct Line { var view string text
+		" var n = 0 }
+		"mv struct S { mv string s }
+		"func mk = (int n, out string) => \"text\\{n}\"
+		"func bad2 = (out Line[]) { const s = mk(1)
+		" return [Line(s)] }
+		"pub func main = () { Console.write(\"\\{bad2().at_or_panic(0).text}\") }",
+		"cannot_return_view",
+		8,
+	)
+}
+
+pub func test_v_setdirect = (ref Tester t) {
+	t.expect_error(
+		"import System
+		"
+		"struct Cur { var view string text
+		" func reset = (ref self, view string text) { self.text = text }
+		" func from = (ref self, Cur o) { self.text = o.text } }
+		"struct Line { var view string text
+		" var n = 0 }
+		"mv struct S { mv string s }
+		"func set_it = (ref Line l, view string t) { l.text = t }
+		"func pass = (Line l, out Line) => l
+		"func wrap = (view string t, out Line) => Line(t)
+		"func two = (view string t, out Line[]) => [Line(t), Line(t)]
+		"func opt = (view string t, out Line?) => Line(t)
+		"func tup = (view string t, out [Line, int]) => [Line(t), 1]
+		"func mk = (int n, out string) => \"text\\{n}\"
+		"
+		"pub func main = () { var l = Line(\"a\")
+		" if true { const s = mk(1)
+		" l.text = s }
+		" Console.write(\"\\{l.text}\") }",
+		"borrow_invalidated_mutation",
+		20,
+	)
+}
+
+pub func test_v_setit = (ref Tester t) {
+	t.expect_error(
+		"import System
+		"
+		"struct Cur { var view string text
+		" func reset = (ref self, view string text) { self.text = text }
+		" func from = (ref self, Cur o) { self.text = o.text } }
+		"struct Line { var view string text
+		" var n = 0 }
+		"mv struct S { mv string s }
+		"func set_it = (ref Line l, view string t) { l.text = t }
+		"func pass = (Line l, out Line) => l
+		"func wrap = (view string t, out Line) => Line(t)
+		"func two = (view string t, out Line[]) => [Line(t), Line(t)]
+		"func opt = (view string t, out Line?) => Line(t)
+		"func tup = (view string t, out [Line, int]) => [Line(t), 1]
+		"func mk = (int n, out string) => \"text\\{n}\"
+		"
+		"pub func main = () { var l = Line(\"a\")
+		" if true { const s = mk(1)
+		" set_it(ref l, s) }
+		" Console.write(\"\\{l.text}\") }",
+		"borrow_invalidated_mutation",
+		20,
+	)
+}
+
+pub func test_v_spread = (ref Tester t) {
+	t.expect_error(
+		"import System
+		"
+		"struct Line { var view string text
+		" var n = 0 }
+		"mv struct S { mv string s }
+		"func mk = (int n, out string) => \"text\\{n}\"
+		"pub func main = () { var Line l = Line(\"a\")
+		" if true { const s = mk(1)
+		" const x = Line(s)
+		" l = [..x, n = 4] }
+		" Console.write(\"\\{l.text}\") }",
+		"borrow_invalidated_mutation",
+		11,
+	)
+}
+
+pub func test_v_swap = (ref Tester t) {
+	t.expect_error(
+		"import System
+		"
+		"struct Cur { var view string text
+		" func reset = (ref self, view string text) { self.text = text }
+		" func from = (ref self, Cur o) { self.text = o.text } }
+		"struct Line { var view string text
+		" var n = 0 }
+		"mv struct S { mv string s }
+		"func set_it = (ref Line l, view string t) { l.text = t }
+		"func pass = (Line l, out Line) => l
+		"func wrap = (view string t, out Line) => Line(t)
+		"func two = (view string t, out Line[]) => [Line(t), Line(t)]
+		"func opt = (view string t, out Line?) => Line(t)
+		"func tup = (view string t, out [Line, int]) => [Line(t), 1]
+		"func mk = (int n, out string) => \"text\\{n}\"
+		"
+		"pub func main = () { var l = Line(\"a\")
+		" if true { const s = mk(1)
+		" const o = mv l swap Line(s) }
+		" Console.write(\"\\{l.text}\") }",
+		"borrow_invalidated_mutation",
+		20,
+	)
+}
+
+pub func test_v_task = (ref Tester t) {
+	t.expect_error(
+		"import System
+		"
+		"struct Cur { var view string text
+		" func reset = (ref self, view string text) { self.text = text }
+		" func from = (ref self, Cur o) { self.text = o.text } }
+		"struct Line { var view string text
+		" var n = 0 }
+		"mv struct S { mv string s }
+		"func set_it = (ref Line l, view string t) { l.text = t }
+		"func pass = (Line l, out Line) => l
+		"func wrap = (view string t, out Line) => Line(t)
+		"func two = (view string t, out Line[]) => [Line(t), Line(t)]
+		"func opt = (view string t, out Line?) => Line(t)
+		"func tup = (view string t, out [Line, int]) => [Line(t), 1]
+		"func mk = (int n, out string) => \"text\\{n}\"
+		"
+		"pub func main = () { async { if true { const s = mk(1)
+		" const l = Line(s)
+		" Thread(() => Console.write(\"\\{l.text}\")).start() } } }",
+		"borrowed_until_async",
+		17,
+	)
+}
+
+pub func test_v_taskarg = (ref Tester t) {
+	t.expect_error(
+		"import System
+		"
+		"struct Line { var view string text
+		" var n = 0 }
+		"mv struct S { mv string s }
+		"func mk = (int n, out string) => \"text\\{n}\"
+		"func show = (Line l) { Console.write(\"\\{l.text}\") }
+		"func showt = (view string l) { Console.write(\"\\{l}\") }
+		"pub func main = () { async { if true { const s = mk(1)
+		" const l = Line(s)
+		" Thread(show(l)).start() } } }",
+		"borrowed_until_async",
+		9,
+	)
+}
+
+pub func test_v_tasklines = (ref Tester t) {
+	t.expect_error(
+		"import System
+		"
+		"struct Line { var view string text
+		" var n = 0 }
+		"mv struct S { mv string s }
+		"func mk = (int n, out string) => \"text\\{n}\"
+		"func show = (Line l) { Console.write(\"\\{l.text}\") }
+		"func showt = (view string l) { Console.write(\"\\{l}\") }
+		"pub func main = () { async { if true { const s = mk(1)
+		" const ls = [Line(s)]
+		" Thread(() => Console.write(\"\\{ls.at(0).text}\")).start() } } }",
+		"borrowed_until_async",
+		9,
+	)
+}
+
+pub func test_v_taskview2 = (ref Tester t) {
+	t.expect_error(
+		"import System
+		"
+		"func mk = (int n, out string) => \"text\\{n}\"
+		"func showt = (view string l) { Console.write(\"\\{l}\") }
+		"pub func main = () { async { if true { const s = [mk(1), mk(2)]
+		" view t = s.slice(0, 2)
+		" Thread(() => Console.write(\"\\{t.at(0)}\")).start() } } }",
+		"borrowed_until_async",
+		5,
+	)
+}
+
+pub func test_v_taskview3 = (ref Tester t) {
+	t.expect_error(
+		"import System
+		"
+		"func mk = (int n, out string) => \"text\\{n}\"
+		"func showt = (view string l) { Console.write(\"\\{l}\") }
+		"pub func main = () { async { if true { const s = mk(1)
+		" if s.length > 2 { view t = s.slice(0, 2)
+		" Thread(() => Console.write(\"\\{t}\")).start() } } } }",
+		"borrowed_until_async",
+		5,
+	)
+}
+
+pub func test_v_tcond = (ref Tester t) {
+	t.expect_error(
+		"import System
+		"
+		"struct Line { var view string text
+		" var n = 0 }
+		"func mk = (int n, out string) => \"text\\{n}\"
+		"func wrap = (view string t, out Line) => Line(t)
+		"func pick = (view string a, view string b, out view string) => if a.length > b.length -> a else -> b
+		"
+		"pub func main = () { var l = Line(\"a\")
+		" if wrap(mk(1)).text.length > 2 { l = wrap(mk(2)) }
+		" Console.write(\"\\{l.text}\") }",
+		"borrow_temporary_freed",
+		10,
+	)
+}
+
+pub func test_v_tif = (ref Tester t) {
+	t.expect_error(
+		"import System
+		"
+		"struct Line { var view string text
+		" var n = 0 }
+		"func mk = (int n, out string) => \"text\\{n}\"
+		"func wrap = (view string t, out Line) => Line(t)
+		"func pick = (view string a, view string b, out view string) => if a.length > b.length -> a else -> b
+		"
+		"pub func main = () { var l = Line(\"a\")
+		" if true { l = wrap(mk(1)) }
+		" const z = mk(7)
+		" Console.write(\"\\{l.text}\") }",
+		"borrow_temporary_freed",
+		10,
+	)
+}
+
+pub func test_v_tif2 = (ref Tester t) {
+	t.expect_error(
+		"import System
+		"
+		"struct Line { var view string text
+		" var n = 0 }
+		"func mk = (int n, out string) => \"text\\{n}\"
+		"func wrap = (view string t, out Line) => Line(t)
+		"func pick = (view string a, view string b, out view string) => if a.length > b.length -> a else -> b
+		"
+		"pub func main = () { var l = Line(\"a\")
+		" if true { l.text = pick(mk(1), \"b\") }
+		" const z = mk(7)
+		" Console.write(\"\\{l.text}\") }",
+		"borrow_temporary_freed",
+		10,
+	)
+}
+
+pub func test_v_tloop = (ref Tester t) {
+	t.expect_error(
+		"import System
+		"
+		"struct Line { var view string text
+		" var n = 0 }
+		"func mk = (int n, out string) => \"text\\{n}\"
+		"func wrap = (view string t, out Line) => Line(t)
+		"func pick = (view string a, view string b, out view string) => if a.length > b.length -> a else -> b
+		"
+		"pub func main = () { var l = Line(\"a\")
+		" for i of 0..2 { l = wrap(mk(i)) }
+		" const z = mk(7)
+		" Console.write(\"\\{l.text}\") }",
+		"borrow_temporary_freed",
+		10,
+	)
+}
+
+pub func test_v_tpush = (ref Tester t) {
+	t.expect_error(
+		"import System
+		"
+		"struct Line { var view string text
+		" var n = 0 }
+		"func mk = (int n, out string) => \"text\\{n}\"
+		"func wrap = (view string t, out Line) => Line(t)
+		"func pick = (view string a, view string b, out view string) => if a.length > b.length -> a else -> b
+		"
+		"pub func main = () { var ls = List<Line>()
+		" for i of 0..3 { ls.push(Line(mk(i))) }
+		" Console.write(\"\\{ls.at_or_panic(0).text}\") }",
+		"borrow_temporary_freed",
+		10,
+	)
+}
+
+pub func test_v_tret = (ref Tester t) {
+	t.expect_error(
+		"import System
+		"
+		"struct Line { var view string text
+		" var n = 0 }
+		"func mk = (int n, out string) => \"text\\{n}\"
+		"func wrap = (view string t, out Line) => Line(t)
+		"func pick = (view string a, view string b, out view string) => if a.length > b.length -> a else -> b
+		"func f = (out Line) => wrap(mk(1))
+		"pub func main = () { Console.write(\"\\{f().text}\") }",
+		"borrow_temporary_freed",
+		8,
+	)
+}
+
+pub func test_v_try = (ref Tester t) {
+	t.expect_error(
+		"import System
+		"
+		"struct Line { var view string text
+		" var n = 0 }
+		"mv struct S { mv string s }
+		"func mk = (int n, out string) => \"text\\{n}\"
+		"func res = (view string t, out Result<Line, string>) => .ok(Line(t))
+		"pub func main = () { var Line l = Line(\"a\")
+		" if true { const s = mk(1)
+		" l = res(s) !! Line(\"b\") }
+		" Console.write(\"\\{l.text}\") }",
+		"borrow_invalidated_mutation",
+		11,
+	)
+}
+
+pub func test_v_tup = (ref Tester t) {
+	t.expect_error(
+		"import System
+		"
+		"struct Cur { var view string text
+		" func reset = (ref self, view string text) { self.text = text }
+		" func from = (ref self, Cur o) { self.text = o.text } }
+		"struct Line { var view string text
+		" var n = 0 }
+		"mv struct S { mv string s }
+		"func set_it = (ref Line l, view string t) { l.text = t }
+		"func pass = (Line l, out Line) => l
+		"func wrap = (view string t, out Line) => Line(t)
+		"func two = (view string t, out Line[]) => [Line(t), Line(t)]
+		"func opt = (view string t, out Line?) => Line(t)
+		"func tup = (view string t, out [Line, int]) => [Line(t), 1]
+		"func mk = (int n, out string) => \"text\\{n}\"
+		"
+		"pub func main = () { var l = tup(\"a\")
+		" if true { const s = mk(1)
+		" l = tup(s) }
+		" Console.write(\"\\{l._0.text}\") }",
+		"borrow_invalidated_mutation",
+		20,
+	)
+}
+
+pub func test_v_tview = (ref Tester t) {
+	t.expect_error(
+		"import System
+		"
+		"struct Line { var view string text
+		" var n = 0 }
+		"func mk = (int n, out string) => \"text\\{n}\"
+		"func wrap = (view string t, out Line) => Line(t)
+		"func pick = (view string a, view string b, out view string) => if a.length > b.length -> a else -> b
+		"
+		"pub func main = () { var view string t = \"\"
+		" if true { t = pick(mk(1), \"b\") }
+		" const z = mk(7)
+		" Console.write(\"\\{t}\") }",
+		"borrow_temporary_freed",
+		10,
+	)
+}
+
+pub func test_v_two = (ref Tester t) {
+	t.expect_error(
+		"import System
+		"
+		"struct Cur { var view string text
+		" func reset = (ref self, view string text) { self.text = text }
+		" func from = (ref self, Cur o) { self.text = o.text } }
+		"struct Line { var view string text
+		" var n = 0 }
+		"mv struct S { mv string s }
+		"func set_it = (ref Line l, view string t) { l.text = t }
+		"func pass = (Line l, out Line) => l
+		"func wrap = (view string t, out Line) => Line(t)
+		"func two = (view string t, out Line[]) => [Line(t), Line(t)]
+		"func opt = (view string t, out Line?) => Line(t)
+		"func tup = (view string t, out [Line, int]) => [Line(t), 1]
+		"func mk = (int n, out string) => \"text\\{n}\"
+		"
+		"pub func main = () { var l = two(\"a\")
+		" if true { const s = mk(1)
+		" l = two(s) }
+		" Console.write(\"\\{l.at_or_panic(0).text}\") }",
+		"borrow_invalidated_mutation",
+		20,
+	)
+}
+
+pub func test_v_unpack = (ref Tester t) {
+	t.expect_error(
+		"import System
+		"
+		"struct Line { var view string text
+		" var n = 0 }
+		"mv struct S { mv string s }
+		"func mk = (int n, out string) => \"text\\{n}\"
+		"pub func main = () { var Line l = Line(\"a\")
+		" if true { const s = mk(1)
+		" const [x, y] = [Line(s), 1]
+		" l = x }
+		" Console.write(\"\\{l.text}\") }",
+		"borrow_invalidated_mutation",
+		11,
+	)
+}
+
+pub func test_v_wrap = (ref Tester t) {
+	t.expect_error(
+		"import System
+		"
+		"struct Cur { var view string text
+		" func reset = (ref self, view string text) { self.text = text }
+		" func from = (ref self, Cur o) { self.text = o.text } }
+		"struct Line { var view string text
+		" var n = 0 }
+		"mv struct S { mv string s }
+		"func set_it = (ref Line l, view string t) { l.text = t }
+		"func pass = (Line l, out Line) => l
+		"func wrap = (view string t, out Line) => Line(t)
+		"func two = (view string t, out Line[]) => [Line(t), Line(t)]
+		"func opt = (view string t, out Line?) => Line(t)
+		"func tup = (view string t, out [Line, int]) => [Line(t), 1]
+		"func mk = (int n, out string) => \"text\\{n}\"
+		"
+		"pub func main = () { var l = Line(\"a\")
+		" if true { const s = mk(1)
+		" l = wrap(s) }
+		" Console.write(\"\\{l.text}\") }",
+		"borrow_invalidated_mutation",
+		20,
+	)
+}
+
+pub func test_view_in_enum = (ref Tester t) {
+	t.expect_error(
+		"import System
+		"
+		"struct Line {
+		"	var view string text
+		"}
+		"enum Holder {
+		"	case line(Line value)
+		"	case empty
+		"}
+		"pub func main = (Init init) {
+		"	var string doc = \"hello\\{init.argc}\"
+		"	var h = Holder.line(Line(doc.slice(0, 2)))
+		"	doc = \"other\\{init.argc}\"
+		"	match h {
+		"		case .line(l) {
+		"			Console.write_line(l.text.to_string())
+		"		}
+		"		case .empty {}
+		"	}
+		"}",
+		"borrow_invalidated_mutation",
+		14,
+	)
+}
+
+pub func test_view_in_enum_returned = (ref Tester t) {
+	t.expect_error(
+		"import System
+		"
+		"struct Line {
+		"	var view string text
+		"}
+		"enum Holder {
+		"	case line(Line value)
+		"	case empty
+		"}
+		"func make = (int n, out Holder) {
+		"	const doc = \"hello\\{n}\"
+		"	return Holder.line(Line(doc.slice(0, 2)))
+		"}
+		"pub func main = (Init init) {
+		"	match make(init.argc) {
+		"		case .line(l) {
+		"			Console.write_line(l.text.to_string())
+		"		}
+		"		case .empty {}
+		"	}
+		"}",
+		"cannot_return_view",
+		12,
+	)
+}
+
+pub func test_view_in_nullable = (ref Tester t) {
+	t.expect_error(
+		"import System
+		"
+		"struct Line {
+		"	var view string text
+		"}
+		"pub func main = (Init init) {
+		"	var s = \"ab\\{init.argc}\"
+		"	const Line? t = Line(s.slice(0, 2))
+		"	s = \"cd\\{init.argc}\"
+		"	if t != null {
+		"		Console.write_line(t.text.to_string())
+		"	}
+		"}",
+		"borrow_invalidated_mutation",
+		10,
+	)
+}
+
+pub func test_view_in_nullable_tuple = (ref Tester t) {
+	t.expect_error(
+		"import System
+		"
+		"pub func main = (Init init) {
+		"	var s = \"ab\\{init.argc}\"
+		"	const [view string, int]? t = [s.slice(0, 2), 1]
+		"	s = \"cd\\{init.argc}\"
+		"	if t != null {
+		"		Console.write_line(t._0.to_string())
+		"	}
+		"}",
+		"borrow_invalidated_mutation",
+		7,
+	)
+}
+
+pub func test_view_in_struct = (ref Tester t) {
+	t.expect_error(
+		"import System
+		"
+		"mv struct Item {
+		"	mv string name
+		"	var int n = 0
+		"	func shown = (self, out view string) {
+		"		return self.name.slice(0, self.name.length)
+		"	}
+		"	func rename = (ref self, string to) {
+		"		self.name = \"\\{to}!\"
+		"	}
+		"}
+		"mv struct Bag {
+		"	mv items = List<Item>()
+		"	mv Box<Item>? top = null
+		"	mv string label = \"\"
+		"	func first = (ref self: self.items.length > 0, ref out Item) {
+		"		return self.items.at(0)
+		"	}
+		"}
+		"func make = (int n, out Item) {
+		"	return Item(\"item \\{n}\")
+		"}
+		"func bag = (out Bag) {
+		"	var b = Bag()
+		"	b.items.push(make(1))
+		"	b.items.push(make(2))
+		"	return b
+		"}
+		"struct Holder {
+		"	var view string text
+		"}
+		"pub func main = () {
+		"	var b = bag()
+		"	b.label = \"one\\{b.items.length}\"
+		"	const h = Holder(b.label.slice(0, 2))
+		"	b.label = \"two\\{b.items.length}\"
+		"	Console.write_line(\"\\{h.text}\")
+		"}",
+		"borrow_invalidated_mutation",
+		38,
+	)
+}
+
+pub func test_view_method = (ref Tester t) {
+	t.expect_error(
+		"import System
+		"
+		"mv struct Item {
+		"	mv string name
+		"	var int n = 0
+		"	func shown = (self, out view string) {
+		"		return self.name.slice(0, self.name.length)
+		"	}
+		"	func rename = (ref self, string to) {
+		"		self.name = \"\\{to}!\"
+		"	}
+		"}
+		"mv struct Bag {
+		"	mv items = List<Item>()
+		"	mv Box<Item>? top = null
+		"	mv string label = \"\"
+		"	func first = (ref self: self.items.length > 0, ref out Item) {
+		"		return self.items.at(0)
+		"	}
+		"}
+		"func make = (int n, out Item) {
+		"	return Item(\"item \\{n}\")
+		"}
+		"func bag = (out Bag) {
+		"	var b = Bag()
+		"	b.items.push(make(1))
+		"	b.items.push(make(2))
+		"	return b
+		"}
+		"pub func main = () {
+		"	var i = make(7)
+		"	view v = i.shown()
+		"	i.rename(\"zz\")
+		"	Console.write_line(\"\\{v}\")
+		"}",
+		"borrow_invalidated_mutation",
+		34,
+	)
+}
+
+pub func test_view_nullable = (ref Tester t) {
+	t.expect_error(
+		"import System
+		"
+		"pub func main = (Init init) {
+		"	var s = \"ab\\{init.argc}\"
+		"	const view string? t = s.slice(0, 2)
+		"	s = \"cd\\{init.argc}\"
+		"	if t != null {
+		"		Console.write_line(t.to_string())
+		"	}
+		"}",
+		"borrow_invalidated_mutation",
+		7,
+	)
+}
+
+pub func test_view_of_field_then_set = (ref Tester t) {
+	t.expect_error(
+		"import System
+		"
+		"mv struct Item {
+		"	mv string name
+		"	var int n = 0
+		"	func shown = (self, out view string) {
+		"		return self.name.slice(0, self.name.length)
+		"	}
+		"	func rename = (ref self, string to) {
+		"		self.name = \"\\{to}!\"
+		"	}
+		"}
+		"mv struct Bag {
+		"	mv items = List<Item>()
+		"	mv Box<Item>? top = null
+		"	mv string label = \"\"
+		"	func first = (ref self: self.items.length > 0, ref out Item) {
+		"		return self.items.at(0)
+		"	}
+		"}
+		"func make = (int n, out Item) {
+		"	return Item(\"item \\{n}\")
+		"}
+		"func bag = (out Bag) {
+		"	var b = Bag()
+		"	b.items.push(make(1))
+		"	b.items.push(make(2))
+		"	return b
+		"}
+		"pub func main = () {
+		"	var b = bag()
+		"	b.label = \"one\\{b.items.length}\"
+		"	view v = b.label.slice(0, 2)
+		"	b.label = \"two\\{b.items.length}\"
+		"	Console.write_line(\"\\{v}\")
+		"}",
+		"borrow_invalidated_mutation",
+		35,
+	)
+}
+
+pub func test_w_chain = (ref Tester t) {
+	t.expect_error(
+		"import System
+		"
+		"mv struct B { mv string s }
+		"pub func main = () { var i = 0
+		" var view string a = \"x\"
+		" var view string b = \"x\"
+		" var view string c = \"x\"
+		" while i < 6; i += 1 { Console.write(\"\\{a}\")
+		" a = b
+		" b = c
+		" const t = \"loop\\{i}\"
+		" c = t } }",
+		"borrow_invalidated_mutation",
+		10,
+	)
+}
+
+pub func test_w_chainmove = (ref Tester t) {
+	t.expect_error(
+		"import System
+		"
+		"struct P { var int v }
+		"func f = (int k, out int) { var m = k
+		" var P? a = P(3)
+		" var P? b = P(3)
+		" var P? c = P(3)
+		" var P? d = P(3)
+		" while m > 0 { m -= a.v
+		" a = b
+		" b = c
+		" c = d
+		" d = null }
+		" return m }
+		"pub func main = () { Console.write(\"\\{f(40)}\") }",
+		"variable_may_be_null",
+		9,
+	)
+}
+
+pub func test_w_lock1 = (ref Tester t) {
+	t.expect_error(
+		"import System
+		"
+		"const jobs = Locked(0)
+		"func work = (Locked<int> lock) { with(lock) (ref n) { n += 1 } }
+		"pub func main = () { with(jobs) (ref n) { async { Thread(work(jobs)).start() }
+		" n += 1 } }",
+		"lock_already_held",
+		5,
+	)
+}
+
+pub func test_w_lock2 = (ref Tester t) {
+	t.expect_error(
+		"import System
+		"
+		"const jobs = Locked(0)
+		"func work = (Locked<int> lock) { with(lock) (ref n) { n += 1 } }
+		"pub func main = () { with(jobs) (ref n) { async { Thread(() => work(jobs)).start() }
+		" n += 1 } }",
+		"lock_already_held",
+		5,
+	)
+}
+
+pub func test_w_lock3 = (ref Tester t) {
+	t.expect_error(
+		"import System
+		"
+		"const jobs = Locked(0)
+		"func work = (Locked<int> lock) { with(lock) (ref n) { n += 1 } }
+		"pub func main = () { with(jobs) (ref n) { async pool { pool.start(Thread(work(jobs))) }
+		" n += 1 } }",
+		"lock_already_held",
+		5,
+	)
+}
+
+pub func test_w_lock4 = (ref Tester t) {
+	t.expect_error(
+		"import System
+		"
+		"const jobs = Locked(0)
+		"func work = () { with(jobs) (ref n) { n += 1 } }
+		"pub func main = () { with(jobs) (ref n) { async { Coroutine(work()).start() }
+		" n += 1 } }",
+		"lock_already_held",
+		5,
+	)
+}
+
+pub func test_w_maybenull = (ref Tester t) {
+	t.expect_error(
+		"import System
+		"
+		"struct P { var int v }
+		"func f = (int k, out int) { var m = k
+		" var P? p = P(3)
+		" var P? n = P(3)
+		" while m > 0 { m -= p.v
+		" p = n
+		" n = null }
+		" return m }
+		"pub func main = () { Console.write(\"\\{f(20)}\") }",
+		"variable_may_be_null",
+		7,
+	)
+}
+
+pub func test_with_temporary = (ref Tester t) {
+	t.expect_error(
+		"import System
+		"
+		"func make = (out Mutex) {
+		"	return Mutex()
+		"}
+		"
+		"pub func main = () {
+		"	with(make()) {
+		"		Console.write_line(\"x\")
+		"	}
+		"}",
+		"with_needs_variable",
+		8,
+	)
+}
+
+pub func test_x_bad7 = (ref Tester t) {
+	t.expect_error(
+		"import System
+		"
+		"pub func main = () { Console.write(\"\\777\") }",
+		"invalid_string_escape",
+		3,
+	)
+}
+
+pub func test_x_bad8 = (ref Tester t) {
+	t.expect_error(
+		"import System
+		"
+		"pub func main = () { Console.write(\"\\8\") }",
+		"invalid_string_escape",
+		3,
+	)
+}
+
+pub func test_x_badx = (ref Tester t) {
+	t.expect_error(
+		"import System
+		"
+		"pub func main = () { Console.write(\"a\\{1}\\x\") }",
+		"invalid_string_escape",
+		3,
+	)
+}
+
+pub func test_x_detachres = (ref Tester t) {
+	t.expect_error(
+		"import System
+		"
+		"error SaveError { case full }
+		"func save = (int n, out ! SaveError) { if n == 0 { return .full } }
+		"pub func main = () { Coroutine(save(0)).detach() }",
+		"detach_discards_result",
+		5,
+	)
+}
+
+pub func test_x_i1 = (ref Tester t) {
+	t.expect_error(
+		"import System
+		"
+		"mv struct N { mv string s }
+		"mv struct R { mv Box<N> b
+		" var int k
+		" func show = (self, out int) => self.b.s.length
+		" func #init = (ref self, int n) { self.k = self.show()
+		" self.b = Box(N(\"a\")) } }
+		"pub func main = () { const r = R(1)
+		" Console.write(\"\\{r.k}\") }",
+		"field_not_assigned",
+		7,
+	)
+}
+
+pub func test_x_i10 = (ref Tester t) {
+	t.expect_error(
+		"import System
+		"
+		"struct R { var int b
+		" func setup = (ref self, int x) { if x > 100 { return }
+		" self.b = 4 }
+		" func #init = (ref self, int n) { self.setup(n) } }
+		"pub func main = () { const r = R(1)
+		" Console.write(\"\\{r.b}\") }",
+		"field_not_assigned",
+		6,
+	)
+}
+
+pub func test_x_i11 = (ref Tester t) {
+	t.expect_error(
+		"import System
+		"
+		"struct R { var int b
+		" var int k
+		" func setup = (ref self, int x) { self.b = x }
+		" func #init = (ref self, int n) { self.setup(self.k)
+		" self.k = 1 } }
+		"pub func main = () { const r = R(1)
+		" Console.write(\"\\{r.b}\") }",
+		"field_not_assigned",
+		6,
+	)
+}
+
+pub func test_x_i2 = (ref Tester t) {
+	t.expect_error(
+		"import System
+		"
+		"trait A { func go = (self, out int) }
+		"mv struct N: A { mv string s
+		" func go = (self, out int) => 4 }
+		"mv struct R { mv A b
+		" var int k
+		" func show = (self, out int) => self.b.go()
+		" func #init = (ref self, int n) { self.k = self.show()
+		" self.b = N(\"a\") } }
+		"pub func main = () { const r = R(1)
+		" Console.write(\"\\{r.k}\") }",
+		"field_not_assigned",
+		9,
+	)
+}
+
+pub func test_x_i3 = (ref Tester t) {
+	t.expect_error(
+		"import System
+		"
+		"mv struct R { mv func (out int) b
+		" var int k
+		" func show = (self, out int) => self.b()
+		" func #init = (ref self, int n) { self.k = self.show()
+		" self.b = () => 5 } }
+		"pub func main = () { const r = R(1)
+		" Console.write(\"\\{r.k}\") }",
+		"field_not_assigned",
+		6,
+	)
+}
+
+pub func test_x_i4 = (ref Tester t) {
+	t.expect_error(
+		"import System
+		"
+		"struct R { var int b
+		" var int k
+		" func show = (self, out int) => self.b
+		" func #init = (ref self, int n) { self.k = self.show()
+		" self.b = 5 } }
+		"pub func main = () { const r = R(1)
+		" Console.write(\"\\{r.k}\") }",
+		"field_not_assigned",
+		6,
+	)
+}
+
+pub func test_x_i6 = (ref Tester t) {
+	t.expect_error(
+		"import System
+		"
+		"struct R { var int b
+		" var int k
+		" func setup = (ref self) { self.k = self.b
+		" self.b = 5 }
+		" func #init = (ref self, int n) { self.setup() } }
+		"pub func main = () { const r = R(1)
+		" Console.write(\"\\{r.k}\") }",
+		"field_not_assigned",
+		7,
+	)
+}
+
+pub func test_x_i7 = (ref Tester t) {
+	t.expect_error(
+		"import System
+		"
+		"struct R { var int b
+		" var int k
+		" func setup = (ref self, bool x) { self.k = 1
+		" if x { self.b = 5 } }
+		" func #init = (ref self, int n) { self.setup(n > 3) } }
+		"pub func main = () { const r = R(1)
+		" Console.write(\"\\{r.b}\") }",
+		"field_not_assigned",
+		7,
+	)
+}
+
+pub func test_x_inc10 = (ref Tester t) {
+	t.expect_error(
+		"import System
+		"
+		"func want = (int lo, int hi: hi >= lo) { Console.write(\"\\{hi - lo}\") }
+		"func f = (int a, int b) { var lo = a
+		" if b - 3 > lo { lo += 1
+		" want(lo, b) } }
+		"pub func main = () { f(1, -9223372036854775807) }",
+		"parameter_constraint_not_verified",
+		6,
+	)
+}
+
+pub func test_x_inc7 = (ref Tester t) {
+	t.expect_error(
+		"import System
+		"
+		"struct S { var int lo
+		" var int hi: hi >= lo }
+		"func f = (ref S t) { t.hi += 1 }
+		"pub func main = () { var s = S(1, 2)
+		" f(ref s)
+		" Console.write(\"\\{s.hi - s.lo}\") }",
+		"constraint_not_verified",
+		5,
+	)
+}
+
+pub func test_x_inc8 = (ref Tester t) {
+	t.expect_error(
+		"import System
+		"
+		"func want = (int lo, int hi: hi >= lo) { Console.write(\"\\{hi - lo}\") }
+		"func f = (int a, int b) { var lo = a
+		" if b > lo { lo += 2
+		" want(lo, b) } }
+		"pub func main = () { f(1, 2) }",
+		"parameter_constraint_not_verified",
+		6,
+	)
+}
+
+pub func test_x_inc9 = (ref Tester t) {
+	t.expect_error(
+		"import System
+		"
+		"func want = (int lo, int hi: hi >= lo) { Console.write(\"\\{hi - lo}\") }
+		"func f = (int a, int b) { var lo = a
+		" if b >= lo { lo += 1
+		" want(lo, b + 1) } }
+		"pub func main = () { f(1, 2) }",
+		"parameter_constraint_not_verified",
+		6,
+	)
+}
+
+pub func test_x_init1 = (ref Tester t) {
+	t.expect_error(
+		"import System
+		"
+		"struct R { var int other
+		" var int pos: pos > 0
+		" func #init = (ref self, int n) { self.other = n
+		" const copy = self
+		" Console.write(\"\\{copy.pos}\")
+		" self.pos = 1 } }
+		"pub func main = () { const r = R(1)
+		" Console.write(\"\\{r.pos}\") }",
+		"field_not_assigned",
+		6,
+	)
+}
+
+pub func test_x_init4 = (ref Tester t) {
+	t.expect_error(
+		"import System
+		"
+		"var List<R> kept = List<R>()
+		"struct R { var int other
+		" var int pos: pos > 0
+		" func #init = (ref self, int n) { kept.push(self)
+		" self.other = 3
+		" self.pos = 1 } }
+		"pub func main = () { const r = R(1)
+		" if kept.length > 0 { Console.write(\"\\{10 / kept.at(0).pos}\") } }",
+		"field_not_assigned",
+		6,
+	)
+}
+
+pub func test_x_trait1 = (ref Tester t) {
+	t.expect_error(
+		"import System
+		"
+		"trait Low { var int lo }
+		"struct Span: Low { var int lo
+		" var int hi: hi >= lo }
+		"func f = (ref Low t) { t.lo = 100 }
+		"pub func main = () { var s = Span(1, 2)
+		" f(ref s)
+		" const xs = [1, 2, 3]
+		" Console.write(\"\\{s.hi - s.lo}\") }",
+		"trait_field_constraint",
+		4,
+	)
+}

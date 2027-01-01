@@ -1,0 +1,21 @@
+import System
+import System::Test
+
+mv struct Widget { var int id mv string name }
+func show = (Box<Widget> w) { Console.write("\{w.name}\{w.id}") }
+func program = () {
+	var child = Box<Widget>(Widget(2, "a" + "b"))
+	const h = WeakHandle<Box<Widget>>(child)
+	const live = h.get()
+	if live != null {
+		show(live)
+		const n = live.name.copy()
+		child.name = n + live.name + "!"
+		Console.write(child.name)
+	}
+}
+
+pub func test_q_weak_w5 = (ref Tester t) {
+	program()
+	t.expect_output("ab2abab!")
+}

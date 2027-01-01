@@ -1,9 +1,0 @@
-import System
-var names = List<string>()
-func empty = () { names.clear() }
-func read = () { if names.length > 0 { view first = names.at(0)
- Time.sleep_ms(1)
- Console.write_line(first) } }
-pub func main = () { names.push("a".copy())
- async { Coroutine(read()).start()
- Coroutine(empty()).start() } }

@@ -1,9 +1,0 @@
-import System
-mv struct D { mv string name
- func #destroy = (self) { names.clear() } }
-var names = List<string>()
-var d = D("q")
-pub func main = () { names.push("a\{1}")
- if names.length > 0 { view a = names.at(0)
- d = D("b")
- Console.write("\{a}") } }

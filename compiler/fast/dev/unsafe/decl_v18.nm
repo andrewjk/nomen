@@ -1,5 +1,0 @@
-import System
-mv struct A<T> { mv Box<A<func (T, out int)>>? n = null
- var int k = 0 }
-pub func main = () { const a = A<int>()
- Console.write("\{a.k}") }

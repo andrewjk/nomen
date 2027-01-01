@@ -1,0 +1,95 @@
+import System
+import System::IO
+import System::Test
+import System::Text
+
+/** A folder of its own to give commands in. It is gone when the test ends. **/
+pub mv struct Workplace {
+	mv string above
+	mv string compiler
+
+	pub func make = (mv out Workplace) {
+		// (Whoever runs the tests says where it is.)
+		const compiler = Env.get("NOMEN") ?? "nomen"
+		// (The folder above a program can be a part of it, so that one is its own too.)
+		const above = said_by("cd \"$(mktemp -d)\" && mkdir x && pwd -P")
+		return Workplace(mv above, mv compiler)
+	}
+
+	func #destroy = (self) {
+		if self.above.length > 8 && self.above.contains("/tmp") {
+			var _ = Directory.remove_all(self.above)
+		}
+	}
+
+	pub func folder = (self, out string) => "\{self.above}/x"
+
+	pub func compiler_path = (self, out string) => self.compiler.copy()
+
+	/** Put a file in the folder. `HERE` in it stands for the folder. **/
+	pub func file = (self, string path, string source) {
+		const whole = "\{self.folder()}/\{path}"
+		var _ = Directory.create_all(Path.parent(whole))
+		var _ = File.write_all(whole, source.replace_all("HERE", self.folder()))
+	}
+
+	/** A command of the compiler has to end with a code, and say something, in any order. **/
+	pub func gives = (self, ref Tester t, string command, int code, string wanted) {
+		self.check(ref t, "'\{self.compiler}' \{command}", "nomen \{command}", code, wanted)
+	}
+
+	/** Anything else. **/
+	pub func shell = (self, ref Tester t, string command, int code, string wanted) {
+		self.check(ref t, command, command, code, wanted)
+	}
+
+	func check = (self, ref Tester t, string command, string shown, int code, string wanted) {
+		const ended = Process.shell("cd '\{self.folder()}' && { \{command}\n}") !! ProcessOutput()
+		const said = plain("\{ended.stdout}\n\{ended.stderr}", self.folder())
+		t.expect(
+			ended.exit_code == code,
+			"'\{shown}' ended with \{ended.exit_code} instead of \{code}:\n\{said}",
+		)
+		t.expect(
+			in_order(said) == in_order(wanted),
+			"'\{shown}' said:\n\{said}\ninstead of:\n\{wanted}",
+		)
+	}
+}
+
+func said_by = (string command, out string) {
+	const ended = Process.shell(command) !! ProcessOutput()
+	return ended.stdout.trim()
+}
+
+/** Without what differs each time: colours, the folder, times and commits. **/
+func plain = (string said, string folder, out string) {
+	var text = Regex.replace_all("\x1b\\[[0-9;]*m", said, "")
+	text = text.replace_all(folder, "@")
+	text = Regex.replace_all("[0-9.]+ ?(ms|µs|ns|s)\\b", text, "TIME")
+	// (Which of several was first.)
+	text = Regex.replace_all(" \\[[0-9]+/[0-9]+\\]", text, "")
+	text = Regex.replace_all("\\b([0-9a-f]{40}|[0-9a-f]{12})\\b", text, "COMMIT")
+	var made = StringBuilder()
+	for line_ of text.split("\n") {
+		const line = line_.to_string().trim_end()
+		if line != "" && !line.contains("~ NOMEN ~") && !line.contains(" See: https") {
+			made.append("\{line}\n")
+		}
+	}
+	return made.to_string().trim_end()
+}
+
+/** The lines in the order of the alphabet: what is done at the same time ends in any order. **/
+func in_order = (string text, out string) {
+	var lines = List<string>()
+	for line of text.split("\n") {
+		lines.push(line.to_string())
+	}
+	lines.sort()
+	var made = StringBuilder()
+	for line of lines {
+		made.append("\{line}\n")
+	}
+	return made.to_string()
+}

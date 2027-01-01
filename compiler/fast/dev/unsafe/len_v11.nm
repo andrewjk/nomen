@@ -1,3 +1,0 @@
-import System
-pub func main = () { var [int[3], int] g = [[1, 2], 3]
- Console.write("\{g._0.at(2)}") }

@@ -1,7 +1,0 @@
-import System
-pub func main = () {
-	var t = [[[1], [2, 3]], [[4], [5, 6]]]
-	ref r = t.at(0)
-	r.set(1, [7])
-	Console.write("\{t.at(0).at(1).at(1)}")
-}

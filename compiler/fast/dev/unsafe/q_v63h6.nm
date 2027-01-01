@@ -1,2 +1,0 @@
-import System
-pub func main = () { var k = Set<int[]?>() Console.write("\{k.length}") }

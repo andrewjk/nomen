@@ -1,0 +1,13 @@
+import System
+import System::Test
+
+func program = () { const s = "\1\177\0a\x41\101\e"
+	for i of 0..s.length { Console.write("\{s.at_or_panic(i) as uint8} ") }
+	const c = '\101'
+	const d = '\0'
+	Console.write("\{c}\{d as int}") }
+
+pub func test_q_esc = (ref Tester t) {
+	program()
+	t.expect_output("1 127 0 97 65 65 27 A0")
+}

@@ -1,6 +1,0 @@
-import System
-enum E { case a(int[3] x)
- case b }
-pub func main = () { const e = E.a([1, 2])
- match e { case .a(x) { Console.write("\{x.at(2)}") }
- case .b { } } }

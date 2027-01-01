@@ -1,4 +1,0 @@
-import System
-func f = (mv string s, view string t, out int) => t.length
-pub func main = () { const s = "ab\{1}"
- Console.write("\{f(mv s, s)}") }

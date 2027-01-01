@@ -1,7 +1,0 @@
-import System
-var int g = 3
-var act = func () { g = 100 }
-func f = (int[] xs, out int) { if g >= 0 && g < xs.length { act()
- return xs.at(g) }
- return 0 }
-pub func main = () { Console.write("\{f([1, 2, 3, 4])}") }

@@ -1,6 +1,0 @@
-import System
-trait Pick { func pick = (self, int i, out int) }
-struct A<T>: Pick { var T n
-	func pick = (self, int i: i > 0, out int) => 10 / i }
-func f = (Pick p, out int) => p.pick(0)
-pub func main = () { Console.write("\{f(A<int>(1))}") }

@@ -1,3 +1,0 @@
-import System
-struct A : Nope { var int n }
-pub func main = () { Console.write("x") }

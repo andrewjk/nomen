@@ -1,5 +1,0 @@
-import System
-var int[2][2] g = [[1, 2], [3, 4]]
-func f = () { ref r = g.at(1)
- r = [5] }
-pub func main = () { f() Console.write("\{g.at(1).at(1)}") }

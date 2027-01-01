@@ -1,0 +1,335 @@
+import System
+import System::Test
+
+pub func test_docs = (ref Tester t) {
+	const it = Workplace.make()
+	it.file("package.jsonc", "{ \"name\": \"Lib\", \"exports\": [\"./Lib/*\", \"./Lib/Text/*\"] }")
+	it.file("Lib/Stack.nm",
+		"/**
+		" * A last-in, first-out stack
+		" **/
+		"pub mv struct Stack<T>: Countable {
+		"\tvar length = 0
+		"\tinternal var secret = 0
+		"
+		"\t/** Push a value on top */
+		"\tpub func push = (
+		"\t\tref self,
+		"\t\tmv T value,
+		"\t) {
+		"\t\tself.length += 1
+		"\t}
+		"
+		"\t/**
+		"\t * How many values the stack
+		"\t * holds.
+		"\t *
+		"\t * Constant time.
+		"\t **/
+		"\tpub inline func count = (self, out int) {
+		"\t\treturn self.length
+		"\t}
+		"
+		"\tpub func empty = (out Stack<T>) {
+		"\t\treturn Stack<T>()
+		"\t}
+		"
+		"\tfunc #destroy = (self) { }
+		"}
+		"
+		"/** Something countable */
+		"pub trait Countable {
+		"\tfunc count = (self, out int)
+		"}
+		"
+		"/** A choice */
+		"pub enum Pick<T> {
+		"\t/** Exactly one value **/
+		"\tcase one(T value)
+		"\tcase none
+		"}
+		"
+		"pub func helper = (int a, out int) {
+		"\treturn a // the result
+		"}
+		"
+		"/** The answer */
+		"pub const ANSWER = 42 // not part of the signature
+		"
+		"func private_helper = () { }
+		"
+		"/** File permissions */
+		"pub bitset Perm {
+		"\t/** May read **/
+		"\tcase read
+		"\tcase write
+		"}\n")
+	it.file("Lib/Text/Words.nm",
+		"/** Word utilities **/
+		"pub struct Words {
+		"\tpub func count = (string s, out int) {
+		"\t\treturn 0
+		"\t}
+		"}\n")
+	it.gives(ref t, "docs --json --in .", 0,
+		"  warning: func `helper` has no doc comment (Stack.nm:45)
+		"Wrote 2 doc file(s) and api.json to docs with 1 warning(s)")
+	it.shell(ref t, "cat docs/Lib/*.md docs/Lib/Text/*.md docs/api.json", 0,
+		"# Stack
+		"## `mv struct Stack<T>: Countable`
+		"A last-in, first-out stack
+		"**Members:**
+		"- `var length = 0`
+		"- `func push = (ref self, mv T value)` — Push a value on top
+		"- `func count = (self, out int)` — How many values the stack holds.
+		"- `func empty = (out Stack<T>)`
+		"## `trait Countable`
+		"Something countable
+		"**Members:**
+		"- `func count = (self, out int)`
+		"## `enum Pick<T>`
+		"A choice
+		"**Members:**
+		"- `case one(T value)` — Exactly one value
+		"- `case none`
+		"## `func helper = (int a, out int)`
+		"_No documentation._
+		"## `const ANSWER = 42`
+		"The answer
+		"## `bitset Perm`
+		"File permissions
+		"**Members:**
+		"- `case read` — May read
+		"- `case write`
+		"# Words
+		"## `struct Words`
+		"Word utilities
+		"**Members:**
+		"- `func count = (string s, out int)`
+		"{
+		"\t\"entries\": [
+		"\t\t{
+		"\t\t\t\"kind\": \"struct\",
+		"\t\t\t\"name\": \"Stack\",
+		"\t\t\t\"namespace\": \"Lib\",
+		"\t\t\t\"file\": \"Lib/Stack.nm\",
+		"\t\t\t\"line\": 4,
+		"\t\t\t\"signature\": \"mv struct Stack<T>: Countable\",
+		"\t\t\t\"doc\": \"A last-in, first-out stack\",
+		"\t\t\t\"type_params\": [
+		"\t\t\t\t\"T\"
+		"\t\t\t],
+		"\t\t\t\"traits\": [
+		"\t\t\t\t\"Countable\"
+		"\t\t\t],
+		"\t\t\t\"members\": [
+		"\t\t\t\t{
+		"\t\t\t\t\t\"kind\": \"field\",
+		"\t\t\t\t\t\"name\": \"length\",
+		"\t\t\t\t\t\"signature\": \"var length = 0\",
+		"\t\t\t\t\t\"line\": 5
+		"\t\t\t\t},
+		"\t\t\t\t{
+		"\t\t\t\t\t\"kind\": \"method\",
+		"\t\t\t\t\t\"name\": \"push\",
+		"\t\t\t\t\t\"signature\": \"func push = (ref self, mv T value)\",
+		"\t\t\t\t\t\"doc\": \"Push a value on top\",
+		"\t\t\t\t\t\"line\": 9
+		"\t\t\t\t},
+		"\t\t\t\t{
+		"\t\t\t\t\t\"kind\": \"method\",
+		"\t\t\t\t\t\"name\": \"count\",
+		"\t\t\t\t\t\"signature\": \"func count = (self, out int)\",
+		"\t\t\t\t\t\"doc\": \"How many values the stack\\nholds.\\n\\nConstant time.\",
+		"\t\t\t\t\t\"line\": 22
+		"\t\t\t\t},
+		"\t\t\t\t{
+		"\t\t\t\t\t\"kind\": \"static\",
+		"\t\t\t\t\t\"name\": \"empty\",
+		"\t\t\t\t\t\"signature\": \"func empty = (out Stack<T>)\",
+		"\t\t\t\t\t\"line\": 26
+		"\t\t\t\t}
+		"\t\t\t]
+		"\t\t},
+		"\t\t{
+		"\t\t\t\"kind\": \"trait\",
+		"\t\t\t\"name\": \"Countable\",
+		"\t\t\t\"namespace\": \"Lib\",
+		"\t\t\t\"file\": \"Lib/Stack.nm\",
+		"\t\t\t\"line\": 34,
+		"\t\t\t\"signature\": \"trait Countable\",
+		"\t\t\t\"doc\": \"Something countable\",
+		"\t\t\t\"type_params\": [],
+		"\t\t\t\"traits\": [],
+		"\t\t\t\"members\": [
+		"\t\t\t\t{
+		"\t\t\t\t\t\"kind\": \"method\",
+		"\t\t\t\t\t\"name\": \"count\",
+		"\t\t\t\t\t\"signature\": \"func count = (self, out int)\",
+		"\t\t\t\t\t\"line\": 35
+		"\t\t\t\t}
+		"\t\t\t]
+		"\t\t},
+		"\t\t{
+		"\t\t\t\"kind\": \"enum\",
+		"\t\t\t\"name\": \"Pick\",
+		"\t\t\t\"namespace\": \"Lib\",
+		"\t\t\t\"file\": \"Lib/Stack.nm\",
+		"\t\t\t\"line\": 39,
+		"\t\t\t\"signature\": \"enum Pick<T>\",
+		"\t\t\t\"doc\": \"A choice\",
+		"\t\t\t\"type_params\": [
+		"\t\t\t\t\"T\"
+		"\t\t\t],
+		"\t\t\t\"traits\": [],
+		"\t\t\t\"members\": [
+		"\t\t\t\t{
+		"\t\t\t\t\t\"kind\": \"case\",
+		"\t\t\t\t\t\"name\": \"one\",
+		"\t\t\t\t\t\"signature\": \"case one(T value)\",
+		"\t\t\t\t\t\"doc\": \"Exactly one value\",
+		"\t\t\t\t\t\"line\": 41
+		"\t\t\t\t},
+		"\t\t\t\t{
+		"\t\t\t\t\t\"kind\": \"case\",
+		"\t\t\t\t\t\"name\": \"none\",
+		"\t\t\t\t\t\"signature\": \"case none\",
+		"\t\t\t\t\t\"line\": 42
+		"\t\t\t\t}
+		"\t\t\t]
+		"\t\t},
+		"\t\t{
+		"\t\t\t\"kind\": \"func\",
+		"\t\t\t\"name\": \"helper\",
+		"\t\t\t\"namespace\": \"Lib\",
+		"\t\t\t\"file\": \"Lib/Stack.nm\",
+		"\t\t\t\"line\": 45,
+		"\t\t\t\"signature\": \"func helper = (int a, out int)\",
+		"\t\t\t\"type_params\": [],
+		"\t\t\t\"traits\": [],
+		"\t\t\t\"members\": []
+		"\t\t},
+		"\t\t{
+		"\t\t\t\"kind\": \"const\",
+		"\t\t\t\"name\": \"ANSWER\",
+		"\t\t\t\"namespace\": \"Lib\",
+		"\t\t\t\"file\": \"Lib/Stack.nm\",
+		"\t\t\t\"line\": 50,
+		"\t\t\t\"signature\": \"const ANSWER = 42\",
+		"\t\t\t\"doc\": \"The answer\",
+		"\t\t\t\"type_params\": [],
+		"\t\t\t\"traits\": [],
+		"\t\t\t\"members\": []
+		"\t\t},
+		"\t\t{
+		"\t\t\t\"kind\": \"bitset\",
+		"\t\t\t\"name\": \"Perm\",
+		"\t\t\t\"namespace\": \"Lib\",
+		"\t\t\t\"file\": \"Lib/Stack.nm\",
+		"\t\t\t\"line\": 55,
+		"\t\t\t\"signature\": \"bitset Perm\",
+		"\t\t\t\"doc\": \"File permissions\",
+		"\t\t\t\"type_params\": [],
+		"\t\t\t\"traits\": [],
+		"\t\t\t\"members\": [
+		"\t\t\t\t{
+		"\t\t\t\t\t\"kind\": \"case\",
+		"\t\t\t\t\t\"name\": \"read\",
+		"\t\t\t\t\t\"signature\": \"case read\",
+		"\t\t\t\t\t\"doc\": \"May read\",
+		"\t\t\t\t\t\"line\": 57
+		"\t\t\t\t},
+		"\t\t\t\t{
+		"\t\t\t\t\t\"kind\": \"case\",
+		"\t\t\t\t\t\"name\": \"write\",
+		"\t\t\t\t\t\"signature\": \"case write\",
+		"\t\t\t\t\t\"line\": 58
+		"\t\t\t\t}
+		"\t\t\t]
+		"\t\t},
+		"\t\t{
+		"\t\t\t\"kind\": \"struct\",
+		"\t\t\t\"name\": \"Words\",
+		"\t\t\t\"namespace\": \"Lib::Text\",
+		"\t\t\t\"file\": \"Lib/Text/Words.nm\",
+		"\t\t\t\"line\": 2,
+		"\t\t\t\"signature\": \"struct Words\",
+		"\t\t\t\"doc\": \"Word utilities\",
+		"\t\t\t\"type_params\": [],
+		"\t\t\t\"traits\": [],
+		"\t\t\t\"members\": [
+		"\t\t\t\t{
+		"\t\t\t\t\t\"kind\": \"static\",
+		"\t\t\t\t\t\"name\": \"count\",
+		"\t\t\t\t\t\"signature\": \"func count = (string s, out int)\",
+		"\t\t\t\t\t\"line\": 3
+		"\t\t\t\t}
+		"\t\t\t]
+		"\t\t}
+		"\t],
+		"\t\"warnings\": [
+		"\t\t\"func `helper` has no doc comment (Stack.nm:45)\"
+		"\t]
+		"}")
+}
+
+pub func test_docs_app = (ref Tester t) {
+	const it = Workplace.make()
+	it.file("package.jsonc",
+		"{
+		"\t// A comment
+		"\t\"name\": \"x\",
+		"\t\"entry\": \"src/main.nm\",
+		"}\n")
+	it.file("src/main.nm",
+		"import System
+		"pub func main = () {
+		"\tConsole.write_line(\"hi\")
+		"}\n")
+	it.file("src/side.nm",
+		"/** One of two sides **/
+		"pub enum Side: Stringable {
+		"\tcase left
+		"\tcase right
+		"
+		"\t/**
+		"\t * The other side.
+		"\t **/
+		"\tpub func flip = (self, out Side) {
+		"\t\treturn if self == .left -> Side.right else -> Side.left
+		"\t}
+		"
+		"\tpub func to_string = (self, mv out string) {
+		"\t\treturn \"side\"
+		"\t}
+		"}\n")
+	it.file(".nomen/packages/x/src/x.nm",
+		"import System
+		"pub func main = () {
+		"\tConsole.write_line(\"hi\")
+		"}\n")
+	it.gives(ref t, "docs", 0,
+		"  warning: func `main` has no doc comment (main.nm:2)
+		"Wrote 2 doc file(s) to docs with 1 warning(s)")
+	it.shell(ref t, "cat docs/*.md; ls src", 0,
+		"# main
+		"## `func main = ()`
+		"_No documentation._
+		"# side
+		"## `enum Side: Stringable`
+		"One of two sides
+		"**Members:**
+		"- `case left`
+		"- `case right`
+		"- `func flip = (self, out Side)` — The other side.
+		"- `func to_string = (self, mv out string)`
+		"main.nm
+		"side.nm")
+}
+
+pub func test_docs_none = (ref Tester t) {
+	const it = Workplace.make()
+	it.file("a.txt", "")
+	it.gives(ref t, "docs", 0, "No documented .nm files found under @")
+	it.gives(ref t, "docs --in nope", 1, "Path not found: nope")
+}

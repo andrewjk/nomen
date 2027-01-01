@@ -1,0 +1,16 @@
+import System
+import System::Test
+
+mv struct Bag { mv xs = List<int>() }
+func call = (func() f) { f() f() }
+func program = () {
+	var bag = Bag()
+	bag.xs.push(4)
+	call(() => call(() => Console.write("\{bag.xs.length}")))
+	Console.write("\{bag.xs.length}")
+}
+
+pub func test_q_l1 = (ref Tester t) {
+	program()
+	t.expect_output("11111")
+}

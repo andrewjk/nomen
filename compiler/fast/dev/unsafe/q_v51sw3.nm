@@ -1,8 +1,0 @@
-import System
-pub func main = () {
-	var int f
-	var b = true
-	var c = false
-	switch { case b == true { f = 1 } case c == false { f = 2 } }
-	Console.write("\{f}")
-}

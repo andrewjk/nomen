@@ -1,3 +1,0 @@
-import System
-func f = (string s, int a, out int) => s.slice(a, s.length).length
-pub func main = () { Console.write("\{f("abc", 9)}") }

@@ -1,5 +1,0 @@
-import System
-enum Color { case red case blue }
-func f = (Color x: x == Color.red) { Console.write("red") }
-func g = (Color? c) { if c != null && c == Color.red { f(c) } f(c ?? Color.red) }
-pub func main = () { g(Color.blue) }

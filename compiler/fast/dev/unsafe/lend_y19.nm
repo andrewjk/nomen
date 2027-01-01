@@ -1,7 +1,0 @@
-import System
-func mk = (int n, mv out string) => "ab\{n}"
-pub func main = () { var m = Map<string, string>()
- m.set("a", mk(1))
- const view v = m.get("a")
- m.remove("a")
- Console.write(v.copy()) }

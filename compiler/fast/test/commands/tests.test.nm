@@ -1,0 +1,635 @@
+import System
+import System::Test
+
+pub func test_one = (ref Tester t) {
+	const it = Workplace.make()
+	it.file("one.test.nm",
+		"import System
+		"import System::Test
+		"
+		"pub func test_it = (ref Tester t) {
+		"\tt.expect(true, \"it holds\")
+		"}\n")
+	it.file("two.test.nm",
+		"import System
+		"import System::Test
+		"
+		"pub func test_two = (ref Tester t) {
+		"\tt.expect(false, \"it holds\")
+		"}\n")
+	it.file("main.nm",
+		"import System
+		"pub func main = () {
+		"\tConsole.write_line(\"hi\")
+		"}\n")
+	it.gives(ref t, "test --in one.test.nm", 0,
+		"Found 1 test file(s)
+		" one.test.nm
+		" ✓ one.test.nm (1 tests) TIME
+		" Files  1 passed (1)
+		" Tests  1 passed (1)
+		"  Time  TIME")
+	it.gives(ref t, "test", 1,
+		"Found 2 test file(s)
+		" one.test.nm
+		" two.test.nm
+		" ✓ one.test.nm (1 tests) TIME
+		" ✗ two.test.nm (1 tests) TIME
+		"   ✗ test_two > it holds
+		" Files  1 passed | 1 failed (2)
+		" Tests  1 passed | 1 failed (2)
+		"  Time  TIME")
+	it.gives(ref t, "test --in main.nm", 1, "Not a test file (*.test.nm): main.nm")
+}
+
+pub func test_broken = (ref Tester t) {
+	const it = Workplace.make()
+	it.file("one.test.nm",
+		"import System
+		"import System::Test
+		"
+		"pub func test_it = (ref Tester t) {
+		"\tt.expect(nope, \"it holds\")
+		"}\n")
+	it.gives(ref t, "test", 1,
+		"Found 1 test file(s)
+		" one.test.nm
+		" ✗ one.test.nm (failed to build)
+		"Error: Unknown name: nope
+		" File: one.test.nm:5:11
+		"  |
+		"5 |     t.expect(nope, \"it holds\")
+		"  |              ~~~~
+		" Files  0 passed | 1 failed (1)
+		" Tests  0 passed (0)
+		"  Time  TIME")
+}
+
+pub func test_none = (ref Tester t) {
+	const it = Workplace.make()
+	it.file("main.nm",
+		"import System
+		"pub func main = () {
+		"\tConsole.write_line(\"hi\")
+		"}\n")
+	it.gives(ref t, "test", 0,
+		"Found 0 test file(s)
+		" Files  0 passed (0)
+		" Tests  0 passed (0)
+		"  Time  TIME")
+}
+
+pub func test_prints = (ref Tester t) {
+	const it = Workplace.make()
+	it.file("one.test.nm",
+		"import System
+		"import System::Test
+		"
+		"pub func test_it = (ref Tester t) {
+		"\tConsole.write_line(\"said\")
+		"\tt.expect(true, \"it holds\")
+		"}\n")
+	it.gives(ref t, "test", 0,
+		"Found 1 test file(s)
+		" one.test.nm
+		" ✓ one.test.nm (1 tests) TIME
+		"   --- test stdout ---
+		"   said
+		" Files  1 passed (1)
+		" Tests  1 passed (1)
+		"  Time  TIME")
+}
+
+pub func test_calc = (ref Tester t) {
+	const it = Workplace.make()
+	it.file("calc.test.nm",
+		"import System
+		"import System::Test
+		"
+		"func add = (int a, int b, out int) => a + b
+		"func mul = (int a, int b, out int) => a * b
+		"
+		"// The function under test.
+		"func add_once = () {
+		"\tconst int r = add(1, 1)
+		"}
+		"
+		"pub func test_add = (ref Tester t) {
+		"\tt.expect(add(1, 1) == 2, \"1 + 1 should be 2\")
+		"\tt.expect(add(2, 3) == 5, \"2 + 3 should be 5\")
+		"\tt.expect(add(100, 1) == 101, \"100 + 1 should be 101\")
+		"}
+		"
+		"pub func test_mul = (ref Tester t) {
+		"\tt.expect(mul(2, 2) == 4, \"2 * 2 should be 4\")
+		"\tt.expect(mul(3, 3) == 10, \"3 * 3 should be 9 (this fails on purpose)\")
+		"}
+		"
+		"pub func test_assert_not_null = (ref Tester t) {
+		"\tvar int? maybe = 42
+		"\tt.assert(maybe, \"maybe should hold a value\")
+		"\tvar string? none = null
+		"\tt.assert(none, \"none should be null (this fails on purpose)\")
+		"}
+		"
+		"pub func bench_add = (ref Tester t) {
+		"\tt.bench(\"add\", add_once)
+		"}\n")
+	it.gives(ref t, "test", 1,
+		"Found 1 test file(s)
+		" calc.test.nm
+		" ✗ calc.test.nm (3 tests) TIME
+		"   ✗ test_mul > 3 * 3 should be 9 (this fails on purpose)
+		"   ✗ test_assert_not_null > none should be null (this fails on purpose)
+		"   ⏱ add (n=1000) min TIME median TIME mean TIME max TIME ± TIME
+		" Files  0 passed | 1 failed (1)
+		" Tests  1 passed | 2 failed (3)
+		"  Time  TIME")
+}
+
+pub func test_crash_test = (ref Tester t) {
+	const it = Workplace.make()
+	it.file("crash.test.nm",
+		"import System
+		"import System::Test
+		"
+		"// An unbounded recursion: the binary dies with a stack-overflow SIGSEGV
+		"// mid-suite, after `test_first` has already reported. The `+ 1` keeps the
+		"// call out of tail position (a tail call would loop forever instead).
+		"func dive = (int n, out int) {
+		"\treturn dive(n + 1) + 1
+		"}
+		"
+		"pub func test_first = (ref Tester t) {
+		"\tt.expect(1 + 1 == 2, \"math should math\")
+		"\tt.expect(2 + 2 == 4, \"more math should math\")
+		"}
+		"
+		"pub func test_crashes = (ref Tester t) {
+		"\tt.expect(dive(0) > 0, \"never gets here\")
+		"}\n")
+	it.gives(ref t, "test", 1,
+		"Found 1 test file(s)
+		" crash.test.nm
+		" ✗ crash.test.nm (1 tests) TIME
+		"   test binary exited abnormally (signal SIGBUS)
+		" Files  0 passed | 1 failed (1)
+		" Tests  1 passed (1)
+		"  Time  TIME")
+}
+
+pub func test_equal = (ref Tester t) {
+	const it = Workplace.make()
+	it.file("equal.test.nm",
+		"import System
+		"import System::Test
+		"
+		"struct Point: Equatable, Stringable {
+		"\tvar int x
+		"\tvar int y
+		"}
+		"
+		"mv struct Named: Equatable, Stringable {
+		"\tmv string name
+		"\tvar int age
+		"}
+		"
+		"enum Shape: Equatable, Stringable {
+		"\tcase dot
+		"\tcase circle(int r)
+		"}
+		"
+		"pub func test_same = (ref Tester t) {
+		"\tconst s = \"kept\"
+		"\tconst p = Point(1, 2)
+		"\tt.equal(1 + 1, 2)
+		"\tt.equal(1.5, 1.5)
+		"\tt.equal('a', 'a')
+		"\tt.equal(true, true)
+		"\tt.equal(\"ke\" + \"pt\", s)
+		"\tt.equal(p, Point(1, 2))
+		"\tt.equal(Named(\"Ann\", 3), Named(\"Ann\", 3))
+		"\tt.equal(Shape.circle(3), Shape.circle(3))
+		"\tt.equal(Shape.dot, Shape.dot)
+		"\tt.equal(s, \"kept\", \"still here\")
+		"\tt.equal(p.y, 2)
+		"}
+		"
+		"pub func test_first_only = (ref Tester t) {
+		"\tt.equal(1 + 2, 2)
+		"\tt.equal(4, 5)
+		"}
+		"
+		"pub func test_uint8 = (ref Tester t) {
+		"\tconst uint8 a = 3
+		"\tt.equal(a, 4)
+		"}
+		"
+		"pub func test_float = (ref Tester t) {
+		"\tt.equal(0.1 + 0.2, 0.3)
+		"}
+		"
+		"pub func test_char = (ref Tester t) {
+		"\tt.equal('a', '\\n')
+		"}
+		"
+		"// The spaces show, and the text stays on one line.
+		"pub func test_string = (ref Tester t) {
+		"\tt.equal(\"a\" + \"b\\n|\", \"ab \")
+		"}
+		"
+		"pub func test_struct = (ref Tester t) {
+		"\tt.equal(Named(\"Ann\", 3), Named(\"Bob\", 3), \"the owner\")
+		"}
+		"
+		"pub func test_enum = (ref Tester t) {
+		"\tt.equal(Shape.circle(3), Shape.dot)
+		"}\n")
+	it.gives(ref t, "test", 1,
+		"Found 1 test file(s)
+		" equal.test.nm
+		" ✗ equal.test.nm (8 tests) TIME
+		"   ✗ test_first_only > got 3, expected 2
+		"   ✗ test_uint8 > got 3, expected 4
+		"   ✗ test_float > got 0.30000000000000004, expected 0.3
+		"   ✗ test_char > got a, expected \\n
+		"   ✗ test_string > got \"ab\\n|\", expected \"ab \"
+		"   ✗ test_struct > the owner: got Named(name=Ann, age=3), expected Named(name=Bob, age=3)
+		"   ✗ test_enum > got Shape.circle(r=3), expected Shape.dot
+		" Files  0 passed | 1 failed (1)
+		" Tests  1 passed | 7 failed (8)
+		"  Time  TIME")
+}
+
+pub func test_expectations = (ref Tester t) {
+	const it = Workplace.make()
+	it.file("expectations.test.nm",
+		"import System
+		"import System::Test
+		"
+		"func set_age = (int age: age >= 0, out int) => age
+		"
+		"func check_age = (int age) {
+		"\tif age < 0 {
+		"\t\tpanic(\"negative age\")
+		"\t}
+		"}
+		"
+		"pub func test_panics = (ref Tester t) {
+		"\tt.equal(1 + 1, 2)
+		"\tt.expect_panic(\"negative age\")
+		"\tcheck_age(-1)
+		"}
+		"
+		"pub func test_after_panic = (ref Tester t) {
+		"\tt.equal(2 + 2, 4)
+		"}
+		"
+		"pub func test_wrong_panic = (ref Tester t) {
+		"\tt.expect_panic(\"too old\")
+		"\tcheck_age(-1)
+		"}
+		"
+		"pub func test_no_panic = (ref Tester t) {
+		"\tt.expect_panic(\"negative age\")
+		"\tcheck_age(1)
+		"}
+		"
+		"pub func test_no_compile = (ref Tester t) {
+		"\tt.expect_error(\"set_age(-1)\", \"constraint not satisfied\")
+		"\tt.expect_error(\"const n = 1
+		"\t\t\"n = \\\"two\\\"\", \"const\")
+		"\tt.expect_error(\"const = 5\", \"\")
+		"}
+		"
+		"pub func test_compiles = (ref Tester t) {
+		"\tt.expect_error(\"const n = set_age(1)\", \"constraint not satisfied\")
+		"}
+		"
+		"pub func test_other_error = (ref Tester t) {
+		"\tt.expect_error(\"set_age(-1)\", \"no such message\")
+		"}
+		"
+		"pub func test_not_literal = (ref Tester t) {
+		"\tconst code = \"set_age(-1)\"
+		"\tt.expect_error(code, \"constraint not satisfied\")
+		"}
+		"
+		"pub func test_empty = (ref Tester t) {
+		"\tcheck_age(5)
+		"}
+		"
+		"pub func test_last = (ref Tester t) {
+		"\tt.expect(set_age(3) == 3, \"keeps the age\")
+		"}\n")
+	it.gives(ref t, "test", 1,
+		"Found 1 test file(s)
+		" expectations.test.nm
+		" ✗ expectations.test.nm (10 tests) TIME
+		"   ✗ test_wrong_panic > expected a panic with \"too old\", got \"negative age at expectations.test.nm:8\"
+		"   ✗ test_no_panic > expected a panic, but the test reached its end
+		"   ✗ test_empty > nothing was checked: no 't.equal', 't.expect' or other check ran
+		"   ✗ test_no_compile > 'const = 5': expected nothing wrong, got \"Expected a type\" (expected_token) on line 1
+		"   ✗ test_compiles > 'const n = set_age(1)': expected the error \"constraint not satisfied\", but it compiled
+		"   ✗ test_other_error > 'set_age(-1)': expected the error \"no such message\", got \"Parameter constraint not satisfied: age\" (parameter_constraint_not_satisfied) on line 1
+		"   ✗ test_not_literal > 'set_age(-1)' was never compiled: 't.expect_error' needs two string literals, in the test itself
+		" Files  0 passed | 1 failed (1)
+		" Tests  3 passed | 7 failed (10)
+		"  Time  TIME")
+}
+
+pub func test_spawn = (ref Tester t) {
+	const it = Workplace.make()
+	it.file("spawn.test.nm",
+		"import System
+		"import System::Test
+		"
+		"// Regression fixture for companion linking: `Coroutine(...)` pulls the pool/fiber
+		"// runtime into the companion C file, and the aarch64 .s calls into it via
+		"// `bl` — the harness must compile and link the companion or this file fails
+		"// to link with undefined symbols.
+		"
+		"func tick = (out uint64) {
+		"\treturn 7
+		"}
+		"
+		"func greet = (out string) {
+		"\treturn \"hi\"
+		"}
+		"
+		"pub func test_fiber_result = (ref Tester t) {
+		"\tasync {
+		"\t\tvar f = Coroutine(tick()).start()
+		"\t\tt.expect(f.result_uint64() == 7, \"fiber should return 7\")
+		"\t}
+		"}
+		"
+		"pub func test_thread_string = (ref Tester t) {
+		"\tasync {
+		"\t\tvar th = Thread(greet()).start()
+		"\t\tt.expect((th.result() !! \"\") == \"hi\", \"thread should return hi\")
+		"\t}
+		"}\n")
+	it.gives(ref t, "test", 0,
+		"Found 1 test file(s)
+		" spawn.test.nm
+		" ✓ spawn.test.nm (2 tests) TIME
+		" Files  1 passed (1)
+		" Tests  2 passed (2)
+		"  Time  TIME")
+}
+
+pub func test_fileio = (ref Tester t) {
+	const it = Workplace.make()
+	it.file("fileio.test.nm",
+		"import System
+		"import System::IO
+		"import System::Test
+		"
+		"// Reads `fileio_corpus.txt` via a path RELATIVE to the --in root: `nomen
+		"// test` binaries run with their working directory set to the folder the CLI
+		"// scanned (see the CWD contract in cli/src/test.ts), so the fixture
+		"// resolves no matter where the CLI was invoked from.
+		"pub func test_file_read = (ref Tester t) {
+		"\tvar read = File.read_all(\"fileio_corpus.txt\")
+		"\tvar len = match read {
+		"\t\tcase .ok(text) -> text.length
+		"\t\tcase .fail(_) -> -1
+		"\t}
+		"\tt.expect(len == 22, \"fixture corpus length\")
+		"}\n")
+	it.gives(ref t, "test", 1,
+		"Found 1 test file(s)
+		" fileio.test.nm
+		" ✗ fileio.test.nm (1 tests) TIME
+		"   ✗ test_file_read > fixture corpus length
+		" Files  0 passed | 1 failed (1)
+		" Tests  0 passed | 1 failed (1)
+		"  Time  TIME")
+}
+
+pub func test_audit = (ref Tester t) {
+	const it = Workplace.make()
+	it.file("leaks.nm",
+		"import System
+		"
+		"foreign func malloc = (int size, out uint64)
+		"foreign func free = (uint64 at)
+		"
+		"pub func main = () {
+		"\tconst a = malloc(10)
+		"\tconst b = malloc(10)
+		"\tfree(b)
+		"\tfree(b)
+		"\tConsole.write_line(\"\\{a != 0}\")
+		"}\n")
+	it.file("one.test.nm",
+		"import System
+		"import System::Test
+		"
+		"foreign func calloc = (int count, int size, out uint64)
+		"
+		"pub func test_good = (ref Tester t) {
+		"\tt.expect(\"a\\{1}\" == \"a1\", \"text\")
+		"}
+		"
+		"pub func test_leaks = (ref Tester t) {
+		"\tt.expect(calloc(1, 8) != 0, \"got some\")
+		"}\n")
+	it.gives(ref t, "run --in leaks.nm --audit", 0,
+		"true
+		"LEAK: 1 allocation(s)
+		"AUDIT-STALE-FREE: 1 pointer(s) freed that were not live audit allocations
+		"Completed in TIME
+		"audit: free of a pointer that is not a live audit allocation (a foreign address, or one already freed)")
+	it.gives(ref t, "run --in leaks.nm", 133, "Program terminated by SIGTRAP")
+	it.gives(ref t, "test --audit", 1,
+		"Found 1 test file(s)
+		" one.test.nm
+		" ✗ one.test.nm (2 tests) TIME
+		"   ⚠ LEAK: 1 allocation(s)
+		"   ⚠ test_leaks leaked 1 allocation(s)
+		" Files  0 passed | 1 failed (1)
+		" Tests  2 passed (2)
+		"  Time  TIME")
+	it.gives(ref t, "test", 0,
+		"Found 1 test file(s)
+		" one.test.nm
+		" ✓ one.test.nm (2 tests) TIME
+		" Files  1 passed (1)
+		" Tests  2 passed (2)
+		"  Time  TIME")
+}
+
+pub func test_shapes = (ref Tester t) {
+	const it = Workplace.make()
+	it.file("x.test.nm",
+		"import System
+		"import System::Test
+		"pub func test_trailing_comma = (
+		"\tref Tester t,
+		") {
+		"\tt.expect(true, \"trailing comma\")
+		"}
+		"pub func test_qualified = (ref Test::Tester t) {
+		"\tt.expect(true, \"qualified\")
+		"}
+		"pub func test_arrow = (ref Tester t) => t.expect(true, \"arrow\")
+		"pub inline func test_inline = (ref Tester t) {
+		"\tt.expect(true, \"inline\")
+		"}
+		"pub func free_name = (ref Tester t) {
+		"\tt.expect(true, \"no prefix needed\")
+		"}
+		"// pub func test_commented = (ref Tester t) {}
+		"func test_helper = (int n, out int) => n\n")
+	it.gives(ref t, "test", 0,
+		"Found 1 test file(s)
+		" x.test.nm
+		" ✓ x.test.nm (5 tests) TIME
+		" Files  1 passed (1)
+		" Tests  5 passed (5)
+		"  Time  TIME")
+}
+
+pub func test_mistakes = (ref Tester t) {
+	const it = Workplace.make()
+	it.file("not_pub.test.nm",
+		"import System
+		"import System::Test
+		"
+		"func test_it = (ref Tester t) { t.expect(true, \"\") }\n")
+	it.file("no_ref.test.nm",
+		"import System
+		"import System::Test
+		"
+		"pub func test_it = (Tester t) { }\n")
+	it.file("more.test.nm",
+		"import System
+		"import System::Test
+		"
+		"pub func test_it = (ref Tester t, int n) { }\n")
+	it.file("gives.test.nm",
+		"import System
+		"import System::Test
+		"
+		"pub func test_it = (ref Tester t, out int) { return 1 }\n")
+	it.file("generic.test.nm",
+		"import System
+		"import System::Test
+		"
+		"pub func test_it<T> = (ref Tester t) { }\n")
+	it.file("no_tester.test.nm",
+		"import System
+		"import System::Test
+		"
+		"pub func test_it = () { }\n")
+	it.file("in_type.test.nm",
+		"import System
+		"import System::Test
+		"
+		"struct S {
+		"\tpub func test_it = (ref Tester t) { }
+		"}\n")
+	it.file("bench.test.nm",
+		"import System
+		"import System::Test
+		"
+		"func bench_it = (ref Tester t) { }\n")
+	it.gives(ref t, "test --in not_pub.test.nm", 1,
+		"Found 1 test file(s)
+		" not_pub.test.nm
+		" ✗ not_pub.test.nm (failed to build)
+		"Error: 'test_it' won't run as a test, because it isn't 'pub': write 'pub func test_it = (ref Tester t)', or give it another name if it only helps
+		" File: not_pub.test.nm:4:16
+		"  |
+		"4 | func test_it = (ref Tester t) { t.expect(true, \"\") }
+		"  |                ~
+		" Files  0 passed | 1 failed (1)
+		" Tests  0 passed (0)
+		"  Time  TIME")
+	it.gives(ref t, "test --in no_ref.test.nm", 1,
+		"Found 1 test file(s)
+		" no_ref.test.nm
+		" ✗ no_ref.test.nm (failed to build)
+		"Error: 'test_it' won't run as a test, because its Tester isn't a plain 'ref Tester': write 'pub func test_it = (ref Tester t)', or leave out the 'pub' if it only helps
+		" File: no_ref.test.nm:4:20
+		"  |
+		"4 | pub func test_it = (Tester t) { }
+		"  |                    ~
+		" Files  0 passed | 1 failed (1)
+		" Tests  0 passed (0)
+		"  Time  TIME")
+	it.gives(ref t, "test --in more.test.nm", 1,
+		"Found 1 test file(s)
+		" more.test.nm
+		" ✗ more.test.nm (failed to build)
+		"Error: 'test_it' won't run as a test, because it takes more than a Tester: write 'pub func test_it = (ref Tester t)', or leave out the 'pub' if it only helps
+		" File: more.test.nm:4:20
+		"  |
+		"4 | pub func test_it = (ref Tester t, int n) { }
+		"  |                    ~
+		" Files  0 passed | 1 failed (1)
+		" Tests  0 passed (0)
+		"  Time  TIME")
+	it.gives(ref t, "test --in gives.test.nm", 1,
+		"Found 1 test file(s)
+		" gives.test.nm
+		" ✗ gives.test.nm (failed to build)
+		"Error: 'test_it' won't run as a test, because it gives something back: write 'pub func test_it = (ref Tester t)', or leave out the 'pub' if it only helps
+		" File: gives.test.nm:4:20
+		"  |
+		"4 | pub func test_it = (ref Tester t, out int) { return 1 }
+		"  |                    ~
+		" Files  0 passed | 1 failed (1)
+		" Tests  0 passed (0)
+		"  Time  TIME")
+	it.gives(ref t, "test --in generic.test.nm", 1,
+		"Found 1 test file(s)
+		" generic.test.nm
+		" ✗ generic.test.nm (failed to build)
+		"Error: 'test_it' won't run as a test, because it is generic: write 'pub func test_it = (ref Tester t)', or leave out the 'pub' if it only helps
+		" File: generic.test.nm:4:23
+		"  |
+		"4 | pub func test_it<T> = (ref Tester t) { }
+		"  |                       ~
+		" Files  0 passed | 1 failed (1)
+		" Tests  0 passed (0)
+		"  Time  TIME")
+	it.gives(ref t, "test --in no_tester.test.nm", 1,
+		"Found 1 test file(s)
+		" no_tester.test.nm
+		" ✗ no_tester.test.nm (failed to build)
+		"Error: 'test_it' won't run as a test, because it doesn't take a Tester: write 'pub func test_it = (ref Tester t)', or leave out the 'pub' if it only helps
+		" File: no_tester.test.nm:4:20
+		"  |
+		"4 | pub func test_it = () { }
+		"  |                    ~
+		" Files  0 passed | 1 failed (1)
+		" Tests  0 passed (0)
+		"  Time  TIME")
+	it.gives(ref t, "test --in in_type.test.nm", 1,
+		"Found 1 test file(s)
+		" in_type.test.nm
+		" ✗ in_type.test.nm (failed to build)
+		"Error: 'S.test_it' won't run as a test, because it is in a type: put it outside, or give it another name if it only helps
+		" File: in_type.test.nm:5:21
+		"  |
+		"5 |     pub func test_it = (ref Tester t) { }
+		"  |                        ~
+		" Files  0 passed | 1 failed (1)
+		" Tests  0 passed (0)
+		"  Time  TIME")
+	it.gives(ref t, "test --in bench.test.nm", 1,
+		"Found 1 test file(s)
+		" bench.test.nm
+		" ✗ bench.test.nm (failed to build)
+		"Error: 'bench_it' won't run as a test, because it isn't 'pub': write 'pub func bench_it = (ref Tester t)', or give it another name if it only helps
+		" File: bench.test.nm:4:17
+		"  |
+		"4 | func bench_it = (ref Tester t) { }
+		"  |                 ~
+		" Files  0 passed | 1 failed (1)
+		" Tests  0 passed (0)
+		"  Time  TIME")
+}

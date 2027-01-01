@@ -117,6 +117,14 @@ changed back on its own; the ones that need a decision come first.
   to be in a variable first.
 - The arguments of a call that gives back a part of what it is given (`ref out`, `out view`) have to be in the order of
   its parameters, if they are named and finding them does something.
+- `[ .. base, x = 1 ]` can't set a field that is `readonly`, or that is `internal` to something else.
+- The index of an `Enumerable`'s `at` has to be bounded by one field and nothing else (`i >= 0 && i < self.count`), as a loop goes
+  up to that.
+- What a value cast to a case has (`const ok = r as Res.ok`, then `ok.v`) is read with a `match`.
+- After a call that changes a global, nothing is known of it, also if the function only adds to it. A variable of the function
+  with the same name counts as the global.
+- A struct of `Atomic`s that a task has by `ref` can't be used outside the task until the `async` block ends: give the
+  tasks the `Atomic`s.
 
 ## Looser
 

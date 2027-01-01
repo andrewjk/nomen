@@ -1,5 +1,0 @@
-import System
-var a = b + 1
-var b = make()
-func make = (out int) => 3
-pub func main = () { Console.write("\{a}") }

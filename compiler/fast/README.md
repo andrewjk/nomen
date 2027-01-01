@@ -61,7 +61,7 @@ are written could be a list's length as far as `clang` can tell, so it reads tha
 
 ### The tests
 
-`build/nomenf test --in test` runs 8,435 tests in about 25 seconds, where the current compiler's took 13 minutes. They are
+`build/nomenf test --in test` runs 9,705 tests in about 20 seconds, where the current compiler's took 13 minutes. They are
 the programs in the tests of the current compiler, with what each has to print or which error it has to have. `--arch c`
 takes 55 seconds (6 files ask for `META.arch`) and `--arch js` 80 (17 files need threads, sockets, TLS or a small stack).
 
@@ -69,6 +69,9 @@ They come from `dev/record.sh`, which runs the current compiler's tests and writ
 `dev/convert_tests.mjs test`, which makes a file of each of its files. A program that this compiler treats otherwise is
 left out unless it is in `dev/agreed_tests.txt`; `build/convert_differs.txt` lists them and `dev/new_differs.mjs` shows those that
 `dev/suite.sh` doesn't have.
+
+Others are this compiler's own: `test/fast` (rules and proofs), `test/unsafe` (programs that have to be rejected), `test/right` (that
+once went wrong) and `test/commands`, whose helpers run the compiler that runs the tests (it is in `NOMEN`).
 
 ### What it was checked against
 
@@ -91,18 +94,17 @@ left out unless it is in `dev/agreed_tests.txt`; `build/convert_differs.txt` lis
   101 are rejected here and 97 accepted.
 - `dev/guard.py`: the 4,432 programs that run here, and those 96, under guard malloc: no use of freed memory. (Races between
   tasks aren't looked for.)
-- 726 programs written to break it (`dev/unsafe.sh`): it rejects 724. Of the other two, one keeps what it
-  reads, and one is two tasks changing one global.
+- 724 programs written to break it, most of them by using freed memory (`test/unsafe`): it rejects all of them. Two more are
+  accepted: two tasks that change one global, and one that turned out to read nothing freed.
 - Warnings: 8,409 over those programs match the current compiler's. Following 7,235 of the suggestions (in 2,982
   programs) leaves every program compiling, and those that lose a `.copy()` print the same.
-- 165 small programs that once went wrong (`dev/right.sh`): all print what they should.
+- 167 programs that once went wrong (`test/right`): all print what they should.
 - Debug information: 130 programs stepped through in lldb (`dev/stops.py`) next to the current compiler's debug builds.
   6,920 values of variables are the same and 964 aren't. Those looked at were right here: the current compiler
   also shows variables before they are declared, and this stops at a loop's first line on every turn. `dwarfdump --verify`
   finds nothing wrong.
-- The commands (`dev/commands.py`), next to the current ones: of 97, 64 do and print the same, 31 word something
-  differently, and 2 end differently (`docs --in` a path that isn't there is an error here, and a stack overflow ends
-  with another signal).
+- The commands and the language server, each by what it says and the code it ends with (`test/commands`). Next to the
+  current compiler's, of 97 commands 64 did and printed the same and 31 worded something differently.
 - `format` (`dev/formatted.py`): of 3,758 sources, 3,579 come out the same and both skip 130. It formats 49 that the
   current one skips, which are damaged on purpose.
 - The language server: 18 of the current server's 20 tests pass (`NOMEN_LSP=build/nomenf`). Two expect other words for a
@@ -182,10 +184,10 @@ It needs the port first (`compiler/tools/dev/build.sh`).
   `reach.py FUNCTION GLOBAL`: how a function of the compiler comes to change a global
 - `bench.sh try`, `speed.sh`, `js_bench.sh`: output and speed of the programs in `bench/`
 - `quick.sh`: build the compiler with the last one that worked (`build/nomenf.ok`), in a second
-- `unsafe.sh`: the unsafe programs. `guard.py LIST`: programs under guard malloc. `fuzz.sh`: made-up guarded reads
+- `guard.py LIST`: programs under guard malloc. `fuzz.sh`: made-up guarded reads
 - `warned.py truth|cmp`: the warnings, against the current compiler's. `advice.py`: follow every warning in every program, and see
   that it still compiles
-- `commands.py [-v] [filter]`, `formatted.py [-v]`: the commands and the formatter, next to the current ones
+- `formatted.py [-v]`: the formatter, next to the current one
 - `editor.py [-v] [--each N] [files]`: ask both language servers the same things, and show what differs
 - `halves.py --seconds N --seed N`: programs with parts missing, looking for crashes and hangs
 - `NOMEN_LSP=…/nomenf` and `NOMEN_CLI=…/nomenf` make `lsp/test/server.test.ts` and `cli/test/check_fix.test.ts` test this one

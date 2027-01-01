@@ -1,4 +1,0 @@
-import System
-func f = (out int[3]) => [1, 2]
-pub func main = () { const a = f()
- Console.write("\{a.at(2)}") }

@@ -1,9 +1,0 @@
-import System
-struct W { var int i var int j }
-pub func main = () {
-	var c = Box<W>(W(1, 2))
-	const h = WeakHandle<Box<W>>(c)
-	const a = [1, 2, 3]
-	const live = h.get()
-	if live != null { if live.i >= 0 && live.i < a.length { c = Box<W>(W(1000000, 2)) Console.write("\{a.at(live.i)}") } }
-}

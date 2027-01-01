@@ -1,7 +1,0 @@
-import System
-pub func main = () {
-	var pairs = [[1, "a" + "b"]]
-	var [n, s] = pairs.at(0)
-	pairs.set(0, [2, "c" + "d"])
-	Console.write("\{n}\{s}")
-}

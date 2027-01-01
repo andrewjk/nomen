@@ -1,9 +1,0 @@
-import System
-var List<R> kept = List<R>()
-struct R { var int other
- var int pos: pos > 0
- func #init = (ref self, int n) { kept.push(self)
- self.other = 3
- self.pos = 1 } }
-pub func main = () { const r = R(1)
- if kept.length > 0 { Console.write("\{10 / kept.at(0).pos}") } }

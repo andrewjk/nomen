@@ -1,9 +1,0 @@
-import System
-pub func main = () {
-	var int[]? g = null
-	for i of 0..2 {
-		const b = g?.at(7)
-		Console.write("\{b ?? 0}")
-		g = [1, 2]
-	}
-}

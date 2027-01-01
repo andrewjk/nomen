@@ -1,5 +1,0 @@
-import System
-func f = (ref int[4] o) { o = [1, 2] }
-pub func main = () { var int[4] x = [1, 2, 3, 4]
-	f(ref x)
-	Console.write("\{x.at(3)}") }

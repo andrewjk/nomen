@@ -1,0 +1,20 @@
+import System
+import System::Test
+
+mv struct H { mv name = "nm".copy()
+	mv items = List<string>() }
+func find = (int k, out H?) {
+	if k > 0 { return H() }
+	return null
+}
+func program = () {
+	const a = find(1) ?. name.length
+	const b = find(0) ?. name.length
+	const c = find(1) ?. items.length
+	Console.write("\{a ?? -1} \{b ?? -1} \{c ?? -1}")
+}
+
+pub func test_null_chain = (ref Tester t) {
+	program()
+	t.expect_output("2 -1 0")
+}

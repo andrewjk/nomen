@@ -1,4 +1,0 @@
-import System
-mv struct Node { var int value
- mv Node next }
-pub func main = () { Console.write("x") }

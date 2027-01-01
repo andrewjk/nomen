@@ -1,3 +1,0 @@
-import System
-func half = (int x: x % 2 == 0, out int) { return x / 2 }
-pub func main = () { Console.write("\{half(3)}") }

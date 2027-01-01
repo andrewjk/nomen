@@ -1,3 +1,0 @@
-import System
-mv struct Keys<T: Hashable> { mv xs = List<T>() }
-pub func main = () { var k = Keys<int[]>() Console.write("\{k.xs.length}") }

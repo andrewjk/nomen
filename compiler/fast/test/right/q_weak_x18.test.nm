@@ -1,0 +1,19 @@
+import System
+import System::Test
+
+trait Shape { func area = (self, out int) }
+mv struct Sq: Shape { var int s mv string n func area = (self, out int) => self.s }
+func program = () {
+	var c = Box<Shape>(Sq(3, "a" + "b"))
+	const h = WeakHandle<Box<Shape>>(c)
+	const live = h.get()
+	if live != null { Console.write("\{live.area()}") }
+	c = Box<Shape>(Sq(4, "a" + "b"))
+	const gone = h.get()
+	Console.write("\{gone == null}")
+}
+
+pub func test_q_weak_x18 = (ref Tester t) {
+	program()
+	t.expect_output("3true")
+}

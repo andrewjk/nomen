@@ -1,7 +1,0 @@
-import System
-func f = ([int, string] p) { var [n, s] = p  n = 5 s = "q" + "r" }
-pub func main = () {
-	var p = [1, "a" + "b"]
-	f(p)
-	Console.write("\{p._0}\{p._1}")
-}

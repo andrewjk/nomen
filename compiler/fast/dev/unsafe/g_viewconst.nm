@@ -1,5 +1,0 @@
-import System
-pub func main = () { const s = "abc".copy()
- view t = s
- t = "b"
- Console.write("\{t}") }

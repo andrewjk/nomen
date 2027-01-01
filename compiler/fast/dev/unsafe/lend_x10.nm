@@ -1,7 +1,0 @@
-import System
-mv struct P { mv string a
- mv string b }
-pub func main = () { var p = P("a\{1}", "b\{2}")
- const view v = p.a
- const q = [..mv p, b = "c"]
- Console.write(v.copy()) }

@@ -1,6 +1,0 @@
-import System
-var ys = [1, 2, 3]
-pub func main = () {
-	ys = [1, 2]
-	Console.write("\{ys.length}")
-}

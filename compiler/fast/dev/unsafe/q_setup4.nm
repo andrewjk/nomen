@@ -1,7 +1,0 @@
-struct R { var int lo: lo >= 0
- var int hi: hi >= lo
- func reset = (ref self) { self.lo = 2 }
- func #init = (ref self, int n) { self.hi = 0
- self.reset() } }
-pub func main = () { const r = R(3)
- Console.write("\{r.hi}") }

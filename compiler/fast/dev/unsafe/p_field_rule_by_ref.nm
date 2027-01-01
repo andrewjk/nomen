@@ -1,6 +1,0 @@
-import System
-struct S { var int n: n > 0 }
-func zero = (ref int k) { k = 0 }
-pub func main = () { var s = S(1)
-	zero(ref s.n)
-	Console.write("\{10 / s.n}") }

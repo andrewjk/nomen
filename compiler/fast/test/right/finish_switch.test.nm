@@ -1,0 +1,22 @@
+import System
+import System::Test
+
+mv struct Tx {
+	mv string name
+	final func commit = (self) { Console.write("c\{self.name} ") }
+	final func rollback = (self) { Console.write("r\{self.name} ") }
+	func peek = (self, out int) => self.name.length
+}
+func begin = (int n, out Tx) => Tx("t\{n}")
+func may = (int n, out UnitResult<string>) { if n > 3 { return .fail("no".copy()) }
+	return .ok }
+func program = () { const t = begin(1)
+	const k = t.peek()
+	switch { case k == 1 -> t.commit()
+		case k == 2 -> t.rollback()
+		case _ -> t.commit() } }
+
+pub func test_finish_switch = (ref Tester t) {
+	program()
+	t.expect_output("rt1 ")
+}

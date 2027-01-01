@@ -1,0 +1,12 @@
+import System
+import System::Test
+
+struct H { var func(int, out int) cb = (x) => x * 4 }
+var func(int, out int) q = func(x, out int) { return x * 8 }
+func program = () { var h = H()
+	Console.write("\{h.cb(1)} \{q(1)}") }
+
+pub func test_lambda_in_field = (ref Tester t) {
+	program()
+	t.expect_output("4 8")
+}

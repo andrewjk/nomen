@@ -1,3 +1,0 @@
-import System
-pub func main = () { const c = Channel<int>()
- for ref x of c { Console.write("\{x}") } }

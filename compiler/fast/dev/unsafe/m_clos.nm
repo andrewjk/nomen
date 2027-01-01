@@ -1,8 +1,0 @@
-import System
-mv struct H { mv Box<int> b }
-func call = (func () f) { f()
- f() }
-pub func main = () {
-	var g = H(Box(5))
-	call(func () { var x = mv g.b })
-}

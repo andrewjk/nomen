@@ -1,0 +1,162 @@
+import System
+import System::IO
+import System::Test
+import System::Text
+
+/** What an editor tells the language server, and what it has to hear. **/
+pub mv struct Editor {
+	mv var string script = ""
+	var parts = 0
+	var asked = 0
+	mv var string part = ""
+
+	func send = (ref self { asked, part }, string method, string params, bool wants) {
+		self.asked += 1
+		const id = if wants -> "\"id\":\{self.asked}," else -> ""
+		const body = "{\"jsonrpc\":\"2.0\",\{id}\"method\":\"\{method}\",\"params\":\{params}}"
+		self.part = "\{self.part}Content-Length: \{body.length}\r\n\r\n\{body}"
+	}
+
+	/** What is to be sent so far is, and then `command` runs before the rest. **/
+	func pause = (ref self { script, parts, part }, Workplace it, string command) {
+		const name = "sent.\{self.parts}"
+		var _ = File.write_all("\{it.folder()}/\{name}", self.part)
+		self.part = ""
+		self.parts += 1
+		self.script = "\{self.script}cat \{name}; \{command}\n"
+	}
+}
+
+func uri_in = (Workplace it, string path, out string) => "\"file://\{it.folder()}/\{path}\""
+
+/**
+ * Do what each line says, and compare all that the server said, a line for each message:
+ *
+ * ```
+ * open main.nm
+ * hover main.nm 3 10            // (lines and columns from 0, as in the answers)
+ * definition main.nm 3 10
+ * references main.nm 3 10       // ('declared' at the end for the declaration too)
+ * completion main.nm 3 10
+ * formatting main.nm
+ * codeLens main.nm
+ * codeAction main.nm 3 10
+ * change main.nm 3 10 \n\tp.    // (put that there)
+ * watched main.nm
+ * command main.nm nomen.server.forceFormat
+ * settings {"diagnostics":"off"}
+ * close main.nm
+ * shell rm other.nm
+ * wait 2                        // (until it has said two times what is wrong with a file)
+ * ```
+ **/
+pub func edits = (ref Tester t, Workplace it, string steps, string wanted) {
+	var ed = Editor()
+	ed.send(
+		"initialize",
+		"{\"processId\":null,\"rootUri\":null,\"initializationOptions\":{\"runCommands\":true},\"capabilities\":{\"textDocument\":{\"completion\":{\"completionItem\":{\"snippetSupport\":true}}}}}",
+		true,
+	)
+	ed.send("initialized", "{}", false)
+	var version = 1
+	for step_ of steps.split("\n") {
+		const step = step_.to_string()
+		var words = List<string>()
+		for word of step.split(" ") {
+			words.push(word.to_string())
+		}
+		const what = words.at_or(0, "").copy()
+		const path = words.at_or(1, "").copy()
+		const uri = uri_in(it, path)
+		const line = words.at_or(2, "0").copy()
+		const column = words.at_or(3, "0").copy()
+		const place = "{\"line\":\{line},\"character\":\{column}}"
+		const about = "\"textDocument\":{\"uri\":\{uri}}"
+		match what {
+			case "open" {
+				const text = Json.serialize(File.read_all("\{it.folder()}/\{path}") !! "")
+				ed.send(
+					"textDocument/didOpen",
+					"{\"textDocument\":{\"uri\":\{uri},\"languageId\":\"nomen\",\"version\":1,\"text\":\{text}}}",
+					false,
+				)
+			}
+			case "change" {
+				version += 1
+				const from = what.length + path.length + line.length + column.length + 4
+				ed.send(
+					"textDocument/didChange",
+					"{\"textDocument\":{\"uri\":\{uri},\"version\":\{version}},\"contentChanges\":[{\"range\":{\"start\":\{place},\"end\":\{place}},\"text\":\"\{step.substring(from, step.length)}\"}]}",
+					false,
+				)
+			}
+			case "close" -> ed.send("textDocument/didClose", "{\{about}}", false)
+			case "watched" -> ed.send(
+				"workspace/didChangeWatchedFiles",
+				"{\"changes\":[{\"uri\":\{uri},\"type\":2}]}",
+				false,
+			)
+			case "settings" -> ed.send(
+				"workspace/didChangeConfiguration",
+				"{\"settings\":{\"nomen\":\{step.substring(9, step.length)}}}",
+				false,
+			)
+			case "command" -> ed.send(
+				"workspace/executeCommand",
+				"{\"command\":\"\{line}\",\"arguments\":[\{uri}]}",
+				true,
+			)
+			case "shell" -> ed.pause(it, step.substring(6, step.length))
+			case "wait" -> ed.pause(
+				it,
+				"n=0; while [ $(grep -o publishDiagnostics said | wc -l) -lt \{path} ] && [ $n -lt 1000 ]; do sleep 0.01; n=$((n+1)); done",
+			)
+			case _ {
+				const more = switch {
+					case what == "references" -> ",\"context\":{\"includeDeclaration\":\{step.ends_with(" declared")}}"
+					case what == "codeAction" -> ",\"range\":{\"start\":\{place},\"end\":\{place}},\"context\":{\"diagnostics\":[]}"
+					case _ -> ""
+				}
+				ed.send("textDocument/\{what}", "{\{about},\"position\":\{place}\{more}}", true)
+			}
+		}
+	}
+	ed.send("shutdown", "null", true)
+	ed.send("exit", "null", false)
+	ed.pause(it, "true")
+	var _ = Process.shell(
+		"cd '\{it.folder()}' && : > said && { \{ed.script}} | '\{it.compiler_path()}' lsp > said",
+	)
+	const said = heard(File.read_all("\{it.folder()}/said") !! "", it)
+	t.expect(said == wanted, "the server said:\n\{said}\ninstead of:\n\{wanted}")
+}
+
+/** Each message on a line, without the answer to 'initialize'. **/
+func heard = (string all, Workplace it, out string) {
+	var made = StringBuilder()
+	for message_ of all.split("Content-Length: ") {
+		const message = message_.to_string()
+		const from = message.index_of("{")
+		if from < 0 || message.contains("\"capabilities\"") {
+			continue
+		}
+		made.append("\{message.substring(from, message.length).replace_all(it.folder(), "@").replace_all("{\"jsonrpc\":\"2.0\",", "{")}\n")
+	}
+	// (Places as 'line:column', so that they can be read.)
+	var text = ""
+	for part_ of made.to_string().split("{\"start\":") {
+		const part = part_.to_string()
+		const end = if text == "" -> 0 else -> part.index_of("}}")
+		const place = part.substring(0, end).replace_all("{\"line\":", "").replace_all(
+			",\"character\":",
+			":",
+		).replace_all("},\"end\":", "-")
+		text = if text == "" -> part.copy() else -> "\{text}\{place}\{part.substring(end + 2, part.length)}"
+	}
+	text = Regex.replace_all(
+		",\"codeDescription\":\\{\"href\":\"https://nomenlang.dev/errors#[a-z_0-9]+\"\\}",
+		text,
+		"",
+	)
+	return text.trim_end()
+}

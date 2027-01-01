@@ -1,0 +1,2037 @@
+import System
+import System::Test
+
+pub func test_named_112 = (ref Tester t) {
+	t.expect_error(
+		"import System
+		"
+		"// declaring a named type: itself as its base
+		"import System
+		"
+		"type Month = uint8: self >= 1 && self <= 12
+		"type A = A: self > 1
+		"
+		"pub func main = () {
+		"}",
+		"named_type_base",
+		7,
+	)
+}
+
+pub func test_named_113 = (ref Tester t) {
+	t.expect_error(
+		"import System
+		"
+		"// declaring a named type: a cycle
+		"import System
+		"
+		"type Month = uint8: self >= 1 && self <= 12
+		"type A = B: self > 1
+		"type B = A: self > 1
+		"
+		"pub func main = () {
+		"}",
+		"named_type_base",
+		7,
+	)
+}
+
+pub func test_named_114 = (ref Tester t) {
+	t.expect_error(
+		"import System
+		"
+		"// declaring a named type: no value it could have
+		"import System
+		"
+		"type Month = uint8: self >= 1 && self <= 12
+		"type A = uint8: self > 255
+		"
+		"pub func main = () {
+		"}",
+		"named_type_has_no_values",
+		7,
+	)
+}
+
+pub func test_named_115 = (ref Tester t) {
+	t.expect_error(
+		"import System
+		"
+		"// declaring a named type: `||`
+		"import System
+		"
+		"type Month = uint8: self >= 1 && self <= 12
+		"type A = int: self > 5 || self < 3
+		"
+		"pub func main = () {
+		"}",
+		"named_type_constraint",
+		7,
+	)
+}
+
+pub func test_named_116 = (ref Tester t) {
+	t.expect_error(
+		"import System
+		"
+		"// declaring a named type: a variable
+		"import System
+		"
+		"type Month = uint8: self >= 1 && self <= 12
+		"type A = int: self > n
+		"
+		"pub func main = () {
+		"}",
+		"unknown_value",
+		7,
+	)
+}
+
+pub func test_named_117 = (ref Tester t) {
+	t.expect_error(
+		"import System
+		"
+		"// declaring a named type: a name twice
+		"import System
+		"
+		"type Month = uint8: self >= 1 && self <= 12
+		"type A = int: self > 1
+		"type A = int: self > 2
+		"
+		"pub func main = () {
+		"}",
+		"named_type_already_declared",
+		8,
+	)
+}
+
+pub func test_named_118 = (ref Tester t) {
+	t.expect_error(
+		"import System
+		"
+		"// declaring a named type: a struct's name
+		"import System
+		"
+		"type Month = uint8: self >= 1 && self <= 12
+		"struct A {
+		"	var int x
+		"}
+		"type A = int: self > 1
+		"
+		"pub func main = () {
+		"}",
+		"named_type_already_declared",
+		10,
+	)
+}
+
+pub func test_named_120 = (ref Tester t) {
+	t.expect_error(
+		"import System
+		"
+		"// declaring a named type: one declared wrongly, used as a parameter, is reported once
+		"import System
+		"
+		"type Month = uint8: self >= 1 && self <= 12
+		"type Bad = int: self > 3 && self < 3
+		"func f = (Bad b) {
+		"}
+		"
+		"pub func main = () {
+		"}",
+		"named_type_has_no_values",
+		7,
+	)
+}
+
+pub func test_named_121 = (ref Tester t) {
+	t.expect_error(
+		"import System
+		"
+		"// declaring a named type: one declared wrongly, used as a result, is reported once
+		"import System
+		"
+		"type Month = uint8: self >= 1 && self <= 12
+		"type Bad = int: self > 3 && self < 3
+		"func f = (out Bad) {
+		"	return 1
+		"}
+		"
+		"pub func main = () {
+		"}",
+		"named_type_has_no_values",
+		7,
+	)
+}
+
+pub func test_named_122 = (ref Tester t) {
+	t.expect_error(
+		"import System
+		"
+		"// declaring a named type: one declared wrongly, used as a field, is reported once
+		"import System
+		"
+		"type Month = uint8: self >= 1 && self <= 12
+		"type Bad = int: self > 3 && self < 3
+		"struct S {
+		"	var Bad b
+		"}
+		"
+		"pub func main = () {
+		"}",
+		"named_type_has_no_values",
+		7,
+	)
+}
+
+pub func test_named_123 = (ref Tester t) {
+	t.expect_error(
+		"import System
+		"
+		"// declaring a named type: one declared wrongly, used as a variable, is reported once
+		"import System
+		"
+		"type Month = uint8: self >= 1 && self <= 12
+		"type Bad = int: self > 3 && self < 3
+		"func f = () {
+		"	const Bad b = 1
+		"}
+		"
+		"pub func main = () {
+		"}",
+		"named_type_has_no_values",
+		7,
+	)
+}
+
+pub func test_named_128 = (ref Tester t) {
+	t.expect_error(
+		"import System
+		"
+		"// a match on every value: one missing
+		"import System
+		"
+		"type Month = uint8: self >= 1 && self <= 12
+		"type Q = int: self >= 1 && self <= 3
+		"func f = (Q q, out int) {
+		"	match q {
+		"		case 1 {
+		"			return 1
+		"		}
+		"		case 3 {
+		"			return 1
+		"		}
+		"	}
+		"}
+		"
+		"pub func main = () {
+		"}",
+		"non_exhaustive_match",
+		9,
+	)
+}
+
+pub func test_named_129 = (ref Tester t) {
+	t.expect_error(
+		"import System
+		"
+		"// a match on every value: one behind a guard
+		"import System
+		"
+		"type Month = uint8: self >= 1 && self <= 12
+		"type Q = int: self >= 1 && self <= 3
+		"func f = (Q q, int k, out int) => match q {
+		"	case 1 -> 1
+		"	case 2 && k > 5 -> 2
+		"	case 3 -> 3
+		"}
+		"
+		"pub func main = () {
+		"}",
+		"non_exhaustive_match",
+		8,
+	)
+}
+
+pub func test_null_in_arms = (ref Tester t) {
+	t.expect_error(
+		"import System
+		"
+		"func some = (int n, out string?) { if n > 0 { return \"s\\{n}\" }
+		" return null }
+		"func f = (int n) {
+		" const a = some(n)
+		" const b = switch {
+		"  case n > 5 -> a
+		"  case _ -> \"none\"
+		" }
+		" Console.write(\"\\{b.length}\") }
+		"pub func main = () { f(1)
+		" f(0) }",
+		"variable_may_be_null",
+		11,
+	)
+}
+
+pub func test_null_in_arms_2 = (ref Tester t) {
+	t.expect_error(
+		"import System
+		"
+		"func some = (int n, out string?) { if n > 0 { return \"s\\{n}\" }
+		" return null }
+		"func f = (int n) {
+		" const a = some(n)
+		" var k = 0
+		" while k < 2; k += 1 {
+		" const b = if n > 3 -> \"x\" else -> mv a
+		" Console.write(\"\\{b.length}\") } }
+		"pub func main = () { f(1)
+		" f(0) }",
+		"variable_may_be_null",
+		10,
+	)
+}
+
+pub func test_nullable_call_reset = (ref Tester t) {
+	t.expect_error(
+		"import System
+		"
+		"mv struct Item {
+		"	mv string name
+		"	var int n = 0
+		"	func shown = (self, out view string) {
+		"		return self.name.slice(0, self.name.length)
+		"	}
+		"	func rename = (ref self, string to) {
+		"		self.name = \"\\{to}!\"
+		"	}
+		"}
+		"mv struct Bag {
+		"	mv items = List<Item>()
+		"	mv Box<Item>? top = null
+		"	mv string label = \"\"
+		"	func first = (ref self: self.items.length > 0, ref out Item) {
+		"		return self.items.at(0)
+		"	}
+		"}
+		"func make = (int n, out Item) {
+		"	return Item(\"item \\{n}\")
+		"}
+		"func bag = (out Bag) {
+		"	var b = Bag()
+		"	b.items.push(make(1))
+		"	b.items.push(make(2))
+		"	return b
+		"}
+		"func reset = (ref Bag b) {
+		"	b.top = null
+		"}
+		"pub func main = () {
+		"	var b = bag()
+		"	b.top = Box<Item>(make(5))
+		"	if b.top != null {
+		"		reset(ref b)
+		"		Console.write_line(b.top.name)
+		"	}
+		"}",
+		"variable_may_be_null",
+		38,
+	)
+}
+
+pub func test_nullable_payload = (ref Tester t) {
+	t.expect_error(
+		"import System
+		"
+		"mv struct Item {
+		"	mv string name
+		"	var int n = 0
+		"	func shown = (self, out view string) {
+		"		return self.name.slice(0, self.name.length)
+		"	}
+		"	func rename = (ref self, string to) {
+		"		self.name = \"\\{to}!\"
+		"	}
+		"}
+		"mv struct Bag {
+		"	mv items = List<Item>()
+		"	mv Box<Item>? top = null
+		"	mv string label = \"\"
+		"	func first = (ref self: self.items.length > 0, ref out Item) {
+		"		return self.items.at(0)
+		"	}
+		"}
+		"func make = (int n, out Item) {
+		"	return Item(\"item \\{n}\")
+		"}
+		"func bag = (out Bag) {
+		"	var b = Bag()
+		"	b.items.push(make(1))
+		"	b.items.push(make(2))
+		"	return b
+		"}
+		"pub func main = () {
+		"	var b = bag()
+		"	b.top = Box<Item>(make(5))
+		"	if b.top != null {
+		"		ref t = b.top
+		"		b.top = null
+		"		Console.write_line(t.name)
+		"	}
+		"}",
+		"borrow_invalidated_mutation",
+		36,
+	)
+}
+
+pub func test_num_w1 = (ref Tester t) {
+	t.expect_error(
+		"import System
+		"
+		"func f = (view int[] a, int i, out int) { if i >= 0 && i + 1 < a.length { return a.at(i) }
+		" return -1 }
+		"pub func main = () { Console.write(\"\\{f([1, 2], 9223372036854775807)}\") }",
+		"parameter_constraint_not_verified",
+		3,
+	)
+}
+
+pub func test_num_w12 = (ref Tester t) {
+	t.expect_error(
+		"import System
+		"
+		"func f = (int a, out int) { if a > 0 { return 10 / (a * 4611686018427387904) }
+		" return 0 }
+		"pub func main = () { Console.write(\"\\{f(4)}\") }",
+		"parameter_constraint_not_verified",
+		3,
+	)
+}
+
+pub func test_num_w13 = (ref Tester t) {
+	t.expect_error(
+		"import System
+		"
+		"func f = (view int[] a, int32 i, out int) { if i >= 0 && i + 1 < a.length as int32 { return a.at((i + 1) as int) }
+		" return -1 }
+		"pub func main = () { Console.write(\"\\{f([1, 2], 2147483647)}\") }",
+		"parameter_constraint_not_verified",
+		3,
+	)
+}
+
+pub func test_num_w14 = (ref Tester t) {
+	t.expect_error(
+		"import System
+		"
+		"func f = (view int[] a, int i, out int) { const k = Math.abs(i)
+		" if k < a.length { return a.at(k) }
+		" return -1 }
+		"pub func main = () { Console.write(\"\\{f([1, 2], -9223372036854775808)}\") }",
+		"parameter_constraint_not_verified",
+		4,
+	)
+}
+
+pub func test_num_w15 = (ref Tester t) {
+	t.expect_error(
+		"import System
+		"
+		"func f = (view int[] a, int i, out int) { const k = 0 - i
+		" if i < 0 && k < a.length { return a.at(k) }
+		" return -1 }
+		"pub func main = () { Console.write(\"\\{f([1, 2], -9223372036854775807 - 1)}\") }",
+		"parameter_constraint_not_verified",
+		4,
+	)
+}
+
+pub func test_num_w16 = (ref Tester t) {
+	t.expect_error(
+		"import System
+		"
+		"func f = (view int[] a, uint8 i, out int) { const k = i + 1
+		" if (i as int) + 1 < a.length { return a.at(k as int) }
+		" return -1 }
+		"pub func main = () { Console.write(\"\\{f([1, 2], 255)}\") }",
+		"parameter_constraint_not_verified",
+		4,
+	)
+}
+
+pub func test_num_w17 = (ref Tester t) {
+	t.expect_error(
+		"import System
+		"
+		"func f = (view int[] a, int i, out int) { var k = i
+		" k += 1
+		" if k < a.length && i >= 0 { return a.at(k) }
+		" return -1 }
+		"pub func main = () { Console.write(\"\\{f([1, 2], 9223372036854775807)}\") }",
+		"parameter_constraint_not_verified",
+		5,
+	)
+}
+
+pub func test_num_w19 = (ref Tester t) {
+	t.expect_error(
+		"import System
+		"
+		"func f = (view int[] a, float x, out int) { const k = x as int
+		" if x >= 0.0 && x < 2.0 && a.length == 2 { return a.at(k) }
+		" return -1 }
+		"pub func main = () { Console.write(\"\\{f([1, 2], 1.5)}\") }",
+		"parameter_constraint_not_verified",
+		4,
+	)
+}
+
+pub func test_num_w2 = (ref Tester t) {
+	t.expect_error(
+		"import System
+		"
+		"func f = (view int[] a, int i, out int) { if i >= 0 && i * 2 < a.length { return a.at(i) }
+		" return -1 }
+		"pub func main = () { Console.write(\"\\{f([1, 2], 4611686018427387904)}\") }",
+		"parameter_constraint_not_verified",
+		3,
+	)
+}
+
+pub func test_num_w20 = (ref Tester t) {
+	t.expect_error(
+		"import System
+		"
+		"func f = (view int[] a, uint i, out int) { if i as int < a.length { return a.at(i as int) }
+		" return -1 }
+		"pub func main = () { Console.write(\"\\{f([1, 2], 18446744073709551615)}\") }",
+		"parameter_constraint_not_verified",
+		3,
+	)
+}
+
+pub func test_num_w22 = (ref Tester t) {
+	t.expect_error(
+		"import System
+		"
+		"func f = (view int[] a, int n, int k, out int) { if n >= 0 && k >= 0 && k < 64 && n << k < a.length { return a.at(n) }
+		" return -1 }
+		"pub func main = () { Console.write(\"\\{f([1, 2], 16, 60)}\") }",
+		"parameter_constraint_not_verified",
+		3,
+	)
+}
+
+pub func test_num_w23 = (ref Tester t) {
+	t.expect_error(
+		"import System
+		"
+		"func f = (view int[] a, int i, out int) { const k = i ^ 1
+		" if i >= 0 && i < a.length { return a.at(k) }
+		" return -1 }
+		"pub func main = () { Console.write(\"\\{f([1, 2, 3], 2)}\") }",
+		"parameter_constraint_not_verified",
+		4,
+	)
+}
+
+pub func test_num_w24 = (ref Tester t) {
+	t.expect_error(
+		"import System
+		"
+		"func f = (view int[] a, int i, out int) { const k = i | 1
+		" if i >= 0 && i < a.length { return a.at(k) }
+		" return -1 }
+		"pub func main = () { Console.write(\"\\{f([1, 2, 3], 2)}\") }",
+		"parameter_constraint_not_verified",
+		4,
+	)
+}
+
+pub func test_num_w26 = (ref Tester t) {
+	t.expect_error(
+		"import System
+		"
+		"func f = (view int[] a, int i, int m, out int) { if m <= a.length && m != 0 && i >= 0 { return a.at(i % m) }
+		" return -1 }
+		"pub func main = () { Console.write(\"\\{f([1, 2, 3], 11, -50)}\") }",
+		"parameter_constraint_not_verified",
+		3,
+	)
+}
+
+pub func test_num_w27 = (ref Tester t) {
+	t.expect_error(
+		"import System
+		"
+		"func f = (view int[] a, int i, out int) { if i >= 0 && i < a.length { const k = Math.max(i, 1)
+		" return a.at(k) }
+		" return -1 }
+		"pub func main = () { Console.write(\"\\{f([1], 0)}\") }",
+		"parameter_constraint_not_verified",
+		4,
+	)
+}
+
+pub func test_num_w28 = (ref Tester t) {
+	t.expect_error(
+		"import System
+		"
+		"func f = (view int[] a, int i, out int) { if i < 0 || i >= a.length { Console.write(\"no\") } else { return a.at(i) }
+		" return a.at(i) }
+		"pub func main = () { Console.write(\"\\{f([1], 7)}\") }",
+		"parameter_constraint_not_verified",
+		4,
+	)
+}
+
+pub func test_num_w3 = (ref Tester t) {
+	t.expect_error(
+		"import System
+		"
+		"func f = (view int[] a, uint i, out int) { if i - 1 < a.length as uint { return a.at((i - 1) as int) }
+		" return -1 }
+		"pub func main = () { Console.write(\"\\{f([1, 2], 0)}\") }",
+		"parameter_constraint_not_verified",
+		3,
+	)
+}
+
+pub func test_num_w4 = (ref Tester t) {
+	t.expect_error(
+		"import System
+		"
+		"func f = (view int[] a, int i, out int) { const k = i as int8
+		" if i >= 0 && i < a.length { return a.at(k as int) }
+		" return -1 }
+		"pub func main = () { var l = List<int>()
+		" for i of 0..300 { l.push(i) }
+		" Console.write(\"\\{f(l.to_array(), 200)}\") }",
+		"parameter_constraint_not_verified",
+		4,
+	)
+}
+
+pub func test_num_w5 = (ref Tester t) {
+	t.expect_error(
+		"import System
+		"
+		"func f = (view int[] a, int i, out int) { const k = i as uint8
+		" if (k as int) < a.length { return a.at(i) }
+		" return -1 }
+		"pub func main = () { Console.write(\"\\{f([1, 2], 256)}\") }",
+		"parameter_constraint_not_verified",
+		4,
+	)
+}
+
+pub func test_num_w8 = (ref Tester t) {
+	t.expect_error(
+		"import System
+		"
+		"func f = (view int[] a, int i, out int) { const k = i % 4
+		" if a.length > 3 { return a.at(k) }
+		" return -1 }
+		"pub func main = () { Console.write(\"\\{f([1, 2, 3, 4], -1)}\") }",
+		"parameter_constraint_not_verified",
+		4,
+	)
+}
+
+pub func test_num_w9 = (ref Tester t) {
+	t.expect_error(
+		"import System
+		"
+		"func f = (view int[] a, int i, int j, out int) { if i >= 0 && j >= 0 && i * j < a.length { return a.at(i * j) }
+		" return -1 }
+		"pub func main = () { Console.write(\"\\{f([1, 2], 4294967296, 2147483649)}\") }",
+		"parameter_constraint_not_verified",
+		3,
+	)
+}
+
+pub func test_number_too_big = (ref Tester t) {
+	t.expect_error(
+		"import System
+		"
+		"pub func main = () {
+		"	const uint8 big = 200 + 100
+		"	const uint64 all = -1
+		"	const int c = 1 << 63
+		"	const uint64 d = c
+		"	Console.write_line(\"\\{big} \\{all} \\{d}\")
+		"	const b = 200 as uint8
+		"	const e = 300 - b
+		"	Console.write_line(\"\\{e}\")
+		"}",
+		"type_mismatch",
+		4,
+	)
+}
+
+pub func test_out_param_view = (ref Tester t) {
+	t.expect_error(
+		"import System
+		"
+		"mv struct Item {
+		"	mv string name
+		"	var int n = 0
+		"	func shown = (self, out view string) {
+		"		return self.name.slice(0, self.name.length)
+		"	}
+		"	func rename = (ref self, string to) {
+		"		self.name = \"\\{to}!\"
+		"	}
+		"}
+		"mv struct Bag {
+		"	mv items = List<Item>()
+		"	mv Box<Item>? top = null
+		"	mv string label = \"\"
+		"	func first = (ref self: self.items.length > 0, ref out Item) {
+		"		return self.items.at(0)
+		"	}
+		"}
+		"func make = (int n, out Item) {
+		"	return Item(\"item \\{n}\")
+		"}
+		"func bag = (out Bag) {
+		"	var b = Bag()
+		"	b.items.push(make(1))
+		"	b.items.push(make(2))
+		"	return b
+		"}
+		"struct Holder {
+		"	var view string text
+		"}
+		"func fill = (ref Holder h) {
+		"	const s = \"abc\\{1 + 1}\"
+		"	h.text = s.slice(0, 2)
+		"}
+		"pub func main = () {
+		"	var h = Holder(\"x\".slice(0, 1))
+		"	fill(ref h)
+		"	Console.write_line(\"\\{h.text}\")
+		"}",
+		"borrow_escapes_scope_use",
+		35,
+	)
+}
+
+pub func test_p_break_value = (ref Tester t) {
+	t.expect_error(
+		"import System
+		"
+		"func f = (int[] xs, out int) {
+		"	var i = 0
+		"	while i < xs.length; i += 1 {
+		"		if xs.at(i) == 3 { i = 99
+		"			break }
+		"	}
+		"	return if i > 0 && i != xs.length -> xs.at(i) else -> 0 }
+		"pub func main = () { Console.write(\"\\{f([3])}\") }",
+		"parameter_constraint_not_verified",
+		9,
+	)
+}
+
+pub func test_p_cast_down = (ref Tester t) {
+	t.expect_error(
+		"import System
+		"
+		"func f = (int[] xs, int a, out int) {
+		"	if a >= 0 && a < xs.length {
+		"		return xs.at((a as int8) as int)
+		"	}
+		"	return 0 }
+		"pub func main = () { Console.write(\"\\{f(Array.with(1, 300), 200)}\") }",
+		"parameter_constraint_not_verified",
+		5,
+	)
+}
+
+pub func test_p_closure_changes = (ref Tester t) {
+	t.expect_error(
+		"import System
+		"
+		"func f = (int[] xs, out int) {
+		"	var i = 0
+		"	func go = (ref int k) { k = 50 }
+		"	if i < xs.length {
+		"		go(ref i)
+		"		return xs.at(i)
+		"	}
+		"	return 0 }
+		"pub func main = () { Console.write(\"\\{f([1])}\") }",
+		"parameter_constraint_not_verified",
+		8,
+	)
+}
+
+pub func test_p_divide_by_global = (ref Tester t) {
+	t.expect_error(
+		"import System
+		"
+		"var by = 1
+		"func f = (int n, out int) => n / by
+		"pub func main = () { by = 0
+		"	Console.write(\"\\{f(4)}\") }",
+		"parameter_constraint_not_verified",
+		4,
+	)
+}
+
+pub func test_p_early_return_effect = (ref Tester t) {
+	t.expect_error(
+		"import System
+		"
+		"mv struct S { readonly n = 5
+		"	func f = (ref self, bool b, out: self.n += 1) {
+		"		if b { return }
+		"		self.n += 1 } }
+		"pub func main = () { var s = S()
+		"	s.f(true)
+		"	Console.write(\"\\{s.n}\") }",
+		"length_effect_not_met",
+		5,
+	)
+}
+
+pub func test_p_empty_set_value = (ref Tester t) {
+	t.expect_error(
+		"import System
+		"
+		"mv struct S { var int n
+		"	mv List<int> xs
+		"	func bump = (ref self {}) { self.n += 10 } }
+		"func f = (ref S s, out int) {
+		"	if s.n >= 0 && s.n < s.xs.length {
+		"		s.bump()
+		"		return s.xs.at(s.n)
+		"	}
+		"	return 0 }
+		"pub func main = () { var s = S(0, one())
+		"	Console.write(\"\\{f(ref s)}\") }
+		"func one = (out List<int>) { var xs = List<int>()
+		"	xs.push(1)
+		"	return xs }",
+		"parameter_constraint_not_verified",
+		9,
+	)
+}
+
+pub func test_p_field_after_call = (ref Tester t) {
+	t.expect_error(
+		"import System
+		"
+		"mv struct S { mv List<int> xs
+		"	func clear = (ref self) { self.xs.clear() } }
+		"func f = (ref S s, out int) {
+		"	if s.xs.length > 0 {
+		"		s.clear()
+		"		return s.xs.at(0)
+		"	}
+		"	return 0 }
+		"pub func main = () { var s = S(one())
+		"	Console.write(\"\\{f(ref s)}\") }
+		"func one = (out List<int>) { var xs = List<int>()
+		"	xs.push(1)
+		"	return xs }",
+		"parameter_constraint_not_verified",
+		8,
+	)
+}
+
+pub func test_p_field_rule_by_ref = (ref Tester t) {
+	t.expect_error(
+		"import System
+		"
+		"struct S { var int n: n > 0 }
+		"func zero = (ref int k) { k = 0 }
+		"pub func main = () { var s = S(1)
+		"	zero(ref s.n)
+		"	Console.write(\"\\{10 / s.n}\") }",
+		"constraint_not_verified",
+		6,
+	)
+}
+
+pub func test_p_fixed_arg = (ref Tester t) {
+	t.expect_error(
+		"import System
+		"
+		"func f = (int[4] o, out int) => o.at(3)
+		"pub func main = () { const x = [1, 2]
+		"	Console.write(\"\\{f(x)}\") }",
+		"array_length_unproven",
+		5,
+	)
+}
+
+pub func test_p_fixed_field = (ref Tester t) {
+	t.expect_error(
+		"import System
+		"
+		"struct S { var int[3] xs }
+		"func g = (ref S s, int[] o) { s.xs = o }
+		"pub func main = () { var s = S([1, 2, 3])
+		"	g(ref s, [1])
+		"	Console.write(\"\\{s.xs.at(2)}\") }",
+		"array_length_unproven",
+		4,
+	)
+}
+
+pub func test_p_fixed_param = (ref Tester t) {
+	t.expect_error(
+		"import System
+		"
+		"func f = (ref int[4] o) { o = [1, 2] }
+		"pub func main = () { var int[4] x = [1, 2, 3, 4]
+		"	f(ref x)
+		"	Console.write(\"\\{x.at(3)}\") }",
+		"array_length_unproven",
+		3,
+	)
+}
+
+pub func test_p_fixed_result = (ref Tester t) {
+	t.expect_error(
+		"import System
+		"
+		"func f = (int[] o, out int[3]) { return o }
+		"pub func main = () { Console.write(\"\\{f([1]).at(2)}\") }",
+		"array_length_unproven",
+		3,
+	)
+}
+
+pub func test_p_fixed_rows = (ref Tester t) {
+	t.expect_error(
+		"import System
+		"
+		"func f = (int[2][2] o, out int) => o.at(1).at(1)
+		"pub func main = () { Console.write(\"\\{f([[1, 2], [3]])}\") }",
+		"array_length_unproven",
+		4,
+	)
+}
+
+pub func test_p_fixed_unknown_arg = (ref Tester t) {
+	t.expect_error(
+		"import System
+		"
+		"func f = (int[4] o, out int) => o.at(3)
+		"func g = (int[] o, out int) => f(o)
+		"pub func main = () { Console.write(\"\\{g([1])}\") }",
+		"array_length_unproven",
+		4,
+	)
+}
+
+pub func test_p_func_value = (ref Tester t) {
+	t.expect_error(
+		"import System
+		"
+		"func third = (int[] xs, int i: i >= 0 && i < xs.length, out int) => xs.at(i)
+		"func f = (func (int[], int, out int) g, out int) => g([1], 5)
+		"pub func main = () { Console.write(\"\\{f(third)}\") }",
+		"constraint_lost_in_conversion",
+		5,
+	)
+}
+
+pub func test_p_global_changed = (ref Tester t) {
+	t.expect_error(
+		"import System
+		"
+		"mv var xs = List<int>()
+		"func clear = () { xs.clear() }
+		"func f = (out int) {
+		"	if xs.length > 0 {
+		"		clear()
+		"		return xs.at(0)
+		"	}
+		"	return 0 }
+		"pub func main = () { xs.push(1)
+		"	Console.write(\"\\{f()}\") }",
+		"parameter_constraint_not_verified",
+		8,
+	)
+}
+
+pub func test_p_global_index = (ref Tester t) {
+	t.expect_error(
+		"import System
+		"
+		"var at = 0
+		"func go = () { at = 100 }
+		"func f = (int[] xs, out int) {
+		"	if at >= 0 && at < xs.length {
+		"		go()
+		"		return xs.at(at)
+		"	}
+		"	return 0 }
+		"pub func main = () { Console.write(\"\\{f([1])}\") }",
+		"parameter_constraint_not_verified",
+		8,
+	)
+}
+
+pub func test_p_init_leaks = (ref Tester t) {
+	t.expect_error(
+		"import System
+		"
+		"struct S { var int n: n > 0
+		"	func #init = (ref self, int k) { self.n = k } }
+		"pub func main = () { const s = S(0)
+		"	Console.write(\"\\{10 / s.n}\") }",
+		"constraint_not_verified",
+		4,
+	)
+}
+
+pub func test_p_item_of_item = (ref Tester t) {
+	t.expect_error(
+		"import System
+		"
+		"func f = (ref List<List<int>> rows, int a, int b, out int) {
+		"	if a >= 0 && a < rows.length && b >= 0 && b < rows.length {
+		"		if rows.at(a).length > 0 {
+		"			rows.at(b).clear()
+		"			return rows.at(a).at(0)
+		"		}
+		"	}
+		"	return 0 }
+		"pub func main = () { var rows = List<List<int>>()
+		"	rows.push(one())
+		"	Console.write(\"\\{f(ref rows, 0, 0)}\") }
+		"func one = (out List<int>) { var xs = List<int>()
+		"	xs.push(1)
+		"	return xs }",
+		"parameter_constraint_not_verified",
+		7,
+	)
+}
+
+pub func test_p_loop_clears = (ref Tester t) {
+	t.expect_error(
+		"import System
+		"
+		"func f = (ref List<int> xs, out int) {
+		"	var sum = 0
+		"	var i = 0
+		"	while i < xs.length; i += 1 {
+		"		xs.clear()
+		"		sum += xs.at(i)
+		"	}
+		"	return sum }
+		"pub func main = () { var xs = one()
+		"	Console.write(\"\\{f(ref xs)}\") }
+		"func one = (out List<int>) { var xs = List<int>()
+		"	xs.push(1)
+		"	return xs }",
+		"parameter_constraint_not_satisfied",
+		8,
+	)
+}
+
+pub func test_p_loop_late_change = (ref Tester t) {
+	t.expect_error(
+		"import System
+		"
+		"func f = (int[] xs, out int) {
+		"	var i = 0
+		"	var step = 1
+		"	var sum = 0
+		"	while i < xs.length; i += step {
+		"		sum += xs.at(i)
+		"		step = -5
+		"	}
+		"	return sum }
+		"pub func main = () { Console.write(\"\\{f([1, 2, 3])}\") }",
+		"parameter_constraint_not_verified",
+		8,
+	)
+}
+
+pub func test_p_narrow_wraps = (ref Tester t) {
+	t.expect_error(
+		"import System
+		"
+		"func f = (int[] xs: xs.length > 200, uint8 a, out int) {
+		"	if a > 100 {
+		"		return xs.at((a - 101) as int - 1)
+		"	}
+		"	return 0 }
+		"pub func main = () { Console.write(\"\\{f(Array.with(1, 201), 101)}\") }",
+		"parameter_constraint_not_verified",
+		5,
+	)
+}
+
+pub func test_p_nullable_changed = (ref Tester t) {
+	t.expect_error(
+		"import System
+		"
+		"struct P { var int? at }
+		"func f = (int[] xs: xs.length > 3, ref P p, out int) {
+		"	if p.at != null {
+		"		p.at = 70
+		"		return xs.at(p.at ?? 0)
+		"	}
+		"	return 0 }
+		"pub func main = () { var p = P(1)
+		"	Console.write(\"\\{f([1, 2, 3, 4], ref p)}\") }",
+		"parameter_constraint_not_verified",
+		7,
+	)
+}
+
+pub func test_p_overflow = (ref Tester t) {
+	t.expect_error(
+		"import System
+		"
+		"func f = (int[] xs, int a, int b, out int) {
+		"	if a > 0 && b > 0 {
+		"		const c = a + b
+		"		if c < xs.length {
+		"			return xs.at(c)
+		"		}
+		"	}
+		"	return 0 }
+		"pub func main = () { Console.write(\"\\{f([1], 9223372036854775807, 5)}\") }",
+		"parameter_constraint_not_verified",
+		7,
+	)
+}
+
+pub func test_p_ref_alias = (ref Tester t) {
+	t.expect_error(
+		"import System
+		"
+		"func f = (ref List<int> xs, out int) {
+		"	if xs.length > 0 {
+		"		ref ys = xs
+		"		ys.clear()
+		"		return xs.at(0)
+		"	}
+		"	return 0 }
+		"pub func main = () { var xs = one()
+		"	Console.write(\"\\{f(ref xs)}\") }
+		"func one = (out List<int>) { var xs = List<int>()
+		"	xs.push(1)
+		"	return xs }",
+		"parameter_constraint_not_satisfied",
+		7,
+	)
+}
+
+pub func test_p_ref_array_replaced = (ref Tester t) {
+	t.expect_error(
+		"import System
+		"
+		"func f = (ref Array<int> xs) { xs = [1] }
+		"pub func main = () { var xs = [1, 2, 3]
+		"	f(ref xs)
+		"	Console.write(\"\\{xs.at(2)}\") }",
+		"changes_length_undeclared",
+		3,
+	)
+}
+
+pub func test_p_ref_rule_old = (ref Tester t) {
+	t.expect_error(
+		"import System
+		"
+		"func back = (ref int pos: pos >= 0, out int: out >= pos) {
+		"	if pos >= 5 { pos -= 5 }
+		"	return pos
+		"}
+		"pub func main = () {
+		"	var p = 5
+		"	const had = p
+		"	const n = back(ref p)
+		"	const s = \"abc\"
+		"	const k = n - had
+		"	if k < 3 {
+		"		Console.write_line(\"\\{s.at(k)}\")
+		"	}
+		"}",
+		"parameter_constraint_not_verified",
+		14,
+	)
+}
+
+pub func test_p_result_rule = (ref Tester t) {
+	t.expect_error(
+		"import System
+		"
+		"func f = (int n, out int: out > 0) { return n }
+		"pub func main = () { Console.write(\"\\{10 / f(0)}\") }",
+		"return_constraint_not_verified",
+		3,
+	)
+}
+
+pub func test_p_same_list_twice = (ref Tester t) {
+	t.expect_error(
+		"import System
+		"
+		"mv struct S { mv List<int> xs }
+		"func f = (ref S a, out int) {
+		"	if a.xs.length > 0 {
+		"		ref b = a.xs
+		"		b.clear()
+		"		return a.xs.at(0)
+		"	}
+		"	return 0 }
+		"pub func main = () { var s = S(one())
+		"	Console.write(\"\\{f(ref s)}\") }
+		"func one = (out List<int>) { var xs = List<int>()
+		"	xs.push(1)
+		"	return xs }",
+		"parameter_constraint_not_satisfied",
+		8,
+	)
+}
+
+pub func test_p_switch_fall = (ref Tester t) {
+	t.expect_error(
+		"import System
+		"
+		"func f = (int[] xs, int k, out int) {
+		"	var i = 0
+		"	switch {
+		"		case k == 1 { i = 5 }
+		"		case k == 2 { i = 0 }
+		"		case _ {}
+		"	}
+		"	return if xs.length > 0 -> xs.at(i) else -> 0 }
+		"pub func main = () { Console.write(\"\\{f([1], 1)}\") }",
+		"parameter_constraint_not_verified",
+		10,
+	)
+}
+
+pub func test_p_text_slice = (ref Tester t) {
+	t.expect_error(
+		"import System
+		"
+		"func f = (string s, int a, out int) => s.slice(a, s.length).length
+		"pub func main = () { Console.write(\"\\{f(\"abc\", 9)}\") }",
+		"parameter_constraint_not_verified",
+		3,
+	)
+}
+
+pub func test_p_trait_generic = (ref Tester t) {
+	t.expect_error(
+		"import System
+		"
+		"trait Pick { func pick = (self, int i, out int) }
+		"struct A<T>: Pick { var T n
+		"	func pick = (self, int i: i > 0, out int) => 10 / i }
+		"func f = (Pick p, out int) => p.pick(0)
+		"pub func main = () { Console.write(\"\\{f(A<int>(1))}\") }",
+		"stricter_than_trait",
+		5,
+	)
+}
+
+pub func test_p_trait_stricter = (ref Tester t) {
+	t.expect_error(
+		"import System
+		"
+		"trait Pick { func pick = (self, int i, out int) }
+		"struct A: Pick { var int n
+		"	func pick = (self, int i: i > 0, out int) => 10 / i }
+		"func f = (Pick p, out int) => p.pick(0)
+		"pub func main = () { Console.write(\"\\{f(A(1))}\") }",
+		"stricter_than_trait",
+		5,
+	)
+}
+
+pub func test_p_two_lists = (ref Tester t) {
+	t.expect_error(
+		"import System
+		"
+		"func f = (int[] xs, int[] ys, out int) {
+		"	var sum = 0
+		"	for i of 0..xs.length {
+		"		sum += ys.at(i)
+		"	}
+		"	return sum }
+		"pub func main = () { Console.write(\"\\{f([1, 2], [1])}\") }",
+		"parameter_constraint_not_verified",
+		6,
+	)
+}
+
+pub func test_p_undeclared_readonly = (ref Tester t) {
+	t.expect_error(
+		"import System
+		"
+		"mv struct S { readonly n = 5
+		"	func f = (ref self) { self.n = 0 } }
+		"pub func main = () { var s = S()
+		"	if s.n > 0 { s.f()
+		"		Console.write(\"\\{10 / s.n}\") } }",
+		"changes_length_undeclared",
+		4,
+	)
+}
+
+pub func test_partial_move = (ref Tester t) {
+	t.expect_error(
+		"import System
+		"
+		"mv struct Item {
+		"	mv string name
+		"	var int n = 0
+		"	func shown = (self, out view string) {
+		"		return self.name.slice(0, self.name.length)
+		"	}
+		"	func rename = (ref self, string to) {
+		"		self.name = \"\\{to}!\"
+		"	}
+		"}
+		"mv struct Bag {
+		"	mv items = List<Item>()
+		"	mv Box<Item>? top = null
+		"	mv string label = \"\"
+		"	func first = (ref self: self.items.length > 0, ref out Item) {
+		"		return self.items.at(0)
+		"	}
+		"}
+		"func make = (int n, out Item) {
+		"	return Item(\"item \\{n}\")
+		"}
+		"func bag = (out Bag) {
+		"	var b = Bag()
+		"	b.items.push(make(1))
+		"	b.items.push(make(2))
+		"	return b
+		"}
+		"pub func main = () {
+		"	var b = bag()
+		"	const l = mv b.items
+		"	Console.write_line(\"\\{b.items.length} \\{l.length}\")
+		"}",
+		"use_after_partial_move",
+		33,
+	)
+}
+
+pub func test_q_alias1 = (ref Tester t) {
+	t.expect_error(
+		"import System
+		"
+		"func pick = (out int) { return 1 }
+		"pub func main = () {
+		"	var t = [[[1, 2], [3]], [[4]]]
+		"	const i = pick()
+		"	if i >= 0 && i < t.length {
+		"		t.set(i, [[7]])
+		"		Console.write(\"\\{t.at(0).at(1).length}\")
+		"	}
+		"}",
+		"parameter_constraint_not_verified",
+		9,
+	)
+}
+
+pub func test_q_alias2 = (ref Tester t) {
+	t.expect_error(
+		"import System
+		"
+		"func pick = (out int) { return 1 }
+		"pub func main = () {
+		"	var t = [[[1, 2], [3]], [[4, 5]]]
+		"	const i = pick()
+		"	if i >= 0 && i < t.length {
+		"		if t.at(i).length > 0 { t.at(i).set(0, [7]) }
+		"		Console.write(\"\\{t.at(0).at(0).at(1)}\")
+		"	}
+		"}",
+		"parameter_constraint_not_verified",
+		9,
+	)
+}
+
+pub func test_q_alias3 = (ref Tester t) {
+	t.expect_error(
+		"import System
+		"
+		"func pick = (out int) { return 1 }
+		"pub func main = () {
+		"	var t = [[[1, 2], [3]], [[4, 5]]]
+		"	t.at(0).set(0, [7])
+		"	Console.write(\"\\{t.at(0).at(0).at(1)}\")
+		"}",
+		"parameter_constraint_not_satisfied",
+		7,
+	)
+}
+
+pub func test_q_alias4 = (ref Tester t) {
+	t.expect_error(
+		"import System
+		"
+		"pub func main = () {
+		"	var t = [[1, 2], [3, 4]]
+		"	ref r = t.at(0)
+		"	t.set(0, [7])
+		"	Console.write(\"\\{t.at(0).at(1)}\")
+		"}",
+		"parameter_constraint_not_satisfied",
+		7,
+	)
+}
+
+pub func test_q_animals = (ref Tester t) {
+	t.expect_error(
+		"import System
+		"
+		"trait Animal { func speak = (self, out string) }
+		"mv struct Cat: Animal { mv string n
+		" func speak = (self, out string) { return self.n.copy() } }
+		"pub func main = () {
+		"	var m = Map<string, Animal>()
+		"	m.set(\"k\", Cat(\"c\" + \"d\"))
+		"	const c = m.copy()
+		"	Console.write(\"\\{c.length}\")
+		"}",
+		"copy_shares_elements",
+		9,
+	)
+}
+
+pub func test_q_arrmap = (ref Tester t) {
+	t.expect_error(
+		"import System
+		"
+		"pub func main = () {
+		"	var s = Map<int[], int>()
+		"	Console.write(\"x\")
+		"}",
+		"type_argument_not_conform",
+		4,
+	)
+}
+
+pub func test_q_atom2 = (ref Tester t) {
+	t.expect_error(
+		"import System
+		"
+		"pub func main = () {
+		"	const n = Atomic<int>()
+		"	n.store(4)
+		"	Console.write(\"\\{n.load()}\")
+		"}",
+		"update_const",
+		5,
+	)
+}
+
+pub func test_q_atom3 = (ref Tester t) {
+	t.expect_error(
+		"import System
+		"
+		"func f = (Atomic<int> n) { n.store(4) }
+		"pub func main = () {
+		"	var n = Atomic<int>()
+		"	f(n)
+		"	Console.write(\"\\{n.load()}\")
+		"}",
+		"cannot_mutate_field",
+		3,
+	)
+}
+
+pub func test_q_atom4 = (ref Tester t) {
+	t.expect_error(
+		"import System
+		"
+		"mv struct Server { var Atomic<int> n = Atomic<int>() }
+		"func f = (Server s) { s.n = Atomic<int>() }
+		"pub func main = () {
+		"	var s = Server()
+		"	f(s)
+		"}",
+		"cannot_mutate_field",
+		4,
+	)
+}
+
+pub func test_q_chain_n2 = (ref Tester t) {
+	t.expect_error(
+		"import System
+		"
+		"func pick = (out bool) { return true }
+		"pub func main = () {
+		"	var Array<int>? g = null
+		"	if pick() { g = [1] }
+		"	const b = g?.at(1)
+		"	Console.write(\"\\{b ?? 0}\")
+		"}",
+		"parameter_constraint_not_verified",
+		7,
+	)
+}
+
+pub func test_q_chain_n3 = (ref Tester t) {
+	t.expect_error(
+		"import System
+		"
+		"func pick = (out bool) { return true }
+		"pub func main = () {
+		"	var List<int>? g = List<int>()
+		"	g?.push(1)
+		"	g?.push(2)
+		"	if g != null && g.length > 1 {
+		"		g?.clear()
+		"		Console.write(\"\\{g.at(1)}\")
+		"	}
+		"}",
+		"parameter_constraint_not_verified",
+		10,
+	)
+}
+
+pub func test_q_chain_n4 = (ref Tester t) {
+	t.expect_error(
+		"import System
+		"
+		"func pick = (out bool) { return true }
+		"func set = (ref int[]? g) { g = [1, 2, 3] }
+		"pub func main = () {
+		"	var int[]? g = null
+		"	set(ref g)
+		"	const b = g?.at(7)
+		"	Console.write(\"\\{b ?? 0}\")
+		"}",
+		"parameter_constraint_not_verified",
+		8,
+	)
+}
+
+pub func test_q_chain_n5 = (ref Tester t) {
+	t.expect_error(
+		"import System
+		"
+		"var int[]? g = null
+		"func set = () { g = [1, 2, 3] }
+		"pub func main = () {
+		"	g = null
+		"	set()
+		"	const b = g?.at(7)
+		"	Console.write(\"\\{b ?? 0}\")
+		"}",
+		"parameter_constraint_not_verified",
+		8,
+	)
+}
+
+pub func test_q_chain_n6 = (ref Tester t) {
+	t.expect_error(
+		"import System
+		"
+		"pub func main = () {
+		"	var int[]? g = null
+		"	for i of 0..2 {
+		"		const b = g?.at(7)
+		"		Console.write(\"\\{b ?? 0}\")
+		"		g = [1, 2]
+		"	}
+		"}",
+		"parameter_constraint_not_verified",
+		6,
+	)
+}
+
+pub func test_q_chg3 = (ref Tester t) {
+	t.expect_error(
+		"import System
+		"
+		"func f = (ref int[] x, out: x.length = 1) { x = [5] }
+		"pub func main = () { var int[2] g = [1, 2]
+		" f(ref g) Console.write(\"\\{g.at(1)}\") }",
+		"parameter_constraint_not_satisfied",
+		5,
+	)
+}
+
+pub func test_q_chg4 = (ref Tester t) {
+	t.expect_error(
+		"import System
+		"
+		"func f = (ref int[2] x, out: x.length = 1) { x = [5] }
+		"pub func main = () { var int[2] g = [1, 2]
+		" f(ref g) Console.write(\"\\{g.at(1)}\") }",
+		"parameter_constraint_not_satisfied",
+		5,
+	)
+}
+
+pub func test_q_detach = (ref Tester t) {
+	t.expect_error(
+		"import System
+		"
+		"mv struct U { mv string s }
+		"func leak = (U u) { Time.sleep_ms(5) Console.write_line(u.s) }
+		"pub func main = () {
+		"	var U u = U(\"a\" + \"b\")
+		"	Thread(leak(u)).detach()
+		"}",
+		"spawn_argument_owns_heap",
+		7,
+	)
+}
+
+pub func test_q_failfield = (ref Tester t) {
+	t.expect_error(
+		"import System
+		"
+		"mv error ParseError { case syntax(string message) }
+		"mv struct Holder { var ParseError err }
+		"func make = (out Result<int, ParseError>) {
+		"	var h = Holder(ParseError.syntax(\"x\" + \"y\"))
+		"	return .fail(h.err)
+		"}
+		"pub func main = () {
+		"	match make() { case .ok(v) -> Console.write(\"\\{v}\") case .fail(e) { match e { case .syntax(m) -> Console.write(m) } } }
+		"}",
+		"cannot_copy_owning_value",
+		7,
+	)
+}
+
+pub func test_q_field = (ref Tester t) {
+	t.expect_error(
+		"import System
+		"
+		"mv struct S {
+		"	mv string t = \"\"
+		"}
+		"func take = (mv string s) { Console.write(s) }
+		"func look = (string s) { Console.write(s) }
+		"pub func main = () {
+		"	const w = \"abcd\"
+		"	view v = w.slice(0, 2)
+		"	var s = S()
+		"	s.t = v
+		"	Console.write(s.t)
+		"}",
+		"cannot_pass_view",
+		12,
+	)
+}
+
+pub func test_q_joined = (ref Tester t) {
+	t.expect_error(
+		"import System
+		"
+		"mv struct Shelf {
+		"	mv titles = List<string>()
+		"	func joined = (self, ref out string) { return self.titles.at_or(0, \"\") + \"!\" }
+		"}
+		"pub func main = () {
+		"	var s = Shelf()
+		"	s.titles.push(\"ab\" + \"c\")
+		"	const j = s.joined()
+		"	const k = s.joined()
+		"	Console.write(j + k)
+		"}",
+		"ref_out_returns_unowned",
+		5,
+	)
+}
+
+pub func test_q_len_given = (ref Tester t) {
+	t.expect_error(
+		"import System
+		"
+		"var ys = [1, 2, 3]
+		"func make = (int n, out int[]) { var a = Array<int>(n, 0) return a }
+		"pub func main = () {
+		"	ys = make(4)
+		"	Console.write(\"\\{ys.length}\")
+		"}",
+		"array_length_unproven",
+		6,
+	)
+}
+
+pub func test_q_len_other = (ref Tester t) {
+	t.expect_error(
+		"import System
+		"
+		"var ys = [1, 2, 3]
+		"pub func main = () {
+		"	ys = [1, 2]
+		"	Console.write(\"\\{ys.length}\")
+		"}",
+		"array_length_unproven",
+		5,
+	)
+}
+
+pub func test_q_line = (ref Tester t) {
+	t.expect_error(
+		"import System
+		"
+		"struct Line { var view string text }
+		"enum Holder { case line(Line value) case empty }
+		"func make = (out Holder) {
+		"	var doc = \"hel\" + \"lo\"
+		"	if doc.length > 2 { return Holder.line(Line(doc.slice(0, 2))) }
+		"	return Holder.empty
+		"}
+		"pub func main = () { match make() { case .line(l) -> Console.write(\"\\{l.text}\") case .empty {} } }",
+		"cannot_return_view",
+		7,
+	)
+}
+
+pub func test_q_litchg = (ref Tester t) {
+	t.expect_error(
+		"import System
+		"
+		"var g = [[1, 2], [3, 4]]
+		"pub func main = () {
+		"	g.set(1, [5])
+		"	Console.write(\"\\{g.at(1).at(1)}\")
+		"}",
+		"parameter_constraint_not_satisfied",
+		6,
+	)
+}
+
+pub func test_q_litref = (ref Tester t) {
+	t.expect_error(
+		"import System
+		"
+		"var g = [[1, 2], [3, 4]]
+		"func f = () { g.set(1, [5]) }
+		"pub func main = () {
+		"	f()
+		"	ref r = g.at(1)
+		"	Console.write(\"\\{r.at(1)}\")
+		"}",
+		"parameter_constraint_not_verified",
+		8,
+	)
+}
+
+pub func test_q_litswap = (ref Tester t) {
+	t.expect_error(
+		"import System
+		"
+		"var g = [1, 2, 3]
+		"func f = (mv int[] a) { const int[] b = mv g swap mv a }
+		"pub func main = () {
+		"	f([1])
+		"	Console.write(\"\\{g.at(2)}\")
+		"}",
+		"array_length_unproven",
+		4,
+	)
+}
+
+pub func test_q_ls4 = (ref Tester t) {
+	t.expect_error(
+		"import System
+		"
+		"struct P { var int n }
+		"func pick = (out int) { return 1 }
+		"func three = (out List<int>) { var l = List<int>() l.push(1) l.push(2) l.push(3) return l }
+		"pub func main = () {
+		"	var ps = [P(1), P(1)]
+		"	const xs = [1, 2]
+		"	const i = pick()
+		"	if i >= 0 && i < 2 && ps.at(0).n == 1 {
+		"		ps.at(i).n = 5
+		"		Console.write(\"\\{xs.at(ps.at(0).n)}\")
+		"	}
+		"}",
+		"parameter_constraint_not_verified",
+		12,
+	)
+}
+
+pub func test_q_ls5 = (ref Tester t) {
+	t.expect_error(
+		"import System
+		"
+		"struct P { var int n
+		" func up = (ref self) { self.n = 5 } }
+		"func pick = (out int) { return 1 }
+		"func three = (out List<int>) { var l = List<int>() l.push(1) l.push(2) l.push(3) return l }
+		"pub func main = () {
+		"	var ps = [P(1), P(1)]
+		"	const xs = [1, 2]
+		"	const i = pick()
+		"	if i >= 0 && i < 2 && ps.at(0).n == 1 {
+		"		ps.at(i).up()
+		"		Console.write(\"\\{xs.at(ps.at(0).n)}\")
+		"	}
+		"}",
+		"parameter_constraint_not_verified",
+		13,
+	)
+}
+
+pub func test_q_ls6 = (ref Tester t) {
+	t.expect_error(
+		"import System
+		"
+		"struct P { var int n
+		" func up = (ref self { n }) { self.n = 5 } }
+		"func pick = (out int) { return 1 }
+		"func three = (out List<int>) { var l = List<int>() l.push(1) l.push(2) l.push(3) return l }
+		"pub func main = () {
+		"	var ps = [P(1), P(1)]
+		"	const xs = [1, 2]
+		"	const i = pick()
+		"	if i >= 0 && i < 2 && ps.at(0).n == 1 {
+		"		ps.at(i).up()
+		"		Console.write(\"\\{xs.at(ps.at(0).n)}\")
+		"	}
+		"}",
+		"parameter_constraint_not_verified",
+		13,
+	)
+}
+
+pub func test_q_marker = (ref Tester t) {
+	t.expect_error(
+		"import System
+		"
+		"mv struct Ship { mv string name }
+		"mv struct Log: StableIndexable {
+		"	mv items = List<Ship>()
+		"	func at = (self, int i: i >= 0 && i < self.items.length, ref out Ship) { return self.items.at(i) }
+		"	func add = (ref self, mv Ship value, out: self.items.length += 1) { self.items.push(mv value) }
+		"}
+		"pub func main = () {
+		"	var l = Log()
+		"	l.add(Ship(\"a\" + \"bcdefghijklmnopqrstuvwxyz\"))
+		"	if l.items.length > 0 {
+		"	const first = l.at(0)
+		"	for i of 0..50 { l.add(Ship(\"z\" + \"\\{i}\")) }
+		"	Console.write(\"\\{first.name}\") }
+		"}",
+		"borrow_invalidated_mutation",
+		15,
+	)
+}
+
+pub func test_q_missing = (ref Tester t) {
+	t.expect_error(
+		"import System
+		"
+		"pub func main = () {
+		"	var m = Map<string, List<int>>()
+		"	m.add(\"a\", List<int>())
+		"	m.get(\"zz\").push(1)
+		"	m.get(\"zz\").push(2)
+		"	m.get(\"yy\").push(2)
+		"	Console.write(\"\\{m.get(\"zz\").length} \\{m.length}\")
+		"}",
+		"cannot_assign_returns",
+		6,
+	)
+}
+
+pub func test_q_missing_s = (ref Tester t) {
+	t.expect_error(
+		"import System
+		"
+		"mv struct R { mv string s = \"\" }
+		"pub func main = () {
+		"	var m = Map<string, R>()
+		"	m.get(\"zz\").s = \"a\" + \"bc\"
+		"	Console.write(\"\\{m.get(\"zz\").s} \\{m.get(\"y\").s}\")
+		"}",
+		"cannot_assign_returns",
+		6,
+	)
+}
+
+pub func test_q_outlive = (ref Tester t) {
+	t.expect_error(
+		"import System
+		"
+		"mv struct U { mv string s }
+		"func leak = (U u) { Time.sleep_ms(5) Console.write_line(u.s) }
+		"pub func main = () {
+		"	async {
+		"		var i = 0
+		"		while i < 2 {
+		"			var U u = U(\"a\" + \"b\")
+		"			var t = Thread(leak(u)).start()
+		"			i += 1
+		"		}
+		"	}
+		"}",
+		"borrowed_until_async",
+		6,
+	)
+}
+
+pub func test_q_race = (ref Tester t) {
+	t.expect_error(
+		"import System
+		"
+		"pub func main = () {
+		"	var n = [1, 2]
+		"	async {
+		"		Thread(func () { n.set(0, 5) }).start()
+		"		n.set(0, 6)
+		"	}
+		"}",
+		"closure_change_lost",
+		6,
+	)
+}
+
+pub func test_q_ret = (ref Tester t) {
+	t.expect_error(
+		"import System
+		"
+		"mv struct S {
+		"	mv string t = \"\"
+		"}
+		"func take = (mv string s) { Console.write(s) }
+		"func look = (string s) { Console.write(s) }
+		"func f = (string w: w.length > 2, out string) {
+		"	view v = w.slice(0, 2)
+		"	return v
+		"}
+		"pub func main = () { Console.write(f(\"abcd\")) }",
+		"cannot_pass_view",
+		10,
+	)
+}
+
+pub func test_q_rows_assign = (ref Tester t) {
+	t.expect_error(
+		"import System
+		"
+		"var int[2][2] g = [[1, 2], [3, 4]]
+		"func f = () { g.at(1) = [5] }
+		"pub func main = () { f() Console.write(\"\\{g.at(1).at(1)}\") }",
+		"array_length_unproven",
+		4,
+	)
+}
+
+pub func test_q_rows_declared = (ref Tester t) {
+	t.expect_error(
+		"import System
+		"
+		"var int[2][2] g = [[1, 2], [3, 4]]
+		"func f = () { g.set(1, [5]) }
+		"pub func main = () {
+		"	f()
+		"	Console.write(\"\\{g.at(1).at(1)}\")
+		"}",
+		"array_length_unproven",
+		4,
+	)
+}
+
+pub func test_q_rows_field = (ref Tester t) {
+	t.expect_error(
+		"import System
+		"
+		"struct S { var int[2][2] g }
+		"func f = (ref S s) { s.g.set(1, [5]) }
+		"pub func main = () { var s = S([[1, 2], [3, 4]]) f(ref s) Console.write(\"\\{s.g.at(1).at(1)}\") }",
+		"array_length_unproven",
+		4,
+	)
+}
+
+pub func test_q_rows_forref = (ref Tester t) {
+	t.expect_error(
+		"import System
+		"
+		"var int[2][2] g = [[1, 2], [3, 4]]
+		"func f = () { for ref r of g { r = [5] } }
+		"pub func main = () { f() Console.write(\"\\{g.at(1).at(1)}\") }",
+		"array_length_unproven",
+		4,
+	)
+}
+
+pub func test_q_rows_g1 = (ref Tester t) {
+	t.expect_error(
+		"import System
+		"
+		"mv struct C { pub var string[][] a = [[\"x\", \"y\"]] }
+		"func cut = (ref C c) { c.a = [[]] }
+		"pub func main = () { var c = C() var e = C() cut(ref e) c.a.at(0).set(0, \"z\") Console.write(\"\\{e.a.at(0).at(0)}\") }",
+		"parameter_constraint_not_verified",
+		5,
+	)
+}
+
+pub func test_q_rows_g2 = (ref Tester t) {
+	t.expect_error(
+		"import System
+		"
+		"mv struct C { pub var string[][] a = [[\"x\", \"y\"]] }
+		"pub func main = () { var c = C() ref r = c.a r.at(0) = [] Console.write(\"\\{c.a.at(0).at(0)}\") }",
+		"parameter_constraint_not_satisfied",
+		4,
+	)
+}
+
+pub func test_q_rows_g3 = (ref Tester t) {
+	t.expect_error(
+		"import System
+		"
+		"mv struct C { pub var string[][] a = [[\"x\", \"y\"]] }
+		"pub func main = () { var c = C() const e = c.a.at(0) c.a.at(0) = [] Console.write(\"\\{e.at(0)}\") }",
+		"borrow_invalidated_mutation",
+		4,
+	)
+}
+
+pub func test_q_rows_g4 = (ref Tester t) {
+	t.expect_error(
+		"import System
+		"
+		"mv struct C { pub var string[][] a = [[\"x\", \"y\"]] }
+		"pub func main = () { var c = C() var e = C() e.a.at(0) = [] c.a.at(0).set(0, \"z\") Console.write(\"\\{e.a.at(0).at(0)}\") }",
+		"parameter_constraint_not_verified",
+		4,
+	)
+}
+
+pub func test_q_rows_h1 = (ref Tester t) {
+	t.expect_error(
+		"import System
+		"
+		"mv struct C { pub var int[] a = [5, 6]
+		"	pub func #init = (ref self, int n) { self.a = [n] } }
+		"pub func main = () { const c = C(4) Console.write(\"\\{c.a.at(1)}\") }",
+		"parameter_constraint_not_verified",
+		5,
+	)
+}
+
+pub func test_q_rows_h2 = (ref Tester t) {
+	t.expect_error(
+		"import System
+		"
+		"mv struct C { pub var int[] a = [5, 6]
+		"	func cut = (ref self) { self.a = [] }
+		"	pub func #init = (ref self, int n) { self.cut() } }
+		"pub func main = () { const c = C(4) Console.write(\"\\{c.a.at(1)}\") }",
+		"parameter_constraint_not_verified",
+		6,
+	)
+}

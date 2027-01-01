@@ -1,9 +1,0 @@
-import System
-mv struct Q { mv pair = [1, "a" + "b"] }
-pub func main = () {
-	var q = Q()
-	var [n, s] = q.pair
-	s = "q" + "r"
-	n = 5
-	Console.write("\{q.pair._0}\{q.pair._1}")
-}

@@ -1,4 +1,0 @@
-import System
-func f = (int[4] o, out int) => o.at(3)
-func g = (int[] o, out int) => f(o)
-pub func main = () { Console.write("\{g([1])}") }

@@ -1,7 +1,0 @@
-import System
-var ys = [1, 2, 3]
-func make = (int n, out int[]) { var a = Array<int>(n, 0) return a }
-pub func main = () {
-	ys = make(4)
-	Console.write("\{ys.length}")
-}

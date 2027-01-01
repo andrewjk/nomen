@@ -1,0 +1,23 @@
+import System
+import System::Test
+
+mv struct W { var int i mv string name }
+mv struct Q { var int n func see = (
+		ref self,
+		WeakHandle<Box<W>> h
+	) { const live = h.get() if live != null { self.n += 1 Console.write("\{live.i}") } } }
+var count = 0
+func program = () {
+	const c = Box<W>(W(1, "a" + "b"))
+	const h = WeakHandle<Box<W>>(c)
+	var q = Q(1)
+	q.see(h)
+	const live = h.get()
+	var n = 0
+	if live != null { count += 1 n += 1 Console.write("\{live.i + count + n}") }
+}
+
+pub func test_q_weak_a10 = (ref Tester t) {
+	program()
+	t.expect_output("13")
+}

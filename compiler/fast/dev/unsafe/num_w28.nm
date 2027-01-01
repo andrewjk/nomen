@@ -1,4 +1,0 @@
-import System
-func f = (view int[] a, int i, out int) { if i < 0 || i >= a.length { Console.write("no") } else { return a.at(i) }
- return a.at(i) }
-pub func main = () { Console.write("\{f([1], 7)}") }

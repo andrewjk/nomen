@@ -1,0 +1,17 @@
+import System
+import System::Test
+
+mv struct W { var int id mv string name }
+func tick = () { Console.write(".") }
+func program = () {
+	var c = Box<W>(W(1, "a" + "b"))
+	const h = WeakHandle<Box<W>>(c)
+	async { Thread(tick()).start() }
+	const live = h.get()
+	if live != null { Console.write(live.name) }
+}
+
+pub func test_q_weak_x32 = (ref Tester t) {
+	program()
+	t.expect_output(".ab")
+}

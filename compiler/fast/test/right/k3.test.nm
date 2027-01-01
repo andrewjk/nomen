@@ -1,0 +1,16 @@
+import System
+import System::Test
+
+var names = List<string>()
+struct P: Equatable { int n
+	func equals = (self, P other, out bool) { names.clear()
+		return true } }
+func k = (string a, P p, out int) { if p == P(2) { return a.length }
+	return 9 }
+func program = () { names.push("abc\{1}")
+	Console.write("\{k(names.at_or_panic(0), P(2))}") }
+
+pub func test_k3 = (ref Tester t) {
+	program()
+	t.expect_output("4")
+}

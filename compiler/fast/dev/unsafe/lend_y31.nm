@@ -1,7 +1,0 @@
-import System
-struct V { view string t }
-func put = (ref V v, view string s) { v.t = s }
-pub func main = () { var v = V("a")
- if true { const s = "ab\{Time.now_ms()}"
- put(ref v, s) }
- Console.write(v.t.copy()) }

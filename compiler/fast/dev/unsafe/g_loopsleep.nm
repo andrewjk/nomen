@@ -1,7 +1,0 @@
-import System
-var names = List<string>()
-func read = () { for n of names { Time.sleep_ms(1)
- Console.write_line(n) } }
-pub func main = () { names.push("a".copy())
- Coroutine(read()).detach()
- names.clear() }

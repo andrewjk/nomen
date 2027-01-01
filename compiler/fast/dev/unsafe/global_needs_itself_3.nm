@@ -1,8 +1,0 @@
-import System
-struct N { var int v }
-var Box<N> b = f(3)
-var int c = h()
-func f = (int n, out Box<N>) { if n > 2 { return Box(N(c)) }
- return Box(N(1)) }
-func h = (out int) => b.v
-pub func main = () { Console.write("\{b.v}") }

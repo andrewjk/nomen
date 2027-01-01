@@ -1,0 +1,10 @@
+import System
+import System::Test
+
+const int[3] g = [1, 2, 3]
+func program = () { Console.write("\{g.at(2)}") }
+
+pub func test_u8 = (ref Tester t) {
+	program()
+	t.expect_output("3")
+}

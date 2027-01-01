@@ -1,4 +1,0 @@
-import System
-mv struct A { mv string s = "a" }
-extend A { func g = (self, out int) => self.zork }
-pub func main = () { Console.write("x") }

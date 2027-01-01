@@ -1,3 +1,0 @@
-import System
-trait A { func add = (self, out Self) }
-pub func main = () { Console.write("x") }

@@ -1,4 +1,0 @@
-import System
-func f<T> = (int n, out int) { if n > 0 { return f<List<T>>(n - 1) }
- return 0 }
-pub func main = () { Console.write("\{f<int>(3)}") }

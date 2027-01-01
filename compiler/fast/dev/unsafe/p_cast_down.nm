@@ -1,7 +1,0 @@
-import System
-func f = (int[] xs, int a, out int) {
-	if a >= 0 && a < xs.length {
-		return xs.at((a as int8) as int)
-	}
-	return 0 }
-pub func main = () { Console.write("\{f(Array.with(1, 300), 200)}") }

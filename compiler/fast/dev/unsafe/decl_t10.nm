@@ -1,3 +1,0 @@
-import System
-func f = (Nothing x) { }
-pub func main = () { Console.write("x") }

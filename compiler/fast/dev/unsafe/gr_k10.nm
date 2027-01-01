@@ -1,6 +1,0 @@
-import System
-var names = List<string>()
-func k = (string a, out int) { const old = mv names swap List<string>()
- return a.length }
-pub func main = () { names.push("abc\{1}")
- Console.write("\{k(names.at_or_panic(0))}") }

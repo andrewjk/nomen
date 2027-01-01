@@ -1,0 +1,14 @@
+import System
+import System::Test
+
+mv struct Tree { mv List<Tree> kids = List<Tree>()
+	mv Box<Tree>? up = null
+	mv Map<string, Tree> named = Map<string, Tree>() }
+func program = () { var t = Tree()
+	t.kids.push(Tree())
+	Console.write("\{t.kids.length}") }
+
+pub func test_u6 = (ref Tester t) {
+	program()
+	t.expect_output("1")
+}

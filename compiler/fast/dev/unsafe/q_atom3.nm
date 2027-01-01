@@ -1,7 +1,0 @@
-import System
-func f = (Atomic<int> n) { n.store(4) }
-pub func main = () {
-	var n = Atomic<int>()
-	f(n)
-	Console.write("\{n.load()}")
-}

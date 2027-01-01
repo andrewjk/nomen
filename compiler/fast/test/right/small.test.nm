@@ -1,0 +1,1012 @@
+import System
+import System::Test
+
+pub func test_slice_in_tuple = (ref Tester t) {
+	func run = () { const s = "ab\{1}"
+		if s.length > 1 {
+			const [string, int] t = [s.slice(0, 1).to_string(), 1]
+			Console.write(t._0)
+		}
+	}
+	run()
+	t.expect_output("a")
+}
+
+pub func test_slice_in_array = (ref Tester t) {
+	func run = () { const s = "ab\{1}"
+		if s.length > 1 {
+			const string[] t = [s.slice(0, 1), s.slice(0, 2)]
+			Console.write_line(t.at(0))
+			Console.write(t.at(1))
+		}
+	}
+	run()
+	t.expect_output("a\nab")
+}
+
+pub func test_slice_as_string = (ref Tester t) {
+	func run = () { const s = "abc"
+		const string t = s.slice(0, 1)
+		var u = "x".copy()
+		u = s.slice(1, 2)
+		Console.write("\{t} \{u}")
+	}
+	run()
+	t.expect_output("a b")
+}
+
+pub func test_slice_moved = (ref Tester t) {
+	func g = (mv [string, int] t) { Console.write(t._0) }
+	func run = () { const s = "ab".copy()
+		g([s.slice(0, 1).to_string(), 1])
+	}
+	run()
+	t.expect_output("a")
+}
+
+pub func test_mixed_signs = (ref Tester t) {
+	func id = (int n, out int) => n
+	func size = (uint64 n, out uint64) => n
+	func run = () { Console.write("\{id(-1) < size(5)} \{id(-1) > size(5)} \{id(-1) == size(18446744073709551615)} \{size(18446744073709551615) > id(-1)}") }
+	run()
+	t.expect_output("true false false true")
+}
+
+pub func test_switch_arrows = (ref Tester t) {
+	func run = () {
+		#switch {
+			case META.arch == "c" -> Console.write("native")
+			case META.arch == "aarch64" -> Console.write("native")
+			case _ -> Console.write("other")
+		}
+	}
+	run()
+	t.expect_output("native")
+}
+
+pub func test_fields_on_one_line = (ref Tester t) {
+	struct Move { var int a var int b }
+	func run = () { const x = Move(1, 2)
+		Console.write("\{x.a} \{x.b}") }
+	run()
+	t.expect_output("1 2")
+}
+
+pub func test_views_of_strings = (ref Tester t) {
+	func count = (view string[] words, out int) {
+		var t = 0
+		for w of words { t += w.length }
+		return t
+	}
+	func run = () { const words = ["a", "bb", "ccc"]
+		Console.write("\{count(words.slice(0, 2))} \{words.slice(1, 3).length}") }
+	run()
+	t.expect_output("3 2")
+}
+
+pub func test_missing_enum = (ref Tester t) {
+	enum Color: Hashable, Equatable { case red
+		case blue }
+	func run = () { const c = Map<string, Color>()
+		Console.write("\{c.get("a") == .red}") }
+	run()
+	t.expect_output("true")
+}
+
+pub func test_returned_parts = (ref Tester t) {
+	func make = (out [List<int>, List<int>]) {
+		var a = List<int>()
+		a.push(1)
+		var b = List<int>()
+		b.push(2)
+		return [a, b]
+	}
+	func run = () { const [a, b] = make()
+		Console.write("\{a.at_or(0, 0)} \{b.at_or(0, 0)}") }
+	run()
+	t.expect_output("1 2")
+}
+
+pub func test_overload_as_value = (ref Tester t) {
+	func show = (string s) { Console.write(s) }
+	func show = (int n) { Console.write("n\{n}") }
+	func run = () { const func(int a) f = show
+		f(3) }
+	run()
+	t.expect_output("n3")
+}
+
+pub func test_view_field = (ref Tester t) {
+	struct Line { view text = "" }
+	func run = () { const l = Line(text = "abc")
+		Console.write("\{l.text} \{Line().text.length}") }
+	run()
+	t.expect_output("abc 0")
+}
+
+pub func test_null_in_arms = (ref Tester t) {
+	func some = (int n, out string?) { if n > 0 { return "s\{n}" }
+		return null }
+	func f = (int n, int k) {
+		const a = some(n)
+		const b = switch {
+			case a != null -> a
+			case _ -> "none"
+		}
+		const c = match k { case 1 -> "one"
+			case _ -> "many" }
+		Console.write("\{b.length} \{c.length} ") }
+	func run = () { f(1, 1)
+		f(0, 2) }
+	run()
+	t.expect_output("2 3 4 4 ")
+}
+
+pub func test_missing_null = (ref Tester t) {
+	func run = () { var m = Map<string, int?>()
+		m.set("n", null)
+		m.set("z", 0)
+		Console.write("\{m.get("n") ?? 7} \{m.get("z") ?? 7} \{m.get("no") ?? 7}") }
+	run()
+	t.expect_output("7 0 7")
+}
+
+pub func test_missing_values = (ref Tester t) {
+	enum Color: Hashable, Equatable {
+		case red
+		case blue
+	}
+	struct P {
+		var a = 5
+		var bool b
+		var float c
+	}
+	enum Shape {
+		case dot(int size)
+		case none
+	}
+	func key = (out string) {
+		Console.write("k ")
+		return "zz"
+	}
+	func run = () {
+		var i = Map<string, int>()
+		i.set("a", 3)
+		Console.write("\{i.get("a")} \{i.get(key())} ")
+		const f = Map<string, float>()
+		const b = Map<string, bool>()
+		const s = Map<int, string>()
+		Console.write("\{f.get("a")} \{b.get("a")} [\{s.get(1)}] ")
+		const c = Map<string, Color>()
+		Console.write("\{c.get("a") == Color.red} ")
+		const o = Map<string, int?>()
+		Console.write("\{o.get("a") ?? 8} ")
+		const e = Map<string, Shape>()
+		match e.get("a") {
+			case .dot(n) {
+				Console.write("dot \{n} ")
+			}
+			case .none {
+				Console.write("none ")
+			}
+		}
+		const l = Map<string, List<int>>()
+		Console.write("\{l.get("a").length} ")
+		const g = Set<string>()
+		const h = Set<int>()
+		Console.write("[\{g.get("a")}] \{h.get(4)} ")
+		const ps = Map<string, P>()
+		const p = ps.get("q")
+		Console.write("\{p.a} \{p.b} \{p.c}")
+	}
+	run()
+	t.expect_output("k 3 0 0.0 false [] true 8 dot 0 0 [] 0 0 false 0.0")
+}
+
+pub func test_lambda_calls_itself = (ref Tester t) {
+	func run = () {
+		const fact = (int n, out int) => if n < 2 { let 1 } else { let n * fact(n - 1) }
+		const k = 3
+		const fib = func(int n, out int) { if n < k { return 1 }
+			return fib(n - 1) + fib(n - 2) }
+		Console.write("\{fact(4)} \{fib(10)}") }
+	run()
+	t.expect_output("24 55")
+}
+
+pub func test_lambda_keeps_itself = (ref Tester t) {
+	struct H { func(int n, out int) f }
+	func run = () { var hs = List<H>()
+		const s = "a" + "b"
+		const go = func(int n, out int) { if n == 0 { return s.length }
+			const h = H(go)
+			return h.f(n - 1) + 1 }
+		Console.write("\{go(3)}") }
+	run()
+	t.expect_output("5")
+}
+
+pub func test_q_i5 = (ref Tester t) {
+	struct R { var int b
+		var int k
+		func show = (self, out int) => self.b
+		func set_b = (ref self) { self.b = 5 }
+		func #init = (ref self, int n) { self.set_b()
+			self.k = self.show() } }
+	func run = () { const r = R(1)
+		Console.write("\{r.k}") }
+	run()
+	t.expect_output("5")
+}
+
+pub func test_q_i8 = (ref Tester t) {
+	struct R { var int b
+		var int k
+		func setup = (ref self, bool x) { self.k = 1
+			if x { self.b = 5 } else { self.b = 6 } }
+		func #init = (ref self, int n) { self.setup(n > 3) } }
+	func run = () { const r = R(1)
+		Console.write("\{r.b}") }
+	run()
+	t.expect_output("6")
+}
+
+pub func test_q_i9 = (ref Tester t) {
+	enum C { case red
+		case blue }
+	struct R { var int b
+		var k = 0
+		func setup = (ref self, C x) { match x { case .red { self.b = 4 }
+				case .blue { self.b = 5
+					self.k = self.b } } }
+		func #init = (ref self, int n) { self.setup(.blue)
+			self.k += self.b } }
+	func run = () { const r = R(1)
+		Console.write("\{r.k}") }
+	run()
+	t.expect_output("10")
+}
+
+pub func test_q_i12 = (ref Tester t) {
+	struct R { var int b
+		var int k
+		func #init = (ref self, int n) { fill(ref self, n)
+			self.k = self.b } }
+	func fill = (ref R r, int n) { helper(n)
+		r.b = n + 2 }
+	func helper = (int n) { Console.write("h") }
+	func run = () { const r = R(1)
+		Console.write("\{r.k}") }
+	run()
+	t.expect_output("h3")
+}
+
+pub func test_q_trait6 = (ref Tester t) {
+	trait Low { var int lo
+		var int hi: hi >= lo }
+	struct Span: Low { var int lo
+		var int hi: hi >= lo }
+	func f = (ref Low t) { if t.hi > t.lo { t.lo += 1 } }
+	func run = () { var s = Span(1, 2)
+		f(ref s)
+		Console.write("\{s.hi - s.lo}") }
+	run()
+	t.expect_output("0")
+}
+
+pub func test_q_inc1 = (ref Tester t) {
+	struct S { var int lo
+		var int hi: hi >= lo }
+	func f = (ref S t) { if t.hi > t.lo { t.lo += 1 } }
+	func run = () { var s = S(1, 2)
+		f(ref s)
+		Console.write("\{s.hi - s.lo}") }
+	run()
+	t.expect_output("0")
+}
+
+pub func test_q_inc4 = (ref Tester t) {
+	func want = (int lo, int hi: hi >= lo) { Console.write("\{hi - lo}") }
+	func f = (int a, int b) { var lo = a
+		if b > lo { lo += 1
+			want(lo, b) } }
+	func run = () { f(1, 2) }
+	run()
+	t.expect_output("0")
+}
+
+pub func test_setup1 = (ref Tester t) {
+	struct R { var int other
+		var int pos: pos > 0
+		func setup = (ref self) { self.pos = 1 }
+		func #init = (ref self, int n) { self.other = n
+			self.setup()
+			self.other = self.pos } }
+	func run = () { const r = R(3)
+		Console.write("\{r.other}\{r.pos}") }
+	run()
+	t.expect_output("11")
+}
+
+pub func test_setup2 = (ref Tester t) {
+	struct R { var int other
+		var int pos: pos > 0
+		func show = (self, out int) => self.pos
+		func setup = (ref self) { self.pos = 1 }
+		func #init = (ref self, int n) { self.other = n
+			self.setup()
+			self.other = self.show() } }
+	func run = () { const r = R(3)
+		Console.write("\{r.other}\{r.pos}") }
+	run()
+	t.expect_output("11")
+}
+
+pub func test_setup3 = (ref Tester t) {
+	struct R { var int lo: lo >= 0
+		var int hi: hi >= lo
+		func reset = (ref self) { self.lo = 0
+			self.hi = 5 }
+		func #init = (ref self, bool b, int n) { self.reset() } }
+	func run = () { const r = R(true, 3)
+		Console.write("\{r.hi}") }
+	run()
+	t.expect_output("5")
+}
+
+pub func test_divf = (ref Tester t) {
+	struct R { var int n: n != 0
+		var int m }
+	func f = (R r, int k, out int) => k / r.n
+	func run = () { Console.write("\{f(R(2, 1), 9)}") }
+	run()
+	t.expect_output("4")
+}
+
+pub func test_divf2 = (ref Tester t) {
+	struct R { var int n: n != 0
+		var int m }
+	func f = (R r, int k, out int) { var t = 0
+		if k > 2 { t = k / r.n } else { t = 1 }
+		return t + k / r.n }
+	func run = () { Console.write("\{f(R(2, 1), 9)}") }
+	run()
+	t.expect_output("8")
+}
+
+pub func test_divf4 = (ref Tester t) {
+	func f = (int n: n != 0, int k, out int) { var s = 0
+		for i of 0..3 { s += k / n }
+		return s }
+	func run = () { Console.write("\{f(2, 9)}") }
+	run()
+	t.expect_output("12")
+}
+
+pub func test_nullc = (ref Tester t) {
+	func run = () { var int? x: x > 5 = null
+		x = 7
+		Console.write("\{x ?? 1}") }
+	run()
+	t.expect_output("7")
+}
+
+pub func test_nullc3 = (ref Tester t) {
+	func f = (int? n: n > 5) { Console.write("\{n ?? 0}") }
+	func run = () { f(null)
+		f(8) }
+	run()
+	t.expect_output("08")
+}
+
+pub func test_nullc5 = (ref Tester t) {
+	struct P { var int? a: a > 0 = null }
+	func run = () { var p = P()
+		p.a = 3
+		p.a = null
+		Console.write("\{p.a ?? 1}") }
+	run()
+	t.expect_output("1")
+}
+
+pub func test_nullc6 = (ref Tester t) {
+	struct P { var int? a: a > 0 = null }
+	func f = (P p, int k, out int) { const a = p.a
+		if a != null { return k / a }
+		return 0 }
+	func run = () { Console.write("\{f(P(a = 2), 9)}") }
+	run()
+	t.expect_output("4")
+}
+
+pub func test_nullc9 = (ref Tester t) {
+	struct P { var int? a: a > 0 = null
+		var int b = 0 }
+	func g = (ref P p) { p.b = 1 }
+	func run = () { var p = P()
+		p.b = 2
+		g(ref p)
+		p.b = 3
+		var q = p
+		q.b = 4
+		Console.write("\{p.a ?? 1}") }
+	run()
+	t.expect_output("1")
+}
+
+pub func test_nullc11 = (ref Tester t) {
+	struct P { var int? a: a > 0 = null
+		var int b = 0 }
+	func run = () { var p = P()
+		p.b = 2
+		if p.b > 1 { p.a = 4 }
+		p.b = 5
+		p.a = null
+		p.b = 6
+		Console.write("\{p.a ?? 1}") }
+	run()
+	t.expect_output("1")
+}
+
+pub func test_bsearch = (ref Tester t) {
+	func find = (List<int> xs, int v, out int) { var lo = 0
+		var hi = xs.length
+		while lo < hi { const mid = lo + (hi - lo) / 2
+			if xs.at(mid) < v { lo = mid + 1 } else { hi = mid } }
+		return lo }
+	func run = () { var xs = List<int>()
+		xs.push(1)
+		xs.push(4)
+		xs.push(9)
+		Console.write("\{find(xs, 4)}\{find(xs, 10)}") }
+	run()
+	t.expect_output("13")
+}
+
+pub func test_bsearch2 = (ref Tester t) {
+	func find = (int[] xs, int v, out int) { var lo = 0
+		var hi = xs.length - 1
+		while lo <= hi { const mid = (lo + hi) / 2
+			if xs.at(mid) == v { return mid }
+			if xs.at(mid) < v { lo = mid + 1 } else { hi = mid - 1 } }
+		return -1 }
+	func run = () { Console.write("\{find([1, 4, 9], 4)}\{find([1, 4, 9], 10)}") }
+	run()
+	t.expect_output("1-1")
+}
+
+pub func test_cell = (ref Tester t) {
+	func cell = (
+		int[] px,
+		int w,
+		int h,
+		int x,
+		int y,
+		out int
+	) { if w <= 10000 && h <= 10000 && x >= 0 && x < w && y >= 0 && y < h && px.length == w * h { return px.at(y * w + x) }
+		return -1 }
+	func run = () { Console.write("\{cell([1, 2, 3, 4], 2, 2, 1, 1)}") }
+	run()
+	t.expect_output("4")
+}
+
+pub func test_d1 = (ref Tester t) {
+	func find = (int[] xs, int v, out int) { var lo = 0
+		var hi = xs.length
+		while lo < hi { const mid = (lo + hi) / 2
+			if xs.at(mid) < v { lo = mid + 1 } else { hi = mid - 1 } }
+		return lo }
+	func run = () { Console.write("\{find([1, 4, 9], 4)}") }
+	run()
+	t.expect_output("0")
+}
+
+pub func test_d2 = (ref Tester t) {
+	func find = (int[] xs, int v, out int) { var lo = 0
+		var hi = xs.length
+		while lo < hi { const mid = (lo + hi) / 2
+			if xs.at(mid) < v { return 3 } else { hi = mid } }
+		return lo }
+	func run = () { Console.write("\{find([1, 4, 9], 4)}") }
+	run()
+	t.expect_output("3")
+}
+
+pub func test_d3 = (ref Tester t) {
+	func find = (int[] xs, int v, out int) { var lo = 0
+		var hi = xs.length
+		while lo < hi { const mid = (lo + hi) / 2
+			if xs.at(mid) < v { lo = mid + 1 } else { return 3 } }
+		return lo }
+	func run = () { Console.write("\{find([1, 4, 9], 4)}") }
+	run()
+	t.expect_output("3")
+}
+
+pub func test_d4 = (ref Tester t) {
+	func find = (int[] xs, int v, out int) { var lo = 0
+		var hi = xs.length
+		while lo + 1 <= hi { const mid = (lo + hi) / 2
+			if xs.at(mid) < v { lo = mid + 1 } else { hi = mid } }
+		return lo }
+	func run = () { Console.write("\{find([1, 4, 9], 4)}") }
+	run()
+	t.expect_output("1")
+}
+
+pub func test_d5 = (ref Tester t) {
+	func find = (int[] xs, int v, out int) { var lo = 0
+		var hi = xs.length
+		if lo < hi { const mid = (lo + hi) / 2
+			return xs.at(mid) }
+		return lo }
+	func run = () { Console.write("\{find([1, 4, 9], 4)}") }
+	run()
+	t.expect_output("4")
+}
+
+pub func test_ref_rule_new = (ref Tester t) {
+	func back = (ref int pos: pos >= 0, out int: out >= pos) {
+		if pos >= 5 { pos -= 5 }
+		return pos
+	}
+	func run = () {
+		var p = 5
+		const n = back(ref p)
+		const s = "abc"
+		const k = n - p
+		if k < 3 {
+			Console.write_line("\{s.at(k)}")
+		}
+	}
+	run()
+	t.expect_output("a\n")
+}
+
+pub func test_ref_rule_mixed = (ref Tester t) {
+	func cap = (ref int pos: pos <= top, int top) { pos = top }
+	func run = () {
+		const s = "abcdef"
+		var p = 0
+		cap(ref p, p + 2)
+		if p >= 0 && p < 3 { Console.write_line("\{s.at(p)}") }
+		var q = 3
+		cap(ref q, 4)
+		if q >= 0 { Console.write_line("\{s.at(q)}") }
+	}
+	run()
+	t.expect_output("c\ne\n")
+}
+
+pub func test_q_keys = (ref Tester t) {
+	func run = () {
+		var m = Map<string, int>()
+		const k = "a" + "b"
+		m.get(k) = 3
+		m.get(k) += 4
+		m.get("z") += 4
+		m.get("q") = 1
+		var l = Map<string, List<int>>()
+		var two = List<int>() two.push(1) two.push(2) l.get("x") = mv two
+		Console.write("\{m.get(k)} \{m.get("z")} \{m.length} \{l.get("x").length} \{k}")
+	}
+	run()
+	t.expect_output("7 4 3 2 ab")
+}
+
+pub func test_q_a = (ref Tester t) {
+	func run = () {
+		var t = [[[1, 2], [3]], [[4]]]
+		t.at(0).set(1, [9, 9])
+		Console.write("\{t.at(0).at(1).length}")
+	}
+	run()
+	t.expect_output("2")
+}
+
+pub func test_q_b = (ref Tester t) {
+	func run = () {
+		var t = [[[1, 2], [3]], [[4]]]
+		t.set(1, [[5, 6, 7], [8]])
+		Console.write("\{t.at(1).at(0).length} \{t.at(0).at(1).length}")
+	}
+	run()
+	t.expect_output("3 1")
+}
+
+pub func test_q_d = (ref Tester t) {
+	func run = () {
+		const g = [[1, 2], [3], [4, 5, 6]]
+		view v = g.slice(1, 3)
+		Console.write("\{v.at(1).at(2)}")
+	}
+	run()
+	t.expect_output("6")
+}
+
+pub func test_q_e = (ref Tester t) {
+	func run = () {
+		const g = [[1, 2], [3], [4, 5, 6]]
+		Console.write("\{g.slice(0, 2).at(1).at(0)}")
+	}
+	run()
+	t.expect_output("3")
+}
+
+pub func test_q_a1 = (ref Tester t) {
+	func run = () {
+		var t = [[[1, 2], [3]], [[4]]]
+		t.at(0).set(1, [9, 9])
+		if t.at(0).length > 1 { Console.write("\{t.at(0).at(1).length}") }
+	}
+	run()
+	t.expect_output("2")
+}
+
+pub func test_q_a3 = (ref Tester t) {
+	func run = () {
+		var t = [[[1, 2], [3]], [[4]]]
+		t.at(0).at(1).set(0, 9)
+		Console.write("\{t.at(0).at(1).length}")
+	}
+	run()
+	t.expect_output("1")
+}
+
+pub func test_q_chain_n1 = (ref Tester t) {
+	func run = () {
+		var Array<int>? g = null
+		const a = g ?. at(5)
+		g = [1, 2]
+		const b = g ?. at(1)
+		Console.write("\{a ?? 0} \{b ?? 0}")
+	}
+	run()
+	t.expect_output("0 2")
+}
+
+pub func test_q_fit_s2 = (ref Tester t) {
+	func save = (List<int> v, int base, int words) {
+		if base < 0 || words > v.length - base { return }
+		for k of 0 .. words { const a = v.at(base + k) }
+	}
+	func run = () { Console.write("x") }
+	run()
+	t.expect_output("x")
+}
+
+pub func test_q_fit_s5 = (ref Tester t) {
+	func save = (List<int> v, int base, int words, int k) {
+		if base >= 0 && words <= v.length - base && k >= 0 && k < words { const a = v.at(base + k) }
+	}
+	func run = () { Console.write("x") }
+	run()
+	t.expect_output("x")
+}
+
+pub func test_q_rule_i32 = (ref Tester t) {
+	func cell = (int[] px, int32 w, int32 h, int32 x, int32 y, out int) {
+		if w <= 10000 && h <= 10000 && x >= 0 && x < w && y >= 0 && y < h && px.length == w * h { return px.at(y * w + x) }
+		return -1
+	}
+	func run = () { Console.write("x") }
+	run()
+	t.expect_output("x")
+}
+
+pub func test_q_rule_enumrule = (ref Tester t) {
+	enum Color { case red case blue }
+	func f = (Color x: x == Color.red) { Console.write("red") }
+	func run = () { f(Color.red) const c = Color.red f(c) }
+	run()
+	t.expect_output("redred")
+}
+
+pub func test_q_rule_enumrule3 = (ref Tester t) {
+	enum Color { case red case blue }
+	func f = (Color x: x == Color.red) { Console.write("red") }
+	func g = (Color c) { if c == Color.red { f(c) } }
+	func run = () { g(Color.red) g(Color.blue) }
+	run()
+	t.expect_output("red")
+}
+
+pub func test_q_rule_e4 = (ref Tester t) {
+	enum Color { case red case blue }
+	func f = (Color x: x != Color.red) { Console.write("nr") }
+	func g = (Color c) { match c { case .blue -> f(c) case _ -> Console.write("r") } }
+	func run = () { g(Color.red) g(Color.blue) }
+	run()
+	t.expect_output("rnr")
+}
+
+pub func test_q_rule_e5 = (ref Tester t) {
+	enum Color { case red case blue }
+	struct P { var Color c: c == Color.red = Color.red }
+	func run = () { var p = P() p.c = Color.red Console.write("ok") }
+	run()
+	t.expect_output("ok")
+}
+
+pub func test_q_text_strrule = (ref Tester t) {
+	func f = (string x: x == "r" || x == "w") { Console.write(x) }
+	func run = () { f("r") f("w") }
+	run()
+	t.expect_output("rw")
+}
+
+pub func test_q_text_strrule3 = (ref Tester t) {
+	func f = (string x: x == "r" || x == "w") { Console.write(x) }
+	func g = (string s) { if s == "r" { f(s) } }
+	func run = () { g("q") g("r") }
+	run()
+	t.expect_output("r")
+}
+
+pub func test_q_text_st5 = (ref Tester t) {
+	func f = (string x: x != "") { Console.write(x) }
+	func g = (string s) { if s != "" { f(s) } }
+	func run = () { g("") g("r") }
+	run()
+	t.expect_output("r")
+}
+
+pub func test_q_text_st6 = (ref Tester t) {
+	func g = (string s) { if s == "abc" { Console.write("\{s.at(2)}") } }
+	func run = () { g("") g("abc") }
+	run()
+	t.expect_output("c")
+}
+
+pub func test_q_v50a = (ref Tester t) {
+	struct R { var int pos: pos > 0 = 1
+		func setup = (ref self) { self.pos = 2 }
+		func #init = (ref self, int n) { self.setup() } }
+	func run = () { Console.write("\{R(3).pos}") }
+	run()
+	t.expect_output("2")
+}
+
+pub func test_q_v50d = (ref Tester t) {
+	struct R { var int pos: pos > 0 = 1
+		var other = 0
+		func setup = (ref self) { self.pos = 2 }
+		func #init = (ref self, int n) { if n > 5 { self.setup() } else { self.other = 2 } } }
+	func run = () { Console.write("\{R(3).pos}") }
+	run()
+	t.expect_output("1")
+}
+
+pub func test_q_setup5 = (ref Tester t) {
+	struct R { var int pos: pos > 0 = 1
+		func setup = (ref self) { self.pos = 2 }
+		func #init = (ref self, int n) { if n > 5 { self.setup() } } }
+	func run = () { const r = R(3)
+		Console.write("\{r.pos}") }
+	run()
+	t.expect_output("1")
+}
+
+pub func test_q_v51sw1 = (ref Tester t) {
+	func run = () {
+		var int f
+		var b = true
+		switch { case b == true { f = 1 } case b == false { f = 2 } }
+		Console.write("\{f}")
+	}
+	run()
+	t.expect_output("1")
+}
+
+pub func test_q_v51sw2 = (ref Tester t) {
+	func g = (bool b, out int) { switch { case b { return 1 } case !b { return 2 } } }
+	func run = () { Console.write("\{g(true)}\{g(false)}") }
+	run()
+	t.expect_output("12")
+}
+
+pub func test_q_v52k4 = (ref Tester t) {
+	func run = () {
+		var a = ["x", "y" + "z"]
+		var i = 0
+		a.set(i + 1, "\{a.at(1)}!" + a.at(0))
+		i = 1
+		a.set(0, a.at(i).copy())
+		a.set(1, "lit")
+		Console.write("\{a.at(0)} \{a.at(1)}")
+	}
+	run()
+	t.expect_output("yz!x lit")
+}
+
+pub func test_q_v54c9 = (ref Tester t) {
+	func run = () {
+		var a = ["x" + "1", "y" + "2"]
+		for s of a { Console.write(s) a.set(1, "q" + "r") }
+		for i of 0..a.length { a.set(i, a.at(i) + "!") }
+		Console.write(a.at(1))
+	}
+	run()
+	t.expect_output("x1qrqr!")
+}
+
+pub func test_q_v57n1 = (ref Tester t) {
+	func run = () {
+		var t = [[[1, 2], [3]], [[4]]]
+		t.set(1, [[5, 6, 7], [8]])
+		t.at(0).set(1, [9, 9])
+		Console.write("\{t.at(1).at(0).length} \{t.at(0).at(1).length}")
+	}
+	run()
+	t.expect_output("3 2")
+}
+
+pub func test_q_v57n8 = (ref Tester t) {
+	func run = () {
+		var g = [[1, 2], [3]]
+		g.set(1, [5, 6, 7])
+		g.set(1, g.at(0))
+		Console.write("\{g.at(1).at(1)}")
+	}
+	run()
+	t.expect_output("2")
+}
+
+pub func test_q_v58m7 = (ref Tester t) {
+	func f = ([int, string] p) { var [n, s] = p n = 5 Console.write("\{s}\{n}") }
+	func run = () {
+		var p = [1, "a" + "b"]
+		f(p)
+		var [k, t] = mv p
+		t = t + "!"
+		var [j, u] = [3, "x" + "y"]
+		u = "w" + u
+		Console.write("\{t}\{u}\{k}\{j}")
+	}
+	run()
+	t.expect_output("ab5ab!wxy13")
+}
+
+pub func test_q_v59o3 = (ref Tester t) {
+	func run = () {
+		const w = [["a", "b"], ["c"]]
+		var r = [["a", "b"], ["c"]]
+		r.set(0, ["q"])
+		Console.write(w.at(0).at(1))
+	}
+	run()
+	t.expect_output("b")
+}
+
+pub func test_q_v59o4 = (ref Tester t) {
+	func run = () {
+		const w = [["a", "b"], ["c"]]
+		var r = [["a", "b"], ["c"]]
+		r.set(1, ["q"])
+		Console.write(w.at(0).at(1) + r.at(0).at(1))
+	}
+	run()
+	t.expect_output("bb")
+}
+
+pub func test_q_v59o9 = (ref Tester t) {
+	func f = (int[][] w, ref int[][] r: w.length > 0 && r.length > 0) {
+		if w.at(0).length > 1 { r.set(0, [1]) Console.write("\{w.at(0).at(1)}") }
+	}
+	func run = () {
+		var t = [[1, 2], [2, 3]]
+		f([[1, 2]], ref t)
+	}
+	run()
+	t.expect_output("2")
+}
+
+pub func test_q_v63h7 = (ref Tester t) {
+	func f<T: Equatable> = (T a) { Console.write("x") }
+	func run = () { const int? n = 4 f(n) }
+	run()
+	t.expect_output("x")
+}
+
+pub func test_q_rows_mix = (ref Tester t) {
+	func each<C> = (ref C list, type E, out int) { return list.length + META.size_of(E) }
+	func run = () { var l = List<int>() l.push(1) Console.write("\{each(ref l, int)}") }
+	run()
+	t.expect_output("9")
+}
+
+pub func test_q_rows_e1 = (ref Tester t) {
+	func run = () { var string[][] a = [[
+				"x",
+				"y",
+			]] const e = a.copy() a.at(0).set(0, "z") Console.write("\{e.at(0).at(0)}") }
+	run()
+	t.expect_output("x")
+}
+
+pub func test_q_rows_f1 = (ref Tester t) {
+	func run = () { var string[][] a = [[
+				"x",
+				"y",
+			]] var string[][] b = [[
+				"p",
+				"q",
+			]] a.at(0).set(0, "z") Console.write("\{b.at(0).at(0)}") }
+	run()
+	t.expect_output("p")
+}
+
+pub func test_w1 = (ref Tester t) {
+	trait Sized { pub var size = 3
+		pub var wide = 4 }
+	struct Box2: Sized { pub var size = 3
+		pub var wide = 4 }
+	func show = (Sized s, out string) => "\{s.size} \{s.wide}"
+	func run = () {
+		Console.write_line(show(Box2()))
+	}
+	run()
+	t.expect_output("3 4\n")
+}
+
+pub func test_w3 = (ref Tester t) {
+	func pick = (out int) {
+		const is_on = true
+		var int got
+		switch {
+			case is_on { got = 7 }
+			case _ { got = 8 }
+		}
+		return got
+	}
+	func run = () {
+		Console.write_line("\{pick()}")
+	}
+	run()
+	t.expect_output("7\n")
+}
+
+pub func test_w4 = (ref Tester t) {
+	func walk = (int step: step > 0 && step < 100, out int) {
+		var total = 0
+		var j = 0
+		while j < 8; j += step { total += 1 }
+		return total
+	}
+	func run = () {
+		const p = [name = "bob", age = 5]
+		Console.write_line("\{p.name} \{p.age} \{walk(1) - 2}")
+	}
+	run()
+	t.expect_output("bob 5 6\n")
+}
+
+pub func test_leak_view = (ref Tester t) {
+	func count = (view string t, out int) => t.length
+	func piece = (int n, out string) => "a\{n}"
+	func run = () {
+		var sb = StringBuilder()
+		sb.append(piece(1))
+		Console.write_line("\{count(piece(1))} \{sb.to_string()} \{piece(1).replace_all("a", "b").length}")
+	}
+	run()
+	t.expect_output("2 a1 2\n")
+}
+
+pub func test_leak_checked = (ref Tester t) {
+	func may = (string u, out string ! Cancelled) {
+		if u == "xx" {
+			return .cancelled
+		}
+		return "got \{u}"
+	}
+	func f = (string u, out int) {
+		const w = may(u + u) !! return -2
+		return w.length
+	}
+	func run = () {
+		Console.write_line("\{f("x")} \{f("b")}")
+	}
+	run()
+	t.expect_output("-2 6\n")
+}

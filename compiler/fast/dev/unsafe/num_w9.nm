@@ -1,4 +1,0 @@
-import System
-func f = (view int[] a, int i, int j, out int) { if i >= 0 && j >= 0 && i * j < a.length { return a.at(i * j) }
- return -1 }
-pub func main = () { Console.write("\{f([1, 2], 4294967296, 2147483649)}") }

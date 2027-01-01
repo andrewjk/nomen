@@ -1,0 +1,3119 @@
+import System
+import System::Test
+
+pub func test_array_view = (ref Tester t) {
+	t.expect_error(
+		"import System
+		"
+		"mv struct Item {
+		"	mv string name
+		"	var int n = 0
+		"	func shown = (self, out view string) {
+		"		return self.name.slice(0, self.name.length)
+		"	}
+		"	func rename = (ref self, string to) {
+		"		self.name = \"\\{to}!\"
+		"	}
+		"}
+		"mv struct Bag {
+		"	mv items = List<Item>()
+		"	mv Box<Item>? top = null
+		"	mv string label = \"\"
+		"	func first = (ref self: self.items.length > 0, ref out Item) {
+		"		return self.items.at(0)
+		"	}
+		"}
+		"func make = (int n, out Item) {
+		"	return Item(\"item \\{n}\")
+		"}
+		"func bag = (out Bag) {
+		"	var b = Bag()
+		"	b.items.push(make(1))
+		"	b.items.push(make(2))
+		"	return b
+		"}
+		"pub func main = () {
+		"	var xs = [1, 2, 3]
+		"	view v = xs.slice(0, 2)
+		"	xs = [4, 5]
+		"	Console.write_line(\"\\{v.length}\")
+		"}",
+		"borrow_invalidated_mutation",
+		34,
+	)
+}
+
+pub func test_assign_to_result = (ref Tester t) {
+	t.expect_error(
+		"import System
+		"
+		"import System
+		"
+		"struct Point {
+		"	var n = 1
+		"}
+		"
+		"struct Shape {
+		"	var point = Point()
+		"
+		"	func spot = (self, out Point) => self.point
+		"	func count = (self, out int) => self.point.n
+		"}
+		"
+		"func five = (out int) => 5
+		"
+		"pub func main = () {
+		"	var shape = Shape()
+		"	shape.count() = 4
+		"	shape.count() += 4
+		"	shape.spot().n = 5
+		"	five() = 6
+		"}",
+		"cannot_assign_returns",
+		20,
+	)
+}
+
+pub func test_b_append_borrowed = (ref Tester t) {
+	t.expect_error(
+		"import System
+		"
+		"mv struct Item {
+		"	mv string name
+		"	var int n = 0
+		"	func shown = (self, out view string) {
+		"		return self.name.slice(0, self.name.length)
+		"	}
+		"	func rename = (ref self, string to) {
+		"		self.name = \"\\{to}!\"
+		"	}
+		"}
+		"mv struct Bag {
+		"	mv items = List<Item>()
+		"	mv Box<Item>? top = null
+		"	mv string label = \"\"
+		"	func first = (ref self: self.items.length > 0, ref out Item) {
+		"		return self.items.at(0)
+		"	}
+		"}
+		"func make = (int n, out Item) {
+		"	return Item(\"item \\{n}\")
+		"}
+		"func bag = (out Bag) {
+		"	var b = Bag()
+		"	b.items.push(make(1))
+		"	b.items.push(make(2))
+		"	return b
+		"}
+		"pub func main = () {
+		"	var s = \"hello \\{1 + 1}\"
+		"	view v = s.slice(0, 5)
+		"	s += \" and a lot more text to make it grow \\{v}\"
+		"	Console.write_line(\"\\{v}\")
+		"}",
+		"borrow_invalidated_mutation",
+		34,
+	)
+}
+
+pub func test_b_array_of_struct = (ref Tester t) {
+	t.expect_error(
+		"import System
+		"
+		"mv struct Item {
+		"	mv string name
+		"	var int n = 0
+		"	func shown = (self, out view string) {
+		"		return self.name.slice(0, self.name.length)
+		"	}
+		"	func rename = (ref self, string to) {
+		"		self.name = \"\\{to}!\"
+		"	}
+		"}
+		"mv struct Bag {
+		"	mv items = List<Item>()
+		"	mv Box<Item>? top = null
+		"	mv string label = \"\"
+		"	func first = (ref self: self.items.length > 0, ref out Item) {
+		"		return self.items.at(0)
+		"	}
+		"}
+		"func make = (int n, out Item) {
+		"	return Item(\"item \\{n}\")
+		"}
+		"func bag = (out Bag) {
+		"	var b = Bag()
+		"	b.items.push(make(1))
+		"	b.items.push(make(2))
+		"	return b
+		"}
+		"pub func main = () {
+		"	var ps = [make(1), make(2)]
+		"	ref x = ps[0]
+		"	ps[0] = make(3)
+		"	Console.write_line(x.name)
+		"}",
+		"bracket_index_needs_at",
+		32,
+	)
+}
+
+pub func test_b_box_chain = (ref Tester t) {
+	t.expect_error(
+		"import System
+		"
+		"mv struct Item {
+		"	mv string name
+		"	var int n = 0
+		"	func shown = (self, out view string) {
+		"		return self.name.slice(0, self.name.length)
+		"	}
+		"	func rename = (ref self, string to) {
+		"		self.name = \"\\{to}!\"
+		"	}
+		"}
+		"mv struct Bag {
+		"	mv items = List<Item>()
+		"	mv Box<Item>? top = null
+		"	mv string label = \"\"
+		"	func first = (ref self: self.items.length > 0, ref out Item) {
+		"		return self.items.at(0)
+		"	}
+		"}
+		"func make = (int n, out Item) {
+		"	return Item(\"item \\{n}\")
+		"}
+		"func bag = (out Bag) {
+		"	var b = Bag()
+		"	b.items.push(make(1))
+		"	b.items.push(make(2))
+		"	return b
+		"}
+		"mv struct Node {
+		"	mv string text
+		"	mv Box<Node>? next
+		"}
+		"pub func main = () {
+		"	var Node? list = Node(\"a\\{1}\", Box<Node>(Node(\"b\\{2}\", null)))
+		"	if list != null {
+		"		const next = list.next
+		"		if next != null {
+		"			list = null
+		"			Console.write_line(next.text)
+		"		}
+		"	}
+		"}",
+		"borrow_invalidated_mutation",
+		40,
+	)
+}
+
+pub func test_b_channel_borrow = (ref Tester t) {
+	t.expect_error(
+		"import System
+		"
+		"mv struct Item {
+		"	mv string name
+		"	var int n = 0
+		"	func shown = (self, out view string) {
+		"		return self.name.slice(0, self.name.length)
+		"	}
+		"	func rename = (ref self, string to) {
+		"		self.name = \"\\{to}!\"
+		"	}
+		"}
+		"mv struct Bag {
+		"	mv items = List<Item>()
+		"	mv Box<Item>? top = null
+		"	mv string label = \"\"
+		"	func first = (ref self: self.items.length > 0, ref out Item) {
+		"		return self.items.at(0)
+		"	}
+		"}
+		"func make = (int n, out Item) {
+		"	return Item(\"item \\{n}\")
+		"}
+		"func bag = (out Bag) {
+		"	var b = Bag()
+		"	b.items.push(make(1))
+		"	b.items.push(make(2))
+		"	return b
+		"}
+		"pub func main = () {
+		"	var ch = Channel<view string>()
+		"	if true {
+		"		const s = \"abc\\{1 + 1}\"
+		"		ch.send(s.slice(0, 2))
+		"	}
+		"	const v = ch.receive() !! \"none\"
+		"	Console.write_line(\"\\{v}\")
+		"}",
+		"borrow_escapes_scope_use",
+		34,
+	)
+}
+
+pub func test_b_double_move_args = (ref Tester t) {
+	t.expect_error(
+		"import System
+		"
+		"mv struct Item {
+		"	mv string name
+		"	var int n = 0
+		"	func shown = (self, out view string) {
+		"		return self.name.slice(0, self.name.length)
+		"	}
+		"	func rename = (ref self, string to) {
+		"		self.name = \"\\{to}!\"
+		"	}
+		"}
+		"mv struct Bag {
+		"	mv items = List<Item>()
+		"	mv Box<Item>? top = null
+		"	mv string label = \"\"
+		"	func first = (ref self: self.items.length > 0, ref out Item) {
+		"		return self.items.at(0)
+		"	}
+		"}
+		"func make = (int n, out Item) {
+		"	return Item(\"item \\{n}\")
+		"}
+		"func bag = (out Bag) {
+		"	var b = Bag()
+		"	b.items.push(make(1))
+		"	b.items.push(make(2))
+		"	return b
+		"}
+		"func two = (mv Item a, mv Item b) {
+		"	Console.write_line(\"\\{a.name} \\{b.name}\")
+		"}
+		"pub func main = () {
+		"	var a = make(1)
+		"	two(mv a, mv a)
+		"}",
+		"use_after_mv",
+		35,
+	)
+}
+
+pub func test_b_enum_reassign = (ref Tester t) {
+	t.expect_error(
+		"import System
+		"
+		"mv struct Item {
+		"	mv string name
+		"	var int n = 0
+		"	func shown = (self, out view string) {
+		"		return self.name.slice(0, self.name.length)
+		"	}
+		"	func rename = (ref self, string to) {
+		"		self.name = \"\\{to}!\"
+		"	}
+		"}
+		"mv struct Bag {
+		"	mv items = List<Item>()
+		"	mv Box<Item>? top = null
+		"	mv string label = \"\"
+		"	func first = (ref self: self.items.length > 0, ref out Item) {
+		"		return self.items.at(0)
+		"	}
+		"}
+		"func make = (int n, out Item) {
+		"	return Item(\"item \\{n}\")
+		"}
+		"func bag = (out Bag) {
+		"	var b = Bag()
+		"	b.items.push(make(1))
+		"	b.items.push(make(2))
+		"	return b
+		"}
+		"mv enum Shape {
+		"	case named(mv Item i)
+		"	case none
+		"}
+		"func change = (ref Shape e) {
+		"	e = Shape.none
+		"}
+		"pub func main = () {
+		"	var e = Shape.named(make(3))
+		"	match e {
+		"		case .named(i) {
+		"			change(ref e)
+		"			Console.write_line(i.name)
+		"		}
+		"		case .none {}
+		"	}
+		"}",
+		"borrow_invalidated_mutation",
+		42,
+	)
+}
+
+pub func test_b_final_use = (ref Tester t) {
+	t.expect_error(
+		"import System
+		"
+		"mv struct Item {
+		"	mv string name
+		"	var int n = 0
+		"	func shown = (self, out view string) {
+		"		return self.name.slice(0, self.name.length)
+		"	}
+		"	func rename = (ref self, string to) {
+		"		self.name = \"\\{to}!\"
+		"	}
+		"}
+		"mv struct Bag {
+		"	mv items = List<Item>()
+		"	mv Box<Item>? top = null
+		"	mv string label = \"\"
+		"	func first = (ref self: self.items.length > 0, ref out Item) {
+		"		return self.items.at(0)
+		"	}
+		"}
+		"func make = (int n, out Item) {
+		"	return Item(\"item \\{n}\")
+		"}
+		"func bag = (out Bag) {
+		"	var b = Bag()
+		"	b.items.push(make(1))
+		"	b.items.push(make(2))
+		"	return b
+		"}
+		"mv struct Conn {
+		"	mv string name
+		"	final func close = (self) {
+		"		Console.write_line(\"closed\")
+		"	}
+		"}
+		"pub func main = () {
+		"	var c = Conn(\"c\\{1}\")
+		"	c.close()
+		"	Console.write_line(c.name)
+		"}",
+		"use_after_mv",
+		39,
+	)
+}
+
+pub func test_b_generic = (ref Tester t) {
+	t.expect_error(
+		"import System
+		"
+		"mv struct Item {
+		"	mv string name
+		"	var int n = 0
+		"	func shown = (self, out view string) {
+		"		return self.name.slice(0, self.name.length)
+		"	}
+		"	func rename = (ref self, string to) {
+		"		self.name = \"\\{to}!\"
+		"	}
+		"}
+		"mv struct Bag {
+		"	mv items = List<Item>()
+		"	mv Box<Item>? top = null
+		"	mv string label = \"\"
+		"	func first = (ref self: self.items.length > 0, ref out Item) {
+		"		return self.items.at(0)
+		"	}
+		"}
+		"func make = (int n, out Item) {
+		"	return Item(\"item \\{n}\")
+		"}
+		"func bag = (out Bag) {
+		"	var b = Bag()
+		"	b.items.push(make(1))
+		"	b.items.push(make(2))
+		"	return b
+		"}
+		"func pick<T> = (List<T> xs: xs.length > 0, ref out T) {
+		"	return xs.at(0)
+		"}
+		"pub func main = () {
+		"	var xs = List<string>()
+		"	xs.push(\"abc\\{1 + 1}\")
+		"	if xs.length > 0 {
+		"		view a = pick<string>(xs)
+		"		xs.clear()
+		"		Console.write_line(\"\\{a}\")
+		"	}
+		"}",
+		"borrow_invalidated_mutation",
+		39,
+	)
+}
+
+pub func test_b_get_or_default = (ref Tester t) {
+	t.expect_error(
+		"import System
+		"
+		"mv struct Item {
+		"	mv string name
+		"	var int n = 0
+		"	func shown = (self, out view string) {
+		"		return self.name.slice(0, self.name.length)
+		"	}
+		"	func rename = (ref self, string to) {
+		"		self.name = \"\\{to}!\"
+		"	}
+		"}
+		"mv struct Bag {
+		"	mv items = List<Item>()
+		"	mv Box<Item>? top = null
+		"	mv string label = \"\"
+		"	func first = (ref self: self.items.length > 0, ref out Item) {
+		"		return self.items.at(0)
+		"	}
+		"}
+		"func make = (int n, out Item) {
+		"	return Item(\"item \\{n}\")
+		"}
+		"func bag = (out Bag) {
+		"	var b = Bag()
+		"	b.items.push(make(1))
+		"	b.items.push(make(2))
+		"	return b
+		"}
+		"pub func main = () {
+		"	var m = Map<string, string>()
+		"	m.set(\"a\", \"text \\{1 + 1}\")
+		"	view v = m.get(\"a\").slice(0, 3)
+		"	m.set(\"a\", \"other \\{1 + 1}\")
+		"	Console.write_line(\"\\{v}\")
+		"}",
+		"borrow_invalidated_mutation",
+		35,
+	)
+}
+
+pub func test_b_global_views = (ref Tester t) {
+	t.expect_error(
+		"import System
+		"
+		"mv struct Item {
+		"	mv string name
+		"	var int n = 0
+		"	func shown = (self, out view string) {
+		"		return self.name.slice(0, self.name.length)
+		"	}
+		"	func rename = (ref self, string to) {
+		"		self.name = \"\\{to}!\"
+		"	}
+		"}
+		"mv struct Bag {
+		"	mv items = List<Item>()
+		"	mv Box<Item>? top = null
+		"	mv string label = \"\"
+		"	func first = (ref self: self.items.length > 0, ref out Item) {
+		"		return self.items.at(0)
+		"	}
+		"}
+		"func make = (int n, out Item) {
+		"	return Item(\"item \\{n}\")
+		"}
+		"func bag = (out Bag) {
+		"	var b = Bag()
+		"	b.items.push(make(1))
+		"	b.items.push(make(2))
+		"	return b
+		"}
+		"var view string held = \"a\".slice(0, 1)
+		"func set_it = () {
+		"	const s = \"abc\\{1 + 1}\"
+		"	held = s.slice(0, 2)
+		"}
+		"pub func main = () {
+		"	set_it()
+		"	Console.write_line(\"\\{held}\")
+		"}",
+		"borrow_escapes_scope_use",
+		33,
+	)
+}
+
+pub func test_b_if_borrow = (ref Tester t) {
+	t.expect_error(
+		"import System
+		"
+		"mv struct Item {
+		"	mv string name
+		"	var int n = 0
+		"	func shown = (self, out view string) {
+		"		return self.name.slice(0, self.name.length)
+		"	}
+		"	func rename = (ref self, string to) {
+		"		self.name = \"\\{to}!\"
+		"	}
+		"}
+		"mv struct Bag {
+		"	mv items = List<Item>()
+		"	mv Box<Item>? top = null
+		"	mv string label = \"\"
+		"	func first = (ref self: self.items.length > 0, ref out Item) {
+		"		return self.items.at(0)
+		"	}
+		"}
+		"func make = (int n, out Item) {
+		"	return Item(\"item \\{n}\")
+		"}
+		"func bag = (out Bag) {
+		"	var b = Bag()
+		"	b.items.push(make(1))
+		"	b.items.push(make(2))
+		"	return b
+		"}
+		"pub func main = () {
+		"	var a = make(1)
+		"	var b = make(2)
+		"	view v = if a.n == 0 -> a.name.slice(0, 2) else -> b.name.slice(0, 2)
+		"	a.name = \"zzz\\{b.n}\"
+		"	Console.write_line(\"\\{v}\")
+		"}",
+		"borrow_invalidated_mutation",
+		35,
+	)
+}
+
+pub func test_b_lambda_capture_change = (ref Tester t) {
+	t.expect_error(
+		"import System
+		"
+		"mv struct Item {
+		"	mv string name
+		"	var int n = 0
+		"	func shown = (self, out view string) {
+		"		return self.name.slice(0, self.name.length)
+		"	}
+		"	func rename = (ref self, string to) {
+		"		self.name = \"\\{to}!\"
+		"	}
+		"}
+		"mv struct Bag {
+		"	mv items = List<Item>()
+		"	mv Box<Item>? top = null
+		"	mv string label = \"\"
+		"	func first = (ref self: self.items.length > 0, ref out Item) {
+		"		return self.items.at(0)
+		"	}
+		"}
+		"func make = (int n, out Item) {
+		"	return Item(\"item \\{n}\")
+		"}
+		"func bag = (out Bag) {
+		"	var b = Bag()
+		"	b.items.push(make(1))
+		"	b.items.push(make(2))
+		"	return b
+		"}
+		"pub func main = () {
+		"	var b = bag()
+		"	if b.items.length > 0 {
+		"		ref x = b.items.at(0)
+		"		const func () f = () => b.items.clear()
+		"		f()
+		"		Console.write_line(x.name)
+		"	}
+		"}",
+		"closure_change_lost",
+		34,
+	)
+}
+
+pub func test_b_loop_carried = (ref Tester t) {
+	t.expect_error(
+		"import System
+		"
+		"mv struct Item {
+		"	mv string name
+		"	var int n = 0
+		"	func shown = (self, out view string) {
+		"		return self.name.slice(0, self.name.length)
+		"	}
+		"	func rename = (ref self, string to) {
+		"		self.name = \"\\{to}!\"
+		"	}
+		"}
+		"mv struct Bag {
+		"	mv items = List<Item>()
+		"	mv Box<Item>? top = null
+		"	mv string label = \"\"
+		"	func first = (ref self: self.items.length > 0, ref out Item) {
+		"		return self.items.at(0)
+		"	}
+		"}
+		"func make = (int n, out Item) {
+		"	return Item(\"item \\{n}\")
+		"}
+		"func bag = (out Bag) {
+		"	var b = Bag()
+		"	b.items.push(make(1))
+		"	b.items.push(make(2))
+		"	return b
+		"}
+		"pub func main = () {
+		"	var b = bag()
+		"	b.label = \"one\\{b.items.length}\"
+		"	view v = b.label.slice(0, 2)
+		"	var i = 0
+		"	while i < 3; i += 1 {
+		"		Console.write_line(\"\\{v}\")
+		"		b.label = \"two\\{i}\"
+		"	}
+		"}",
+		"borrow_invalidated_mutation",
+		36,
+	)
+}
+
+pub func test_b_loop_escape = (ref Tester t) {
+	t.expect_error(
+		"import System
+		"
+		"mv struct Item {
+		"	mv string name
+		"	var int n = 0
+		"	func shown = (self, out view string) {
+		"		return self.name.slice(0, self.name.length)
+		"	}
+		"	func rename = (ref self, string to) {
+		"		self.name = \"\\{to}!\"
+		"	}
+		"}
+		"mv struct Bag {
+		"	mv items = List<Item>()
+		"	mv Box<Item>? top = null
+		"	mv string label = \"\"
+		"	func first = (ref self: self.items.length > 0, ref out Item) {
+		"		return self.items.at(0)
+		"	}
+		"}
+		"func make = (int n, out Item) {
+		"	return Item(\"item \\{n}\")
+		"}
+		"func bag = (out Bag) {
+		"	var b = Bag()
+		"	b.items.push(make(1))
+		"	b.items.push(make(2))
+		"	return b
+		"}
+		"pub func main = () {
+		"	view v = \"\".slice(0, 0)
+		"	var i = 0
+		"	while i < 3; i += 1 {
+		"		const s = \"abc\\{i}\"
+		"		v = s.slice(0, 2)
+		"	}
+		"	Console.write_line(\"\\{v}\")
+		"}",
+		"assign_to_const",
+		35,
+	)
+}
+
+pub func test_b_map_iter = (ref Tester t) {
+	t.expect_error(
+		"import System
+		"
+		"mv struct Item {
+		"	mv string name
+		"	var int n = 0
+		"	func shown = (self, out view string) {
+		"		return self.name.slice(0, self.name.length)
+		"	}
+		"	func rename = (ref self, string to) {
+		"		self.name = \"\\{to}!\"
+		"	}
+		"}
+		"mv struct Bag {
+		"	mv items = List<Item>()
+		"	mv Box<Item>? top = null
+		"	mv string label = \"\"
+		"	func first = (ref self: self.items.length > 0, ref out Item) {
+		"		return self.items.at(0)
+		"	}
+		"}
+		"func make = (int n, out Item) {
+		"	return Item(\"item \\{n}\")
+		"}
+		"func bag = (out Bag) {
+		"	var b = Bag()
+		"	b.items.push(make(1))
+		"	b.items.push(make(2))
+		"	return b
+		"}
+		"pub func main = () {
+		"	var m = Map<string, Item>()
+		"	m.set(\"a\\{1}\", make(1))
+		"	for [k, v] of m {
+		"		m.remove(k)
+		"		Console.write_line(\"\\{k} \\{v.name}\")
+		"	}
+		"}",
+		"borrow_invalidated_mutation",
+		35,
+	)
+}
+
+pub func test_b_mv_param_used = (ref Tester t) {
+	t.expect_error(
+		"import System
+		"
+		"mv struct Item {
+		"	mv string name
+		"	var int n = 0
+		"	func shown = (self, out view string) {
+		"		return self.name.slice(0, self.name.length)
+		"	}
+		"	func rename = (ref self, string to) {
+		"		self.name = \"\\{to}!\"
+		"	}
+		"}
+		"mv struct Bag {
+		"	mv items = List<Item>()
+		"	mv Box<Item>? top = null
+		"	mv string label = \"\"
+		"	func first = (ref self: self.items.length > 0, ref out Item) {
+		"		return self.items.at(0)
+		"	}
+		"}
+		"func make = (int n, out Item) {
+		"	return Item(\"item \\{n}\")
+		"}
+		"func bag = (out Bag) {
+		"	var b = Bag()
+		"	b.items.push(make(1))
+		"	b.items.push(make(2))
+		"	return b
+		"}
+		"mv struct Two {
+		"	mv Item i
+		"	mv string text
+		"}
+		"pub func main = () {
+		"	var a = make(1)
+		"	const h = Two(mv a, a.name.copy())
+		"	Console.write_line(h.text)
+		"}",
+		"use_after_mv",
+		36,
+	)
+}
+
+pub func test_b_nullable_struct = (ref Tester t) {
+	t.expect_error(
+		"import System
+		"
+		"mv struct Item {
+		"	mv string name
+		"	var int n = 0
+		"	func shown = (self, out view string) {
+		"		return self.name.slice(0, self.name.length)
+		"	}
+		"	func rename = (ref self, string to) {
+		"		self.name = \"\\{to}!\"
+		"	}
+		"}
+		"mv struct Bag {
+		"	mv items = List<Item>()
+		"	mv Box<Item>? top = null
+		"	mv string label = \"\"
+		"	func first = (ref self: self.items.length > 0, ref out Item) {
+		"		return self.items.at(0)
+		"	}
+		"}
+		"func make = (int n, out Item) {
+		"	return Item(\"item \\{n}\")
+		"}
+		"func bag = (out Bag) {
+		"	var b = Bag()
+		"	b.items.push(make(1))
+		"	b.items.push(make(2))
+		"	return b
+		"}
+		"pub func main = () {
+		"	var Item? a = make(1)
+		"	if a != null {
+		"		view v = a.name.slice(0, 2)
+		"		a = make(2)
+		"		Console.write_line(\"\\{v}\")
+		"	}
+		"}",
+		"borrow_invalidated_mutation",
+		35,
+	)
+}
+
+pub func test_b_ref_param_plain = (ref Tester t) {
+	t.expect_error(
+		"import System
+		"
+		"mv struct Item {
+		"	mv string name
+		"	var int n = 0
+		"	func shown = (self, out view string) {
+		"		return self.name.slice(0, self.name.length)
+		"	}
+		"	func rename = (ref self, string to) {
+		"		self.name = \"\\{to}!\"
+		"	}
+		"}
+		"mv struct Bag {
+		"	mv items = List<Item>()
+		"	mv Box<Item>? top = null
+		"	mv string label = \"\"
+		"	func first = (ref self: self.items.length > 0, ref out Item) {
+		"		return self.items.at(0)
+		"	}
+		"}
+		"func make = (int n, out Item) {
+		"	return Item(\"item \\{n}\")
+		"}
+		"func bag = (out Bag) {
+		"	var b = Bag()
+		"	b.items.push(make(1))
+		"	b.items.push(make(2))
+		"	return b
+		"}
+		"func first = (Bag b: b.items.length > 0, ref out Item) {
+		"	return b.items.at(0)
+		"}
+		"pub func main = () {
+		"	ref x = first(bag())
+		"	Console.write_line(x.name)
+		"}",
+		"parameter_constraint_not_verified",
+		34,
+	)
+}
+
+pub func test_b_ref_param_return = (ref Tester t) {
+	t.expect_error(
+		"import System
+		"
+		"mv struct Item {
+		"	mv string name
+		"	var int n = 0
+		"	func shown = (self, out view string) {
+		"		return self.name.slice(0, self.name.length)
+		"	}
+		"	func rename = (ref self, string to) {
+		"		self.name = \"\\{to}!\"
+		"	}
+		"}
+		"mv struct Bag {
+		"	mv items = List<Item>()
+		"	mv Box<Item>? top = null
+		"	mv string label = \"\"
+		"	func first = (ref self: self.items.length > 0, ref out Item) {
+		"		return self.items.at(0)
+		"	}
+		"}
+		"func make = (int n, out Item) {
+		"	return Item(\"item \\{n}\")
+		"}
+		"func bag = (out Bag) {
+		"	var b = Bag()
+		"	b.items.push(make(1))
+		"	b.items.push(make(2))
+		"	return b
+		"}
+		"func pick = (ref out Item) {
+		"	var b = bag()
+		"	if b.items.length > 0 {
+		"		return b.items.at(0)
+		"	}
+		"	panic(\"none\")
+		"}
+		"pub func main = () {
+		"	ref x = pick()
+		"	Console.write_line(x.name)
+		"}",
+		"cannot_return_view",
+		33,
+	)
+}
+
+pub func test_b_scope_escape = (ref Tester t) {
+	t.expect_error(
+		"import System
+		"
+		"mv struct Item {
+		"	mv string name
+		"	var int n = 0
+		"	func shown = (self, out view string) {
+		"		return self.name.slice(0, self.name.length)
+		"	}
+		"	func rename = (ref self, string to) {
+		"		self.name = \"\\{to}!\"
+		"	}
+		"}
+		"mv struct Bag {
+		"	mv items = List<Item>()
+		"	mv Box<Item>? top = null
+		"	mv string label = \"\"
+		"	func first = (ref self: self.items.length > 0, ref out Item) {
+		"		return self.items.at(0)
+		"	}
+		"}
+		"func make = (int n, out Item) {
+		"	return Item(\"item \\{n}\")
+		"}
+		"func bag = (out Bag) {
+		"	var b = Bag()
+		"	b.items.push(make(1))
+		"	b.items.push(make(2))
+		"	return b
+		"}
+		"struct Held {
+		"	var view string text
+		"}
+		"pub func main = () {
+		"	var h = Held(\"x\".slice(0, 1))
+		"	if true {
+		"		const s = \"abc\\{1 + 1}\"
+		"		h = Held(s.slice(0, 2))
+		"	}
+		"	Console.write_line(\"\\{h.text}\")
+		"}",
+		"borrow_invalidated_mutation",
+		39,
+	)
+}
+
+pub func test_b_self_list = (ref Tester t) {
+	t.expect_error(
+		"import System
+		"
+		"mv struct Item {
+		"	mv string name
+		"	var int n = 0
+		"	func shown = (self, out view string) {
+		"		return self.name.slice(0, self.name.length)
+		"	}
+		"	func rename = (ref self, string to) {
+		"		self.name = \"\\{to}!\"
+		"	}
+		"}
+		"mv struct Bag {
+		"	mv items = List<Item>()
+		"	mv Box<Item>? top = null
+		"	mv string label = \"\"
+		"	func first = (ref self: self.items.length > 0, ref out Item) {
+		"		return self.items.at(0)
+		"	}
+		"}
+		"func make = (int n, out Item) {
+		"	return Item(\"item \\{n}\")
+		"}
+		"func bag = (out Bag) {
+		"	var b = Bag()
+		"	b.items.push(make(1))
+		"	b.items.push(make(2))
+		"	return b
+		"}
+		"mv struct Tree {
+		"	mv List<Item> rest
+		"	func go = (ref self) {
+		"		for r of self.rest {
+		"			self.drop()
+		"			Console.write_line(r.name)
+		"		}
+		"	}
+		"	func drop = (ref self) {
+		"		self.rest.clear()
+		"	}
+		"}
+		"pub func main = () {
+		"	var b = Tree(List<Item>())
+		"	b.rest.push(make(1))
+		"	b.go()
+		"}",
+		"borrow_invalidated_mutation",
+		35,
+	)
+}
+
+pub func test_b_self_method = (ref Tester t) {
+	t.expect_error(
+		"import System
+		"
+		"mv struct Item {
+		"	mv string name
+		"	var int n = 0
+		"	func shown = (self, out view string) {
+		"		return self.name.slice(0, self.name.length)
+		"	}
+		"	func rename = (ref self, string to) {
+		"		self.name = \"\\{to}!\"
+		"	}
+		"}
+		"mv struct Bag {
+		"	mv items = List<Item>()
+		"	mv Box<Item>? top = null
+		"	mv string label = \"\"
+		"	func first = (ref self: self.items.length > 0, ref out Item) {
+		"		return self.items.at(0)
+		"	}
+		"}
+		"func make = (int n, out Item) {
+		"	return Item(\"item \\{n}\")
+		"}
+		"func bag = (out Bag) {
+		"	var b = Bag()
+		"	b.items.push(make(1))
+		"	b.items.push(make(2))
+		"	return b
+		"}
+		"mv struct Tree {
+		"	mv Item root
+		"	mv List<Item> rest
+		"	func go = (ref self) {
+		"		ref r = self.root
+		"		self.drop()
+		"		Console.write_line(r.name)
+		"	}
+		"	func drop = (ref self) {
+		"		self.root = make(2)
+		"	}
+		"}
+		"pub func main = () {
+		"	var b = Tree(make(1), List<Item>())
+		"	b.go()
+		"}",
+		"borrow_invalidated_mutation",
+		36,
+	)
+}
+
+pub func test_b_struct_copy = (ref Tester t) {
+	t.expect_error(
+		"import System
+		"
+		"mv struct Item {
+		"	mv string name
+		"	var int n = 0
+		"	func shown = (self, out view string) {
+		"		return self.name.slice(0, self.name.length)
+		"	}
+		"	func rename = (ref self, string to) {
+		"		self.name = \"\\{to}!\"
+		"	}
+		"}
+		"mv struct Bag {
+		"	mv items = List<Item>()
+		"	mv Box<Item>? top = null
+		"	mv string label = \"\"
+		"	func first = (ref self: self.items.length > 0, ref out Item) {
+		"		return self.items.at(0)
+		"	}
+		"}
+		"func make = (int n, out Item) {
+		"	return Item(\"item \\{n}\")
+		"}
+		"func bag = (out Bag) {
+		"	var b = Bag()
+		"	b.items.push(make(1))
+		"	b.items.push(make(2))
+		"	return b
+		"}
+		"mv struct Named {
+		"	mv string name
+		"}
+		"pub func main = () {
+		"	var a = Named(\"n\\{1}\")
+		"	var c = a
+		"	c.name = \"other\"
+		"	Console.write_line(\"\\{a.name} \\{c.name}\")
+		"}",
+		"cannot_mutate_through",
+		36,
+	)
+}
+
+pub func test_b_swap = (ref Tester t) {
+	t.expect_error(
+		"import System
+		"
+		"mv struct Item {
+		"	mv string name
+		"	var int n = 0
+		"	func shown = (self, out view string) {
+		"		return self.name.slice(0, self.name.length)
+		"	}
+		"	func rename = (ref self, string to) {
+		"		self.name = \"\\{to}!\"
+		"	}
+		"}
+		"mv struct Bag {
+		"	mv items = List<Item>()
+		"	mv Box<Item>? top = null
+		"	mv string label = \"\"
+		"	func first = (ref self: self.items.length > 0, ref out Item) {
+		"		return self.items.at(0)
+		"	}
+		"}
+		"func make = (int n, out Item) {
+		"	return Item(\"item \\{n}\")
+		"}
+		"func bag = (out Bag) {
+		"	var b = Bag()
+		"	b.items.push(make(1))
+		"	b.items.push(make(2))
+		"	return b
+		"}
+		"pub func main = () {
+		"	var b = bag()
+		"	b.label = \"one\\{1 + 1}\"
+		"	view v = b.label.slice(0, 2)
+		"	const old = mv b.label swap \"two\".copy()
+		"	Console.write_line(\"\\{old} \")
+		"	_ = mv old
+		"	Console.write_line(\"\\{v}\")
+		"}",
+		"borrow_invalidated_mutation",
+		37,
+	)
+}
+
+pub func test_b_trait_mutate = (ref Tester t) {
+	t.expect_error(
+		"import System
+		"
+		"mv struct Item {
+		"	mv string name
+		"	var int n = 0
+		"	func shown = (self, out view string) {
+		"		return self.name.slice(0, self.name.length)
+		"	}
+		"	func rename = (ref self, string to) {
+		"		self.name = \"\\{to}!\"
+		"	}
+		"}
+		"mv struct Bag {
+		"	mv items = List<Item>()
+		"	mv Box<Item>? top = null
+		"	mv string label = \"\"
+		"	func first = (ref self: self.items.length > 0, ref out Item) {
+		"		return self.items.at(0)
+		"	}
+		"}
+		"func make = (int n, out Item) {
+		"	return Item(\"item \\{n}\")
+		"}
+		"func bag = (out Bag) {
+		"	var b = Bag()
+		"	b.items.push(make(1))
+		"	b.items.push(make(2))
+		"	return b
+		"}
+		"trait Go {
+		"	func go = (self, ref Bag b)
+		"}
+		"struct Grower : Go {
+		"	func go = (self, ref Bag b) {
+		"		b.items.clear()
+		"	}
+		"}
+		"func grow = (ref Bag b) {
+		"	b.items.push(make(9))
+		"}
+		"pub func main = () {
+		"	var b = bag()
+		"	grow(ref b)
+		"	if b.items.length > 0 {
+		"		ref x = b.items.at(0)
+		"		const g = Grower()
+		"		g.go(ref b)
+		"		Console.write_line(x.name)
+		"	}
+		"}",
+		"borrow_invalidated_mutation",
+		48,
+	)
+}
+
+pub func test_b_try_borrow = (ref Tester t) {
+	t.expect_error(
+		"import System
+		"
+		"mv struct Item {
+		"	mv string name
+		"	var int n = 0
+		"	func shown = (self, out view string) {
+		"		return self.name.slice(0, self.name.length)
+		"	}
+		"	func rename = (ref self, string to) {
+		"		self.name = \"\\{to}!\"
+		"	}
+		"}
+		"mv struct Bag {
+		"	mv items = List<Item>()
+		"	mv Box<Item>? top = null
+		"	mv string label = \"\"
+		"	func first = (ref self: self.items.length > 0, ref out Item) {
+		"		return self.items.at(0)
+		"	}
+		"}
+		"func make = (int n, out Item) {
+		"	return Item(\"item \\{n}\")
+		"}
+		"func bag = (out Bag) {
+		"	var b = Bag()
+		"	b.items.push(make(1))
+		"	b.items.push(make(2))
+		"	return b
+		"}
+		"enum Problem : Error {
+		"	case bad
+		"}
+		"func find = (Bag b, out string ! Problem) {
+		"	if b.items.length == 0 {
+		"		return Problem.bad
+		"	}
+		"	return b.items.at(0).name
+		"}
+		"pub func main = () {
+		"	var b = bag()
+		"	const r = find(b) !! \"\"
+		"	b.items.clear()
+		"	Console.write_line(\"\\{r}\")
+		"}",
+		"requires_error_enum",
+		33,
+	)
+}
+
+pub func test_b_tuple_view = (ref Tester t) {
+	t.expect_error(
+		"import System
+		"
+		"mv struct Item {
+		"	mv string name
+		"	var int n = 0
+		"	func shown = (self, out view string) {
+		"		return self.name.slice(0, self.name.length)
+		"	}
+		"	func rename = (ref self, string to) {
+		"		self.name = \"\\{to}!\"
+		"	}
+		"}
+		"mv struct Bag {
+		"	mv items = List<Item>()
+		"	mv Box<Item>? top = null
+		"	mv string label = \"\"
+		"	func first = (ref self: self.items.length > 0, ref out Item) {
+		"		return self.items.at(0)
+		"	}
+		"}
+		"func make = (int n, out Item) {
+		"	return Item(\"item \\{n}\")
+		"}
+		"func bag = (out Bag) {
+		"	var b = Bag()
+		"	b.items.push(make(1))
+		"	b.items.push(make(2))
+		"	return b
+		"}
+		"func pair = (view string s, out [view string, int]) {
+		"	return [s.slice(0, 2), 1]
+		"}
+		"pub func main = () {
+		"	var b = bag()
+		"	b.label = \"one\\{b.items.length}\"
+		"	const [v, n] = pair(b.label)
+		"	b.label = \"two\\{b.items.length}\"
+		"	Console.write_line(\"\\{v} \\{n}\")
+		"}",
+		"borrow_invalidated_mutation",
+		38,
+	)
+}
+
+pub func test_b_two_paths = (ref Tester t) {
+	t.expect_error(
+		"import System
+		"
+		"mv struct Item {
+		"	mv string name
+		"	var int n = 0
+		"	func shown = (self, out view string) {
+		"		return self.name.slice(0, self.name.length)
+		"	}
+		"	func rename = (ref self, string to) {
+		"		self.name = \"\\{to}!\"
+		"	}
+		"}
+		"mv struct Bag {
+		"	mv items = List<Item>()
+		"	mv Box<Item>? top = null
+		"	mv string label = \"\"
+		"	func first = (ref self: self.items.length > 0, ref out Item) {
+		"		return self.items.at(0)
+		"	}
+		"}
+		"func make = (int n, out Item) {
+		"	return Item(\"item \\{n}\")
+		"}
+		"func bag = (out Bag) {
+		"	var b = Bag()
+		"	b.items.push(make(1))
+		"	b.items.push(make(2))
+		"	return b
+		"}
+		"pub func main = () {
+		"	var b = bag()
+		"	const n = b.items.length
+		"	if n > 0 {
+		"		ref x = b.items.at(n - 1)
+		"		const y = mv b.items.pop()
+		"		Console.write_line(\"\\{x.name} \\{y.name}\")
+		"	}
+		"}",
+		"borrow_invalidated_mutation",
+		36,
+	)
+}
+
+pub func test_b_view_of_param_kept = (ref Tester t) {
+	t.expect_error(
+		"import System
+		"
+		"mv struct Item {
+		"	mv string name
+		"	var int n = 0
+		"	func shown = (self, out view string) {
+		"		return self.name.slice(0, self.name.length)
+		"	}
+		"	func rename = (ref self, string to) {
+		"		self.name = \"\\{to}!\"
+		"	}
+		"}
+		"mv struct Bag {
+		"	mv items = List<Item>()
+		"	mv Box<Item>? top = null
+		"	mv string label = \"\"
+		"	func first = (ref self: self.items.length > 0, ref out Item) {
+		"		return self.items.at(0)
+		"	}
+		"}
+		"func make = (int n, out Item) {
+		"	return Item(\"item \\{n}\")
+		"}
+		"func bag = (out Bag) {
+		"	var b = Bag()
+		"	b.items.push(make(1))
+		"	b.items.push(make(2))
+		"	return b
+		"}
+		"mv struct Keeper {
+		"	mv List<view string> texts
+		"	func add = (ref self, view string s) {
+		"		self.texts.push(s)
+		"	}
+		"	func fill = (ref self) {
+		"		const s = \"local \\{1 + 1}\"
+		"		self.texts.push(s.slice(0, 3))
+		"	}
+		"}
+		"pub func main = () {
+		"	var k = Keeper(List<view string>())
+		"	k.add(\"abc\\{1 + 1}\".slice(0, 2))
+		"	k.fill()
+		"	for t of k.texts {
+		"		Console.write_line(\"\\{t}\")
+		"	}
+		"}",
+		"borrow_temporary_freed",
+		42,
+	)
+}
+
+pub func test_box_replaced = (ref Tester t) {
+	t.expect_error(
+		"import System
+		"
+		"mv struct Item {
+		"	mv string name
+		"	var int n = 0
+		"	func shown = (self, out view string) {
+		"		return self.name.slice(0, self.name.length)
+		"	}
+		"	func rename = (ref self, string to) {
+		"		self.name = \"\\{to}!\"
+		"	}
+		"}
+		"mv struct Bag {
+		"	mv items = List<Item>()
+		"	mv Box<Item>? top = null
+		"	mv string label = \"\"
+		"	func first = (ref self: self.items.length > 0, ref out Item) {
+		"		return self.items.at(0)
+		"	}
+		"}
+		"func make = (int n, out Item) {
+		"	return Item(\"item \\{n}\")
+		"}
+		"func bag = (out Bag) {
+		"	var b = Bag()
+		"	b.items.push(make(1))
+		"	b.items.push(make(2))
+		"	return b
+		"}
+		"pub func main = () {
+		"	var x = Box<Item>(make(1))
+		"	ref r = x
+		"	x = Box<Item>(make(2))
+		"	Console.write_line(r.name)
+		"}",
+		"borrow_invalidated_mutation",
+		34,
+	)
+}
+
+pub func test_bs_e1 = (ref Tester t) {
+	t.expect_error(
+		"import System
+		"
+		"func find = (int[] xs, int v, out int) { var lo = 0
+		" var hi = xs.length
+		" while lo <= hi { const mid = (lo + hi) / 2
+		" if xs.at(mid) < v { lo = mid + 1 } else { hi = mid - 1 } }
+		" return lo }
+		"pub func main = () { Console.write(\"\\{find([1, 4, 9], 14)}\") }",
+		"parameter_constraint_not_verified",
+		6,
+	)
+}
+
+pub func test_bs_e2 = (ref Tester t) {
+	t.expect_error(
+		"import System
+		"
+		"func find = (int[] xs, int v, out int) { var lo = 0
+		" var hi = xs.length
+		" while lo < hi { const mid = (lo + hi + 1) / 2
+		" if xs.at(mid) < v { lo = mid } else { hi = mid - 1 } }
+		" return lo }
+		"pub func main = () { Console.write(\"\\{find([1, 4, 9], 14)}\") }",
+		"parameter_constraint_not_verified",
+		6,
+	)
+}
+
+pub func test_bs_e4 = (ref Tester t) {
+	t.expect_error(
+		"import System
+		"
+		"func f = (int[] xs, int i, out int) { if i >= 0 && i <= xs.length * 2 { return xs.at(i / 2) }
+		" return 0 }
+		"pub func main = () { Console.write(\"\\{f([1, 4, 9], 6)}\") }",
+		"parameter_constraint_not_verified",
+		3,
+	)
+}
+
+pub func test_bs_e5 = (ref Tester t) {
+	t.expect_error(
+		"import System
+		"
+		"func f = (int[] xs, int i, out int) { if i < xs.length * 2 { return xs.at(i / 2) }
+		" return 0 }
+		"pub func main = () { Console.write(\"\\{f([1, 4, 9], 0 - 3)}\") }",
+		"parameter_constraint_not_verified",
+		3,
+	)
+}
+
+pub func test_c_after_async = (ref Tester t) {
+	t.expect_error(
+		"import System
+		"
+		"var xs = List<int>()
+		"func shrink = () { xs = List() }
+		"pub func main = () {
+		" for i of 0 .. 100 { xs.push(i) }
+		" async {
+		"  Coroutine(shrink()).start()
+		"  if xs.length <= 50 { return }
+		" }
+		" Console.write_line(\"\\{xs.at(50)}\")
+		"}",
+		"parameter_constraint_not_verified",
+		11,
+	)
+}
+
+pub func test_c_alias = (ref Tester t) {
+	t.expect_error(
+		"import System
+		"
+		"mv struct C { mv List<int> xs
+		" var int pos: pos >= 0 && pos < xs.length
+		" func get = (self, out int) => self.xs.at(self.pos) }
+		"func make = (out C) { var l = List<int>()
+		" l.push(1)
+		" return C(mv l, 0) }
+		"func cut = (ref List<int> l) { l.clear() }
+		"func cut2 = (ref List<int> l, out: l.length = 0) { l.clear() }
+		"trait Cutter { func cut = (self, ref List<int> l) }
+		"struct K : Cutter { func cut = (self, ref List<int> l) { l.clear() } }
+		"mv struct D { mv C c }
+		"pub func main = () { var c = make()
+		" ref x = c.xs
+		" x.clear()
+		" Console.write(\"\\{c.get()}\") }",
+		"constraint_not_satisfied",
+		16,
+	)
+}
+
+pub func test_c_box = (ref Tester t) {
+	t.expect_error(
+		"import System
+		"
+		"mv struct C { mv List<int> xs
+		" var int pos: pos >= 0 && pos < xs.length
+		" func get = (self, out int) => self.xs.at(self.pos) }
+		"func make = (out C) { var l = List<int>()
+		" l.push(1)
+		" return C(mv l, 0) }
+		"func cut = (ref List<int> l) { l.clear() }
+		"func cut2 = (ref List<int> l, out: l.length = 0) { l.clear() }
+		"trait Cutter { func cut = (self, ref List<int> l) }
+		"struct K : Cutter { func cut = (self, ref List<int> l) { l.clear() } }
+		"mv struct D { mv C c }
+		"pub func main = () { var b = Box<C>(make())
+		" b.xs.clear()
+		" Console.write(\"\\{b.get()}\") }",
+		"constraint_not_satisfied",
+		15,
+	)
+}
+
+pub func test_c_forref = (ref Tester t) {
+	t.expect_error(
+		"import System
+		"
+		"mv struct C { mv List<int> xs
+		" var int pos: pos >= 0 && pos < xs.length
+		" func get = (self, out int) => self.xs.at(self.pos) }
+		"func make = (out C) { var l = List<int>()
+		" l.push(1)
+		" return C(mv l, 0) }
+		"func cut = (ref List<int> l) { l.clear() }
+		"func cut2 = (ref List<int> l, out: l.length = 0) { l.clear() }
+		"trait Cutter { func cut = (self, ref List<int> l) }
+		"struct K : Cutter { func cut = (self, ref List<int> l) { l.clear() } }
+		"mv struct D { mv C c }
+		"pub func main = () { var cs = List<C>()
+		" cs.push(make())
+		" for ref c of cs { c.xs.clear() }
+		" Console.write(\"\\{cs.at_or_panic(0).get()}\") }",
+		"constraint_not_satisfied",
+		16,
+	)
+}
+
+pub func test_c_hole = (ref Tester t) {
+	t.expect_error(
+		"import System
+		"
+		"mv struct Cursor {
+		"	mv List<int> xs
+		"	var int pos: pos >= 0 && pos < xs.length
+		"	func get = (self, out int) => self.xs.at(self.pos)
+		"	func f = (ref self) { if self.xs.length > 0 { _ = self.xs.pop() } }
+		"}
+		"pub func main = () {
+		" var l = List<int>()
+		" l.push(1)
+		" var c = Cursor(mv l, 0)
+		" c.f()
+		" Console.write(\"\\{c.get()}\")
+		"}",
+		"constraint_not_verified",
+		7,
+	)
+}
+
+pub func test_c_hole2 = (ref Tester t) {
+	t.expect_error(
+		"import System
+		"
+		"mv struct Cursor {
+		"	mv List<int> xs
+		"	var int pos: pos >= 0 && pos < xs.length
+		"	func get = (self, out int) => self.xs.at(self.pos)
+		"}
+		"pub func main = () {
+		" var l = List<int>()
+		" l.push(1)
+		" var c = Cursor(mv l, 0)
+		" _ = c.xs.pop()
+		" Console.write(\"\\{c.get()}\")
+		"}",
+		"constraint_not_verified",
+		12,
+	)
+}
+
+pub func test_c_hole3 = (ref Tester t) {
+	t.expect_error(
+		"import System
+		"
+		"struct P { var int a }
+		"func w = (ref P y: y.a > 5) { y.a = 0 }
+		"func r = (P y: y.a > 5, int[] xs: xs.length > 0, out int) => 100 / y.a
+		"pub func main = () {
+		" var x = P(6)
+		" w(ref x)
+		" Console.write(\"\\{r(x, [1])}\")
+		"}",
+		"constraint_not_satisfied",
+		4,
+	)
+}
+
+pub func test_c_inlist = (ref Tester t) {
+	t.expect_error(
+		"import System
+		"
+		"mv struct C { mv List<int> xs
+		" var int pos: pos >= 0 && pos < xs.length
+		" func get = (self, out int) => self.xs.at(self.pos) }
+		"func make = (out C) { var l = List<int>()
+		" l.push(1)
+		" return C(mv l, 0) }
+		"func cut = (ref List<int> l) { l.clear() }
+		"func cut2 = (ref List<int> l, out: l.length = 0) { l.clear() }
+		"trait Cutter { func cut = (self, ref List<int> l) }
+		"struct K : Cutter { func cut = (self, ref List<int> l) { l.clear() } }
+		"mv struct D { mv C c }
+		"pub func main = () { var cs = List<C>()
+		" cs.push(make())
+		" cs.at(0).xs.clear()
+		" Console.write(\"\\{cs.at(0).get()}\") }",
+		"constraint_not_satisfied",
+		16,
+	)
+}
+
+pub func test_c_lockd = (ref Tester t) {
+	t.expect_error(
+		"import System
+		"
+		"mv struct C { mv List<int> xs
+		" var int pos: pos >= 0 && pos < xs.length
+		" func get = (self, out int) => self.xs.at(self.pos) }
+		"func make = (out C) { var l = List<int>()
+		" l.push(1)
+		" return C(mv l, 0) }
+		"func cut = (ref List<int> l) { l.clear() }
+		"func cut2 = (ref List<int> l, out: l.length = 0) { l.clear() }
+		"trait Cutter { func cut = (self, ref List<int> l) }
+		"struct K : Cutter { func cut = (self, ref List<int> l) { l.clear() } }
+		"mv struct D { mv C c }
+		"pub func main = () { const l = Locked(make())
+		" with(l) (ref c) { c.xs.clear()
+		" Console.write(\"\\{c.get()}\") } }",
+		"constraint_not_satisfied",
+		15,
+	)
+}
+
+pub func test_c_loop = (ref Tester t) {
+	t.expect_error(
+		"import System
+		"
+		"mv struct C { mv List<int> xs
+		" var int pos: pos >= 0 && pos < xs.length
+		" func get = (self, out int) => self.xs.at(self.pos) }
+		"func make = (out C) { var l = List<int>()
+		" l.push(1)
+		" return C(mv l, 0) }
+		"func cut = (ref List<int> l) { l.clear() }
+		"func cut2 = (ref List<int> l, out: l.length = 0) { l.clear() }
+		"trait Cutter { func cut = (self, ref List<int> l) }
+		"struct K : Cutter { func cut = (self, ref List<int> l) { l.clear() } }
+		"mv struct D { mv C c }
+		"pub func main = () { var c = make()
+		" var i = 0
+		" while i < 3; i += 1 { c.xs.clear() }
+		" Console.write(\"\\{c.get()}\") }",
+		"constraint_not_satisfied",
+		16,
+	)
+}
+
+pub func test_c_month2 = (ref Tester t) {
+	t.expect_error(
+		"import System
+		"
+		"type Month = uint8: self >= 1 && self <= 12
+		"struct S { var Month m = 1 }
+		"pub func main = () { var s = S()
+		" ref m = s.m
+		" m = 0
+		" Console.write(\"\\{s.m}\") }",
+		"constraint_not_satisfied",
+		7,
+	)
+}
+
+pub func test_c_nested = (ref Tester t) {
+	t.expect_error(
+		"import System
+		"
+		"mv struct C { mv List<int> xs
+		" var int pos: pos >= 0 && pos < xs.length
+		" func get = (self, out int) => self.xs.at(self.pos) }
+		"func make = (out C) { var l = List<int>()
+		" l.push(1)
+		" return C(mv l, 0) }
+		"func cut = (ref List<int> l) { l.clear() }
+		"func cut2 = (ref List<int> l, out: l.length = 0) { l.clear() }
+		"trait Cutter { func cut = (self, ref List<int> l) }
+		"struct K : Cutter { func cut = (self, ref List<int> l) { l.clear() } }
+		"mv struct D { mv C c }
+		"pub func main = () { var d = D(make())
+		" d.c.xs.clear()
+		" Console.write(\"\\{d.c.get()}\") }",
+		"constraint_not_satisfied",
+		15,
+	)
+}
+
+pub func test_c_nullable = (ref Tester t) {
+	t.expect_error(
+		"import System
+		"
+		"mv struct C { mv List<int> xs
+		" var int pos: pos >= 0 && pos < xs.length
+		" func get = (self, out int) => self.xs.at(self.pos) }
+		"func make = (out C) { var l = List<int>()
+		" l.push(1)
+		" return C(mv l, 0) }
+		"func cut = (ref List<int> l) { l.clear() }
+		"func cut2 = (ref List<int> l, out: l.length = 0) { l.clear() }
+		"trait Cutter { func cut = (self, ref List<int> l) }
+		"struct K : Cutter { func cut = (self, ref List<int> l) { l.clear() } }
+		"mv struct D { mv C c }
+		"pub func main = () { var C? c = make()
+		" if c != null { c.xs.clear()
+		" Console.write(\"\\{c.get()}\") } }",
+		"constraint_not_satisfied",
+		15,
+	)
+}
+
+pub func test_c_order = (ref Tester t) {
+	t.expect_error(
+		"import System
+		"
+		"func bump = (ref int y, out int) { y = 0
+		" return 1 }
+		"func w = (ref int y: y > 5, int k) { }
+		"func f = (int n) { var x = n
+		" x = 6
+		" w(ref x, bump(ref x)) }
+		"pub func main = () { f(1) }",
+		"parameter_constraint_not_verified",
+		8,
+	)
+}
+
+pub func test_c_ptralias = (ref Tester t) {
+	t.expect_error(
+		"import System
+		"
+		"mv struct C { mv List<int> xs
+		" var int pos: pos >= 0 && pos < xs.length
+		" func get = (self, out int) => self.xs.at(self.pos) }
+		"func make = (out C) { var l = List<int>()
+		" l.push(1)
+		" return C(mv l, 0) }
+		"func cut = (ref List<int> l) { l.clear() }
+		"func cut2 = (ref List<int> l, out: l.length = 0) { l.clear() }
+		"trait Cutter { func cut = (self, ref List<int> l) }
+		"struct K : Cutter { func cut = (self, ref List<int> l) { l.clear() } }
+		"mv struct D { mv C c }
+		"pub func main = () { var d = D(make())
+		" ref c = d.c
+		" c.xs.clear()
+		" Console.write(\"\\{d.c.get()}\") }",
+		"constraint_not_satisfied",
+		16,
+	)
+}
+
+pub func test_c_refpos = (ref Tester t) {
+	t.expect_error(
+		"import System
+		"
+		"mv struct C { mv List<int> xs
+		" var int pos: pos >= 0 && pos < xs.length
+		" func get = (self, out int) => self.xs.at(self.pos) }
+		"func make = (out C) { var l = List<int>()
+		" l.push(1)
+		" return C(mv l, 0) }
+		"func cut = (ref List<int> l) { l.clear() }
+		"func cut2 = (ref List<int> l, out: l.length = 0) { l.clear() }
+		"trait Cutter { func cut = (self, ref List<int> l) }
+		"struct K : Cutter { func cut = (self, ref List<int> l) { l.clear() } }
+		"mv struct D { mv C c }
+		"pub func main = () { var c = make()
+		" ref p = c.pos
+		" p = 7
+		" Console.write(\"\\{c.get()}\") }",
+		"constraint_not_verified",
+		16,
+	)
+}
+
+pub func test_c_refpos2 = (ref Tester t) {
+	t.expect_error(
+		"import System
+		"
+		"mv struct C { mv List<int> xs
+		" var int pos: pos >= 0 && pos < xs.length
+		" func get = (self, out int) => self.xs.at(self.pos) }
+		"func make = (out C) { var l = List<int>()
+		" l.push(1)
+		" return C(mv l, 0) }
+		"func cut = (ref List<int> l) { l.clear() }
+		"func cut2 = (ref List<int> l, out: l.length = 0) { l.clear() }
+		"trait Cutter { func cut = (self, ref List<int> l) }
+		"struct K : Cutter { func cut = (self, ref List<int> l) { l.clear() } }
+		"mv struct D { mv C c }
+		"pub func main = () { var c = make()
+		" ref p = c.pos
+		" p += 7
+		" Console.write(\"\\{c.get()}\") }",
+		"constraint_not_verified",
+		16,
+	)
+}
+
+pub func test_c_swap = (ref Tester t) {
+	t.expect_error(
+		"import System
+		"
+		"mv struct C { mv List<int> xs
+		" var int pos: pos >= 0 && pos < xs.length
+		" func get = (self, out int) => self.xs.at(self.pos) }
+		"func make = (out C) { var l = List<int>()
+		" l.push(1)
+		" return C(mv l, 0) }
+		"func cut = (ref List<int> l) { l.clear() }
+		"func cut2 = (ref List<int> l, out: l.length = 0) { l.clear() }
+		"trait Cutter { func cut = (self, ref List<int> l) }
+		"struct K : Cutter { func cut = (self, ref List<int> l) { l.clear() } }
+		"mv struct D { mv C c }
+		"pub func main = () { var c = make()
+		" var old = mv c.xs swap List<int>()
+		" Console.write(\"\\{c.get()} \\{old.length}\") }",
+		"constraint_not_satisfied",
+		15,
+	)
+}
+
+pub func test_c_viafunc = (ref Tester t) {
+	t.expect_error(
+		"import System
+		"
+		"mv struct C { mv List<int> xs
+		" var int pos: pos >= 0 && pos < xs.length
+		" func get = (self, out int) => self.xs.at(self.pos) }
+		"func make = (out C) { var l = List<int>()
+		" l.push(1)
+		" return C(mv l, 0) }
+		"func cut = (ref List<int> l) { l.clear() }
+		"func cut2 = (ref List<int> l, out: l.length = 0) { l.clear() }
+		"trait Cutter { func cut = (self, ref List<int> l) }
+		"struct K : Cutter { func cut = (self, ref List<int> l) { l.clear() } }
+		"mv struct D { mv C c }
+		"pub func main = () { var c = make()
+		" cut(ref c.xs)
+		" Console.write(\"\\{c.get()}\") }",
+		"constraint_not_verified",
+		15,
+	)
+}
+
+pub func test_c_vialambda = (ref Tester t) {
+	t.expect_error(
+		"import System
+		"
+		"mv struct C { mv List<int> xs
+		" var int pos: pos >= 0 && pos < xs.length
+		" func get = (self, out int) => self.xs.at(self.pos) }
+		"func make = (out C) { var l = List<int>()
+		" l.push(1)
+		" return C(mv l, 0) }
+		"func cut = (ref List<int> l) { l.clear() }
+		"func cut2 = (ref List<int> l, out: l.length = 0) { l.clear() }
+		"trait Cutter { func cut = (self, ref List<int> l) }
+		"struct K : Cutter { func cut = (self, ref List<int> l) { l.clear() } }
+		"mv struct D { mv C c }
+		"pub func main = () { var c = make()
+		" const f = (ref List<int> l) => l.clear()
+		" f(ref c.xs)
+		" Console.write(\"\\{c.get()}\") }",
+		"constraint_not_verified",
+		16,
+	)
+}
+
+pub func test_c_viatrait = (ref Tester t) {
+	t.expect_error(
+		"import System
+		"
+		"mv struct C { mv List<int> xs
+		" var int pos: pos >= 0 && pos < xs.length
+		" func get = (self, out int) => self.xs.at(self.pos) }
+		"func make = (out C) { var l = List<int>()
+		" l.push(1)
+		" return C(mv l, 0) }
+		"func cut = (ref List<int> l) { l.clear() }
+		"func cut2 = (ref List<int> l, out: l.length = 0) { l.clear() }
+		"trait Cutter { func cut = (self, ref List<int> l) }
+		"struct K : Cutter { func cut = (self, ref List<int> l) { l.clear() } }
+		"mv struct D { mv C c }
+		"pub func main = () { var c = make()
+		" const Cutter k = K()
+		" k.cut(ref c.xs)
+		" Console.write(\"\\{c.get()}\") }",
+		"constraint_not_verified",
+		16,
+	)
+}
+
+pub func test_case_type_from_whole = (ref Tester t) {
+	t.expect_error(
+		"import System
+		"
+		"mv enum Res {
+		"	case err(string message)
+		"	case ok(int count)
+		"}
+		"func make = (bool b, out Res) {
+		"	if b {
+		"		return Res.ok(5)
+		"	}
+		"	return Res.err(\"boom\")
+		"}
+		"pub func main = () {
+		"	var base = make(false)
+		"	var Res.ok r = base
+		"	match r {
+		"		case .ok(count) {
+		"			Console.write_line(\"\\{count}\")
+		"		}
+		"	}
+		"}",
+		"type_mismatch",
+		15,
+	)
+}
+
+pub func test_case_type_ref = (ref Tester t) {
+	t.expect_error(
+		"import System
+		"
+		"mv enum Res {
+		"	case err(string message)
+		"	case ok(int count)
+		"}
+		"func spoil = (ref Res r) {
+		"	r = Res.err(\"boom\")
+		"}
+		"pub func main = () {
+		"	var Res.ok r = Res.ok(1)
+		"	spoil(ref r)
+		"	match r {
+		"		case .ok(c) {
+		"			Console.write_line(\"\\{c}\")
+		"		}
+		"	}
+		"}",
+		"type_mismatch",
+		12,
+	)
+}
+
+pub func test_channel_by_ref = (ref Tester t) {
+	t.expect_error(
+		"import System
+		"
+		"pub func main = () { const c = Channel<int>()
+		" for ref x of c { Console.write(\"\\{x}\") } }",
+		"ref_iteration_not_supported_channel",
+		4,
+	)
+}
+
+pub func test_closure_ref = (ref Tester t) {
+	t.expect_error(
+		"import System
+		"
+		"mv struct Item {
+		"	mv string name
+		"	var int n = 0
+		"	func shown = (self, out view string) {
+		"		return self.name.slice(0, self.name.length)
+		"	}
+		"	func rename = (ref self, string to) {
+		"		self.name = \"\\{to}!\"
+		"	}
+		"}
+		"mv struct Bag {
+		"	mv items = List<Item>()
+		"	mv Box<Item>? top = null
+		"	mv string label = \"\"
+		"	func first = (ref self: self.items.length > 0, ref out Item) {
+		"		return self.items.at(0)
+		"	}
+		"}
+		"func make = (int n, out Item) {
+		"	return Item(\"item \\{n}\")
+		"}
+		"func bag = (out Bag) {
+		"	var b = Bag()
+		"	b.items.push(make(1))
+		"	b.items.push(make(2))
+		"	return b
+		"}
+		"func maker = (out func (out string)) {
+		"	var b = bag()
+		"	ref l = b.label
+		"	return () => l.copy()
+		"}
+		"pub func main = () {
+		"	const f = maker()
+		"	Console.write_line(f())
+		"}",
+		"cannot_capture_closure",
+		33,
+	)
+}
+
+pub func test_conditional_move = (ref Tester t) {
+	t.expect_error(
+		"import System
+		"
+		"mv struct Item {
+		"	mv string name
+		"	var int n = 0
+		"	func shown = (self, out view string) {
+		"		return self.name.slice(0, self.name.length)
+		"	}
+		"	func rename = (ref self, string to) {
+		"		self.name = \"\\{to}!\"
+		"	}
+		"}
+		"mv struct Bag {
+		"	mv items = List<Item>()
+		"	mv Box<Item>? top = null
+		"	mv string label = \"\"
+		"	func first = (ref self: self.items.length > 0, ref out Item) {
+		"		return self.items.at(0)
+		"	}
+		"}
+		"func make = (int n, out Item) {
+		"	return Item(\"item \\{n}\")
+		"}
+		"func bag = (out Bag) {
+		"	var b = Bag()
+		"	b.items.push(make(1))
+		"	b.items.push(make(2))
+		"	return b
+		"}
+		"func eat = (mv Item b) {
+		"	Console.write_line(\"\\{b.n}\")
+		"}
+		"pub func main = () {
+		"	var a = make(1)
+		"	if a.n == 0 {
+		"		eat(mv a)
+		"	}
+		"	Console.write_line(a.name)
+		"}",
+		"use_after_mv",
+		38,
+	)
+}
+
+pub func test_const_field = (ref Tester t) {
+	t.expect_error(
+		"import System
+		"
+		"struct Fixed {
+		"	const count = 0
+		"}
+		"pub func main = () {
+		"	var Fixed f = Fixed()
+		"	f.count = 1
+		"	Console.write_line(\"\\{f.count}\")
+		"}",
+		"cannot_assign_const",
+		8,
+	)
+}
+
+pub func test_d_atomic = (ref Tester t) {
+	t.expect_error(
+		"import System
+		"
+		"func work = (ref Atomic<int> c) { c.fetch_add(1) }
+		"pub func main = () {
+		"	var counter = Atomic<int>()
+		"	async {
+		"		var t = Thread(work(ref counter)).start()
+		"		counter = Atomic<int>()
+		"		t.wait()
+		"	}
+		"	Console.write_line(\"done\")
+		"}",
+		"borrowed_until_async",
+		8,
+	)
+}
+
+pub func test_d_bag22b = (ref Tester t) {
+	t.expect_error(
+		"import System
+		"
+		"mv struct Bag { mv items = List<int>()
+		"	pub func f = (ref self, out: self.items.length += 1 && self.items.length > 5) { self.items.push(1) } }
+		"pub func main = () { var b = Bag()
+		" b.f()
+		" Console.write(\"\\{b.items.at(4)}\") }",
+		"out_contract_without_return",
+		4,
+	)
+}
+
+pub func test_d_logger2 = (ref Tester t) {
+	t.expect_error(
+		"import System
+		"
+		"mv struct Logger {
+		"	view int data
+		"	func show = (self) { for x of self.data { Console.write_line(\"bye \\{x}\") } }
+		"	func #destroy = (self) { self.show() }
+		"}
+		"pub func main = () {
+		"	var xs = [7, 8, 9]
+		"	var k = Logger(xs.slice(0, 2))
+		"	xs = [1]
+		"}",
+		"view_field_in_destroy",
+		6,
+	)
+}
+
+pub func test_d_logger3 = (ref Tester t) {
+	t.expect_error(
+		"import System
+		"
+		"mv struct Logger {
+		"	view int data
+		"	func show = (self) { for x of self.data { Console.write_line(\"bye \\{x}\") } }
+		"	func #destroy = (self) { self.show() }
+		"}
+		"pub func main = () {
+		"	var xs = List<int>()
+		"	xs.push(7)
+		"	xs.push(8)
+		"	if xs.length > 1 {
+		"	  var k = Logger(xs.slice(0, 2))
+		"	  xs.clear()
+		"	  xs.push(5)
+		"	}
+		"}",
+		"view_field_in_destroy",
+		6,
+	)
+}
+
+pub func test_d_logger4 = (ref Tester t) {
+	t.expect_error(
+		"import System
+		"
+		"mv struct Logger {
+		"	view int data
+		"	func show = (self) { for x of self.data { Console.write_line(\"bye \\{x}\") } }
+		"	func #destroy = (self) { self.show() }
+		"}
+		"mv struct Two { mv Logger l
+		" mv xs = List<int>() }
+		"func f = () { var Logger? k = null
+		" const xs = [1, 2, 3]
+		" k = Logger(xs.slice(0, 2)) }
+		"pub func main = () { f() }",
+		"view_field_in_destroy",
+		6,
+	)
+}
+
+pub func test_d_task_15 = (ref Tester t) {
+	t.expect_error(
+		"import System
+		"
+		"func compute = (uint64 n, out uint64) {
+		"	return n + 1
+		"}
+		"
+		"pub func main = () {
+		"	var Task<uint64>? kept = null
+		"	async {
+		"		var t = Thread(compute(1)).start()
+		"		kept = mv t
+		"	}
+		"}",
+		"outlives_async_block",
+		11,
+	)
+}
+
+pub func test_d_task_16 = (ref Tester t) {
+	t.expect_error(
+		"import System
+		"
+		"func compute = (uint64 n, out uint64) {
+		"	return n + 1
+		"}
+		"
+		"func fill = (ref List<Task<uint64>> outer) {
+		"	async {
+		"		outer.push(Thread(compute(1)).start())
+		"	}
+		"}
+		"
+		"pub func main = () {
+		"	var outer = List<Task<uint64>>()
+		"	async {
+		"		var t = Thread(compute(1)).start()
+		"		outer.push(mv t)
+		"		var inner = List<Task<uint64>>()
+		"		inner.push(Thread(compute(2)).start())
+		"	}
+		"	fill(ref outer)
+		"}",
+		"outlives_async_block",
+		17,
+	)
+}
+
+pub func test_d_task_20 = (ref Tester t) {
+	t.expect_error(
+		"import System
+		"
+		"import System
+		"pub func main = () {
+		"
+		"func compute = (uint64 n, out uint64) {
+		"	return n + 1
+		"}
+		"
+		"func leak = (out Task<uint64>) {
+		"	async {
+		"		var t = Thread(compute(1)).start()
+		"		return t
+		"	}
+		"}
+		"
+		"}",
+		"task_returned_from_async",
+		13,
+	)
+}
+
+pub func test_d_task_22 = (ref Tester t) {
+	t.expect_error(
+		"import System
+		"
+		"func compute = (uint64 n, out uint64) {
+		"	return n + 1
+		"}
+		"
+		"func watch = (mv Task<uint64> t) {
+		"}
+		"
+		"pub func main = () {
+		"	async {
+		"		var t = Thread(compute(1)).start()
+		"		Thread(watch(mv t)).detach()
+		"	}
+		"}",
+		"detached_task_cannot_take",
+		13,
+	)
+}
+
+pub func test_d_task_23 = (ref Tester t) {
+	t.expect_error(
+		"import System
+		"
+		"func compute = (uint64 n, out uint64) {
+		"	return n + 1
+		"}
+		"
+		"mv struct Job {
+		"	mv Task<uint64> t
+		"}
+		"
+		"pub func main = () {
+		"	var Job? kept = null
+		"	async {
+		"		var j = Job(Thread(compute(1)).start())
+		"		kept = mv j
+		"	}
+		"}",
+		"outlives_async_block",
+		15,
+	)
+}
+
+pub func test_decl_t1 = (ref Tester t) {
+	t.expect_error(
+		"import System
+		"
+		"mv struct Node { var int value
+		" mv Node next }
+		"pub func main = () { Console.write(\"x\") }",
+		"inline_containment_cycle",
+		3,
+	)
+}
+
+pub func test_decl_t10 = (ref Tester t) {
+	t.expect_error(
+		"import System
+		"
+		"func f = (Nothing x) { }
+		"pub func main = () { Console.write(\"x\") }",
+		"unknown_type",
+		3,
+	)
+}
+
+pub func test_decl_t11 = (ref Tester t) {
+	t.expect_error(
+		"import System
+		"
+		"var int g = \"abc\"
+		"pub func main = () { Console.write(\"x\") }",
+		"type_mismatch",
+		3,
+	)
+}
+
+pub func test_decl_t12 = (ref Tester t) {
+	t.expect_error(
+		"import System
+		"
+		"func f<T: Nope> = (T x) { }
+		"pub func main = () { Console.write(\"x\") }",
+		"unknown_trait_bound",
+		3,
+	)
+}
+
+pub func test_decl_t13 = (ref Tester t) {
+	t.expect_error(
+		"import System
+		"
+		"struct A : Nope { var int n }
+		"pub func main = () { Console.write(\"x\") }",
+		"unknown_trait",
+		3,
+	)
+}
+
+pub func test_decl_t14 = (ref Tester t) {
+	t.expect_error(
+		"import System
+		"
+		"mv struct A { mv string s = \"a\" }
+		"extend A { func g = (self, out int) => self.zork }
+		"pub func main = () { Console.write(\"x\") }",
+		"expected_token",
+		4,
+	)
+}
+
+pub func test_decl_t15 = (ref Tester t) {
+	t.expect_error(
+		"import System
+		"
+		"struct A<T> { var T n
+		" func f = (self, out int) => self.zork }
+		"pub func main = () { Console.write(\"x\") }",
+		"field_not_found",
+		4,
+	)
+}
+
+pub func test_decl_t16 = (ref Tester t) {
+	t.expect_error(
+		"import System
+		"
+		"func f<T> = (T x, out int) => zork(x)
+		"pub func main = () { Console.write(\"x\") }",
+		"function_not_found",
+		3,
+	)
+}
+
+pub func test_decl_t17 = (ref Tester t) {
+	t.expect_error(
+		"import System
+		"
+		"struct A { var int n: self.n > 0 }
+		"func f = (out A) => A(0)
+		"pub func main = () { Console.write(\"x\") }",
+		"constraint_not_satisfied",
+		4,
+	)
+}
+
+pub func test_decl_t19 = (ref Tester t) {
+	t.expect_error(
+		"import System
+		"
+		"struct A { var A? n = null }
+		"pub func main = () { Console.write(\"x\") }",
+		"inline_containment_cycle",
+		3,
+	)
+}
+
+pub func test_decl_t2 = (ref Tester t) {
+	t.expect_error(
+		"import System
+		"
+		"mv struct A { var int value
+		" mv B next }
+		"mv struct B { mv A? other = null }
+		"func f = (A a, out int) => a.value
+		"pub func main = () { Console.write(\"x\") }",
+		"inline_containment_cycle",
+		3,
+	)
+}
+
+pub func test_decl_t20 = (ref Tester t) {
+	t.expect_error(
+		"import System
+		"
+		"enum E { case one(E x)
+		" case two }
+		"pub func main = () { Console.write(\"x\") }",
+		"inline_containment_cycle",
+		3,
+	)
+}
+
+pub func test_decl_t21 = (ref Tester t) {
+	t.expect_error(
+		"import System
+		"
+		"struct A { var [int, A] p }
+		"pub func main = () { Console.write(\"x\") }",
+		"inline_containment_cycle",
+		3,
+	)
+}
+
+pub func test_decl_t22 = (ref Tester t) {
+	t.expect_error(
+		"import System
+		"
+		"struct A<T> { var T n }
+		"struct B { var A<B> x }
+		"pub func main = () { Console.write(\"x\") }",
+		"inline_containment_cycle",
+		4,
+	)
+}
+
+pub func test_decl_t23 = (ref Tester t) {
+	t.expect_error(
+		"import System
+		"
+		"struct A { var int n = zork }
+		"pub func main = () { Console.write(\"x\") }",
+		"unknown_value",
+		3,
+	)
+}
+
+pub func test_decl_t24 = (ref Tester t) {
+	t.expect_error(
+		"import System
+		"
+		"func f = (int a = zork) { }
+		"pub func main = () { Console.write(\"x\") }",
+		"unknown_value",
+		3,
+	)
+}
+
+pub func test_decl_t26 = (ref Tester t) {
+	t.expect_error(
+		"import System
+		"
+		"struct A { var int n
+		" var int n }
+		"pub func main = () { Console.write(\"x\") }",
+		"field_already_declared",
+		4,
+	)
+}
+
+pub func test_decl_t27 = (ref Tester t) {
+	t.expect_error(
+		"import System
+		"
+		"enum E { case a
+		" case a }
+		"pub func main = () { Console.write(\"x\") }",
+		"field_already_declared",
+		3,
+	)
+}
+
+pub func test_decl_t28 = (ref Tester t) {
+	t.expect_error(
+		"import System
+		"
+		"func f = (int a, int a) { }
+		"pub func main = () { Console.write(\"x\") }",
+		"parameter_already_declared",
+		3,
+	)
+}
+
+pub func test_decl_t29 = (ref Tester t) {
+	t.expect_error(
+		"import System
+		"
+		"trait T { func a = (self, out int) }
+		"struct A : T { var int n }
+		"pub func main = () { Console.write(\"x\") }",
+		"type_not_conform_trait_missing",
+		4,
+	)
+}
+
+pub func test_decl_t3 = (ref Tester t) {
+	t.expect_error(
+		"import System
+		"
+		"struct A { var Nothing x }
+		"pub func main = () { Console.write(\"x\") }",
+		"unknown_type",
+		3,
+	)
+}
+
+pub func test_decl_t30 = (ref Tester t) {
+	t.expect_error(
+		"import System
+		"
+		"func f = (out int) { }
+		"pub func main = () { Console.write(\"x\") }",
+		"missing_return",
+		3,
+	)
+}
+
+pub func test_decl_t4 = (ref Tester t) {
+	t.expect_error(
+		"import System
+		"
+		"trait A { func add = (self, Nothing x, out int) }
+		"pub func main = () { Console.write(\"x\") }",
+		"unknown_type",
+		3,
+	)
+}
+
+pub func test_decl_t5 = (ref Tester t) {
+	t.expect_error(
+		"import System
+		"
+		"trait A { func add = (self, out Self) }
+		"pub func main = () { Console.write(\"x\") }",
+		"unknown_type",
+		3,
+	)
+}
+
+pub func test_decl_t6 = (ref Tester t) {
+	t.expect_error(
+		"import System
+		"
+		"enum A { case one(Nothing x)
+		" case two }
+		"pub func main = () { Console.write(\"x\") }",
+		"unknown_type",
+		3,
+	)
+}
+
+pub func test_decl_t7 = (ref Tester t) {
+	t.expect_error(
+		"import System
+		"
+		"struct A { var int n
+		" func f = (self, out int) => self.zork }
+		"pub func main = () { Console.write(\"x\") }",
+		"field_not_found",
+		4,
+	)
+}
+
+pub func test_decl_t8 = (ref Tester t) {
+	t.expect_error(
+		"import System
+		"
+		"trait T { func a = (self, out int)
+		" func f = (self, out int) => self.zork() }
+		"pub func main = () { Console.write(\"x\") }",
+		"function_not_found",
+		4,
+	)
+}
+
+pub func test_decl_t9 = (ref Tester t) {
+	t.expect_error(
+		"import System
+		"
+		"struct A { var int n = \"abc\" }
+		"pub func main = () { Console.write(\"x\") }",
+		"type_mismatch",
+		3,
+	)
+}
+
+pub func test_decl_u4 = (ref Tester t) {
+	t.expect_error(
+		"import System
+		"
+		"mv struct A<T> { mv A<List<T>>? x = null
+		" var int n = 0 }
+		"pub func main = () { var a = A<int>()
+		" Console.write(\"\\{a.n}\") }",
+		"endless_type",
+		3,
+	)
+}
+
+pub func test_detach_ref = (ref Tester t) {
+	t.expect_error(
+		"import System
+		"
+		"mv struct Item {
+		"	mv string name
+		"	var int n = 0
+		"	func shown = (self, out view string) {
+		"		return self.name.slice(0, self.name.length)
+		"	}
+		"	func rename = (ref self, string to) {
+		"		self.name = \"\\{to}!\"
+		"	}
+		"}
+		"mv struct Bag {
+		"	mv items = List<Item>()
+		"	mv Box<Item>? top = null
+		"	mv string label = \"\"
+		"	func first = (ref self: self.items.length > 0, ref out Item) {
+		"		return self.items.at(0)
+		"	}
+		"}
+		"func make = (int n, out Item) {
+		"	return Item(\"item \\{n}\")
+		"}
+		"func bag = (out Bag) {
+		"	var b = Bag()
+		"	b.items.push(make(1))
+		"	b.items.push(make(2))
+		"	return b
+		"}
+		"func work = (ref Item i) {
+		"	i.n += 1
+		"}
+		"pub func main = () {
+		"	var i = make(1)
+		"	Thread(work(ref i)).detach()
+		"}",
+		"spawn_argument_owns_heap",
+		35,
+	)
+}
+
+pub func test_each_clear = (ref Tester t) {
+	t.expect_error(
+		"import System
+		"
+		"mv struct Item {
+		"	mv string name
+		"	var int n = 0
+		"	func shown = (self, out view string) {
+		"		return self.name.slice(0, self.name.length)
+		"	}
+		"	func rename = (ref self, string to) {
+		"		self.name = \"\\{to}!\"
+		"	}
+		"}
+		"mv struct Bag {
+		"	mv items = List<Item>()
+		"	mv Box<Item>? top = null
+		"	mv string label = \"\"
+		"	func first = (ref self: self.items.length > 0, ref out Item) {
+		"		return self.items.at(0)
+		"	}
+		"}
+		"func make = (int n, out Item) {
+		"	return Item(\"item \\{n}\")
+		"}
+		"func bag = (out Bag) {
+		"	var b = Bag()
+		"	b.items.push(make(1))
+		"	b.items.push(make(2))
+		"	return b
+		"}
+		"func change_all = (List<string> xs, func (string, out string) f, out List<string>) {
+		"	var r = List<string>()
+		"	for x of xs {
+		"		r.push(f(x))
+		"	}
+		"	return r
+		"}
+		"pub func main = () {
+		"	var xs = List<string>()
+		"	xs.push(\"a\\{1 + 1}\")
+		"	const ys = change_all(xs, func (string x, out string) {
+		"		xs.clear()
+		"		return x.copy()
+		"	})
+		"	Console.write_line(\"\\{ys.length}\")
+		"}",
+		"closure_change_lost",
+		41,
+	)
+}
+
+pub func test_f_array = (ref Tester t) {
+	t.expect_error(
+		"import System
+		"
+		"mv struct Tx {
+		"	mv string name
+		"	final func commit = (self) { Console.write(\"c\\{self.name} \") }
+		"	final func rollback = (self) { Console.write(\"r\\{self.name} \") }
+		"	func peek = (self, out int) => self.name.length
+		"}
+		"func begin = (int n, out Tx) => Tx(\"t\\{n}\")
+		"func may = (int n, out UnitResult<string>) { if n > 3 { return .fail(\"no\".copy()) }
+		" return .ok }
+		"pub func main = () { const xs = [begin(1)]
+		" Console.write(\"\\{xs.length}\") }",
+		"must_finish_value_held",
+		12,
+	)
+}
+
+pub func test_f_branch = (ref Tester t) {
+	t.expect_error(
+		"import System
+		"
+		"mv struct Tx {
+		"	mv string name
+		"	final func commit = (self) { Console.write(\"c\\{self.name} \") }
+		"	final func rollback = (self) { Console.write(\"r\\{self.name} \") }
+		"	func peek = (self, out int) => self.name.length
+		"}
+		"func begin = (int n, out Tx) => Tx(\"t\\{n}\")
+		"func may = (int n, out UnitResult<string>) { if n > 3 { return .fail(\"no\".copy()) }
+		" return .ok }
+		"func f = (bool b) { const t = begin(1)
+		" if b { t.commit() } }
+		"pub func main = () { f(true) }",
+		"value_not_finished",
+		12,
+	)
+}
+
+pub func test_f_break = (ref Tester t) {
+	t.expect_error(
+		"import System
+		"
+		"mv struct Tx {
+		"	mv string name
+		"	final func commit = (self) { Console.write(\"c\\{self.name} \") }
+		"	final func rollback = (self) { Console.write(\"r\\{self.name} \") }
+		"	func peek = (self, out int) => self.name.length
+		"}
+		"func begin = (int n, out Tx) => Tx(\"t\\{n}\")
+		"func may = (int n, out UnitResult<string>) { if n > 3 { return .fail(\"no\".copy()) }
+		" return .ok }
+		"pub func main = () { for i of 0..3 { const t = begin(i)
+		" if i == 1 { break }
+		" t.commit() } }",
+		"value_not_finished",
+		13,
+	)
+}
+
+pub func test_f_capture = (ref Tester t) {
+	t.expect_error(
+		"import System
+		"
+		"mv struct Tx {
+		"	mv string name
+		"	final func commit = (self) { Console.write(\"c\\{self.name} \") }
+		"	final func rollback = (self) { Console.write(\"r\\{self.name} \") }
+		"	func peek = (self, out int) => self.name.length
+		"}
+		"func begin = (int n, out Tx) => Tx(\"t\\{n}\")
+		"func may = (int n, out UnitResult<string>) { if n > 3 { return .fail(\"no\".copy()) }
+		" return .ok }
+		"pub func main = () { const t = begin(1)
+		" const f = func () { Console.write(t.name) }
+		" f() }",
+		"cannot_capture_closure",
+		13,
+	)
+}
+
+pub func test_f_continue = (ref Tester t) {
+	t.expect_error(
+		"import System
+		"
+		"mv struct Tx {
+		"	mv string name
+		"	final func commit = (self) { Console.write(\"c\\{self.name} \") }
+		"	final func rollback = (self) { Console.write(\"r\\{self.name} \") }
+		"	func peek = (self, out int) => self.name.length
+		"}
+		"func begin = (int n, out Tx) => Tx(\"t\\{n}\")
+		"func may = (int n, out UnitResult<string>) { if n > 3 { return .fail(\"no\".copy()) }
+		" return .ok }
+		"pub func main = () { for i of 0..3 { const t = begin(i)
+		" if i == 1 { continue }
+		" t.commit() } }",
+		"value_not_finished",
+		13,
+	)
+}
+
+pub func test_f_drop = (ref Tester t) {
+	t.expect_error(
+		"import System
+		"
+		"mv struct Tx {
+		"	mv string name
+		"	final func commit = (self) { Console.write(\"c\\{self.name} \") }
+		"	final func rollback = (self) { Console.write(\"r\\{self.name} \") }
+		"	func peek = (self, out int) => self.name.length
+		"}
+		"func begin = (int n, out Tx) => Tx(\"t\\{n}\")
+		"func may = (int n, out UnitResult<string>) { if n > 3 { return .fail(\"no\".copy()) }
+		" return .ok }
+		"pub func main = () { begin(1)  }",
+		"value_not_finished",
+		12,
+	)
+}
+
+pub func test_f_field = (ref Tester t) {
+	t.expect_error(
+		"import System
+		"
+		"mv struct Tx {
+		"	mv string name
+		"	final func commit = (self) { Console.write(\"c\\{self.name} \") }
+		"	final func rollback = (self) { Console.write(\"r\\{self.name} \") }
+		"	func peek = (self, out int) => self.name.length
+		"}
+		"func begin = (int n, out Tx) => Tx(\"t\\{n}\")
+		"func may = (int n, out UnitResult<string>) { if n > 3 { return .fail(\"no\".copy()) }
+		" return .ok }
+		"pub func main = () { Console.write(\"\\{begin(1).peek()}\") }",
+		"value_not_finished",
+		12,
+	)
+}
+
+pub func test_f_forget = (ref Tester t) {
+	t.expect_error(
+		"import System
+		"
+		"mv struct Tx {
+		"	mv string name
+		"	final func commit = (self) { Console.write(\"c\\{self.name} \") }
+		"	final func rollback = (self) { Console.write(\"r\\{self.name} \") }
+		"	func peek = (self, out int) => self.name.length
+		"}
+		"func begin = (int n, out Tx) => Tx(\"t\\{n}\")
+		"func may = (int n, out UnitResult<string>) { if n > 3 { return .fail(\"no\".copy()) }
+		" return .ok }
+		"pub func main = () { const t = begin(1)
+		" Console.write(\"\\{t.peek()}\") }",
+		"value_not_finished",
+		12,
+	)
+}
+
+pub func test_f_holder = (ref Tester t) {
+	t.expect_error(
+		"import System
+		"
+		"mv struct Tx {
+		"	mv string name
+		"	final func commit = (self) { Console.write(\"c\\{self.name} \") }
+		"	final func rollback = (self) { Console.write(\"r\\{self.name} \") }
+		"	func peek = (self, out int) => self.name.length
+		"}
+		"func begin = (int n, out Tx) => Tx(\"t\\{n}\")
+		"func may = (int n, out UnitResult<string>) { if n > 3 { return .fail(\"no\".copy()) }
+		" return .ok }
+		"mv struct S { mv Tx tx }
+		"pub func main = () { const s = S(begin(1))
+		" Console.write(\"\\{s.tx.name}\") }",
+		"must_finish_value_in_field",
+		12,
+	)
+}
+
+pub func test_f_list = (ref Tester t) {
+	t.expect_error(
+		"import System
+		"
+		"mv struct Tx {
+		"	mv string name
+		"	final func commit = (self) { Console.write(\"c\\{self.name} \") }
+		"	final func rollback = (self) { Console.write(\"r\\{self.name} \") }
+		"	func peek = (self, out int) => self.name.length
+		"}
+		"func begin = (int n, out Tx) => Tx(\"t\\{n}\")
+		"func may = (int n, out UnitResult<string>) { if n > 3 { return .fail(\"no\".copy()) }
+		" return .ok }
+		"pub func main = () { var xs = List<Tx>()
+		" xs.push(begin(1)) }",
+		"value_not_finished",
+		12,
+	)
+}
+
+pub func test_f_map = (ref Tester t) {
+	t.expect_error(
+		"import System
+		"
+		"mv struct Tx {
+		"	mv string name
+		"	final func commit = (self) { Console.write(\"c\\{self.name} \") }
+		"	final func rollback = (self) { Console.write(\"r\\{self.name} \") }
+		"	func peek = (self, out int) => self.name.length
+		"}
+		"func begin = (int n, out Tx) => Tx(\"t\\{n}\")
+		"func may = (int n, out UnitResult<string>) { if n > 3 { return .fail(\"no\".copy()) }
+		" return .ok }
+		"pub func main = () { var m = Map<string, Tx>()
+		" m.set(\"a\", begin(1)) }",
+		"must_finish_value_held",
+		12,
+	)
+}
+
+pub func test_f_null = (ref Tester t) {
+	t.expect_error(
+		"import System
+		"
+		"mv struct Tx {
+		"	mv string name
+		"	final func commit = (self) { Console.write(\"c\\{self.name} \") }
+		"	final func rollback = (self) { Console.write(\"r\\{self.name} \") }
+		"	func peek = (self, out int) => self.name.length
+		"}
+		"func begin = (int n, out Tx) => Tx(\"t\\{n}\")
+		"func may = (int n, out UnitResult<string>) { if n > 3 { return .fail(\"no\".copy()) }
+		" return .ok }
+		"pub func main = () { var Tx? t = null
+		" t = begin(1) }",
+		"must_finish_value_held",
+		12,
+	)
+}
+
+pub func test_f_param = (ref Tester t) {
+	t.expect_error(
+		"import System
+		"
+		"mv struct Tx {
+		"	mv string name
+		"	final func commit = (self) { Console.write(\"c\\{self.name} \") }
+		"	final func rollback = (self) { Console.write(\"r\\{self.name} \") }
+		"	func peek = (self, out int) => self.name.length
+		"}
+		"func begin = (int n, out Tx) => Tx(\"t\\{n}\")
+		"func may = (int n, out UnitResult<string>) { if n > 3 { return .fail(\"no\".copy()) }
+		" return .ok }
+		"func f = (mv Tx t) { Console.write(\"\\{t.peek()}\") }
+		"pub func main = () { f(begin(1)) }",
+		"value_not_finished",
+		12,
+	)
+}
+
+pub func test_decl_u1 = (ref Tester t) {
+	t.expect_error(
+		"import System
+		"
+		"mv struct A<T> { mv Box<A<List<T>>>? x = null
+		" var int n = 0 }
+		"pub func main = () { var a = A<int>()
+		" Console.write(\"\\{a.n}\") }",
+		"endless_type",
+	)
+}
+
+pub func test_decl_u2 = (ref Tester t) {
+	t.expect_error(
+		"import System
+		"
+		"func f<T> = (int n, out int) { if n > 0 { return f<List<T>>(n - 1) }
+		" return 0 }
+		"pub func main = () { Console.write(\"\\{f<int>(3)}\") }",
+		"endless_type",
+	)
+}
+
+pub func test_decl_v17 = (ref Tester t) {
+	t.expect_error(
+		"import System
+		"
+		"struct A<T> { var A<[T, T]>? n = null
+		" var int k = 0 }
+		"pub func main = () { const a = A<int>()
+		" Console.write(\"\\{a.k}\") }",
+		"endless_type",
+		3,
+	)
+}
+
+pub func test_decl_v18 = (ref Tester t) {
+	t.expect_error(
+		"import System
+		"
+		"mv struct A<T> { mv Box<A<func (T, out int)>>? n = null
+		" var int k = 0 }
+		"pub func main = () { const a = A<int>()
+		" Console.write(\"\\{a.k}\") }",
+		"endless_type",
+	)
+}

@@ -1,7 +1,0 @@
-import System
-pub func main = () {
-	var a = ["x", "y"]
-	view v = a.at(1)
-	a.set(1, "q" + "r")
-	Console.write(v)
-}

@@ -1,0 +1,15 @@
+import System
+import System::Test
+
+mv struct N { mv string tag }
+func f = (N n) { view string t = n.tag
+	var view string u = n.tag
+	Console.write(t)
+	if t.length > 0 { u = t.slice(0, 1) }
+	Console.write("\{u}") }
+func program = () { f(N("abc")) }
+
+pub func test_viewt1 = (ref Tester t) {
+	program()
+	t.expect_output("abca")
+}

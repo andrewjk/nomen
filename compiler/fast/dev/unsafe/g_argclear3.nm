@@ -1,8 +1,0 @@
-import System
-mv struct S { mv names = List<string>() 
- func show = (self) { wipe()
- Console.write_line("\{self.names.length}") } }
-var s = S()
-func wipe = () { s.names.clear() }
-pub func main = () { s.names.push("a\{1}")
- s.show() }

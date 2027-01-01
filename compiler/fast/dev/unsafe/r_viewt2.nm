@@ -1,6 +1,0 @@
-import System
-mv struct N { mv string tag }
-pub func main = () { var n = N("abc")
- view string t = n.tag
- n.tag = "x\{1}"
- Console.write(t) }

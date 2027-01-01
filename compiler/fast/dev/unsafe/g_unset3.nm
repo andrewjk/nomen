@@ -1,8 +1,0 @@
-import System
-struct P { var int m
- var int n }
-func f = (bool b, out int) { var P p
- p.m = 4
- if b { p.n = 3 }
- return p.n }
-pub func main = () { Console.write("\{f(false)}") }

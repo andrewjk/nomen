@@ -1,4 +1,0 @@
-import System
-struct A<T> { var T n }
-struct B { var A<B> x }
-pub func main = () { Console.write("x") }

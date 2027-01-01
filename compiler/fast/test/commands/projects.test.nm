@@ -1,0 +1,347 @@
+import System
+import System::Test
+
+pub func test_project = (ref Tester t) {
+	const it = Workplace.make()
+	it.file("package.jsonc",
+		"{
+		"\t// A comment
+		"\t\"name\": \"x\",
+		"\t\"entry\": \"src/main.nm\",
+		"}\n")
+	it.file("src/main.nm",
+		"import Parts
+		"import System
+		"pub func main = () {
+		"\tConsole.write_line(Word.get())
+		"}\n")
+	it.file("src/Parts/Word.nm",
+		"pub struct Word {
+		"\tpub func get = (out string) => \"a part\"
+		"}\n")
+	it.file("test/word.test.nm",
+		"import Parts
+		"import System
+		"import System::Test
+		"
+		"pub func test_it = (ref Tester t) {
+		"\tt.expect(Word.get() == \"a part\", \"it holds\")
+		"}\n")
+	it.gives(ref t, "check", 0, "Checked in TIME")
+	it.gives(ref t, "run", 0,
+		"a part
+		"Completed in TIME")
+	it.gives(ref t, "build", 0, "Built build/main in TIME")
+	it.gives(ref t, "test", 0,
+		"Found 1 test file(s)
+		" test/word.test.nm
+		" ✓ test/word.test.nm (1 tests) TIME
+		" Files  1 passed (1)
+		" Tests  1 passed (1)
+		"  Time  TIME")
+	it.gives(ref t, "test --filter word", 0,
+		"Found 1 test file(s)
+		" test/word.test.nm
+		" ✓ test/word.test.nm (1 tests) TIME
+		" Files  1 passed (1)
+		" Tests  1 passed (1)
+		"  Time  TIME")
+	it.gives(ref t, "test --filter nope", 0,
+		"Found 0 test file(s)
+		" Files  0 passed (0)
+		" Tests  0 passed (0)
+		"  Time  TIME")
+}
+
+pub func test_broken_main = (ref Tester t) {
+	const it = Workplace.make()
+	it.file("package.jsonc",
+		"{
+		"\t// A comment
+		"\t\"name\": \"x\",
+		"\t\"entry\": \"src/main.nm\",
+		"}\n")
+	it.file("src/main.nm",
+		"pub func main = () {
+		"\tnope()
+		"}
+		"func one = (out int) => 1\n")
+	it.file("test/a.test.nm",
+		"import System
+		"import System::Test
+		"
+		"pub func test_it = (ref Tester t) {
+		"\tt.expect(one() == 1, \"it holds\")
+		"}\n")
+	it.gives(ref t, "test", 0,
+		"Found 1 test file(s)
+		" test/a.test.nm
+		" ✓ test/a.test.nm (1 tests) TIME
+		" Files  1 passed (1)
+		" Tests  1 passed (1)
+		"  Time  TIME")
+	it.gives(ref t, "check", 1,
+		"Error: Unknown name: nope
+		" File: src/main.nm:2:2
+		"  |
+		"2 |     nope()
+		"  |     ~~~~
+		"1 error found.")
+}
+
+pub func test_above = (ref Tester t) {
+	const it = Workplace.make()
+	it.file("lib.nm", "func one = (out int) => 1\n")
+	it.file("in/main.nm",
+		"import System
+		"pub func main = () {
+		"\tConsole.write_line(\"\\{one()}\")
+		"}\n")
+	it.gives(ref t, "run --in in/main.nm", 0,
+		"1
+		"Completed in TIME")
+	it.gives(ref t, "run --in in", 0,
+		"1
+		"Completed in TIME")
+}
+
+pub func test_library = (ref Tester t) {
+	const it = Workplace.make()
+	it.file("lib.nm", "pub func twice = (int n, out int) => n * 2\n")
+	it.gives(ref t, "check --in lib.nm", 0, "Checked in TIME")
+	it.gives(ref t, "check", 0, "Checked in TIME")
+	it.gives(ref t, "build", 1,
+		"Error: There is no main
+		"1 error found.")
+}
+
+pub func test_out = (ref Tester t) {
+	const it = Workplace.make()
+	it.file("main.nm",
+		"import System
+		"pub func main = () {
+		"\tConsole.write_line(\"hi\")
+		"}\n")
+	it.gives(ref t, "build --in main.nm --out made/it", 0, "Built made/it in TIME")
+	it.gives(ref t, "build --release", 0, "Built build/main in TIME")
+	it.gives(ref t, "build --no-debug", 0, "Built build/main in TIME")
+}
+
+pub func test_packages = (ref Tester t) {
+	const it = Workplace.make()
+	it.file("app/package.jsonc",
+		"{
+		"\t\"name\": \"app\",
+		"\t\"entry\": \"main.nm\",
+		"\t\"dependencies\": { \"Words\": { \"url\": \"HERE/words\" } }
+		"}\n")
+	it.file("app/main.nm",
+		"import Words
+		"import Words::More
+		"import System
+		"pub func main = () {
+		"\tConsole.write_line(\"\\{word()} \\{more()}\")
+		"}\n")
+	it.file("words/package.jsonc",
+		"{
+		"\t\"name\": \"words\",
+		"\t\"entry\": \"src/words.nm\",
+		"\t\"dependencies\": { \"Base\": { \"url\": \"HERE/base\", \"branch\": \"main\" } }
+		"}\n")
+	it.file("words/src/words.nm",
+		"import Base
+		"
+		"pub func word = (out string) => \"word \\{base()}\"
+		"
+		"func main = () {
+		"\tword()
+		"}\n")
+	it.file("words/src/More/more.nm", "pub func more = (out string) => \"more\"\n")
+	it.file("base/base.nm", "pub func base = (out string) => \"base\"\n")
+	it.shell(
+		ref t,
+		"(cd base && export GIT_AUTHOR_DATE=2026-01-01T00:00:00Z GIT_COMMITTER_DATE=2026-01-01T00:00:00Z && git init -q -b main . 2>/dev/null; git add -A && git -c user.name=x -c user.email=x@example.com commit -q -m one); (cd words && export GIT_AUTHOR_DATE=2026-01-01T00:00:00Z GIT_COMMITTER_DATE=2026-01-01T00:00:00Z && git init -q -b main . 2>/dev/null; git add -A && git -c user.name=x -c user.email=x@example.com commit -q -m one); ",
+		0,
+		"",
+	)
+	it.gives(ref t, "install --in app", 0,
+		"  Words  @/words  main @ COMMIT
+		"  Base  @/base  main @ COMMIT
+		"2 dependencies installed; package.lock.jsonc updated.
+		"Fetching Words (@/words main @ COMMIT)
+		"Fetching Base (@/base main @ COMMIT)")
+	it.gives(ref t, "run --in app", 0,
+		"word base more
+		"Completed in TIME")
+	it.shell(ref t, "cat app/package.lock.jsonc; ls app/.nomen/packages", 0,
+		"// Generated by `nomen install` — records the exact commit of every dependency.
+		"// Commit this file; run `nomen update` to move dependencies forward.
+		"{
+		"\t\"version\": 1,
+		"\t\"packages\": {
+		"\t\t\"Base\": {
+		"\t\t\t\"url\": \"@/base\",
+		"\t\t\t\"ref\": \"branch:main\",
+		"\t\t\t\"commit\": \"COMMIT\",
+		"\t\t\t\"branch\": \"main\"
+		"\t\t},
+		"\t\t\"Words\": {
+		"\t\t\t\"url\": \"@/words\",
+		"\t\t\t\"ref\": \"default\",
+		"\t\t\t\"commit\": \"COMMIT\",
+		"\t\t\t\"branch\": \"main\"
+		"\t\t}
+		"\t}
+		"}
+		"Base-COMMIT
+		"Words-COMMIT")
+	it.shell(
+		ref t,
+		"echo 'pub func base = (out string) => \"newer\"' > base/base.nm; (cd base && export GIT_AUTHOR_DATE=2026-01-01T00:00:00Z GIT_COMMITTER_DATE=2026-01-01T00:00:00Z && git init -q -b main . 2>/dev/null; git add -A && git -c user.name=x -c user.email=x@example.com commit -q -m two); ",
+		0,
+		"",
+	)
+	it.gives(ref t, "run --in app", 0,
+		"word base more
+		"Completed in TIME")
+	it.gives(ref t, "install --in app", 0,
+		"  Words  @/words  main @ COMMIT
+		"  Base  @/base  main @ COMMIT
+		"2 dependencies installed.")
+	it.gives(ref t, "update Nope --in app", 1, "Dependency error: no dependency named \"Nope\"")
+	it.gives(ref t, "update Base --in app", 0,
+		"  Words  @/words  main @ COMMIT
+		"  Base  @/base  main @ COMMIT
+		"2 dependencies installed; package.lock.jsonc updated.
+		"Fetching Base (@/base main @ COMMIT)")
+	it.gives(ref t, "run --in app", 0,
+		"word newer more
+		"Completed in TIME")
+	it.shell(ref t, "rm -rf app/.nomen", 0, "")
+	it.gives(ref t, "run --in app", 0,
+		"word newer more
+		"Completed in TIME
+		"Fetching Words (@/words main @ COMMIT)
+		"Fetching Base (@/base main @ COMMIT)")
+	it.shell(ref t, "ls app/.nomen/packages", 0,
+		"Base-COMMIT
+		"Words-COMMIT")
+	it.shell(ref t, "sed -i '' s/words/gone/ app/package.jsonc; rm app/package.lock.jsonc", 0, "")
+	it.gives(ref t, "install --in app", 1,
+		"Dependency error: cannot access @/gone: the repository does not exist, or it is private. Check the URL; for a private repository, configure git credentials (an SSH key with a git@github.com: URL, or a credential helper) and try again.
+		"  git: and the repository exists.")
+}
+
+pub func test_no_package = (ref Tester t) {
+	const it = Workplace.make()
+	it.file("package.jsonc", "{ \"dependencies\": { \"System\": \"a/b\" } }")
+	it.file("main.nm",
+		"import System
+		"pub func main = () {
+		"\tConsole.write_line(\"hi\")
+		"}\n")
+	it.gives(ref t, "install", 1,
+		"Dependency error: @/package.jsonc: dependency \"System\": \"System\" is reserved for the standard library")
+	it.gives(ref t, "run", 1,
+		"Dependency error: @/package.jsonc: dependency \"System\": \"System\" is reserved for the standard library")
+}
+
+pub func test_bad_package = (ref Tester t) {
+	const it = Workplace.make()
+	it.file("package.jsonc",
+		"{ \"dependencies\": { \"X\": { \"url\": \"a/b\", \"tag\": \"1\", \"branch\": \"x\" } } }")
+	it.file("main.nm",
+		"import System
+		"pub func main = () {
+		"\tConsole.write_line(\"hi\")
+		"}\n")
+	it.gives(ref t, "install", 1,
+		"Dependency error: @/package.jsonc: dependency \"X\": give at most one of \"branch\", \"tag\" or \"commit\"")
+}
+
+pub func test_cycle = (ref Tester t) {
+	const it = Workplace.make()
+	it.file("package.jsonc", "{ \"dependencies\": { \"A\": { \"url\": \"HERE/a\" } } }")
+	it.file("main.nm",
+		"import System
+		"pub func main = () {
+		"\tConsole.write_line(\"hi\")
+		"}\n")
+	it.file("a/package.jsonc", "{ \"dependencies\": { \"B\": { \"url\": \"HERE/b\" } } }")
+	it.file("b/package.jsonc", "{ \"dependencies\": { \"A\": { \"url\": \"HERE/a\" } } }")
+	it.shell(
+		ref t,
+		"(cd a && export GIT_AUTHOR_DATE=2026-01-01T00:00:00Z GIT_COMMITTER_DATE=2026-01-01T00:00:00Z && git init -q -b main . 2>/dev/null; git add -A && git -c user.name=x -c user.email=x@example.com commit -q -m one); (cd b && export GIT_AUTHOR_DATE=2026-01-01T00:00:00Z GIT_COMMITTER_DATE=2026-01-01T00:00:00Z && git init -q -b main . 2>/dev/null; git add -A && git -c user.name=x -c user.email=x@example.com commit -q -m one); ",
+		0,
+		"",
+	)
+	it.gives(ref t, "install", 1,
+		"Fetching A (@/a main @ COMMIT)
+		"Fetching B (@/b main @ COMMIT)
+		"Dependency error: dependency cycle: A -> B -> A")
+}
+
+pub func test_init = (ref Tester t) {
+	const it = Workplace.make()
+	it.gives(ref t, "init demo", 0,
+		"Created demo/
+		"  demo/.gitignore
+		"  demo/package.jsonc
+		"  demo/src/main.nm
+		"  demo/test/main.test.nm
+		"  demo/README.md
+		"  demo/AGENTS.md
+		"Next: cd demo && nomen run")
+	it.gives(ref t, "init demo", 1, "Already exists: @/demo")
+	it.gives(ref t, "init 9x", 1,
+		"Invalid project name \"9x\". Use letters, digits, '-' or '_' (must start with a letter).")
+	it.gives(ref t, "init", 1, "Usage: nomen init <name>")
+	it.gives(ref t, "check --in demo", 0, "Checked in TIME")
+	it.gives(ref t, "run --in demo", 0,
+		"Hello world, 2 + 2 is 4!
+		"Completed in TIME")
+	it.gives(ref t, "test --in demo", 0,
+		"Found 1 test file(s)
+		" demo/test/main.test.nm
+		" ✓ demo/test/main.test.nm (1 tests) TIME
+		" Files  1 passed (1)
+		" Tests  1 passed (1)
+		"  Time  TIME")
+}
+
+pub func test_help = (ref Tester t) {
+	const it = Workplace.make()
+	it.gives(ref t, "lib-path --help", 0,
+		"Usage:
+		"  nomen run --in [file/folder]     Check, build and run a program
+		"                                   (what comes after a bare -- goes to the program)
+		"  nomen build --in [file/folder]   Check and build (no run)
+		"  nomen check --in [file/folder]   Check only
+		"  nomen debug --in [file/folder]   Build with debug information and start lldb
+		"  nomen format [--in folder]       Reformat every .nm file
+		"  nomen docs [--in file]           Write Markdown documentation
+		"  nomen test [--in folder]         Run the tests in *.test.nm files, from that folder
+		"  nomen init <name>                Make a new project in ./<name>
+		"  nomen install                    Fetch dependencies at their locked commits (writes package.lock.jsonc)
+		"  nomen update [name]              Move every (or the named) dependency to its branch's latest commit
+		"  nomen lib-path                   Print where the System library is
+		"  nomen lsp                        Start the language server
+		"Options:
+		"  --in, -i <path>        Input file or folder
+		"  --out, -o <path>       Output file
+		"  --config, -c <path>    A JSON file of settings
+		"  --arch, -a <arch>      What to make: aarch64 (the default), c (through C), or js (JavaScript with WebAssembly)
+		"  --platform, -p <name>  What to make it for: macos or linux (default: this one)
+		"  --watch, -w            Start again when a file changes
+		"  --filter, -f <regex>   Only run test files whose path in the project matches
+		"  --lib, -l <path>       Folder of the System library
+		"  --jobs, -j <n>         For test: how many files to run at once (default: 8)
+		"  --audit                Say at the end of the program what memory it didn't free, or freed twice
+		"  --release, -r          Make a faster program, which takes longer to build
+		"  --debug, -g            Debug information (default: on, but not with --release or for test; --no-debug turns it off)
+		"  --check                For format: list the files that would change
+		"  --fix                  For check: apply the fixes that are safe, then check again
+		"  --json                 For check: print what was found as JSON. For docs: write docs/api.json too
+		"  -h, --help             Show this help")
+	it.gives(ref t, "install", 1, "No package.jsonc found — run this inside a Nomen project.")
+}

@@ -1,8 +1,0 @@
-import System
-struct Rule { var func (int, out int) f }
-pub func main = () {
-	const k = "a" + "b"
-	const r = Rule((x) => x + k.length)
-	const q = r
-	Console.write("\{q.f(1)}\{r.f(2)}")
-}

@@ -1,0 +1,21 @@
+import System
+import System::Test
+
+mv struct W { var int id mv string name }
+func see = (WeakHandle<Box<W>> h, out string) {
+	const live = h.get()
+	if live == null { return "none" }
+	return live.name.copy()
+}
+func program = () {
+	var c = Box<W>(W(1, "a" + "b"))
+	const h = WeakHandle<Box<W>>(c)
+	const a = see(h)
+	c = Box<W>(W(2, "a" + "b"))
+	Console.write("\{a} \{see(h)}")
+}
+
+pub func test_q_weak_y3 = (ref Tester t) {
+	program()
+	t.expect_output("ab none")
+}

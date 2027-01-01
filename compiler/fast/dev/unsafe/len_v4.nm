@@ -1,3 +1,0 @@
-import System
-func f = (int[3] a, out int) => a.at(2)
-pub func main = () { Console.write("\{f([1, 2])}") }

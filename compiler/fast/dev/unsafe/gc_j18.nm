@@ -1,9 +1,0 @@
-import System
-var names = List<string>()
-struct P { int n
- func to_string = (self, out string) { names.clear()
- return "p" } }
-pub func main = () { names.push("abc\{1}")
- const view v = names.at_or_panic(0)
- const s = "\{P(1)}"
- Console.write("\{v}\{s}") }

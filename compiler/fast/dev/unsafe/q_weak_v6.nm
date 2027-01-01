@@ -1,7 +1,0 @@
-import System
-mv struct W { var int id mv string name }
-func make = (out Box<W>) => Box<W>(W(4, "m" + "m"))
-pub func main = () {
-	var h = WeakHandle<Box<W>>(make())
-	Console.write("x")
-}

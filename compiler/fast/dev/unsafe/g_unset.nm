@@ -1,7 +1,0 @@
-import System
-struct P { var int m
- var int n }
-func f = (out int) { var P p
- p.m = 4
- return p.n }
-pub func main = () { Console.write("\{f()}") }

@@ -1,7 +1,0 @@
-import System
-var names = List<string>()
-func f = (ref List<string> x) { if x.length > 0 { view a = x.at(0)
- names.clear()
- Console.write_line("\{a}") } }
-pub func main = () { names.push("a\{1}")
- f(ref names) }

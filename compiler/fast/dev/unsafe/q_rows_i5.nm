@@ -1,4 +1,0 @@
-import System
-mv struct E { pub var string[][] w = [["a", "b"]] }
-mv struct D { mv e = E() mv f = E() }
-pub func main = () { var d = D() d.e.w.at(0) = [] Console.write("\{d.e.w.at(0).at(1)}") }

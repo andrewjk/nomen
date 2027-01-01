@@ -1,0 +1,27 @@
+import System
+import System::Test
+
+mv struct W { var int id mv string name }
+func program = () {
+	var list = List<Box<W>>()
+	var handles = List<WeakHandle<Box<W>>>()
+	for i of 0..1000 {
+		const b = Box<W>(W(i, "n\{i}"))
+		handles.push(WeakHandle<Box<W>>(b))
+		list.push(mv b)
+	}
+	var left = 0
+	for h of handles { const l = h.get() if l != null { left += 1 } }
+	while list.length > 300 { const gone = list.pop() }
+	var now = 0
+	for h of handles { const l = h.get() if l != null { now += 1 } }
+	for i of 0..1000 { const b = Box<W>(W(i, "n\{i}")) list.push(mv b) }
+	var then = 0
+	for h of handles { const l = h.get() if l != null { then += 1 } }
+	Console.write("\{left} \{now} \{then}")
+}
+
+pub func test_q_weak_y7 = (ref Tester t) {
+	program()
+	t.expect_output("1000 300 300")
+}

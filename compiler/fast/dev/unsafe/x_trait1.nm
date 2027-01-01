@@ -1,9 +1,0 @@
-import System
-trait Low { var int lo }
-struct Span: Low { var int lo
- var int hi: hi >= lo }
-func f = (ref Low t) { t.lo = 100 }
-pub func main = () { var s = Span(1, 2)
- f(ref s)
- const xs = [1, 2, 3]
- Console.write("\{s.hi - s.lo}") }

@@ -1,0 +1,14 @@
+import System
+import System::Test
+
+struct H { func(out int) f }
+var h = H(() => later)
+const l2 = List<int>()
+var later = make()
+func make = (out int) => 3
+func program = () { Console.write("\{h.f()} \{l2.length}") }
+
+pub func test_global_handler = (ref Tester t) {
+	program()
+	t.expect_output("3 0")
+}

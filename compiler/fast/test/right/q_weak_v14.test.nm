@@ -1,0 +1,15 @@
+import System
+import System::Test
+
+mv struct W { var int id mv string name }
+func program = () {
+	var c = Box<W>(W(1, "a" + "b"))
+	const h = WeakHandle<Box<W>>(c)
+	const live = h.get()
+	if live != null { for i of 0..2 { Console.write(live.name) const d = Box<W>(W(i, "a" + "b")) } }
+}
+
+pub func test_q_weak_v14 = (ref Tester t) {
+	program()
+	t.expect_output("abab")
+}

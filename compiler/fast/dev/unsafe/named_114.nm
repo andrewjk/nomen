@@ -1,8 +1,0 @@
-// declaring a named type: no value it could have
-import System
-
-type Month = uint8: self >= 1 && self <= 12
-type A = uint8: self > 255
-
-pub func main = () {
-}

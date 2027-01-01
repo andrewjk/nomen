@@ -1,0 +1,15 @@
+import System
+import System::Test
+
+mv struct Handle { int n
+	func #destroy = (self) { names.push("x\{self.n}") } }
+var names = List<string>()
+func size = (string a, out int) => a.length
+func program = () { names.push("abc\{1}")
+	const h = Handle(4)
+	Console.write("\{size(names.at_or_panic(0))}") }
+
+pub func test_h9 = (ref Tester t) {
+	program()
+	t.expect_output("4")
+}

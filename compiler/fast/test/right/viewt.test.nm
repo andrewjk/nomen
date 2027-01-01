@@ -1,0 +1,16 @@
+import System
+import System::Test
+
+mv struct N { mv string tag
+	mv string? info = null }
+func f = (N n) { view string t = n.tag
+	Console.write(t)
+	view string? i = n.info
+	if i != null { Console.write(i) } }
+func program = () { f(N("a", info = "b"))
+	f(N("c")) }
+
+pub func test_viewt = (ref Tester t) {
+	program()
+	t.expect_output("abc")
+}

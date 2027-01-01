@@ -1,0 +1,430 @@
+import System
+import System::Test
+
+pub func test_run = (ref Tester t) {
+	const it = Workplace.make()
+	it.file("main.nm",
+		"import System
+		"pub func main = () {
+		"\tConsole.write_line(\"hi\")
+		"}\n")
+	it.gives(ref t, "run --in main.nm", 0,
+		"hi
+		"Completed in TIME")
+	it.gives(ref t, "run", 0,
+		"hi
+		"Completed in TIME")
+	it.gives(ref t, "run --in .", 0,
+		"hi
+		"Completed in TIME")
+}
+
+pub func test_args = (ref Tester t) {
+	const it = Workplace.make()
+	it.file("main.nm",
+		"import System
+		"pub func main = (Init init) {
+		"\tfor a of init.argv {
+		"\t\tConsole.write_line(\"[\\{a}]\")
+		"\t}
+		"}\n")
+	it.gives(ref t, "run --in main.nm -- a 'b c' --in \"it's\"", 0,
+		"[@/build/main]
+		"[a]
+		"[b c]
+		"[--in]
+		"[it's]
+		"Completed in TIME")
+	it.gives(ref t, "run --in=main.nm --", 0,
+		"[@/build/main]
+		"Completed in TIME")
+}
+
+pub func test_exit = (ref Tester t) {
+	const it = Workplace.make()
+	it.file("main.nm",
+		"import System
+		"pub func main = () {
+		"\tProcess.exit(3)
+		"}\n")
+	it.gives(ref t, "run --in main.nm", 3, "")
+}
+
+pub func test_panic = (ref Tester t) {
+	const it = Workplace.make()
+	it.file("main.nm",
+		"import System
+		"pub func main = () {
+		"\tpanic(\"boom\")
+		"}\n")
+	it.gives(ref t, "run --in main.nm", 1,
+		"boom
+		"  at main.nm:3")
+}
+
+pub func test_crash = (ref Tester t) {
+	const it = Workplace.make()
+	it.file("main.nm",
+		"import System
+		"func dive = (int n, out int) {
+		"\treturn dive(n + 1) + 1
+		"}
+		"pub func main = () {
+		"\tConsole.write_line(\"\\{dive(0)}\")
+		"}\n")
+	it.gives(ref t, "run --in main.nm", 138, "Program terminated by SIGBUS")
+}
+
+pub func test_unknown = (ref Tester t) {
+	const it = Workplace.make()
+	it.file("main.nm",
+		"pub func main = () {
+		"\tx = 1
+		"}\n")
+	it.gives(ref t, "check --in main.nm", 1,
+		"Error: Unknown name: x
+		" File: main.nm:2:2
+		"  |
+		"2 |     x = 1
+		"  |     ~
+		"1 error found.")
+	it.gives(ref t, "run --in main.nm", 1,
+		"Error: Unknown name: x
+		" File: main.nm:2:2
+		"  |
+		"2 |     x = 1
+		"  |     ~
+		"1 error found.")
+	it.gives(ref t, "build", 1,
+		"Error: Unknown name: x
+		" File: main.nm:2:2
+		"  |
+		"2 |     x = 1
+		"  |     ~
+		"1 error found.")
+	it.gives(ref t, "check --json", 1,
+		"{
+		"  \"version\": 1,
+		"  \"ok\": false,
+		"  \"files_checked\": 1,
+		"  \"errors\": 1,
+		"  \"warnings\": 0,
+		"  \"diagnostics\": [
+		"    {
+		"      \"severity\": \"error\",
+		"      \"code\": \"unknown_value\",
+		"      \"url\": \"https://nomenlang.dev/errors#unknown_value\",
+		"      \"file\": \"main.nm\",
+		"      \"line\": 2,
+		"      \"column\": 2,
+		"      \"message\": \"Unknown name: x\"
+		"    }
+		"  ],
+		"  \"fixed\": []
+		"}")
+}
+
+pub func test_warns = (ref Tester t) {
+	const it = Workplace.make()
+	it.file("main.nm",
+		"import System
+		"pub func main = () {
+		"\tconst unused = 1
+		"\tvar fixed = 2
+		"\tConsole.write_line(\"\\{fixed}\")
+		"}\n")
+	it.gives(ref t, "check --in main.nm", 0,
+		"Checked in TIME
+		"Warning: Value 'unused' is never used
+		" File: main.nm:3:8
+		"  |
+		"3 |     const unused = 1
+		"  |           ~~~~~~
+		"Warning: Variable 'fixed' is never changed, consider using const
+		" File: main.nm:4:6
+		"  |
+		"4 |     var fixed = 2
+		"  |         ~~~~~
+		"2 warnings found.")
+	it.gives(ref t, "check --json", 0,
+		"{
+		"  \"version\": 1,
+		"  \"ok\": true,
+		"  \"files_checked\": 1,
+		"  \"errors\": 0,
+		"  \"warnings\": 2,
+		"  \"diagnostics\": [
+		"    {
+		"      \"severity\": \"warning\",
+		"      \"code\": \"value_never_used\",
+		"      \"url\": \"https://nomenlang.dev/errors#value_never_used\",
+		"      \"file\": \"main.nm\",
+		"      \"line\": 3,
+		"      \"column\": 8,
+		"      \"message\": \"Value 'unused' is never used\"
+		"    },
+		"    {
+		"      \"severity\": \"warning\",
+		"      \"code\": \"variable_never_changed\",
+		"      \"url\": \"https://nomenlang.dev/errors#variable_never_changed\",
+		"      \"file\": \"main.nm\",
+		"      \"line\": 4,
+		"      \"column\": 6,
+		"      \"message\": \"Variable 'fixed' is never changed, consider using const\",
+		"      \"fix\": {
+		"        \"title\": \"Use `const`\",
+		"        \"safe\": true,
+		"        \"edits\": [
+		"          {
+		"            \"file\": \"main.nm\",
+		"            \"line\": 4,
+		"            \"column\": 2,
+		"            \"end_line\": 4,
+		"            \"end_column\": 5,
+		"            \"text\": \"const\"
+		"          }
+		"        ]
+		"      }
+		"    }
+		"  ],
+		"  \"fixed\": []
+		"}")
+	it.gives(ref t, "run", 0,
+		"2
+		"Completed in TIME
+		"Warning: Value 'unused' is never used
+		" File: main.nm:3:8
+		"  |
+		"3 |     const unused = 1
+		"  |           ~~~~~~
+		"Warning: Variable 'fixed' is never changed, consider using const
+		" File: main.nm:4:6
+		"  |
+		"4 |     var fixed = 2
+		"  |         ~~~~~
+		"2 warnings found.")
+}
+
+pub func test_tabs = (ref Tester t) {
+	const it = Workplace.make()
+	it.file("main.nm",
+		"import System
+		"pub func main = () {
+		"\tConsole.write_line(\"é🙂\") + nope
+		"}\n")
+	it.gives(ref t, "check --in main.nm", 1,
+		"Error: Unknown name: nope
+		" File: main.nm:3:30
+		"  |
+		"3 |     Console.write_line(\"é🙂\") + nope
+		"  |                                 ~~~~
+		"1 error found.")
+	it.gives(ref t, "check --json", 1,
+		"{
+		"  \"version\": 1,
+		"  \"ok\": false,
+		"  \"files_checked\": 1,
+		"  \"errors\": 1,
+		"  \"warnings\": 0,
+		"  \"diagnostics\": [
+		"    {
+		"      \"severity\": \"error\",
+		"      \"code\": \"unknown_value\",
+		"      \"url\": \"https://nomenlang.dev/errors#unknown_value\",
+		"      \"file\": \"main.nm\",
+		"      \"line\": 3,
+		"      \"column\": 30,
+		"      \"message\": \"Unknown name: nope\"
+		"    }
+		"  ],
+		"  \"fixed\": []
+		"}")
+}
+
+pub func test_missing = (ref Tester t) {
+	const it = Workplace.make()
+	it.file("main.nm",
+		"import System
+		"pub func main = () {
+		"\tConsole.write_line(\"hi\")
+		"}\n")
+	it.gives(ref t, "check --in nope.nm", 1, "Path not found: nope.nm")
+	it.gives(ref t, "test --in nope", 1, "Path not found: nope")
+	it.gives(ref t, "check --in", 1, "Option --in requires a value")
+	it.gives(ref t, "check --wat", 1, "Unknown option: --wat")
+	it.gives(ref t, "nope", 1,
+		"Usage:
+		"  nomen run --in [file/folder]     Check, build and run a program
+		"                                   (what comes after a bare -- goes to the program)
+		"  nomen build --in [file/folder]   Check and build (no run)
+		"  nomen check --in [file/folder]   Check only
+		"  nomen debug --in [file/folder]   Build with debug information and start lldb
+		"  nomen format [--in folder]       Reformat every .nm file
+		"  nomen docs [--in file]           Write Markdown documentation
+		"  nomen test [--in folder]         Run the tests in *.test.nm files, from that folder
+		"  nomen init <name>                Make a new project in ./<name>
+		"  nomen install                    Fetch dependencies at their locked commits (writes package.lock.jsonc)
+		"  nomen update [name]              Move every (or the named) dependency to its branch's latest commit
+		"  nomen lib-path                   Print where the System library is
+		"  nomen lsp                        Start the language server
+		"Options:
+		"  --in, -i <path>        Input file or folder
+		"  --out, -o <path>       Output file
+		"  --config, -c <path>    A JSON file of settings
+		"  --arch, -a <arch>      What to make: aarch64 (the default), c (through C), or js (JavaScript with WebAssembly)
+		"  --platform, -p <name>  What to make it for: macos or linux (default: this one)
+		"  --watch, -w            Start again when a file changes
+		"  --filter, -f <regex>   Only run test files whose path in the project matches
+		"  --lib, -l <path>       Folder of the System library
+		"  --jobs, -j <n>         For test: how many files to run at once (default: 8)
+		"  --audit                Say at the end of the program what memory it didn't free, or freed twice
+		"  --release, -r          Make a faster program, which takes longer to build
+		"  --debug, -g            Debug information (default: on, but not with --release or for test; --no-debug turns it off)
+		"  --check                For format: list the files that would change
+		"  --fix                  For check: apply the fixes that are safe, then check again
+		"  --json                 For check: print what was found as JSON. For docs: write docs/api.json too
+		"  -h, --help             Show this help")
+	it.gives(ref t, "", 1,
+		"Usage:
+		"  nomen run --in [file/folder]     Check, build and run a program
+		"                                   (what comes after a bare -- goes to the program)
+		"  nomen build --in [file/folder]   Check and build (no run)
+		"  nomen check --in [file/folder]   Check only
+		"  nomen debug --in [file/folder]   Build with debug information and start lldb
+		"  nomen format [--in folder]       Reformat every .nm file
+		"  nomen docs [--in file]           Write Markdown documentation
+		"  nomen test [--in folder]         Run the tests in *.test.nm files, from that folder
+		"  nomen init <name>                Make a new project in ./<name>
+		"  nomen install                    Fetch dependencies at their locked commits (writes package.lock.jsonc)
+		"  nomen update [name]              Move every (or the named) dependency to its branch's latest commit
+		"  nomen lib-path                   Print where the System library is
+		"  nomen lsp                        Start the language server
+		"Options:
+		"  --in, -i <path>        Input file or folder
+		"  --out, -o <path>       Output file
+		"  --config, -c <path>    A JSON file of settings
+		"  --arch, -a <arch>      What to make: aarch64 (the default), c (through C), or js (JavaScript with WebAssembly)
+		"  --platform, -p <name>  What to make it for: macos or linux (default: this one)
+		"  --watch, -w            Start again when a file changes
+		"  --filter, -f <regex>   Only run test files whose path in the project matches
+		"  --lib, -l <path>       Folder of the System library
+		"  --jobs, -j <n>         For test: how many files to run at once (default: 8)
+		"  --audit                Say at the end of the program what memory it didn't free, or freed twice
+		"  --release, -r          Make a faster program, which takes longer to build
+		"  --debug, -g            Debug information (default: on, but not with --release or for test; --no-debug turns it off)
+		"  --check                For format: list the files that would change
+		"  --fix                  For check: apply the fixes that are safe, then check again
+		"  --json                 For check: print what was found as JSON. For docs: write docs/api.json too
+		"  -h, --help             Show this help")
+}
+
+pub func test_kind = (ref Tester t) {
+	const it = Workplace.make()
+	it.file("main.txt",
+		"import System
+		"pub func main = () {
+		"\tConsole.write_line(\"hi\")
+		"}\n")
+	it.gives(ref t, "check --in main.txt", 1, "Unsupported file type: .txt")
+	it.gives(ref t, "check", 0,
+		"Nothing to compile. Pass --in <file/folder>, or run inside a folder with a package.jsonc or a .nm file.")
+}
+
+pub func test_many = (ref Tester t) {
+	const it = Workplace.make()
+	it.file("a.nm",
+		"import System
+		"pub func main = () {
+		"\tConsole.write_line(\"hi\")
+		"}\n")
+	it.file("b.nm",
+		"import System
+		"pub func main = () {
+		"\tConsole.write_line(\"ho\")
+		"}\n")
+	it.gives(ref t, "run", 0,
+		"Found 2 .nm files here. Specify which to use with --in:
+		"  a.nm
+		"  b.nm")
+	it.gives(ref t, "run --in b.nm", 0,
+		"ho
+		"Completed in TIME")
+	it.gives(ref t, "build --in a.nm", 0, "Built build/a in TIME")
+}
+
+pub func test_siblings = (ref Tester t) {
+	const it = Workplace.make()
+	it.file("main.nm",
+		"import System
+		"pub func main = () {
+		"\tConsole.write_line(word())
+		"}\n")
+	it.file("other.nm", "func word = (out string) => \"from the other\"\n")
+	it.file("x.test.nm",
+		"import System
+		"import System::Test
+		"
+		"pub func test_it = (ref Tester t) {
+		"\tt.expect(true, \"it holds\")
+		"}\n")
+	it.gives(ref t, "run --in main.nm", 0,
+		"from the other
+		"Completed in TIME")
+	it.gives(ref t, "test", 0,
+		"Found 1 test file(s)
+		" x.test.nm
+		" ✓ x.test.nm (1 tests) TIME
+		" Files  1 passed (1)
+		" Tests  1 passed (1)
+		"  Time  TIME")
+}
+
+pub func test_globals_end = (ref Tester t) {
+	const it = Workplace.make()
+	it.file("main.nm",
+		"import System
+		"mv struct D {
+		"\tmv string name
+		"\tfunc #destroy = (self) {
+		"\t\tConsole.write_line(\"end \\{self.name}\")
+		"\t}
+		"}
+		"var a = D(\"a\" + \"1\")
+		"var one = List<D>()
+		"var D? b = null
+		"var c = D(\"c\" + \"1\")
+		"pub func main = () {
+		"\tone.push(D(\"l\" + \"1\"))
+		"\tb = D(\"b\" + \"1\")
+		"\tConsole.write_line(\"main\")
+		"}\n")
+	it.gives(ref t, "run", 0,
+		"main
+		"end a1
+		"end l1
+		"end b1
+		"end c1
+		"Completed in TIME")
+}
+
+pub func test_unused_globals = (ref Tester t) {
+	const it = Workplace.make()
+	it.file("main.nm",
+		"import System
+		"func say = (string s, out int) {
+		"\tConsole.write_line(s)
+		"\treturn 1
+		"}
+		"var a = say(\"a\")
+		"const b = say(\"b\")
+		"var c = say(\"c\")
+		"pub func main = () {
+		"\tConsole.write_line(\"main \\{c}\")
+		"}\n")
+	it.gives(ref t, "run", 0,
+		"a
+		"b
+		"c
+		"main 1
+		"Completed in TIME")
+}

@@ -1,0 +1,17 @@
+import System
+import System::Test
+
+mv struct W { var int id mv string name }
+func program = () {
+	const o = Box<W>(W(0, "o" + "o"))
+	var h = WeakHandle<Box<W>>(o)
+	const first = h.get()
+	var d = Box<W>(W(1, "a" + "b"))
+	d = Box<W>(W(2, "c" + "d"))
+	if first != null { Console.write("\{first.name}\{d.name}") }
+}
+
+pub func test_q_weak_u5 = (ref Tester t) {
+	program()
+	t.expect_output("oocd")
+}

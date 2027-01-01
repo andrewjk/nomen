@@ -1,0 +1,19 @@
+import System
+import System::Test
+
+mv struct W { var int id mv string name }
+mv struct Outer { mv Box<W> w
+	#destroy = (self) { Console.write("outer ") } }
+mv struct Seer { var WeakHandle<Box<W>> h
+	#destroy = (self) { const l = self.h.get() Console.write(if l == null -> "none." else -> "some.") } }
+func program = () {
+	var c = Box<W>(W(1, "a" + "b"))
+	const s = Seer(WeakHandle<Box<W>>(c))
+	{ const d = Box<W>(W(1, "a" + "b")) const t = Seer(WeakHandle<Box<W>>(d)) }
+	c = Box<W>(W(2, "a" + "b"))
+}
+
+pub func test_q_weak_y2 = (ref Tester t) {
+	program()
+	t.expect_output("none.none.")
+}

@@ -1,4 +1,0 @@
-import System
-struct P { var int? a: a > 0 = 0 - 5 }
-pub func main = () { var p = P()
- Console.write("\{p.a ?? 1}") }

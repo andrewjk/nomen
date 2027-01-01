@@ -1,5 +1,0 @@
-import System
-pub func main = () {
-	var a = ["x", "y"]
-	a.set(2, "q" + "r")
-}

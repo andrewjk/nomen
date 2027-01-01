@@ -1,0 +1,22 @@
+import System
+import System::Test
+
+trait Holds<T> {
+	func get = (self, out T)
+	func put = (ref self, int i, mv T value)
+}
+mv struct A: Holds<int> { var int n
+	func get = (self, out int) => self.n
+	func put = (ref self, int i, mv int value) { self.n = value + i }
+}
+func f = (ref Holds<int> xs) { xs.put(4, 1) }
+func g = (Holds<int> xs, out int) => xs.get()
+func program = () { var a = A(0)
+	f(ref a)
+	Console.write("\{a.n} \{g(a)}")
+}
+
+pub func test_generic_trait = (ref Tester t) {
+	program()
+	t.expect_output("5 5")
+}

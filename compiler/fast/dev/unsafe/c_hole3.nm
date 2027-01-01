@@ -1,9 +1,0 @@
-import System
-struct P { var int a }
-func w = (ref P y: y.a > 5) { y.a = 0 }
-func r = (P y: y.a > 5, int[] xs: xs.length > 0, out int) => 100 / y.a
-pub func main = () {
- var x = P(6)
- w(ref x)
- Console.write("\{r(x, [1])}")
-}

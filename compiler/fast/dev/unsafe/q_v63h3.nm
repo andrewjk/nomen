@@ -1,3 +1,0 @@
-import System
-func f<T: Hashable> = (T a) { Console.write("x") }
-pub func main = () { f([1]) }

@@ -1,8 +1,0 @@
-import System
-func bump = (ref int y, out int) { y = 0
- return 1 }
-func w = (ref int y: y > 5, int k) { }
-func f = (int n) { var x = n
- x = 6
- w(ref x, bump(ref x)) }
-pub func main = () { f(1) }

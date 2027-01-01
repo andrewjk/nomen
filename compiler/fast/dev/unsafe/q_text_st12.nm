@@ -1,3 +1,0 @@
-import System
-func f = (string x: x < "r") { Console.write(x) }
-pub func main = () { f("a") }

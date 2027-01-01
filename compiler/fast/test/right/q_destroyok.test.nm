@@ -1,0 +1,18 @@
+import System
+import System::Test
+
+var drops = 0
+mv struct D { mv string name
+	func #destroy = (self) { drops += 1 } }
+var names = List<string>()
+func program = () { var ds = List<D>()
+	ds.push(D("a"))
+	names.push("a\{1}")
+	if names.length > 0 { view a = names.at(0)
+		ds.clear()
+		Console.write("\{a} \{drops}") } }
+
+pub func test_q_destroyok = (ref Tester t) {
+	program()
+	t.expect_output("a1 1")
+}

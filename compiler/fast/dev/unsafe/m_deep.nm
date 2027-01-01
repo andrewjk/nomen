@@ -1,9 +1,0 @@
-import System
-mv struct H { mv Box<int> b }
-mv struct G { mv H h }
-pub func main = () {
-	var g = G(H(Box(5)))
-	var x = mv g.h.b
-	var y = mv g.h.b
-	Console.write_line("\{x} \{y}")
-}

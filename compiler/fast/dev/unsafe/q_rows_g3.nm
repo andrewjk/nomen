@@ -1,3 +1,0 @@
-import System
-mv struct C { pub var string[][] a = [["x", "y"]] }
-pub func main = () { var c = C() const e = c.a.at(0) c.a.at(0) = [] Console.write("\{e.at(0)}") }

@@ -1,0 +1,23 @@
+import System
+import System::Test
+
+mv struct W { var int id mv string name }
+func program = () {
+	const o = Box<W>(W(1, "a" + "b"))
+	var h = WeakHandle<Box<W>>(o)
+	var i = 0
+	var last = ""
+	while i < 3; i += 1 {
+		const c = Box<W>(W(i, "a\{i}"))
+		const live = h.get()
+		h = WeakHandle<Box<W>>(c)
+		if i == 1 { continue }
+		if live != null { last = live.name.copy() } else { last = "none" }
+	}
+	Console.write(last)
+}
+
+pub func test_q_weak_v5 = (ref Tester t) {
+	program()
+	t.expect_output("none")
+}
