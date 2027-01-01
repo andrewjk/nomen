@@ -41,8 +41,8 @@ pub var cycle_memo = 0
 pub func init_build_aarch64_asm_cycle_dead_moves = () {
 	cycle_dead_moves_on = true
 	function_dead_moves_on = true
-	LABEL_LINE_RE = regex(220, "^([A-Za-z_.$][\\w.$]*|\\d+):$", "")
-	B_ALIAS_RE = regex(221, "^(eq|ne|lt|le|gt|ge|hs|lo|ls|hi|mi|pl)$", "")
+	LABEL_LINE_RE = regex(222, "^([A-Za-z_.$][\\w.$]*|\\d+):$", "")
+	B_ALIAS_RE = regex(223, "^(eq|ne|lt|le|gt|ge|hs|lo|ls|hi|mi|pl)$", "")
 	NUM_TARGET_RE = regex(26, "^(\\d+)([fb])$", "")
 	var brief1 = LentStrs(id = 0)
 	PURE_DEF_OPS = add_strs(
@@ -84,22 +84,22 @@ pub func init_build_aarch64_asm_cycle_dead_moves = () {
 			N_ldrsw,
 		)),
 	)
-	MOV_IMM_RE = regex(226, "^mov (x\\d+), #(\\d+)$", "")
-	CMP_REG_RE = regex(227, "^cmp (x\\d+), (x\\d+)$", "")
-	FRAME_ADD_RE = regex(228, "^add (x\\d+), x29, #(\\d+)$", "")
-	LDR_BASE_RE = regex(229, "^ldr (x\\d+), \\[(x\\d+)(?:, #(\\d+))?\\]$", "")
+	MOV_IMM_RE = regex(228, "^mov (x\\d+), #(\\d+)$", "")
+	CMP_REG_RE = regex(229, "^cmp (x\\d+), (x\\d+)$", "")
+	FRAME_ADD_RE = regex(230, "^add (x\\d+), x29, #(\\d+)$", "")
+	LDR_BASE_RE = regex(231, "^ldr (x\\d+), \\[(x\\d+)(?:, #(\\d+))?\\]$", "")
 	ALU_RE = regex(
-		230,
+		232,
 		"^(add|sub|lsl|lsr|asr|and|orr|eor|mul) (x\\d+), (x\\d+|xzr), (x\\d+|#\\d+)$",
 		"",
 	)
 	STAGING_REGS = dicts.of_keys(N_x0, N_x1, N_x2, N_x9, N_x10, N_x11)
-	LDR_PLAIN_RE = regex(231, "^ldr (x\\d+), (\\[[^\\]!]*\\])$", "")
-	ADD_RR_RE = regex(232, "^add (x\\d+), (x\\d+), (x\\d+)$", "")
-	MEM_BASE_RE = regex(233, "^(ldrb|strb|ldrh|strh|ldr|str) ([wx]\\d+), \\[(x\\d+)\\]$", "")
-	ADDSUB_RRR_RE = regex(234, "^(add|sub) (x\\d+), (x\\d+), (x\\d+)$", "")
-	MOV_REG_RE = regex(235, "^mov (x\\d+), (x\\d+)$", "")
-	JUMP_RE = regex(236, "^(?:b|b\\.\\w+|cbn?z|tbn?z)\\s(?:.*,)?\\s*([A-Za-z_.$][\\w.$]*)$", "")
+	LDR_PLAIN_RE = regex(233, "^ldr (x\\d+), (\\[[^\\]!]*\\])$", "")
+	ADD_RR_RE = regex(234, "^add (x\\d+), (x\\d+), (x\\d+)$", "")
+	MEM_BASE_RE = regex(235, "^(ldrb|strb|ldrh|strh|ldr|str) ([wx]\\d+), \\[(x\\d+)\\]$", "")
+	ADDSUB_RRR_RE = regex(236, "^(add|sub) (x\\d+), (x\\d+), (x\\d+)$", "")
+	MOV_REG_RE = regex(237, "^mov (x\\d+), (x\\d+)$", "")
+	JUMP_RE = regex(238, "^(?:b|b\\.\\w+|cbn?z|tbn?z)\\s(?:.*,)?\\s*([A-Za-z_.$][\\w.$]*)$", "")
 	split_cache_code = NO_STR.copy()
 	split_cache_lines = strs.new()
 	cycle_memo = new_chunk_memo()
@@ -144,13 +144,13 @@ pub func pure_def_dest = (int instr, out string) {
 			return NO_STR.copy()
 		}
 		if !regexes.test(
-			regex(215, "^x\\d+$", ""),
+			regex(217, "^x\\d+$", ""),
 			strs.text(parsed_mem_pool.at(d).name),
 		) || (parsed_mem_pool.at(d).name as int) == N_x29 || (parsed_mem_pool.at(d).name as int) == N_x30 {
 			return NO_STR.copy()
 		}
 		return (if regexes.test(
-			regex(222, "^d\\d+$", ""),
+			regex(224, "^d\\d+$", ""),
 			strs.text(parsed_mem_pool.at(s).name),
 		) -> strs.text(parsed_mem_pool.at(d).name).copy() else -> NO_STR.copy())
 	}
@@ -159,7 +159,7 @@ pub func pure_def_dest = (int instr, out string) {
 	}
 	const d2 = ints.at(asm_label_pool.at(instr).operands, 0)
 	if d2 == 0 || (parsed_mem_pool.at(d2).kind as int) != N_reg || !regexes.test(
-		regex(223, "^[xw]\\d+$", ""),
+		regex(225, "^[xw]\\d+$", ""),
 		strs.text(parsed_mem_pool.at(d2).name),
 	) {
 		return NO_STR.copy()
@@ -178,7 +178,7 @@ pub func pure_def_dest = (int instr, out string) {
 			// A general register only: `ldr d0`/`fmov` shapes never reach here,
 			// but an operand outside x/w/sp would be outside the model.
 			if (parsed_mem_pool.at(o).kind as int) == N_reg && !regexes.test(
-				regex(224, "^([xw]\\d+|sp|xzr|wzr)$", ""),
+				regex(226, "^([xw]\\d+|sp|xzr|wzr)$", ""),
 				strs.text(parsed_mem_pool.at(o).name),
 			) {
 				return NO_STR.copy()
@@ -198,18 +198,18 @@ pub func mov_dest = (int instr, out string) {
 			return NO_STR.copy()
 		}
 		if (parsed_mem_pool.at(k).kind as int) != N_imm && !((parsed_mem_pool.at(k).kind as int) == N_reg && regexes.test(
-			regex(215, "^x\\d+$", ""),
+			regex(217, "^x\\d+$", ""),
 			strs.text(parsed_mem_pool.at(k).name),
 		)) {
 			return NO_STR.copy()
 		}
 		if !regexes.test(
-			regex(215, "^x\\d+$", ""),
+			regex(217, "^x\\d+$", ""),
 			strs.text(parsed_mem_pool.at(d).name),
 		) || (parsed_mem_pool.at(d).name as int) == N_x29 || (parsed_mem_pool.at(d).name as int) == N_x30 {
 			return NO_STR.copy()
 		}
-		if !regexes.test(regex(225, "^(x\\d+|sp)$", ""), strs.text(parsed_mem_pool.at(s).name)) {
+		if !regexes.test(regex(227, "^(x\\d+|sp)$", ""), strs.text(parsed_mem_pool.at(s).name)) {
 			return NO_STR.copy()
 		}
 		return strs.text(parsed_mem_pool.at(d).name).copy()
@@ -223,7 +223,7 @@ pub func mov_dest = (int instr, out string) {
 		return NO_STR.copy()
 	}
 	if !regexes.test(
-		regex(215, "^x\\d+$", ""),
+		regex(217, "^x\\d+$", ""),
 		strs.text(parsed_mem_pool.at(d2).name),
 	) || (parsed_mem_pool.at(d2).name as int) == N_x29 || (parsed_mem_pool.at(d2).name as int) == N_x30 {
 		return NO_STR.copy()
@@ -232,7 +232,7 @@ pub func mov_dest = (int instr, out string) {
 		return strs.text(parsed_mem_pool.at(d2).name).copy()
 	}
 	if (parsed_mem_pool.at(s2).kind as int) != N_reg || !regexes.test(
-		regex(215, "^x\\d+$", ""),
+		regex(217, "^x\\d+$", ""),
 		strs.text(parsed_mem_pool.at(s2).name),
 	) {
 		return NO_STR.copy()
@@ -673,7 +673,7 @@ pub func closed_chunk_bounds = (int lines, mv out List<int>) {
 			while i4 < end2; i4 += 1 {
 				const target = regexes.exec(
 					JUMP_RE,
-					text_trim(regexes.replace(regex(237, "//.*", ""), strs.at(lines, i4), "")),
+					text_trim(regexes.replace(regex(239, "//.*", ""), strs.at(lines, i4), "")),
 				)
 				const lent_target = LentStrs(id = target)
 				const at_ = (if target != 0 -> home.number_id(strs.place_at(

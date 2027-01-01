@@ -18,7 +18,7 @@ import runtime
 pub var ADR_RE = 0
 
 pub func init_build_aarch64_asm_expand_adr = () {
-	ADR_RE = regex(370, "^(\\s*)adr (x[0-9]+), ([A-Za-z_][A-Za-z0-9_]*)\\s*$", "")
+	ADR_RE = regex(372, "^(\\s*)adr (x[0-9]+), ([A-Za-z_][A-Za-z0-9_]*)\\s*$", "")
 }
 
 pub func expand_far_adr_addresses = (string code_, out string) {

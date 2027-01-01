@@ -32,7 +32,7 @@ pub func init_built_in_types = () {
 			kind = N_bool,
 			signed_ = TRI_FALSE,
 			bytes = 1,
-			c_type = N_1463,
+			c_type = N_1465,
 		),
 		make_built_in_type_info_2(
 			name = N_int,
@@ -40,7 +40,7 @@ pub func init_built_in_types = () {
 			signed_ = TRI_TRUE,
 			bits = 64,
 			bytes = 8,
-			c_type = N_1481,
+			c_type = N_1483,
 		),
 		make_built_in_type_info_2(
 			name = N_uint,
@@ -48,7 +48,7 @@ pub func init_built_in_types = () {
 			signed_ = TRI_FALSE,
 			bits = 64,
 			bytes = 8,
-			c_type = N_1725,
+			c_type = N_1727,
 		),
 		make_built_in_type_info_2(
 			name = N_int8,
@@ -56,7 +56,7 @@ pub func init_built_in_types = () {
 			signed_ = TRI_TRUE,
 			bits = 8,
 			bytes = 1,
-			c_type = N_1462,
+			c_type = N_1464,
 		),
 		make_built_in_type_info_2(
 			name = N_uint8,
@@ -64,7 +64,7 @@ pub func init_built_in_types = () {
 			signed_ = TRI_FALSE,
 			bits = 8,
 			bytes = 1,
-			c_type = N_1463,
+			c_type = N_1465,
 		),
 		make_built_in_type_info_2(
 			name = N_int16,
@@ -80,7 +80,7 @@ pub func init_built_in_types = () {
 			signed_ = TRI_FALSE,
 			bits = 16,
 			bytes = 2,
-			c_type = N_1464,
+			c_type = N_1466,
 		),
 		make_built_in_type_info_2(
 			name = N_int32,
@@ -96,7 +96,7 @@ pub func init_built_in_types = () {
 			signed_ = TRI_FALSE,
 			bits = 32,
 			bytes = 4,
-			c_type = N_1465,
+			c_type = N_1467,
 		),
 		make_built_in_type_info_2(
 			name = N_int64,
@@ -104,7 +104,7 @@ pub func init_built_in_types = () {
 			signed_ = TRI_TRUE,
 			bits = 64,
 			bytes = 8,
-			c_type = N_1481,
+			c_type = N_1483,
 		),
 		make_built_in_type_info_2(
 			name = N_uint64,
@@ -112,7 +112,7 @@ pub func init_built_in_types = () {
 			signed_ = TRI_FALSE,
 			bits = 64,
 			bytes = 8,
-			c_type = N_1725,
+			c_type = N_1727,
 		),
 		make_built_in_type_info(
 			name = N_float,
@@ -140,7 +140,7 @@ pub func init_built_in_types = () {
 			kind = N_char,
 			signed_ = TRI_FALSE,
 			bytes = 1,
-			c_type = N_1463,
+			c_type = N_1465,
 		),
 		make_built_in_type_info_3(name = N_string, kind = N_string, signed_ = TRI_FALSE),
 		make_built_in_type_info_3(name = N_func, kind = N_func, signed_ = TRI_FALSE),

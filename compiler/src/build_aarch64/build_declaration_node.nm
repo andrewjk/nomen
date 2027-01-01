@@ -22,7 +22,7 @@ pub func init_build_aarch64_build_declaration_node = () {
 	decl_const_counter = 0
 	decl_join_counter = 0
 	folded_string_labels = dicts.new()
-	FLOAT_LITERAL_RE = regex(973, "^(\\+|-)?\\d+\\.\\d+([eE](\\+|-)?\\d+)?$", "")
+	FLOAT_LITERAL_RE = regex(975, "^(\\+|-)?\\d+\\.\\d+([eE](\\+|-)?\\d+)?$", "")
 }
 
 // A `mv` element transfers ownership into the array literal: the donor's
@@ -52,7 +52,7 @@ pub func mark_moved_array_element = (int value, int status, out bool) {
 pub func float_literal_bits = (string raw, out string) {
 	const text = regexes.replace(regex(33, "_", "g"), raw, "")
 	if !regexes.test(
-		regex(972, "^[+-]?(\\d+\\.\\d*|\\.\\d+|\\d+(\\.\\d*)?[eE][+-]?\\d+)$", ""),
+		regex(974, "^[+-]?(\\d+\\.\\d*|\\.\\d+|\\d+(\\.\\d*)?[eE][+-]?\\d+)$", ""),
 		text,
 	) {
 		return NO_STR.copy()
@@ -1671,19 +1671,24 @@ pub func build_declaration_node__build_aarch64_build_declaration_node = (
 	}
 	// An owning binding of an element read (`const s = a.at(0)` over `mv`
 	// structs, checker-stamped): the slot holds a bitwise image of the
-	// element, which the binding must not own — deep-copy it in place
-	// (`<T>_copy` reads each field before writing its result).
+	// element, which the binding must not own — replace it with a deep copy.
+	// The image moves aside first: `<T>_copy` may build its result in the
+	// destination while it still reads the source.
 	const offset = (if declaration_node_pool.at(node).copy_on_bind && !declaration_node_pool.at(node).is_ref_binding -> mixed.number(dicts.number_id(
 		status_pool.at(status).stack_offsets,
 		node_pool.at(node).name,
 	)) else -> mixed.flag(false))
 	if offset != 0 && !mixed.same(offset, mixed.flag(false)) {
-		emit_asm(status, "add x0, x29, #\{mixed.show(offset)}\n")
-		emit_asm(status, "mov x8, x0\n")
-		emit_asm(
-			status,
-			"bl \{mono_type_name(mixed.object(node_pool.at(node).type_, REC_TYPE))}_copy\n",
-		)
+		const name2 = mono_type_name(mixed.object(node_pool.at(node).type_, REC_TYPE))
+		const size = get_struct_size(strs.find_place(name2), status)
+		const image = allocate_stack_space(status, size, 8)
+		emit_asm(status, "add x0, x29, #\{image}\n")
+		emit_asm(status, "add x1, x29, #\{mixed.show(offset)}\n")
+		emit_asm(status, "mov x2, #\{size}\n")
+		emit_asm(status, "bl _memcpy\n")
+		emit_asm(status, "add x0, x29, #\{image}\n")
+		emit_asm(status, "add x8, x29, #\{mixed.show(offset)}\n")
+		emit_asm(status, "bl \{name2}_copy\n")
 	}
 }
 
@@ -2018,7 +2023,7 @@ pub func build_declaration__build_aarch64_build_declaration_node = (
 			)
 			const int temp_init = node_pool.at(temp_decl).value
 			const m = regexes.exec(
-				regex(194, "^_(\\d+)$", ""),
+				regex(196, "^_(\\d+)$", ""),
 				(if node_pool.at((node_pool.at(binding_value).access as int)).name != 0 -> strs.text(node_pool.at((node_pool.at(binding_value).access as int)).name).copy() else -> ""),
 			)
 			const lent_m = LentStrs(id = m)
@@ -2080,7 +2085,7 @@ pub func build_declaration__build_aarch64_build_declaration_node = (
 			temp_name2,
 		)).value
 		const m2 = regexes.exec(
-			regex(194, "^_(\\d+)$", ""),
+			regex(196, "^_(\\d+)$", ""),
 			(if node_pool.at((node_pool.at(access).access as int)).name != 0 -> strs.text(node_pool.at((node_pool.at(access).access as int)).name).copy() else -> ""),
 		)
 		const lent_m2 = LentStrs(id = m2)
@@ -6063,7 +6068,7 @@ pub func build_declaration__build_aarch64_build_declaration_node = (
 									node,
 									status,
 								)
-								if binding_struct != 0 && owns_strings_uniformly(binding_struct) && is_borrow_accessor_init && !pure_borrow_init {
+								if binding_struct != 0 && owns_strings_uniformly(binding_struct) && is_borrow_accessor_init && !declaration_node_pool.at(node).copy_on_bind && !pure_borrow_init {
 									if is_compiler_carrier {
 										put_node_borrow_accessor_carrier(node, true)
 									} else {
@@ -6309,7 +6314,7 @@ pub func build_declaration__build_aarch64_build_declaration_node = (
 					const int value_node = node_pool.at(node).value
 					const raw6 = get_raw_value__build_aarch64_build_declaration_node(value_node)
 					const is_literal_ = regexes.test(
-						regex(189, "^(\\+|-)?\\d+(\\.\\d+)?$", ""),
+						regex(191, "^(\\+|-)?\\d+(\\.\\d+)?$", ""),
 						raw6,
 					) || raw6.starts_with("\"") || raw6 == "true" || raw6 == "false"
 					// Inside a function body (incl. inlined bodies, which carry their
@@ -6427,12 +6432,12 @@ pub func build_declaration__build_aarch64_build_declaration_node = (
 								)
 								const decl_alloc = strs.text(decl_alloc_place).copy()
 								if has_name(decl_alloc_place) && (regexes.test(
-									regex(974, "^x2[3-8]$", ""),
+									regex(976, "^x2[3-8]$", ""),
 									decl_alloc,
-								) || regexes.test(regex(949, "^x1[2-5]$", ""), decl_alloc)) {
+								) || regexes.test(regex(951, "^x1[2-5]$", ""), decl_alloc)) {
 									var brief7 = LentDict(id = 0)
 									if regexes.test(
-										regex(974, "^x2[3-8]$", ""),
+										regex(976, "^x2[3-8]$", ""),
 										decl_alloc,
 									) || tree_is_call_free(node_pool.at(node).value, status, brief7.hold(dicts.new())) {
 										status_pool.edit(status).int_dest_hint = decl_alloc_place as int32
@@ -7568,7 +7573,7 @@ pub func emit_static_array_literal = (
 			return false
 		}
 		const word = (if raw == "true" -> "1" else -> (if raw == "false" -> "0" else -> raw.copy()))
-		if !regexes.test(regex(975, "^(-?[0-9]+|0x[0-9a-fA-F]+)$", ""), word) {
+		if !regexes.test(regex(977, "^(-?[0-9]+|0x[0-9a-fA-F]+)$", ""), word) {
 			return false
 		}
 		words.push(strs.place(word))

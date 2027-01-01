@@ -37,7 +37,7 @@ pub func init_format = () {
 			N_985,
 			N_984,
 			N_1057,
-			N_1169,
+			N_1171,
 			N_982,
 			N_995,
 			N_1056,
@@ -49,7 +49,7 @@ pub func init_format = () {
 			N_1027,
 			N_1023,
 			N_1024,
-			N_1311,
+			N_1313,
 		)),
 	)
 	OPENERS = dicts.of_keys(N_1099, N_1079, N_1101)
@@ -114,7 +114,7 @@ pub func render__format = (int lines, int options, out string) {
 		}
 		if (line_pool.at(line).kind as int) == N_verbatim {
 			out_.push(strs.place(regexes.replace(
-				regex(1057, "\\s+$", ""),
+				regex(1059, "\\s+$", ""),
 				line_pool.at(line).text,
 				"",
 			)))
@@ -605,7 +605,7 @@ pub func strip_parameter_field_sets = (string source, out string) {
 			// `func name = (` / `func #init<T> = (`, or a function value `func (`.
 			var open = i + 1
 			while open < (i + 24) && open < ints.length(tokens) && !regexes.test(
-				regex(1058, "^[({})]$", ""),
+				regex(1060, "^[({})]$", ""),
 				token_pool.at(ints.at(tokens, open)).value,
 			) {
 				open += 1
@@ -633,7 +633,7 @@ pub func strip_parameter_field_sets = (string source, out string) {
 					) {
 						var close = j + 1
 						while regexes.test(
-							regex(1059, "^(\\w+|,)$", ""),
+							regex(1061, "^(\\w+|,)$", ""),
 							(if keep_some(
 								ref kept,
 								token_pool.at(ints.at(tokens, close)).value,
@@ -649,7 +649,7 @@ pub func strip_parameter_field_sets = (string source, out string) {
 							const end = token_pool.at(ints.at(tokens, close)).i + 1
 							// (A comment in there is the author's to deal with.)
 							const plain_ = regexes.test(
-								regex(1060, "^[\\s\\w,{}]*$", ""),
+								regex(1062, "^[\\s\\w,{}]*$", ""),
 								text_slice(source, start, end),
 							)
 							if token_pool.at(ints.at(tokens, j - 1)).value != "self" && plain_ {

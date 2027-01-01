@@ -32,10 +32,10 @@ pub var SPARE_REGS__build_aarch64_asm_splice_regs = 0
 pub var DEF_OPS = 0
 
 pub func init_build_aarch64_asm_splice_regs = () {
-	PUSH_RE__build_aarch64_asm_splice_regs = regex(794, "^(str|stp) .*\\[sp, #-16\\]!$", "")
-	POP_RE__build_aarch64_asm_splice_regs = regex(795, "^(ldr|ldp) .*\\[sp\\], #16$", "")
+	PUSH_RE__build_aarch64_asm_splice_regs = regex(796, "^(str|stp) .*\\[sp, #-16\\]!$", "")
+	POP_RE__build_aarch64_asm_splice_regs = regex(797, "^(ldr|ldp) .*\\[sp\\], #16$", "")
 	SAVE_RE__build_aarch64_asm_splice_regs = regex(
-		796,
+		798,
 		"^str (x(?:19|2[0-2])), \\[sp, #-16\\]!$",
 		"",
 	)
@@ -78,13 +78,13 @@ pub func init_build_aarch64_asm_splice_regs = () {
 }
 
 pub func label_of__build_aarch64_asm_splice_regs = (string line, out string) {
-	const m = regexes.exec(regex(216, "^([\\w.$]+):$", ""), line)
+	const m = regexes.exec(regex(218, "^([\\w.$]+):$", ""), line)
 	const lent_m = LentStrs(id = m)
 	return (if m != 0 -> strs.at(m, 1).copy() else -> NO_STR.copy())
 }
 
 pub func branch_target__build_aarch64_asm_splice_regs = (string line, out string) {
-	const m = regexes.exec(regex(797, "^(?:b(?:\\.\\w+)?|cbn?z|tbn?z)\\s+(.*)$", ""), line)
+	const m = regexes.exec(regex(799, "^(?:b(?:\\.\\w+)?|cbn?z|tbn?z)\\s+(.*)$", ""), line)
 	const lent_m = LentStrs(id = m)
 	if m == 0 {
 		return NO_STR.copy()
@@ -160,7 +160,7 @@ pub func dead_spare__find_each = (int entry, int i, string r, out bool) {
 	var brief1 = LentStrs(id = 0)
 	const exclude = mask_from_names(brief1.hold(strs.with_place(strs.new(), strs.place(r))))
 	const lent_exclude = LentInts(id = exclude)
-	const reads_ = (if regexes.test(regex(798, "^x[345]$", ""), r) -> 0 else -> exclude)
+	const reads_ = (if regexes.test(regex(800, "^x[345]$", ""), r) -> 0 else -> exclude)
 	const live_in = compute_live_in(a_offset_rec_pool.at(entry).a, exclude, reads_)
 	const lent_live_in = LentInts(id = live_in)
 	var brief2 = LentInts(id = 0)
@@ -195,7 +195,7 @@ pub func rehome_function = (int lines, int start, int end, Dict jumps_to, out bo
 		var i = start
 		while i < end; i += 1 {
 			const list = regexes.match_all(
-				regex(308, "\\b[xw](\\d+)\\b", "g"),
+				regex(310, "\\b[xw](\\d+)\\b", "g"),
 				rehome_function__text(lines, i),
 			)
 			const lent_list = LentInts(id = list)
@@ -256,9 +256,9 @@ pub func rehome_function = (int lines, int start, int end, Dict jumps_to, out bo
 					// Calls clobber the spare registers; direct sp addressing would
 					// shift once the pair goes; a return leaves the region.
 					if regexes.test(
-						regex(799, "^(bl|blr|ret|br)\\b", ""),
+						regex(801, "^(bl|blr|ret|br)\\b", ""),
 						t,
-					) || regexes.test(regex(313, "\\bsp\\b", ""), t) {
+					) || regexes.test(regex(315, "\\bsp\\b", ""), t) {
 						ok = false
 					}
 
@@ -326,7 +326,7 @@ pub func rehome_function = (int lines, int start, int end, Dict jumps_to, out bo
 					if !regexes.test(rre, t2) {
 						continue
 					}
-					const m2 = regexes.exec(regex(800, "^(\\w+) ([xw]\\d+), (.*)$", ""), t2)
+					const m2 = regexes.exec(regex(802, "^(\\w+) ([xw]\\d+), (.*)$", ""), t2)
 					const lent_m2 = LentStrs(id = m2)
 					if m2 != 0 && dicts.has_id(
 						DEF_OPS,

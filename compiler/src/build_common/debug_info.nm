@@ -18,7 +18,7 @@ pub func new_debug_line_map = (string source, int entry_file = 0, out int) {
 	debug_line_map_pool.edit(built).entry_file = ((if has_name(entry_file) -> strs.place(path_resolve(brief1.hold(strs.with_place(
 		strs.new(),
 		entry_file,
-	)))) else -> N_1429)) as int32
+	)))) else -> N_1431)) as int32
 	{
 		var i = 0
 		while i < source.length; i += 1 {

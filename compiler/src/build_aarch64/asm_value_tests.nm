@@ -64,21 +64,21 @@ pub var dup_counter = NO_INT
 pub func init_build_aarch64_asm_value_tests = () {
 	value_tests_merge_on = true
 	loop_header_dup_on = true
-	LABEL_RE__build_aarch64_asm_value_tests = regex(260, "^([A-Za-z_.$][\\w.$]*):$", "")
-	B_RE__build_aarch64_asm_value_tests = regex(277, "^b ([A-Za-z_.$][\\w.$]*)$", "")
-	COND_B_RE__build_aarch64_asm_value_tests = regex(762, "^b\\.(\\w+) ([A-Za-z_.$][\\w.$]*)$", "")
+	LABEL_RE__build_aarch64_asm_value_tests = regex(262, "^([A-Za-z_.$][\\w.$]*):$", "")
+	B_RE__build_aarch64_asm_value_tests = regex(279, "^b ([A-Za-z_.$][\\w.$]*)$", "")
+	COND_B_RE__build_aarch64_asm_value_tests = regex(764, "^b\\.(\\w+) ([A-Za-z_.$][\\w.$]*)$", "")
 	CB_RE__build_aarch64_asm_value_tests = regex(
-		553,
+		555,
 		"^(cbz|cbnz) ([wx]\\d+), ([A-Za-z_.$][\\w.$]*)$",
 		"",
 	)
 	FLAG_READ_RE = regex(
-		850,
+		852,
 		"^(b\\.|csel|csinc|csinv|csneg|cset|csetm|cinc|cinv|cneg|adc|sbc|ccmp|ccmn|fcsel)",
 		"",
 	)
-	MOV_RR_RE__build_aarch64_asm_value_tests = regex(235, "^mov (x\\d+), (x\\d+)$", "")
-	DUP_BAD_RE = regex(854, "^(?:bl|blr|br|svc|tbz|tbnz|eret|brk|hlt)\\b|^\\.|^#", "")
+	MOV_RR_RE__build_aarch64_asm_value_tests = regex(237, "^mov (x\\d+), (x\\d+)$", "")
+	DUP_BAD_RE = regex(856, "^(?:bl|blr|br|svc|tbz|tbnz|eret|brk|hlt)\\b|^\\.|^#", "")
 	dup_counter = 0
 }
 
@@ -117,7 +117,7 @@ pub func label_uses = (int lines, out int) {
 			if t == "" || regexes.test(LABEL_RE__build_aarch64_asm_value_tests, t) {
 				continue
 			}
-			const list = regexes.match_all(regex(851, "([A-Za-z_.$][\\w.$]*)", "g"), t)
+			const list = regexes.match_all(regex(853, "([A-Za-z_.$][\\w.$]*)", "g"), t)
 			const lent_list = LentInts(id = list)
 			var i2 = 0
 			while i2 < ints.length(list); i2 += 1 {
@@ -230,15 +230,15 @@ pub func live_at__some_2 = (List<int> list, int live, out bool) {
 
 // `add xD, xA, #k` / `mov xD, xA` (k = 0) / `mov xD, #k`.
 pub func arm_value = (string t, int k, out int) {
-	var m = regexes.exec(regex(380, "^add (x\\d+), (x\\d+), #(\\d+)$", ""), t)
+	var m = regexes.exec(regex(382, "^add (x\\d+), (x\\d+), #(\\d+)$", ""), t)
 	if m != 0 && text_to_number(strs.at(m, 3)) == k && strs.place_at(m, 2) != strs.place_at(m, 1) {
 		return make_arm_dest_base(dest = strs.place_at(m, 1), base = strs.place_at(m, 2))
 	}
-	m = strs.renew(m, regexes.exec(regex(235, "^mov (x\\d+), (x\\d+)$", ""), t))
+	m = strs.renew(m, regexes.exec(regex(237, "^mov (x\\d+), (x\\d+)$", ""), t))
 	if m != 0 && k == 0 && strs.place_at(m, 2) != strs.place_at(m, 1) {
 		return make_arm_dest_base(dest = strs.place_at(m, 1), base = strs.place_at(m, 2))
 	}
-	m = strs.renew(m, regexes.exec(regex(226, "^mov (x\\d+), #(\\d+)$", ""), t))
+	m = strs.renew(m, regexes.exec(regex(228, "^mov (x\\d+), #(\\d+)$", ""), t))
 	if m != 0 && text_to_number(strs.at(m, 2)) == k {
 		return make_arm_dest_base(dest = strs.place_at(m, 1), base = 0)
 	}
@@ -271,7 +271,7 @@ pub func merge_value_tests_lines = (int input, out int) {
 				next_label = strs.at(cb, 3).copy()
 				p = i + 1
 			} else {
-				const cm = regexes.exec(regex(852, "^cmp (x\\d+), #0$", ""), t0)
+				const cm = regexes.exec(regex(854, "^cmp (x\\d+), #0$", ""), t0)
 				const lent_cm = LentStrs(id = cm)
 				if cm == 0 {
 					continue
@@ -381,7 +381,7 @@ pub func merge_value_tests_lines = (int input, out int) {
 
 				}
 				const cm2 = (if q3 < strs.length(lines) -> regexes.exec(
-					regex(853, "^cmp (x\\d+), #(\\d+)$", ""),
+					regex(855, "^cmp (x\\d+), #(\\d+)$", ""),
 					text_(lines, q3),
 				) else -> 0)
 				const lent_cm2 = LentStrs(id = cm2)
@@ -591,7 +591,7 @@ pub func duplicate_loop_headers_lines__map_each = (int input, Dict rename_, int 
 		const to = strs.text(rename_.value(entry)).copy()
 		t = regexes.replace(
 			regexes.compile(
-				"(^|[\\s,])\{regexes.replace(regex(656, "[.$]", "g"), from, "\\$&")}(?=:?$)",
+				"(^|[\\s,])\{regexes.replace(regex(658, "[.$]", "g"), from, "\\$&")}(?=:?$)",
 				"",
 			),
 			t,

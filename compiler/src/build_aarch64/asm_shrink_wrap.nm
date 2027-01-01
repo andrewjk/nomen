@@ -103,8 +103,8 @@ pub func init_build_aarch64_asm_shrink_wrap = () {
 		"^(?:add sp, sp, #\\d+|ldr \{CS}, \\[sp\\], #16|ldp \{CS}, \{CS}, \\[sp\\], #(?:16|32)|ldp x29, x30, \\[sp\\], #16)$",
 		"",
 	)
-	LABEL_RE__build_aarch64_asm_shrink_wrap = regex(260, "^([A-Za-z_.$][\\w.$]*):$", "")
-	NAME_RE__build_aarch64_asm_shrink_wrap = regex(285, "[A-Za-z_.$][\\w.$]*", "g")
+	LABEL_RE__build_aarch64_asm_shrink_wrap = regex(262, "^([A-Za-z_.$][\\w.$]*):$", "")
+	NAME_RE__build_aarch64_asm_shrink_wrap = regex(287, "[A-Za-z_.$][\\w.$]*", "g")
 	var brief1 = LentStrs(id = 0)
 	PURE_OPS = add_strs(
 		dicts.new(),
@@ -190,17 +190,17 @@ pub func init_build_aarch64_asm_shrink_wrap = () {
 		)),
 	)
 	MEM_OP_RE = regex(
-		756,
+		758,
 		"^(?:ldr|ldrb|ldrh|ldrsb|ldrsh|ldrsw|str|strb|strh) ([xw]\\d+|xzr|wzr), \\[([^\\]]+)\\]$",
 		"",
 	)
 	SPILL_RE__build_aarch64_asm_shrink_wrap = regex(
-		765,
+		767,
 		"^(?:str (x[0-8])|stp (x[0-8]), (x[0-8])), (\\[x29(?:, #\\d+)?\\])$",
 		"",
 	)
 	RELOAD_RE__build_aarch64_asm_shrink_wrap = regex(
-		766,
+		768,
 		"^(?:ldr (x\\d+)|ldp (x\\d+), (x\\d+)), (\\[x29(?:, #\\d+)?\\])$",
 		"",
 	)
@@ -224,7 +224,7 @@ pub func scratch_reg = (string tok, out bool) {
 	if tok == "xzr" || tok == "wzr" {
 		return true
 	}
-	const m = regexes.exec(regex(461, "^[xw](\\d+)$", ""), tok)
+	const m = regexes.exec(regex(463, "^[xw](\\d+)$", ""), tok)
 	const lent_m = LentStrs(id = m)
 	return m != 0 && text_to_number(strs.at(m, 1)) <= 17
 }
@@ -250,7 +250,7 @@ pub func pure_instruction = (string t, func(string, out bool) ok, out bool) {
 			",",
 		)))
 		if !regexes.test(
-			regex(215, "^x\\d+$", ""),
+			regex(217, "^x\\d+$", ""),
 			strs.text(parts_.at_or(0, 0)),
 		) || !ok(strs.text(parts_.at_or(0, 0)).copy()) {
 			return false
@@ -259,7 +259,7 @@ pub func pure_instruction = (string t, func(string, out bool) ok, out bool) {
 			return true
 		}
 		if parts_.length == 2 && regexes.test(
-			regex(757, "^#-?\\d+$", ""),
+			regex(759, "^#-?\\d+$", ""),
 			strs.text(parts_.at_or(1, 0)),
 		) {
 			return true
@@ -271,7 +271,7 @@ pub func pure_instruction = (string t, func(string, out bool) ok, out bool) {
 			return true
 		}
 		return parts_.length == 3 && regexes.test(
-			regex(758, "^(?:lsl|[su]xt[wx])(?: #\\d+)?$", ""),
+			regex(760, "^(?:lsl|[su]xt[wx])(?: #\\d+)?$", ""),
 			strs.text(parts_.at_or(2, 0)),
 		)
 	}
@@ -286,13 +286,13 @@ pub func pure_instruction = (string t, func(string, out bool) ok, out bool) {
 		if ok(tok) || dicts.has_id(CONDS, strs.find_place(tok)) {
 			continue
 		}
-		if regexes.test(regex(759, "^#-?(?:0x[0-9a-f]+|\\d+)$", "i"), tok) {
+		if regexes.test(regex(761, "^#-?(?:0x[0-9a-f]+|\\d+)$", "i"), tok) {
 			continue
 		}
-		if regexes.test(regex(760, "^(?:lsl|lsr|asr|ror) #\\d+$", ""), tok) {
+		if regexes.test(regex(762, "^(?:lsl|lsr|asr|ror) #\\d+$", ""), tok) {
 			continue
 		}
-		if regexes.test(regex(761, "^[su]xt[bhwx](?: #\\d+)?$", ""), tok) {
+		if regexes.test(regex(763, "^[su]xt[bhwx](?: #\\d+)?$", ""), tok) {
 			continue
 		}
 		return false
@@ -313,21 +313,21 @@ pub func pure_instruction__map = (List<int> list, mv out List<int>) {
 // The label a prefix branch targets, or null when `t` is no such branch.
 //  `cond` is false only for the unconditional `b`.
 pub func branch_of = (string t, func(string, out bool) ok, out int) {
-	var m = regexes.exec(regex(277, "^b ([A-Za-z_.$][\\w.$]*)$", ""), t)
+	var m = regexes.exec(regex(279, "^b ([A-Za-z_.$][\\w.$]*)$", ""), t)
 	if m != 0 {
 		return make_label_cond_rec_label_cond(label = strs.place_at(m, 1), cond = false)
 	}
-	m = strs.renew(m, regexes.exec(regex(762, "^b\\.(\\w+) ([A-Za-z_.$][\\w.$]*)$", ""), t))
+	m = strs.renew(m, regexes.exec(regex(764, "^b\\.(\\w+) ([A-Za-z_.$][\\w.$]*)$", ""), t))
 	if m != 0 && dicts.has_id(CONDS, strs.place_at(m, 1)) {
 		return make_label_cond_rec_label_cond(label = strs.place_at(m, 2), cond = true)
 	}
-	m = strs.renew(m, regexes.exec(regex(763, "^cbn?z ([xw]\\d+), ([A-Za-z_.$][\\w.$]*)$", ""), t))
+	m = strs.renew(m, regexes.exec(regex(765, "^cbn?z ([xw]\\d+), ([A-Za-z_.$][\\w.$]*)$", ""), t))
 	if m != 0 && ok(strs.at(m, 1).copy()) {
 		return make_label_cond_rec_label_cond(label = strs.place_at(m, 2), cond = true)
 	}
 	m = strs.renew(
 		m,
-		regexes.exec(regex(764, "^tbn?z ([xw]\\d+), #\\d+, ([A-Za-z_.$][\\w.$]*)$", ""), t),
+		regexes.exec(regex(766, "^tbn?z ([xw]\\d+), #\\d+, ([A-Za-z_.$][\\w.$]*)$", ""), t),
 	)
 	if m != 0 && ok(strs.at(m, 1).copy()) {
 		return make_label_cond_rec_label_cond(label = strs.place_at(m, 2), cond = true)
@@ -398,7 +398,7 @@ pub func header_labels = (int lines, int p, out int) {
 			if t.starts_with(".globl") {
 				continue
 			}
-			if regexes.test(regex(295, "^[\\w.$]+ = [\\w.$]+$", ""), t) {
+			if regexes.test(regex(297, "^[\\w.$]+ = [\\w.$]+$", ""), t) {
 				var brief1 = LentStrs(id = 0)
 				strs.push_place(labels, strs.place_at(brief1.hold(text_split(t, " ")), 0))
 				continue
@@ -445,7 +445,7 @@ pub func pure_return_path = (int lines, int at_, int index, int memo_, out bool)
 				i += 1
 				continue
 			}
-			const b = regexes.exec(regex(277, "^b ([A-Za-z_.$][\\w.$]*)$", ""), t)
+			const b = regexes.exec(regex(279, "^b ([A-Za-z_.$][\\w.$]*)$", ""), t)
 			const lent_b = LentStrs(id = b)
 			const to = (if b != 0 -> dicts.number_id(
 				program_index_pool.at(index).label_at,
@@ -547,12 +547,12 @@ pub func shrink_wrap_plan = (int lines, int p, int index, int memo_ = 0, out int
 			if !regexes.test(PROLOGUE_RE__build_aarch64_asm_shrink_wrap, t) {
 				return 0
 			}
-			const sub = regexes.exec(regex(307, "^sub sp, sp, #(\\d+)$", ""), t)
+			const sub = regexes.exec(regex(309, "^sub sp, sp, #(\\d+)$", ""), t)
 			const lent_sub = LentStrs(id = sub)
 			if sub != 0 && text_to_number(strs.at(sub, 1)) >= 4096 {
 				return 0
 			}
-			const park = regexes.exec(regex(235, "^mov (x\\d+), (x\\d+)$", ""), t)
+			const park = regexes.exec(regex(237, "^mov (x\\d+), (x\\d+)$", ""), t)
 			const lent_park = LentStrs(id = park)
 			if park != 0 {
 				// Parked after its save, once.
@@ -566,7 +566,7 @@ pub func shrink_wrap_plan = (int lines, int p, int index, int memo_ = 0, out int
 				))
 				continue
 			}
-			const list = regexes.match_all(regex(767, "\\b(x\\d+|d\\d+)\\b", "g"), t)
+			const list = regexes.match_all(regex(769, "\\b(x\\d+|d\\d+)\\b", "g"), t)
 			const lent_list = LentInts(id = list)
 			var i2 = 0
 			while i2 < ints.length(list); i2 += 1 {
@@ -701,7 +701,7 @@ pub func shrink_wrap_plan = (int lines, int p, int index, int memo_ = 0, out int
 			var i4 = p
 			while i4 < end; i4 += 1 {
 				const list2 = regexes.match_all(
-					regex(308, "\\b[xw](\\d+)\\b", "g"),
+					regex(310, "\\b[xw](\\d+)\\b", "g"),
 					code__build_aarch64_asm_shrink_wrap(strs.at(lines, i4)),
 				)
 				const lent_list2 = LentInts(id = list2)
@@ -818,7 +818,7 @@ pub func shrink_wrap_plan__every = (
 
 pub func shrink_wrap_plan__ok = (int parked, string tok, out bool) {
 	return scratch_reg(tok) || (regexes.test(
-		regex(223, "^[xw]\\d+$", ""),
+		regex(225, "^[xw]\\d+$", ""),
 		tok,
 	) && dicts.has_id(parked, strs.find_place("x\{text_slice(tok, 1)}")))
 }
@@ -1037,7 +1037,7 @@ pub func shrink_wrap_lines = (int input, out int) {
 					ref kept,
 					strs.at(
 						brief1.hold(regexes.match(
-							regex(272, "^\\s*", ""),
+							regex(274, "^\\s*", ""),
 							strs.at(input, e).copy(),
 						)),
 						0,

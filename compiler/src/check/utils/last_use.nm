@@ -1194,7 +1194,7 @@ pub func classify_return = (
 	return make_classify_hit_site_struct_copy(
 		site = make_last_use_site(
 			func_ = func_label,
-			target = N_3022,
+			target = N_3024,
 			source = source,
 			desc = strs.place("return \{source}.copy()"),
 		),

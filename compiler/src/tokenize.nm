@@ -15,7 +15,7 @@ pub func init_tokenize = () {
 		N_985,
 		N_984,
 		N_1057,
-		N_1169,
+		N_1171,
 		N_982,
 		N_995,
 		N_1056,
@@ -23,11 +23,11 @@ pub func init_tokenize = () {
 		N_1132,
 		N_1133,
 		N_877,
-		N_1170,
+		N_1172,
 		N_1109,
 		N_1110,
 	)
-	LONG_COMPOUND_SYMBOLS = strs.of_places(N_1171, N_1172)
+	LONG_COMPOUND_SYMBOLS = strs.of_places(N_1173, N_1174)
 }
 
 pub func tokenize = (string input, bool preserve_source = false, int block_comments = 0, out int) {

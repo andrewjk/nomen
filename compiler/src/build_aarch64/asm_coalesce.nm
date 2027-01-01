@@ -49,10 +49,10 @@ pub func is_cond_branch_op = (string op, out bool) {
 }
 
 pub func sibling_reg = (string name, out string) {
-	if regexes.test(regex(356, "^w\\d+$", ""), name) {
+	if regexes.test(regex(358, "^w\\d+$", ""), name) {
 		return "x\{text_slice(name, 1)}"
 	}
-	if regexes.test(regex(215, "^x\\d+$", ""), name) {
+	if regexes.test(regex(217, "^x\\d+$", ""), name) {
 		return "w\{text_slice(name, 1)}"
 	}
 	return NO_STR.copy()
@@ -60,9 +60,9 @@ pub func sibling_reg = (string name, out string) {
 
 pub func is_xfam = (string name, out bool) {
 	return regexes.test(
-		regex(215, "^x\\d+$", ""),
+		regex(217, "^x\\d+$", ""),
 		name,
-	) || regexes.test(regex(356, "^w\\d+$", ""), name)
+	) || regexes.test(regex(358, "^w\\d+$", ""), name)
 }
 
 pub func mov_copy_operands = (int instr, out int) {
@@ -542,7 +542,7 @@ pub func coalesce_copies_lines = (int input, out int) {
 			var brief1 = LentStrs(id = 0)
 			const indent_ = (if keep_some(
 				ref kept,
-				strs.at(brief1.hold(regexes.match(regex(272, "^\\s*", ""), text)), 0),
+				strs.at(brief1.hold(regexes.match(regex(274, "^\\s*", ""), text)), 0),
 			) -> kept.copy() else -> "")
 			// Round-trip guard: the structured form does not model every
 			// textual feature (shifted ALU operands like `add x0, x1, x2,
@@ -568,7 +568,7 @@ pub func coalesce_copies_lines = (int input, out int) {
 						// it says nothing about the upper half.)
 						const x_copy = copies.get_id(strs.find_place("x\{text_slice(strs.text(reg_read_pool.at(r2).reg), 1)}"))
 						if x_copy != 0 && regexes.test(
-							regex(215, "^x\\d+$", ""),
+							regex(217, "^x\\d+$", ""),
 							strs.text(copy_entry_pool.at(x_copy).src),
 						) {
 							copy_ = x_copy
@@ -682,7 +682,7 @@ pub func coalesce_copies_lines = (int input, out int) {
 				continue
 			}
 			const t3 = text_trim(text_i)
-			const m = regexes.exec(regex(260, "^([A-Za-z_.$][\\w.$]*):$", ""), t3)
+			const m = regexes.exec(regex(262, "^([A-Za-z_.$][\\w.$]*):$", ""), t3)
 			const lent_m = LentStrs(id = m)
 			if m != 0 && !label_pos.has_id(strs.place_at(m, 1)) {
 				label_pos.set_id(strs.place_at(m, 1), i6)
@@ -725,7 +725,7 @@ pub func coalesce_copies_lines = (int input, out int) {
 			if !has_text(trimmed2) || trimmed2.starts_with("//") {
 				continue
 			}
-			const label_m2 = regexes.exec(regex(260, "^([A-Za-z_.$][\\w.$]*):$", ""), trimmed2)
+			const label_m2 = regexes.exec(regex(262, "^([A-Za-z_.$][\\w.$]*):$", ""), trimmed2)
 			const lent_label_m2 = LentStrs(id = label_m2)
 			if label_m2 != 0 || trimmed2.starts_with(".") || is_alias_line(trimmed2) {
 				// A label is a join: its block's exposed reads (plus every
@@ -849,7 +849,7 @@ pub func coalesce_copies_lines = (int input, out int) {
 				// still needs the copy — it lives in the set under its w name.
 				const t_sib = (if t4 != 0 -> sibling_reg(strs.text(dst_src_rec_pool.at(t4).dst)) else -> NO_STR.copy())
 				if t4 != 0 && has_text(t_sib) && regexes.test(
-					regex(215, "^x\\d+$", ""),
+					regex(217, "^x\\d+$", ""),
 					strs.text(dst_src_rec_pool.at(t4).dst),
 				) && !live.has_id(dst_src_rec_pool.at(t4).dst) && !tainted.has_id(dst_src_rec_pool.at(t4).dst) && !live.has_id(strs.find_place(t_sib)) && !tainted.has_id(strs.find_place(t_sib)) {
 					list_set(ref out_, i7, 0, 0)
@@ -970,7 +970,7 @@ pub func coalesce_copies_lines__exposed_from = (
 			if is_alias_line(t) || (t.starts_with(".") && !t.ends_with(":")) {
 				continue
 			}
-			const lm = regexes.exec(regex(260, "^([A-Za-z_.$][\\w.$]*):$", ""), t)
+			const lm = regexes.exec(regex(262, "^([A-Za-z_.$][\\w.$]*):$", ""), t)
 			const lent_lm = LentStrs(id = lm)
 			if lm != 0 {
 				// Fell into a label: its block continues execution — look

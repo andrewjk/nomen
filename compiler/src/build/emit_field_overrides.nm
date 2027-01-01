@@ -242,7 +242,7 @@ pub func hoist_field_overrides = (
 			const int v_place = node_pool.at((node_pool.at(override).value as int)).value_text
 			const v = strs.text(v_place).copy()
 			const is_literal_ = v_place == N_true || v_place == N_false || v_place == N_null || (v.starts_with("\"") && v.ends_with("\"")) || (v.starts_with("'") && v.ends_with("'")) || regexes.test(
-				regex(181, "^(\\+|-)?\\d[\\d_]*(\\.\\d+)?([eE](\\+|-)?\\d+)?$", ""),
+				regex(183, "^(\\+|-)?\\d[\\d_]*(\\.\\d+)?([eE](\\+|-)?\\d+)?$", ""),
 				v,
 			)
 			if is_literal_ {

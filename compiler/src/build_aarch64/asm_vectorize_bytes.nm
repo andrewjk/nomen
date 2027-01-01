@@ -48,8 +48,8 @@ pub var NAME_RE__build_aarch64_asm_vectorize_bytes = 0
 
 pub func init_build_aarch64_asm_vectorize_bytes = () {
 	vectorize_bytes_on = true
-	LABEL_RE__build_aarch64_asm_vectorize_bytes = regex(260, "^([A-Za-z_.$][\\w.$]*):$", "")
-	X_RE__build_aarch64_asm_vectorize_bytes = regex(927, "^x(?:\\d+|zr)$", "")
+	LABEL_RE__build_aarch64_asm_vectorize_bytes = regex(262, "^([A-Za-z_.$][\\w.$]*):$", "")
+	X_RE__build_aarch64_asm_vectorize_bytes = regex(929, "^x(?:\\d+|zr)$", "")
 	ARRANGED = dicts.of_pairs(8, N_16b, 16, N_8h, 32, N_4s)
 	CONDITIONS = dicts.of_pairs(
 		N_eq,
@@ -73,7 +73,7 @@ pub func init_build_aarch64_asm_vectorize_bytes = () {
 		N_lo,
 		new_tuple_sb(N_ge, true),
 	)
-	NAME_RE__build_aarch64_asm_vectorize_bytes = regex(932, "\\b([vqd])(\\d{3,})\\b", "g")
+	NAME_RE__build_aarch64_asm_vectorize_bytes = regex(934, "\\b([vqd])(\\d{3,})\\b", "g")
 }
 
 pub func vectorize_bytes_enabled = (out bool) {
@@ -302,7 +302,7 @@ pub func byte_body_choose = (int this, string cond, int a, int b, out int) {
 	}
 	// The unsigned conditions agree with the signed ones above zero.
 	if regexes.test(
-		regex(928, "^(?:hi|ls|hs|lo)$", ""),
+		regex(930, "^(?:hi|ls|hs|lo)$", ""),
 		cond,
 	) && (node2_pool.at(l).low < 0 || node2_pool.at(r).low < 0) {
 		refuse__build_aarch64_asm_vectorize_bytes()
@@ -575,7 +575,7 @@ pub func byte_body_sum = (int this, int a, int b, int sign, out int) {
 
 pub func byte_body_run = (int this, string line) {
 	const load = regexes.exec(
-		regex(929, "^ldrb w(\\d+), \\[(x\\d+)(?:, (x\\d+|#-?\\d+))?\\]$", ""),
+		regex(931, "^ldrb w(\\d+), \\[(x\\d+)(?:, (x\\d+|#-?\\d+))?\\]$", ""),
 		line,
 	)
 	const lent_load = LentStrs(id = load)
@@ -663,7 +663,7 @@ pub func byte_body_run = (int this, string line) {
 	if failing() {
 		return
 	}
-	if !regexes.test(regex(215, "^x\\d+$", ""), strs.text(o.at_or(0, 0))) {
+	if !regexes.test(regex(217, "^x\\d+$", ""), strs.text(o.at_or(0, 0))) {
 		refuse__build_aarch64_asm_vectorize_bytes()
 		if failing() {
 			return
@@ -731,7 +731,7 @@ pub func byte_body_result = (int this, string op, List<int> o, out int) {
 			ref kept,
 			strs.at(
 				brief1.hold(regexes.exec(
-					regex(930, "^lsl #(\\d)$", ""),
+					regex(932, "^lsl #(\\d)$", ""),
 					strs.text(o.at_or(3, 0)).copy(),
 				)),
 				1,
@@ -799,7 +799,7 @@ pub func byte_body_result = (int this, string op, List<int> o, out int) {
 			ref kept2,
 			strs.at(
 				brief2.hold(regexes.exec(
-					regex(910, "^#(\\d+)$", ""),
+					regex(912, "^#(\\d+)$", ""),
 					strs.text(o.at_or(2, 0)).copy(),
 				)),
 				1,
@@ -842,7 +842,7 @@ pub func byte_body_result = (int this, string op, List<int> o, out int) {
 			ref kept3,
 			strs.at(
 				brief3.hold(regexes.exec(
-					regex(910, "^#(\\d+)$", ""),
+					regex(912, "^#(\\d+)$", ""),
 					strs.text(o.at_or(2, 0)).copy(),
 				)),
 				1,
@@ -1121,7 +1121,7 @@ pub func byte_emitter_make = (int this, int n, int width, out int) {
 	const args = byte_emitter_make__map_3(node2_pool.at(n).args, this, width)
 	const regs3 = byte_emitter_take(this, count_)
 	const bits = (if regexes.test(
-		regex(931, "^(?:and|bic)$", ""),
+		regex(933, "^(?:and|bic)$", ""),
 		strs.text(node2_pool.at(n).op),
 	) -> "16b" else -> kind.copy())
 	const op = (if (node2_pool.at(n).op as int) == N_shr || (node2_pool.at(n).op as int) == N_cmgt || (node2_pool.at(n).op as int) == N_cmge -> strs.at(
@@ -1409,13 +1409,13 @@ pub func writes_of__build_aarch64_asm_vectorize_bytes = (int t, int loop_, out i
 			if (bump(
 				ref count_,
 				1,
-			) + 1) > MAX_BODY__build_aarch64_asm_vectorize_bytes || regexes.test(regex(933, "^(?:b|b\\.\\w+|cbn?z|tbn?z|st\\w+|ret|bl|blr|br) ", ""), strs.at(t, i)) {
+			) + 1) > MAX_BODY__build_aarch64_asm_vectorize_bytes || regexes.test(regex(935, "^(?:b|b\\.\\w+|cbn?z|tbn?z|st\\w+|ret|bl|blr|br) ", ""), strs.at(t, i)) {
 				return 0
 			}
 			if !loads {
 				loads = strs.at(t, i).starts_with("ldrb ")
 			}
-			const m = regexes.exec(regex(934, "^(\\S+) [xw](\\d+)\\b", ""), strs.at(t, i).copy())
+			const m = regexes.exec(regex(936, "^(\\S+) [xw](\\d+)\\b", ""), strs.at(t, i).copy())
 			const lent_m = LentStrs(id = m)
 			if m == 0 {
 				return 0
@@ -1444,7 +1444,7 @@ pub func rewrite_loop__build_aarch64_asm_vectorize_bytes = (int lines, int loop_
 	var i = 0
 	while i < body_lines.length; i += 1 {
 		const l = strs.text(body_lines.at_or(i, 0)).copy()
-		const step_ = regexes.exec(regex(935, "^add x\\d+, (x\\d+), #1$", ""), l)
+		const step_ = regexes.exec(regex(937, "^add x\\d+, (x\\d+), #1$", ""), l)
 		const lent_step_ = LentStrs(id = step_)
 		if step_ == 0 || !dicts.has_id(written, strs.place_at(step_, 1)) {
 			continue

@@ -46,13 +46,13 @@ pub func init_build_aarch64_asm_late_dce = () {
 		)),
 	)
 	PAIR_LOAD_RE__build_aarch64_asm_late_dce = regex(
-		575,
+		577,
 		"^(\\s*)ldp (x\\d+), (x\\d+), \\[(x\\d+|sp)(?:, #(\\d+))?\\]\\s*(?://.*)?$",
 		"",
 	)
-	FRAME_LINES = dicts.of_keys(strs.place(STP_FRAME__build_aarch64_asm_late_dce), N_1579, N_1534)
-	SLOT_RE = regex(576, "^(ldr|str) (x\\d+|xzr), \\[x29(?:, #(\\d+))?\\]$", "")
-	X29_MEM_RE = regex(320, "\\[x29(?:, #(-?\\d+))?\\]", "")
+	FRAME_LINES = dicts.of_keys(strs.place(STP_FRAME__build_aarch64_asm_late_dce), N_1581, N_1536)
+	SLOT_RE = regex(578, "^(ldr|str) (x\\d+|xzr), \\[x29(?:, #(\\d+))?\\]$", "")
+	X29_MEM_RE = regex(322, "\\[x29(?:, #(-?\\d+))?\\]", "")
 }
 
 pub func late_dce_enabled = (out bool) {
@@ -84,7 +84,7 @@ pub func dead_def = (int instr, int live, out bool) {
 	if strs.length(defs_) != 1 {
 		return false
 	}
-	const m = regexes.exec(regex(461, "^[xw](\\d+)$", ""), strs.at(defs_, 0).copy())
+	const m = regexes.exec(regex(463, "^[xw](\\d+)$", ""), strs.at(defs_, 0).copy())
 	const lent_m = LentStrs(id = m)
 	return m != 0 && text_to_number(strs.at(m, 1)) <= 17 && !xw_live(live, "x\{strs.at(m, 1)}")
 }
@@ -396,16 +396,16 @@ pub func take_dead_slots = (int input, int start, int end, ref Dict drop) {
 			if t.contains("\n") {
 				return
 			}
-			if regexes.test(regex(577, "\\b(?:add|sub|mov|orr) x\\d+, (?:x29|sp)\\b", ""), t) {
+			if regexes.test(regex(579, "\\b(?:add|sub|mov|orr) x\\d+, (?:x29|sp)\\b", ""), t) {
 				return
 			}
 			if regexes.test(
-				regex(578, "\\[sp(?:, #\\d+)?\\](?!!)", ""),
+				regex(580, "\\[sp(?:, #\\d+)?\\](?!!)", ""),
 				t,
-			) && !regexes.test(regex(579, "\\[sp\\], #", ""), t) {
+			) && !regexes.test(regex(581, "\\[sp\\], #", ""), t) {
 				return
 			}
-			if !regexes.test(regex(580, "\\b(?:x29|w29|fp)\\b", ""), t) {
+			if !regexes.test(regex(582, "\\b(?:x29|w29|fp)\\b", ""), t) {
 				continue
 			}
 			const m = regexes.exec(SLOT_RE, t)
@@ -435,7 +435,7 @@ pub func take_dead_slots = (int input, int start, int end, ref Dict drop) {
 				if strs.place_at(
 					m,
 					1,
-				) == N_ldr && !regexes.test(regex(581, "^x(?:\\d|1[0-7])$", ""), strs.at(m, 2)) {
+				) == N_ldr && !regexes.test(regex(583, "^x(?:\\d|1[0-7])$", ""), strs.at(m, 2)) {
 					ints.push(loads_stores_rec_pool.at(slot).loads, -1)
 				}
 				continue

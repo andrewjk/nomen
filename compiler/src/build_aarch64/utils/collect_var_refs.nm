@@ -134,7 +134,7 @@ pub func collect_var_refs = (int node, mv out Dict) {
 
 pub func collect_var_refs__is_identifier = (string val, out bool) {
 	return !(!has_text(val)) && !regexes.test(
-		regex(189, "^(\\+|-)?\\d+(\\.\\d+)?$", ""),
+		regex(191, "^(\\+|-)?\\d+(\\.\\d+)?$", ""),
 		val,
 	) && !val.starts_with("\"") && !val.starts_with("'") && val != "true" && val != "false" && val != "null" && val != "self" && val != "as"
 }

@@ -13,7 +13,7 @@ pub func find_file_markers = (string source, out int) {
 		const nl = source.index_of_from("\n", i)
 		const end = (if nl == (-1) -> source.length else -> nl)
 		const match_ = regexes.match(
-			regex(1063, "^// file://(.+)$", ""),
+			regex(1065, "^// file://(.+)$", ""),
 			text_slice(source, i, end),
 		)
 		const lent_match_ = LentStrs(id = match_)
@@ -47,7 +47,7 @@ pub func display_path = (string abs_path, out string) {
 pub func token_width = (string line_text, int start, out int) {
 	var width = 0
 	while (start + width) < line_text.length && regexes.test(
-		regex(1064, "\\w", ""),
+		regex(1066, "\\w", ""),
 		text_at(line_text, start + width),
 	) {
 		width += 1
@@ -204,7 +204,7 @@ pub func render_messages = (string source, int messages, string severity, out st
 		const gutter = " ".repeat("\{file_line}".length)
 		const col = number_max(1, compile_error_pool.at(message).column)
 		const display_line = regexes.replace(
-			regex(207, "\\t", "g"),
+			regex(209, "\\t", "g"),
 			line_text,
 			" ".repeat(TAB_WIDTH),
 		)

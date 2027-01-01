@@ -54,14 +54,14 @@ pub var LIMIT = NO_INT
 
 pub func init_build_aarch64_asm_linear_sums = () {
 	linear_sums_on = true
-	LABEL_RE__build_aarch64_asm_linear_sums = regex(260, "^([A-Za-z_.$][\\w.$]*):$", "")
-	X_RE = regex(596, "^x(?:[0-9]|1[0-7]|19|2[0-8])$", "")
+	LABEL_RE__build_aarch64_asm_linear_sums = regex(262, "^([A-Za-z_.$][\\w.$]*):$", "")
+	X_RE = regex(598, "^x(?:[0-9]|1[0-7]|19|2[0-8])$", "")
 	REFUSED_RE = regex(
-		597,
+		599,
 		"^(?:movk|bfi|bfxil|bfc|svc|adds|subs|ldadd\\w*|swp\\w*|cas\\w*|ld\\w*xr\\w*) |\\]!|\\], #|\\], x",
 		"",
 	)
-	COMPARE_RE__build_aarch64_asm_linear_sums = regex(598, "^(?:cmp|cmn|tst|fcmp) ", "")
+	COMPARE_RE__build_aarch64_asm_linear_sums = regex(600, "^(?:cmp|cmn|tst|fcmp) ", "")
 	LIMIT = bit_power(2, 40)
 }
 
@@ -177,7 +177,7 @@ pub func shifted_ = (string reg, int k, out string) {
 pub func sum_of = (string line, int read, out int) {
 	const m = regexes.exec(
 		regex(
-			599,
+			601,
 			"^(mov|add|sub|lsl) (x\\d+), (x\\d+|xzr|#-?\\d+)(?:, (x\\d+|xzr|#\\d+)(?:, lsl #(\\d+))?)?$",
 			"",
 		),
@@ -447,7 +447,7 @@ pub func writer_make = (int this, string to, int sum) {
 	var i = 0
 	while i < strs.length(list2); i += 1 {
 		const l = strs.at(list2, i).copy()
-		strs.push(writer_pool.at(this).out_, regexes.replace(regex(600, "%$", ""), l, "\{name}%"))
+		strs.push(writer_pool.at(this).out_, regexes.replace(regex(602, "%$", ""), l, "\{name}%"))
 	}
 	writer_pool.edit(this).cost += writer_make__filter(
 		mixed.strings(any_lines(found_)),
@@ -622,7 +622,7 @@ pub func rewrite_loop__build_aarch64_asm_linear_sums = (int lines, int loop_, ou
 	var i = 0
 	while i < strs.length(t); i += 1 {
 		const l = strs.at(t, i).copy()
-		if regexes.test(regex(601, "^[bct]", ""), l) {
+		if regexes.test(regex(603, "^[bct]", ""), l) {
 			targets.add_id(strs.place(text_slice(l, l.last_index_of(" ") + 1)))
 		}
 	}
@@ -644,7 +644,7 @@ pub func rewrite_loop__build_aarch64_asm_linear_sums = (int lines, int loop_, ou
 				continue
 			}
 			if regexes.test(
-				regex(602, "^(?:b|b\\.\\w+|cbn?z|tbn?z|ret) ", ""),
+				regex(604, "^(?:b|b\\.\\w+|cbn?z|tbn?z|ret) ", ""),
 				strs.at(t, i2),
 			) || regexes.test(REFUSED_RE, strs.at(t, i2)) {
 				return 0
@@ -667,7 +667,7 @@ pub func rewrite_loop__build_aarch64_asm_linear_sums = (int lines, int loop_, ou
 		var i4 = 0
 		while i4 < strs.length(list); i4 += 1 {
 			const d = strs.at(list, i4).copy()
-			const x = regexes.replace(regex(603, "^w(?=\\d)", ""), d, "x")
+			const x = regexes.replace(regex(605, "^w(?=\\d)", ""), d, "x")
 			if code_at(x, 0) != 120 || x == "xzr" {
 				continue
 			}
@@ -805,7 +805,7 @@ pub func rewrite_loop__build_aarch64_asm_linear_sums = (int lines, int loop_, ou
 			var i8 = 0
 			while i8 < strs.length(list2); i8 += 1 {
 				const d2 = strs.at(list2, i8).copy()
-				const x2 = regexes.replace(regex(603, "^w(?=\\d)", ""), d2, "x")
+				const x2 = regexes.replace(regex(605, "^w(?=\\d)", ""), d2, "x")
 				if !regexes.test(X_RE, x2) {
 					continue
 				}
@@ -896,7 +896,7 @@ pub func rewrite_loop__build_aarch64_asm_linear_sums = (int lines, int loop_, ou
 			out_,
 			rewrite_loop__build_aarch64_asm_linear_sums__replace(
 				l3,
-				regex(604, "%\\d+%", ""),
+				regex(606, "%\\d+%", ""),
 				regs,
 			),
 		)
@@ -959,7 +959,7 @@ pub func rewrite_loop__build_aarch64_asm_linear_sums__map = (int list, mv out Li
 	var i = 0
 	while i < strs.length(list); i += 1 {
 		const r = strs.at(list, i).copy()
-		made.push(strs.place(regexes.replace(regex(603, "^w(?=\\d)", ""), r, "x")))
+		made.push(strs.place(regexes.replace(regex(605, "^w(?=\\d)", ""), r, "x")))
 	}
 	return mv made
 }
@@ -973,7 +973,7 @@ pub func rewrite_loop__build_aarch64_asm_linear_sums__filter_2 = (
 	while i < list.length; i += 1 {
 		const r_place = list.at_or(i, 0)
 		const r = strs.text(r_place).copy()
-		if regexes.test(regex(215, "^x\\d+$", ""), r) && r_place != N_x29 {
+		if regexes.test(regex(217, "^x\\d+$", ""), r) && r_place != N_x29 {
 			made.push(list.at_or(i, 0))
 		}
 	}
@@ -1142,7 +1142,7 @@ pub func has_work__build_aarch64_asm_linear_sums = (int t, int loop_, out bool) 
 	{
 		var i = range_pool.at(loop_).head + 1
 		while i < range_pool.at(loop_).back; i += 1 {
-			if regexes.test(regex(605, "^(?:add|sub|lsl) x", ""), strs.at(t, i)) {
+			if regexes.test(regex(607, "^(?:add|sub|lsl) x", ""), strs.at(t, i)) {
 				n += 1
 			}
 

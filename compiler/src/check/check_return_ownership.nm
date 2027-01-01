@@ -360,7 +360,7 @@ pub func missing_ref_out_warning = (int func_, out int) {
 		title = strs.place("Declare `ref out \{shown_}`"),
 		changes_signature = true,
 		insert_offset = function_node_pool.at(func_).out_start,
-		insert_text = N_3002,
+		insert_text = N_3004,
 	) else -> 0)
 	return make_message_start_quick_fix_rec(
 		message = "'\{strs.text(node_pool.at(func_).name)}' returns a borrowed element as a copy --> declare 'ref out \{shown_}' to lend it instead",

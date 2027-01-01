@@ -207,7 +207,7 @@ pub func enforce_spawn_arg_region = (
 	int arg_type,
 	int status,
 	bool is_ref_borrow = false,
-	int task_label = N_2892
+	int task_label = N_2894
 ) {
 	if (if status_pool.at(status).nursery_depth != NO_INT -> status_pool.at(status).nursery_depth else -> 0) == 0 {
 		return

@@ -6,10 +6,13 @@ import cli
 import nodes
 import runtime
 
+// Longer than any array, and far below where an `int` wraps.
+pub var FAR = NO_INT
 // The comparison that holds when the keyed one fails.
 pub var OPPOSITE = 0
 
 pub func init_flow_bounds = () {
+	FAR = number_power(2, 50)
 	OPPOSITE = dicts.of_pairs(N_986, N_989, N_987, N_988, N_988, N_987, N_989, N_986, N_991, N_990)
 }
 
@@ -560,7 +563,7 @@ pub func record_sum_bound__add_to = (int expr_, int arr, out int) {
 
 // Apply extracted bounds to the status's values.
 // Call this when entering an if/while body where the condition establishes bounds.
-pub func apply_bounds = (int condition, int status, bool is_loop = false) {
+pub func apply_bounds = (int condition, int status, bool is_loop = false, bool is_moved_ = false) {
 	// Handle && conditions (e.g. j >= 0 && j < list.length)
 	if (node_pool.at(condition).node_type as int) == N_op {
 		const op = condition
@@ -641,32 +644,54 @@ pub func apply_bounds = (int condition, int status, bool is_loop = false) {
 			return
 		}
 	}
+	// `r.pos == 3`: both inequalities hold.
+	if (node_pool.at(condition).node_type as int) == N_op && (operation_node_pool.at(condition).op as int) == N_990 {
+		const start = node_pool.at(condition).start
+		const int left_value = node_pool.at(condition).left_value
+		const int right_value = node_pool.at(condition).right_value
+		const int type_ = node_pool.at(condition).type_
+		const parts_ = (if int_literal(right_value) != NO_INT -> new_tuple_hh(
+			left_value,
+			right_value,
+		) else -> new_tuple_hh(right_value, left_value))
+		const int path = tuple_hh_pool.at(parts_).f0
+		const int number = tuple_hh_pool.at(parts_).f1
+		if (node_pool.at(path).node_type as int) == N_access && int_literal(number) != NO_INT {
+			const list = tuple_ss_as_array(new_tuple_ss(N_987, N_989))
+			var i = 0
+			while i < list.length; i += 1 {
+				const op2 = list.at_or(i, 0)
+				apply_bounds(new_operation_node(start, op2, path, number, type_), status, is_loop)
+			}
+			return
+		}
+	}
 	// Equality of two non-literal sides (`a.length == b.length`): both
 	// inequalities hold, so a bound on one side carries to the other
 	// (`i < a.length` gives `i < b.length`).
 	if (node_pool.at(condition).node_type as int) == N_op {
 		const eq2 = condition
 		if (operation_node_pool.at(eq2).op as int) == N_990 && !apply_bounds__is_int_lit(node_pool.at(eq2).left_value) && !apply_bounds__is_int_lit(node_pool.at(eq2).right_value) {
-			const int type_ = node_pool.at(eq2).type_
+			const int type_2 = node_pool.at(eq2).type_
 			// Each inequality is recorded from both sides: a bound is kept on
 			// the left operand's own entry, so `a.length == n` must also say
 			// `n <= a.length` for `i < n` to chain into `i < a.length`.
-			const list = list_of(
+			const list2 = list_of(
 				ints.list(node_pool.at(eq2).left_value, node_pool.at(eq2).right_value),
 				ints.list(node_pool.at(eq2).right_value, node_pool.at(eq2).left_value),
 			)
-			var i = 0
-			while i < list.length; i += 1 {
-				const parts_ = list.at_or(i, 0)
-				const l = ints.at(parts_, 0)
-				const r = ints.at(parts_, 1)
+			var i2 = 0
+			while i2 < list2.length; i2 += 1 {
+				const parts_2 = list2.at_or(i2, 0)
+				const l = ints.at(parts_2, 0)
+				const r = ints.at(parts_2, 1)
 				apply_bounds(
-					new_operation_node(node_pool.at(eq2).start, N_987, l, r, type_),
+					new_operation_node(node_pool.at(eq2).start, N_987, l, r, type_2),
 					status,
 					is_loop,
 				)
 				apply_bounds(
-					new_operation_node(node_pool.at(eq2).start, N_989, l, r, type_),
+					new_operation_node(node_pool.at(eq2).start, N_989, l, r, type_2),
 					status,
 					is_loop,
 				)
@@ -682,9 +707,9 @@ pub func apply_bounds = (int condition, int status, bool is_loop = false) {
 							new_value_node(
 								node_pool.at(eq2).start,
 								"\{decimal_text(floor)}",
-								type_,
+								type_2,
 							),
-							type_,
+							type_2,
 						),
 						status,
 						is_loop,
@@ -704,18 +729,18 @@ pub func apply_bounds = (int condition, int status, bool is_loop = false) {
 		const nz = condition
 		if (operation_node_pool.at(nz).op as int) == N_991 {
 			tighten_unequal(nz, status)
-			var path = NO_STR.copy()
+			var path2 = NO_STR.copy()
 			switch {
 				case apply_bounds__is_zero_lit(node_pool.at(nz).left_value) {
-					path = apply_bounds__as_path(status, node_pool.at(nz).right_value)
+					path2 = apply_bounds__as_path(status, node_pool.at(nz).right_value)
 				}
 				case apply_bounds__is_zero_lit(node_pool.at(nz).right_value) {
-					path = apply_bounds__as_path(status, node_pool.at(nz).left_value)
+					path2 = apply_bounds__as_path(status, node_pool.at(nz).left_value)
 				}
 			}
-			if has_text(path) {
+			if has_text(path2) {
 				var brief1 = LentStrs(id = 0)
-				const base = strs.place_at(brief1.hold(text_split(path, ".")), 0)
+				const base = strs.place_at(brief1.hold(text_split(path2, ".")), 0)
 				const decl2 = apply_bounds__find_last_2(status_pool.at(status).values, base)
 				if decl2 != 0 {
 					if stack_value_pool.at(decl2).nonzero_exprs == 0 {
@@ -723,11 +748,11 @@ pub func apply_bounds = (int condition, int status, bool is_loop = false) {
 					}
 					if !strs.includes_place(
 						stack_value_pool.at(decl2).nonzero_exprs,
-						strs.find_place(path),
+						strs.find_place(path2),
 					) {
-						strs.push_place(stack_value_pool.at(decl2).nonzero_exprs, strs.place(path))
+						strs.push_place(stack_value_pool.at(decl2).nonzero_exprs, strs.place(path2))
 					}
-					raise_floor_past_zero(path, decl2, node_pool.at(condition).start, status)
+					raise_floor_past_zero(path2, decl2, node_pool.at(condition).start, status)
 					return
 				}
 			}
@@ -766,9 +791,16 @@ pub func apply_bounds = (int condition, int status, bool is_loop = false) {
 			}
 		}
 	}
+	// (Once: `a.length < b.length - 1` can be moved back again.)
+	const shifted = (if is_moved_ -> 0 else -> without_path_offset(condition, status))
+	if shifted != 0 {
+		apply_bounds(shifted, status, is_loop, true)
+	}
 	const bound = extract_bound(condition, status)
 	if bound == 0 {
-		apply_shifted_bound(condition, status, is_loop)
+		if shifted == 0 {
+			apply_shifted_bound(condition, status, is_loop)
+		}
 		return
 	}
 	// A bound against a const defined as `x ± k` holds against its definition
@@ -2041,6 +2073,92 @@ pub func variable_floor = (int node, int status, out int) {
 	)).range_lower
 }
 
+// Whether adding `offset` to a field, or taking it away, can't wrap, by what the field's
+// own struct compares it with: `pos: pos >= 0 && pos <= xs.length`.
+pub func is_far_from_limits = (int field, int offset, int status, out bool) {
+	const path = expr_to_string(field, status)
+	const type_ = (if has_text(path) -> (node_pool.at(field_at_path(
+		path,
+		status,
+	)).type_ as int) else -> 0)
+	if type_ == 0 || type_is_array(type_) == TRI_TRUE || type_pool.at(type_).is_nullable || (if has_name(type_pool.at(type_).name) -> strs.text(type_pool.at(type_).name).copy() else -> "int") != "int" {
+		return false
+	}
+	return number_at_most(
+		number_size(offset),
+		MAX_STEP,
+	) && is_far_from_limits__is_within(field, type_, status, N_987, FAR) && is_far_from_limits__is_within(field, type_, status, N_989, (0 - FAR))
+}
+
+pub func is_far_from_limits__is_within = (
+	int field,
+	int type_,
+	int status,
+	int op,
+	int n,
+	out bool
+) {
+	return proves_linearly(
+		new_operation_node(0, op, field, new_value_node(0, "\{decimal_text(n)}"), type_),
+		status,
+	)
+}
+
+// `r.pos < xs.length - 1` for `r.pos + 1 < xs.length`, if neither can wrap.
+pub func without_path_offset = (int condition, int status, out int) {
+	if (node_pool.at(condition).node_type as int) != N_op {
+		return 0
+	}
+	const start = node_pool.at(condition).start
+	const int type_ = node_pool.at(condition).type_
+	var op = strs.text(operation_node_pool.at(condition).op).copy()
+	var int left = node_pool.at(condition).left_value
+	var int right = node_pool.at(condition).right_value
+	if op != "<" && op != "<=" && op != ">" && op != ">=" {
+		return 0
+	}
+	// `xs.length > r.pos + 1`
+	if (node_pool.at(left).node_type as int) != N_op {
+		const parts_ = new_tuple_shh(strs.place(flip_comparison(strs.find_place(op))), right, left)
+		op = strs.text(tuple_shh_pool.at(parts_).f0).copy()
+		left = (tuple_shh_pool.at(parts_).f1 as int)
+		right = (tuple_shh_pool.at(parts_).f2 as int)
+	}
+	if (node_pool.at(left).node_type as int) != N_op {
+		return 0
+	}
+	const sum = left
+	const offset = int_literal(node_pool.at(sum).right_value)
+	if ((operation_node_pool.at(sum).op as int) != N_840 && (operation_node_pool.at(sum).op as int) != N_841) || offset == NO_INT {
+		return 0
+	}
+	if (node_pool.at((node_pool.at(sum).left_value as int)).node_type as int) != N_access {
+		return 0
+	}
+	const limit = expr_to_string(right, status)
+	if !has_text(limit) || !regexes.test(
+		regex(174, "^(-?\\d+|[A-Za-z_][\\w.]*( [+-] \\d+)?)$", ""),
+		limit,
+	) {
+		return 0
+	}
+	const moved = parse_bound(shift_offset_expr(
+		limit,
+		(if (operation_node_pool.at(sum).op as int) == N_840 -> (0 - offset) else -> offset),
+	))
+	// (The new one is checked by `extract_bound`.)
+	if moved == 0 || !offset_stays_in_range(right, status) {
+		return 0
+	}
+	if !offset_stays_in_range(
+		left,
+		status,
+	) && !is_far_from_limits(node_pool.at(sum).left_value, offset, status) {
+		return 0
+	}
+	return new_operation_node(start, strs.place(op), node_pool.at(sum).left_value, moved, type_)
+}
+
 pub func apply_shifted_bound = (int condition, int status, bool is_loop = false) {
 	if (node_pool.at(condition).node_type as int) != N_op {
 		return
@@ -2192,8 +2310,13 @@ pub func apply_shifted_bound__push = (int shifted, int arr, out int) {
 // `j < n - d` in place after `d` changed. Entries whose OWN name matches
 // are skipped (their facts die by entry shadowing on the reassignment
 // itself).
-pub func invalidate_token_facts = (string token, int status, bool lower_only = false) {
-	const re = regexes.compile("\\b\{regexes.replace(regex(174, "[.]", "g"), token, "\\.")}\\b", "")
+pub func invalidate_token_facts = (
+	string token,
+	int status,
+	bool lower_only = false,
+	int shrinks_by = 0
+) {
+	const re = regexes.compile("\\b\{regexes.replace(regex(175, "[.]", "g"), token, "\\.")}\\b", "")
 	const int list = status_pool.at(status).values
 	var i = 0
 	while i < ints.length(list); i += 1 {
@@ -2201,6 +2324,12 @@ pub func invalidate_token_facts = (string token, int status, bool lower_only = f
 		if token == strs.text(stack_value_pool.at(v).name) {
 			continue
 		}
+		const moved = invalidate_token_facts__move_upper(
+			shrinks_by,
+			token,
+			stack_value_pool.at(v).upper_bound_exprs,
+			stack_value_pool.at(v).upper_bound_inclusive_exprs,
+		)
 		stack_value_pool.edit(v).upper_bound_exprs = invalidate_token_facts__upper(
 			lower_only,
 			re,
@@ -2231,6 +2360,24 @@ pub func invalidate_token_facts = (string token, int status, bool lower_only = f
 		) {
 			stack_value_pool.edit(v).lower_bound_expr = 0
 		}
+		const int list2 = strict_inclusive_rec_pool.at(moved).strict
+		var i2 = 0
+		while i2 < strs.length(list2); i2 += 1 {
+			const e = strs.place_at(list2, i2)
+			stack_value_pool.edit(v).upper_bound_exprs = push_new(
+				stack_value_pool.at(v).upper_bound_exprs,
+				e,
+			) as int32
+		}
+		const int list3 = strict_inclusive_rec_pool.at(moved).inclusive
+		var i3 = 0
+		while i3 < strs.length(list3); i3 += 1 {
+			const e2 = strs.place_at(list3, i3)
+			stack_value_pool.edit(v).upper_bound_inclusive_exprs = push_new(
+				stack_value_pool.at(v).upper_bound_inclusive_exprs,
+				e2,
+			) as int32
+		}
 		// `const n = xs.length` or `const len = m + 1` no longer stands for a
 		// path or a definition whose variable has changed.
 		if !token.contains(".") {
@@ -2248,10 +2395,16 @@ pub func invalidate_token_facts = (string token, int status, bool lower_only = f
 			}
 		}
 		if stack_value_pool.at(v).path_bounds != 0 {
-			const int list2 = stack_value_pool.at(v).path_bounds
-			var entry = dicts.next(list2, -1)
-			while entry >= 0; entry = dicts.next(list2, entry) {
-				const pb = dicts.value(list2, entry)
+			const int list4 = stack_value_pool.at(v).path_bounds
+			var entry = dicts.next(list4, -1)
+			while entry >= 0; entry = dicts.next(list4, entry) {
+				const pb = dicts.value(list4, entry)
+				const moved2 = invalidate_token_facts__move_upper(
+					shrinks_by,
+					token,
+					path_bounds_pool.at(pb).upper,
+					path_bounds_pool.at(pb).upper_inclusive,
+				)
 				path_bounds_pool.edit(pb).upper = invalidate_token_facts__upper(
 					lower_only,
 					re,
@@ -2262,6 +2415,24 @@ pub func invalidate_token_facts = (string token, int status, bool lower_only = f
 					re,
 					path_bounds_pool.at(pb).upper_inclusive,
 				) as int32
+				const int list5 = strict_inclusive_rec_pool.at(moved2).strict
+				var i4 = 0
+				while i4 < strs.length(list5); i4 += 1 {
+					const e3 = strs.place_at(list5, i4)
+					path_bounds_pool.edit(pb).upper = push_new(
+						path_bounds_pool.at(pb).upper,
+						e3,
+					) as int32
+				}
+				const int list6 = strict_inclusive_rec_pool.at(moved2).inclusive
+				var i5 = 0
+				while i5 < strs.length(list6); i5 += 1 {
+					const e4 = strs.place_at(list6, i5)
+					path_bounds_pool.edit(pb).upper_inclusive = push_new(
+						path_bounds_pool.at(pb).upper_inclusive,
+						e4,
+					) as int32
+				}
 				path_bounds_pool.edit(pb).lower = invalidate_token_facts__scrub(
 					re,
 					path_bounds_pool.at(pb).lower,
@@ -2273,6 +2444,19 @@ pub func invalidate_token_facts = (string token, int status, bool lower_only = f
 			}
 		}
 	}
+}
+
+pub func invalidate_token_facts__move_upper = (
+	int shrinks_by,
+	string token,
+	int strict = 0,
+	int inclusive = 0,
+	out int
+) {
+	return (if number_below(
+		0,
+		shrinks_by,
+	) -> move_upper_bounds(token, shrinks_by, strict, inclusive) else -> 0)
 }
 
 pub func invalidate_token_facts__filter = (int list, int re, out int) {
@@ -2297,6 +2481,50 @@ pub func invalidate_token_facts__scrub = (int re, int arr = 0, out int) {
 
 pub func invalidate_token_facts__upper = (bool lower_only, int re, int arr = 0, out int) {
 	return (if lower_only -> arr else -> invalidate_token_facts__scrub(re, arr))
+}
+
+// What upper bounds by `token` become once it has shrunk by at most `by`: `i < n - 1`
+// gives `i < n`, and `i < n` gives `i <= n`. A bound above `token` itself is dropped,
+// since adding to it could wrap.
+pub func move_upper_bounds = (string token, int by, int strict = 0, int inclusive = 0, out int) {
+	const moved = make_strict_inclusive_rec_strict_inclusive(
+		strict = strs.brief(strs.new()),
+		inclusive = strs.brief(strs.new()),
+	)
+	var i = 0
+	while i < strs.length(strict); i += 1 {
+		const expr_ = strs.at(strict, i).copy()
+		const n = move_upper_bounds__offset(token, by, expr_)
+		switch {
+			case n != NO_INT && number_at_most(n, 0) {
+				strs.push(strict_inclusive_rec_pool.at(moved).strict, shift_offset_expr(token, n))
+			}
+			case n == 1 {
+				strs.push_place(strict_inclusive_rec_pool.at(moved).inclusive, strs.place(token))
+			}
+		}
+	}
+	var i2 = 0
+	while i2 < strs.length(inclusive); i2 += 1 {
+		const expr_2 = strs.at(inclusive, i2).copy()
+		const n2 = move_upper_bounds__offset(token, by, expr_2)
+		if n2 != NO_INT && number_at_most(n2, 0) {
+			strs.push(strict_inclusive_rec_pool.at(moved).inclusive, shift_offset_expr(token, n2))
+		}
+	}
+	return moved
+}
+
+pub func move_upper_bounds__offset = (string token, int by, string expr_, out int) {
+	if expr_ == token {
+		return by
+	}
+	const parts_ = regexes.exec(regex(176, "^(\\S+) - (\\d+)$", ""), expr_)
+	const lent_parts_ = LentStrs(id = parts_)
+	return (if token == strs.text(strs.place_at(
+		parts_,
+		1,
+	)) -> number_difference(by, text_to_decimal(strs.at(parts_, 2))) else -> NO_INT)
 }
 
 // Clear flow-sensitive bounds on a variable (call on reassignment).
@@ -2680,7 +2908,7 @@ pub func mentions__flow_bounds = (string expr_, int name, out bool) {
 	return mentions__flow_bounds__some(
 		(if keep(
 			ref kept,
-			strs.brief(regexes.match(regex(175, "[A-Za-z_][\\w.]*", "g"), expr_)),
+			strs.brief(regexes.match(regex(177, "[A-Za-z_][\\w.]*", "g"), expr_)),
 		) != 0 -> kept else -> brief1.hold(strs.new())),
 		name,
 	)
@@ -3965,7 +4193,7 @@ pub func mirror_onto_path = (string name, int rel, string path, int status) {
 	if !regexes.test(
 		regex(98, "^[A-Za-z_]\\w*$", ""),
 		name,
-	) || !regexes.test(regex(176, "^[A-Za-z_]\\w*(\\.\\w+)+$", ""), path) {
+	) || !regexes.test(regex(178, "^[A-Za-z_]\\w*(\\.\\w+)+$", ""), path) {
 		return
 	}
 	const root = compare_float__find_last_2(status_pool.at(status).values, path)
@@ -4236,8 +4464,8 @@ pub func shift_lower_bounds = (int arr, int k, out int) {
 // - The field's own lower bounds shift by k (symbolic ones die on a
 //   shrink); its upper bounds die, since a floor never caps growth.
 // - Other values' facts against the field: lower bounds (`n >= xs.length`)
-//   die, since the field may grow; upper bounds (`i < xs.length`) die only
-//   on a possible shrink.
+//   die, since the field may grow; upper bounds (`i < xs.length - 1`) move
+//   by a declared shrink (`i < xs.length`), and die on an unknown one.
 // - Snapshot aliases (`var n = xs.length`) stop standing for the field
 //   (their own facts about the old value stay).
 //
@@ -4293,7 +4521,12 @@ pub func change_field = (string path, string field, int k, int status, int set_t
 		)
 		stack_value_pool.edit(decl).path_bounds = map as int32
 	}
-	invalidate_token_facts(len_path, status, k != NO_INT && number_at_most(0, k))
+	invalidate_token_facts(
+		len_path,
+		status,
+		k != NO_INT && number_at_most(0, k),
+		(if k != NO_INT -> number_difference(0, k) else -> 0),
+	)
 	// `!= 0` survives growth only from above zero: -1 may grow to 0.
 	if !(k != NO_INT && number_at_most(0, k) && is_never_negative(len_path, status)) {
 		stack_value_pool.edit(decl).nonzero_exprs = ((if stack_value_pool.at(decl).nonzero_exprs != 0 -> strs.from_places(change_field__filter(
@@ -4609,7 +4842,7 @@ pub func field_paths_under = (string path, int status, mv out Dict) {
 		dict_plus(Dict(), strs.place("\{path}.length")),
 		strs.place("\{path}.count"),
 	)
-	const escaped = regexes.replace(regex(174, "[.]", "g"), path, "\\.")
+	const escaped = regexes.replace(regex(175, "[.]", "g"), path, "\\.")
 	const re = regexes.compile("\\b\{escaped}(?:\\.\\w+)+", "g")
 	const int list = status_pool.at(status).values
 	var i = 0
@@ -4945,7 +5178,7 @@ pub func range_in_constraint__visit = (ref bool is_nonzero_, int range, string p
 		return
 	}
 	const is = (if op_place == N_990 -> op.copy() else -> (if regexes.test(
-		regex(177, "^[<>]=?$", ""),
+		regex(179, "^[<>]=?$", ""),
 		op,
 	) && flipped -> flip_comparison(op_place) else -> op.copy()))
 	if is == "!=" && n == 0 {

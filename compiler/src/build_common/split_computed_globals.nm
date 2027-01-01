@@ -548,7 +548,7 @@ pub func in_order_of_use__filter = (List<int> list, List<int> moved, mv out List
 
 pub func is_literal__build_common_split_computed_globals = (int value, out bool) {
 	return (node_pool.at(value).node_type as int) == N_value && regexes.test(
-		regex(1038, "^(?:[\"'+\\-\\d]|(?:true|false|null)$)", ""),
+		regex(1040, "^(?:[\"'+\\-\\d]|(?:true|false|null)$)", ""),
 		strs.text(node_pool.at(value).value_text),
 	)
 }

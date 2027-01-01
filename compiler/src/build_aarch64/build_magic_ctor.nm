@@ -250,7 +250,7 @@ pub func build_magic_ctor_node__build_aarch64_build_magic_ctor = (int node, int 
 						node_pool.at(call).resolved_function,
 						ints.at(callee_non_self_params, i),
 					)
-					arg_classes.push((if callee_mv_string -> N_1488 else -> N_string))
+					arg_classes.push((if callee_mv_string -> N_1490 else -> N_string))
 					arg_c_types.push(N_nomen_string)
 					struct_mono_names.push(1)
 					struct_owns.push((if false -> 1 else -> 0))
@@ -269,7 +269,7 @@ pub func build_magic_ctor_node__build_aarch64_build_magic_ctor = (int node, int 
 					// Whatever it holds, an array rides as its address.
 					const is_lent = region_borrowed.has_id(i) && (type_pool.at(t).storage_kind as int) == N_stack_array
 					arg_classes.push((if is_lent -> N_ref else -> N_plain))
-					arg_c_types.push(N_1482)
+					arg_c_types.push(N_1484)
 					struct_mono_names.push(1)
 					struct_owns.push((if false -> 1 else -> 0))
 					struct_string_fieldss.push(strs.new())
@@ -289,7 +289,7 @@ pub func build_magic_ctor_node__build_aarch64_build_magic_ctor = (int node, int 
 				}
 				case is_struct {
 					const borrow = region_borrowed.has_id(i)
-					arg_classes.push((if borrow -> N_1723 else -> N_1724))
+					arg_classes.push((if borrow -> N_1725 else -> N_1726))
 					arg_c_types.push(strs.place("struct \{mono_name} *"))
 					is_value_struct_arg_.push((if true -> 1 else -> 0))
 					struct_mono_names.push(strs.place(mono_name))
@@ -311,7 +311,7 @@ pub func build_magic_ctor_node__build_aarch64_build_magic_ctor = (int node, int 
 				}
 				case region_borrowed.has_id(i) {
 					arg_classes.push(N_ref)
-					arg_c_types.push(N_1482)
+					arg_c_types.push(N_1484)
 					struct_mono_names.push(1)
 					struct_owns.push((if false -> 1 else -> 0))
 					struct_string_fieldss.push(strs.new())
@@ -323,7 +323,7 @@ pub func build_magic_ctor_node__build_aarch64_build_magic_ctor = (int node, int 
 					// this backend's calls), so the helper and the trampoline carry
 					// the bits: a C `double` would read and pass d0 instead.
 					const ct = c_type(mono_name)
-					arg_c_types.push((if ct == "double" || ct == "float" -> N_1725 else -> strs.place(ct)))
+					arg_c_types.push((if ct == "double" || ct == "float" -> N_1727 else -> strs.place(ct)))
 					struct_mono_names.push(1)
 					struct_owns.push((if false -> 1 else -> 0))
 					struct_string_fieldss.push(strs.new())
@@ -447,7 +447,7 @@ pub func build_magic_ctor_node__build_aarch64_build_magic_ctor = (int node, int 
 					case arg_classes.at_or(i5, 0) == N_string {
 						c += "\tfree(a->arg\{i5}.ptr);\n"
 					}
-					case arg_classes.at_or(i5, 0) == N_1724 {
+					case arg_classes.at_or(i5, 0) == N_1726 {
 						// A struct-copy whose struct OWNS heap data: the mono destroy
 						// may not exist (auto destroys are emitted on demand — e.g.
 						// List_int_destroy is generated only when something asked for
@@ -539,7 +539,7 @@ pub func build_magic_ctor_node__build_aarch64_build_magic_ctor = (int node, int 
 					// The env owns a deep copy of each string arg (Phase 3d).
 					c += "\ta->arg\{i8} = nomen_str_dup(arg\{i8});\n"
 				}
-				case N_1724 {
+				case N_1726 {
 					{
 						// The env owns a malloc'd copy of the struct's bytes with its
 						// top-level string fields deep-copied (the transfer shape for
@@ -649,7 +649,7 @@ pub func build_magic_ctor_node__build_aarch64_build_magic_ctor = (int node, int 
 			total_arg_slots += (if arg_classes.at_or(
 				i10,
 				0,
-			) == N_string || arg_classes.at_or(i10, 0) == N_1488 || arg_classes.at_or(i10, 0) == N_view -> 2 else -> 1)
+			) == N_string || arg_classes.at_or(i10, 0) == N_1490 || arg_classes.at_or(i10, 0) == N_view -> 2 else -> 1)
 
 		}
 	}
@@ -679,7 +679,7 @@ pub func build_magic_ctor_node__build_aarch64_build_magic_ctor = (int node, int 
 					case (arg_classes.at_or(
 						i11,
 						0,
-					) == N_1724 || arg_classes.at_or(i11, 0) == N_1723) && (is_value_struct_arg_.at_or(i11, 0) == 1) {
+					) == N_1726 || arg_classes.at_or(i11, 0) == N_1725) && (is_value_struct_arg_.at_or(i11, 0) == 1) {
 						// VALUE-struct args travel by REFERENCE on this backend: stage
 						// the donor's ADDRESS (a plain value read would yield the
 						// first word), for both the copy and the borrow shapes.
@@ -720,7 +720,7 @@ pub func build_magic_ctor_node__build_aarch64_build_magic_ctor = (int node, int 
 						if arg_classes.at_or(
 							i11,
 							0,
-						) == N_1488 && (node_pool.at(ints.at(node_shared_pool.at(call).params, i11)).node_type as int) == N_value && !dicts.has_id(status_pool.at(status).heap_strings, node_pool.at(ints.at(node_shared_pool.at(call).params, i11)).value_text) {
+						) == N_1490 && (node_pool.at(ints.at(node_shared_pool.at(call).params, i11)).node_type as int) == N_value && !dicts.has_id(status_pool.at(status).heap_strings, node_pool.at(ints.at(node_shared_pool.at(call).params, i11)).value_text) {
 							emit_strdup(status)
 						}
 					}
@@ -733,7 +733,7 @@ pub func build_magic_ctor_node__build_aarch64_build_magic_ctor = (int node, int 
 				if arg_classes.at_or(
 					i11,
 					0,
-				) == N_string || arg_classes.at_or(i11, 0) == N_1488 || arg_classes.at_or(i11, 0) == N_view {
+				) == N_string || arg_classes.at_or(i11, 0) == N_1490 || arg_classes.at_or(i11, 0) == N_view {
 					emit_asm(
 						status,
 						"str x1, [x29, #\{args_base + ((arg_slot.at_or(i11, NO_INT) + 1) * 8)}]\n",
@@ -743,7 +743,7 @@ pub func build_magic_ctor_node__build_aarch64_build_magic_ctor = (int node, int 
 				// callee's param teardown frees the buffer — so the donor's own
 				// scope-exit free is suppressed (flag-guarded for a conditional
 				// staging).
-				if arg_classes.at_or(i11, 0) == N_1488 {
+				if arg_classes.at_or(i11, 0) == N_1490 {
 					const unused = transfer_string_donor(
 						status,
 						strs.text(node_pool.at(ints.at(
@@ -852,7 +852,7 @@ pub func build_magic_ctor_node__build_aarch64_build_magic_ctor__some = (List<int
 	var i = 0
 	while i < list.length; i += 1 {
 		const c = list.at_or(i, 0)
-		if c == N_string || c == N_1724 {
+		if c == N_string || c == N_1726 {
 			return true
 		}
 	}
@@ -915,7 +915,7 @@ pub func build_magic_ctor_node__build_aarch64_build_magic_ctor__map_2 = (
 		made.push((if arg_classes.at_or(
 			i2,
 			0,
-		) == N_1724 && !(!ints.includes(node_extra_pool.at(call).move_param_indices, i2)) && (node_pool.at(p).node_type as int) == N_value -> 1 else -> 0))
+		) == N_1726 && !(!ints.includes(node_extra_pool.at(call).move_param_indices, i2)) && (node_pool.at(p).node_type as int) == N_value -> 1 else -> 0))
 	}
 	return mv made
 }
@@ -1298,10 +1298,10 @@ pub func nursery_capture_a64 = (int status, int kind, out int) {
 		return 0
 	}
 	return make_helper_params_field_stores_arg_count_rec(
-		helper_params = N_3038,
+		helper_params = N_3040,
 		field_stores = strs.with_place(
-			strs.with_place(strs.with_place(strs.brief(strs.new()), N_1726), N_1727),
-			N_1728,
+			strs.with_place(strs.with_place(strs.brief(strs.new()), N_1728), N_1729),
+			N_1730,
 		),
 		arg_count = 3,
 	)

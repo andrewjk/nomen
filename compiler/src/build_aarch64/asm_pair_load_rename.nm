@@ -22,11 +22,11 @@ pub var enabled__build_aarch64_asm_pair_load_rename = false
 
 pub func init_build_aarch64_asm_pair_load_rename = () {
 	LOAD_RE__build_aarch64_asm_pair_load_rename = regex(
-		708,
+		710,
 		"^ldp (x\\d+), (x\\d+), (\\[[^\\]]*\\])$",
 		"",
 	)
-	MOVE_RE = regex(235, "^mov (x\\d+), (x\\d+)$", "")
+	MOVE_RE = regex(237, "^mov (x\\d+), (x\\d+)$", "")
 	enabled__build_aarch64_asm_pair_load_rename = true
 }
 

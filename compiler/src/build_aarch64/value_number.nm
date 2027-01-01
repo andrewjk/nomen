@@ -1600,7 +1600,7 @@ pub func hoist_loop_invariants__cond_walk = (ref List<int> cond_leaves, int e) {
 		return
 	}
 	if (kind_node_name_rec_pool.at(e).kind as int) == N_path {
-		cond_leaves.push(N_1671)
+		cond_leaves.push(N_1673)
 		return
 	}
 	if (kind_node_name_rec_pool.at(e).kind as int) == N_wrap {

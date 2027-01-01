@@ -925,7 +925,7 @@ pub func operator_precedence = (int op, out int) {
 				return 13
 			}
 		}
-		case N_843, N_995, N_1056, N_1058, N_1132, N_1133, N_2890, N_2891, N_1134, N_1136, N_1135 {
+		case N_843, N_995, N_1056, N_1058, N_1132, N_1133, N_2892, N_2893, N_1134, N_1136, N_1135 {
 			{
 				return 14
 			}

@@ -514,7 +514,7 @@ pub func array_receiver_wrap = (
 	// with the 16-byte header at its start and the elements memcpy'd to +16
 	// (exactly where `sizeof(struct Array_<T>)`-based reads expect them).
 	const length_is_literal = regexes.test(
-		regex(208, "^(\\d+L?|0x[0-9a-fA-F]+)$", ""),
+		regex(210, "^(\\d+L?|0x[0-9a-fA-F]+)$", ""),
 		text_trim(length),
 	)
 	var prefix = NO_STR.copy()
@@ -1659,7 +1659,7 @@ pub func build_access = (int node, int status) {
 									)).name
 									trait_subst.set_id(
 										strs.place_at(node_shared_pool.at(trait_).type_params, k3),
-										(if has_name(arg2) -> arg2 else -> N_1481),
+										(if has_name(arg2) -> arg2 else -> N_1483),
 									)
 
 								}
@@ -1683,7 +1683,7 @@ pub func build_access = (int node, int status) {
 						const lambda_ret_forwardable = lambda_arg_temps.size() > 0 && ret_c != "void"
 						var cast_params = List<int>()
 						if has_self {
-							cast_params.push(N_1482)
+							cast_params.push(N_1484)
 						}
 						const int list3 = node_shared_pool.at(trait_func).params
 						var i5 = 0
@@ -1702,7 +1702,7 @@ pub func build_access = (int node, int status) {
 							)) != 0 || build_access__find_7(status_pool.at(status).traits, strs.find_place(resolved_p)) != 0
 							// (A `ref` parameter takes the address of the caller's variable.)
 							const is_pointer = tri((is_struct_or_trait || parameter_node_pool.at(p2).is_ref) || type_pool.at(node_pool.at(p2).type_).is_ref)
-							cast_params.push((if is_pointer == TRI_TRUE -> N_1482 else -> strs.place(build_access__subst_c_type(
+							cast_params.push((if is_pointer == TRI_TRUE -> N_1484 else -> strs.place(build_access__subst_c_type(
 								trait_subst,
 								status,
 								strs.text(type_pool.at((node_pool.at(p2).type_ as int)).name),

@@ -56,7 +56,7 @@ pub func build_foreign = (int node, int status, int struct_node = 0) {
 		if (type_pool.at((node_pool.at(param).type_ as int)).name as int) == N_string {
 			param_texts.push(strs.place("nomen_string \{pname}"))
 			arg_texts.push(strs.place("\{pname}.ptr"))
-			symbol_params.push(N_1432)
+			symbol_params.push(N_1434)
 		} else {
 			param_texts.push(strs.place("\{c_type(strs.text(type_pool.at((node_pool.at(param).type_ as int)).name))} \{pname}"))
 			arg_texts.push(strs.place(pname))

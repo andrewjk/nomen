@@ -47,11 +47,11 @@ pub var FRAME_LOAD_RE = 0
 pub func init_build_aarch64_asm_store_forward = () {
 	store_forward_on = true
 	STORE_RE__build_aarch64_asm_store_forward = regex(
-		811,
+		813,
 		"^(str|strb|strh) ([wxds])(\\d+), (\\[[^\\]!]*\\])$",
 		"",
 	)
-	LOAD_ORIGIN_RE = regex(812, "^(ldr) (x)(\\d+), (\\[[^\\]!]*\\])$", "")
+	LOAD_ORIGIN_RE = regex(814, "^(ldr) (x)(\\d+), (\\[[^\\]!]*\\])$", "")
 	LABEL_RE__build_aarch64_asm_store_forward = regex(50, "^(?:[A-Za-z_.$][\\w.$]*|\\d+):", "")
 	var brief1 = LentStrs(id = 0)
 	PLAIN_LOADS = add_strs(
@@ -70,12 +70,12 @@ pub func init_build_aarch64_asm_store_forward = () {
 		)),
 	)
 	FRAME_STORE_RE__build_aarch64_asm_store_forward = regex(
-		821,
+		823,
 		"^str (x\\d+|xzr), \\[x29(?:, #(\\d+))?\\]$",
 		"",
 	)
-	FRAME_PAIR_RE = regex(822, "^(stp|ldp) (x\\d+|xzr), (x\\d+|xzr), \\[x29(?:, #(\\d+))?\\]$", "")
-	FRAME_LOAD_RE = regex(823, "^ldr (x\\d+), \\[x29(?:, #(\\d+))?\\]$", "")
+	FRAME_PAIR_RE = regex(824, "^(stp|ldp) (x\\d+|xzr), (x\\d+|xzr), \\[x29(?:, #(\\d+))?\\]$", "")
+	FRAME_LOAD_RE = regex(825, "^ldr (x\\d+), \\[x29(?:, #(\\d+))?\\]$", "")
 }
 
 pub func store_forward_enabled = (out bool) {
@@ -89,10 +89,10 @@ pub func set_store_forward_enabled = (bool enabled_) {
 // The 64-bit register-file name of a register operand, for clobber checks
 //  (`w5` → `x5`, `s3` → `d3`).
 pub func family = (string r, out string) {
-	if regexes.test(regex(356, "^w\\d+$", ""), r) {
+	if regexes.test(regex(358, "^w\\d+$", ""), r) {
 		return "x\{text_slice(r, 1)}"
 	}
-	if regexes.test(regex(813, "^[sqhb]\\d+$", ""), r) {
+	if regexes.test(regex(815, "^[sqhb]\\d+$", ""), r) {
 		return "d\{text_slice(r, 1)}"
 	}
 	return r.copy()
@@ -121,13 +121,13 @@ pub func writes_any = (int instr, Dict watched, out bool) {
 
 // Bytes per register for a frame store's data operand.
 pub func reg_bytes = (string name, out int) {
-	if regexes.test(regex(814, "^[xd]\\d+$", ""), name) || name == "xzr" {
+	if regexes.test(regex(816, "^[xd]\\d+$", ""), name) || name == "xzr" {
 		return 8
 	}
-	if regexes.test(regex(815, "^[ws]\\d+$", ""), name) || name == "wzr" {
+	if regexes.test(regex(817, "^[ws]\\d+$", ""), name) || name == "wzr" {
 		return 4
 	}
-	if regexes.test(regex(816, "^q\\d+$", ""), name) {
+	if regexes.test(regex(818, "^q\\d+$", ""), name) {
 		return 16
 	}
 	return 0
@@ -140,7 +140,7 @@ pub func reg_bytes = (string name, out int) {
 pub func frame_store_range = (int ins, out int) {
 	const int op_place = asm_label_pool.at(ins).op
 	const op = strs.text(op_place).copy()
-	if !regexes.test(regex(817, "^(str|strb|strh|stur|stp)$", ""), op) {
+	if !regexes.test(regex(819, "^(str|strb|strh|stur|stp)$", ""), op) {
 		return 0
 	}
 	const mem = line_effect__find(asm_label_pool.at(ins).operands)
@@ -184,7 +184,7 @@ pub func frame_load_range = (int ins, out int) {
 pub func pushes_below_frame = (int ins, out bool) {
 	const mem = line_effect__find(asm_label_pool.at(ins).operands)
 	return mem != 0 && (parsed_mem_pool.at(mem).kind as int) == N_mem && (parsed_mem_pool.at(mem).base as int) == N_sp && (parsed_mem_pool.at(mem).writeback as int) == N_pre && (parsed_mem_pool.at((parsed_mem_pool.at(mem).offset as int)).kind as int) == N_imm && mixed.to_number(parsed_mem_pool.at(parsed_mem_pool.at(mem).offset).value) < 0 && regexes.test(
-		regex(818, "^(str|stp)$", ""),
+		regex(820, "^(str|stp)$", ""),
 		strs.text(asm_label_pool.at(ins).op),
 	)
 }
@@ -277,7 +277,7 @@ pub func forward_stores_to_loads_lines = (int input, out int) {
 			// keeps forwarding after xT is reused: the load becomes the `mov`.
 			var imm_ = NO_STR.copy()
 			if st_op_place == N_str && cls_place == N_x && regexes.test(
-				regex(819, "^\\[x29(, #\\d+)?\\]$", ""),
+				regex(821, "^\\[x29(, #\\d+)?\\]$", ""),
 				addr,
 			) {
 				var k = i - 1
@@ -353,7 +353,7 @@ pub func forward_stores_to_loads_lines = (int input, out int) {
 						addr_place,
 					)
 					if rep != NO_STR && t_lost {
-						const d = regexes.exec(regex(820, "^ldr x(\\d+), ", ""), line)
+						const d = regexes.exec(regex(822, "^ldr x(\\d+), ", ""), line)
 						const lent_d = LentStrs(id = d)
 						rep = (if d != 0 -> "mov x\{strs.at(d, 1)}, \{imm_}" else -> NO_REPLACEMENT.copy())
 					}

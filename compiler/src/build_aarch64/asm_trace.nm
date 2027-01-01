@@ -5,9 +5,9 @@ pub var LABEL_RE__build_aarch64_asm_trace = 0
 pub var DATA_RE__build_aarch64_asm_trace = 0
 
 pub func init_build_aarch64_asm_trace = () {
-	LABEL_RE__build_aarch64_asm_trace = regex(216, "^([\\w.$]+):$", "")
+	LABEL_RE__build_aarch64_asm_trace = regex(218, "^([\\w.$]+):$", "")
 	DATA_RE__build_aarch64_asm_trace = regex(
-		830,
+		832,
 		"^(?:[\\w.$]+:\\s*)?\\.(?:quad|word|hword|byte|double|float|asciz|ascii|space|zero)\\b",
 		"",
 	)
@@ -22,12 +22,12 @@ pub func hook = (string target, string site, out int) {
 	return strs.with_place(
 		strs.with(
 			strs.with(
-				strs.with(strs.with_place(strs.new(), N_1620), "adrp x0, \{site}@PAGE"),
+				strs.with(strs.with_place(strs.new(), N_1622), "adrp x0, \{site}@PAGE"),
 				"add x0, x0, \{site}@PAGEOFF",
 			),
 			"bl \{target}",
 		),
-		N_1621,
+		N_1623,
 	)
 }
 
@@ -68,7 +68,7 @@ pub func trace_functions_lines = (int input, int functions, out int) {
 	if sites.length == 0 {
 		return input
 	}
-	strs.push_place(out_, N_1557)
+	strs.push_place(out_, N_1559)
 	var n = -1
 	var i2 = 0
 	while i2 < sites.length; i2 += 1 {
@@ -80,16 +80,16 @@ pub func trace_functions_lines = (int input, int functions, out int) {
 			brief2.hold(strs.with(
 				strs.with_place(
 					strs.with(
-						strs.with(strs.with_place(strs.new(), N_1472), "_nomen_trace_site_\{n}:"),
+						strs.with(strs.with_place(strs.new(), N_1474), "_nomen_trace_site_\{n}:"),
 						".quad _nomen_trace_name_\{n}",
 					),
-					N_1474,
+					N_1476,
 				),
 				"_nomen_trace_name_\{n}: .asciz \{json_text(mixed.text_at(name2))}",
 			)),
 		)
 	}
-	strs.push_place(out_, N_1475)
+	strs.push_place(out_, N_1477)
 	return out_
 }
 
@@ -100,7 +100,7 @@ pub func traced_name = (string label, int functions, out string) {
 	return (if keep_some(
 		ref kept,
 		strs.text(dicts.get_id(functions, strs.find_place(label))),
-	) -> kept.copy() else -> strs.text(dicts.get_id(functions, strs.find_place(regexes.replace(regex(831, "^(?:__nm_|_)", ""), label, "")))).copy())
+	) -> kept.copy() else -> strs.text(dicts.get_id(functions, strs.find_place(regexes.replace(regex(833, "^(?:__nm_|_)", ""), label, "")))).copy())
 }
 
 pub func trace_function_unit = (List<int> unit, string site, int out_) {
@@ -154,7 +154,7 @@ pub func trace_function_unit = (List<int> unit, string site, int out_) {
 		}
 		var brief3 = LentStrs(id = 0)
 		const target = strs.pop(brief3.hold(regexes.split(
-			regex(832, "[\\s,]+", ""),
+			regex(834, "[\\s,]+", ""),
 			strip__build_aarch64_asm_trace(line),
 		)))
 		if is_conditional_branch(op) && trace_function_unit__leaves(inside_, target) {
@@ -193,7 +193,7 @@ pub func trace_function_unit = (List<int> unit, string site, int out_) {
 
 pub func trace_function_unit__leaves = (Dict inside_, string target, out bool) {
 	return !inside_.has_id(strs.find_place(target)) && !regexes.test(
-		regex(833, "^\\d+[bf]$", ""),
+		regex(835, "^\\d+[bf]$", ""),
 		target,
 	)
 }

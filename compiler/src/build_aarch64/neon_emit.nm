@@ -148,11 +148,11 @@ pub func claim_scratch = (int plan, int status, out bool) {
 	// An earlier loop's splat (a load of dN, then `dup vN.2d, vN.d[0]`) is done
 	// with its register.
 	const text = regexes.replace(
-		regex(961, "[^\\n]*\\n+dup v(\\d+)\\.2d, v\\1\\.d\\[0\\]", "g"),
+		regex(963, "[^\\n]*\\n+dup v(\\d+)\\.2d, v\\1\\.d\\[0\\]", "g"),
 		status_pool.at(status).code,
 		"",
 	)
-	const list = regexes.match_all(regex(501, "\\bd(\\d+)\\b", "g"), text)
+	const list = regexes.match_all(regex(503, "\\bd(\\d+)\\b", "g"), text)
 	const lent_list = LentInts(id = list)
 	var i = 0
 	while i < ints.length(list); i += 1 {
@@ -172,7 +172,7 @@ pub func claim_scratch = (int plan, int status, out bool) {
 	var i2 = 0
 	while i2 < bound.length; i2 += 1 {
 		const reg = strs.text(bound.at_or(i2, 0)).copy()
-		if regexes.test(regex(962, "^[dv]", ""), reg) {
+		if regexes.test(regex(964, "^[dv]", ""), reg) {
 			taken.add_id(text_to_number(text_slice(reg, 1)))
 		}
 	}

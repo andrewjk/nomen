@@ -24,6 +24,22 @@ pub func init_check_function_call_node = () {
 	unsettled_clones = dicts.new()
 }
 
+// `type`, named as the build knows it: a type declared in a function may have been
+//  labelled apart (`run_Item`) from a same-named one elsewhere.
+pub func with_declared_name = (int type_, int status, out int) {
+	const int name = node_pool.at(resolve_declared_type(
+		strs.text(type_pool.at(type_).name).copy(),
+		status,
+		strs.text(type_pool.at(type_).qualifier).copy(),
+	)).name
+	if !has_name(name) || name == (type_pool.at(type_).name as int) {
+		return type_
+	}
+	const named_ = clone_type(type_)
+	type_pool.edit(named_).name = name as int32
+	return named_
+}
+
 // Find a plain (free) function by name. `status.functions` also holds every
 // struct/trait METHOD (check_function_node registers them all), so a plain
 // `func_call` name must prefer the non-method match: a method named like a
@@ -1705,7 +1721,11 @@ pub func monomorphize__map = (int list, int generic_struct, int status, out int)
 		ints.push(
 			made,
 			flatten_nested_generic_arg(
-				wrap_type_arg(node_pool.at(generic_struct).name, t, status),
+				wrap_type_arg(
+					node_pool.at(generic_struct).name,
+					with_declared_name(t, status),
+					status,
+				),
 				status,
 			),
 		)
@@ -3530,6 +3550,13 @@ pub func substitute_type = (int type_, int substitution, out int) {
 	if (type_pool.at(type_).storage_kind as int) == N_heap_array {
 		type_pool.edit(new_type_).storage_kind = N_heap_array as int32
 	}
+	// The rows of an `Array<Array<T>>`.
+	if type_is_array(type_) == TRI_TRUE && type_pool.at(type_).elem != 0 {
+		type_pool.edit(new_type_).elem = substitute_type(
+			type_pool.at(type_).elem,
+			substitution,
+		) as int32
+	}
 	type_pool.edit(new_type_).is_ref = type_pool.at(type_).is_ref
 	type_set_is_view(new_type_, type_is_view(type_) == TRI_TRUE)
 	type_pool.edit(new_type_).is_const_ref = type_pool.at(type_).is_const_ref
@@ -5237,6 +5264,14 @@ pub func specialize_function = (int generic_func, int call_node, int status, out
 					switch {
 						case type_is_array(node_pool.at(param).type_) == TRI_TRUE && type_is_array(arg_type) == TRI_TRUE {
 							arg_type = array_element_type(arg_type)
+							// (`T[][]` binds it to an element of a row.)
+							{
+								var int row = type_pool.at((node_pool.at(param).type_ as int)).elem
+								while type_is_array(row) == TRI_TRUE && type_is_array(arg_type) == TRI_TRUE; row = (type_pool.at(row).elem as int) {
+									arg_type = array_element_type(arg_type)
+
+								}
+							}
 						}
 						case type_pool.at(node_pool.at(param).type_).is_nullable && type_pool.at(arg_type).is_nullable && type_is_array(arg_type) != TRI_TRUE {
 							// The `?` is the slot's: `T?` given an `int?` is a `T` of `int`.
@@ -5396,11 +5431,24 @@ pub func specialize_function = (int generic_func, int call_node, int status, out
 	{
 		var k = type_arg_indices.length - 1
 		while k >= 0; k -= 1 {
-			ints.remove(node_shared_pool.at(call_node).params, type_arg_indices.at_or(k, NO_INT), 1)
-
+			const at_ = type_arg_indices.at_or(k, NO_INT)
+			ints.remove(node_shared_pool.at(call_node).params, at_, 1)
+			// The parser noted which arguments are marked `ref` and `mv` by position.
+			put_node_ref_param_indices(
+				call_node,
+				(if node_extra_pool.at(call_node).ref_param_indices != 0 -> ints.from_list(specialize_function__map_3(
+					node_extra_pool.at(call_node).ref_param_indices,
+					at_,
+				)) else -> 0),
+			)
+			put_node_move_param_indices(call_node, (if node_extra_pool.at(call_node).move_param_indices != 0 -> ints.from_list(specialize_function__map_3(
+				node_extra_pool.at(call_node).move_param_indices,
+				at_,
+			)) else -> 0),
+			)
 		}
 	}
-	const args = specialize_function__map_3(
+	const args = specialize_function__map_4(
 		node_shared_pool.at(generic_func).type_params,
 		substitution,
 	)
@@ -5515,7 +5563,20 @@ pub func specialize_function__some_2 = (int list, int tp, out bool) {
 	return false
 }
 
-pub func specialize_function__map_3 = (int list, int substitution, out int) {
+pub func specialize_function__shift = (int at_, int i, out int) {
+	return (if i > at_ -> i - 1 else -> i)
+}
+
+pub func specialize_function__map_3 = (int list, int at_, mv out List<int>) {
+	var made = List<int>()
+	var i = 0
+	while i < ints.length(list); i += 1 {
+		made.push(specialize_function__shift(at_, ints.number_at(list, i)))
+	}
+	return mv made
+}
+
+pub func specialize_function__map_4 = (int list, int substitution, out int) {
 	const made = ints.new()
 	var i = 0
 	while i < strs.length(list); i += 1 {
@@ -6059,6 +6120,28 @@ pub func infer_arg_type = (int node, int status, out int) {
 				type_pool.edit(copy_).storage_kind = N_heap_array as int32
 				type_pool.edit(copy_).length = 0
 				return copy_
+			}
+			// An array's element (`id(xs.at(i))`). An array is named by its element,
+			// so the struct lookup below would find the element's own `at`.
+			if type_is_array(target_type2) == TRI_TRUE && list_of(
+				N_at,
+				N_first,
+				N_at_end,
+			).contains(node_pool.at(call).name) {
+				if type_pool.at(target_type2).elem != 0 {
+					return type_pool.at(target_type2).elem
+				}
+				const element2 = clone_type(target_type2)
+				type_set_is_array(element2, false)
+				type_pool.edit(element2).is_ref = false
+				type_set_is_view(element2, false)
+				type_pool.edit(element2).storage_kind = 0
+				type_pool.edit(element2).length = 0
+				type_pool.edit(element2).is_nullable_array = false
+				return (if type_contains_unresolved_param(
+					element2,
+					status,
+				) -> new_type(1) else -> element2)
 			}
 			const struct_2 = infer_arg_type__find_last(status_pool.at(status).structs, target_type2)
 			const method = infer_arg_type__find_2(node_extra_pool.at(struct_2).functions, call)
@@ -6985,7 +7068,16 @@ pub func unify_type_params = (
 		while i4 < ints.length(list2); i4 += 1 {
 			i3 += 1
 			const t = ints.at(list2, i4)
-			unify_type_params(t, ints.at(args, i3), type_params, substitution, status)
+			unify_type_params(
+				t,
+				(if ints.at(
+					args,
+					i3,
+				) != 0 && strs.includes_place(type_params, type_pool.at(t).name) && !type_contains_unresolved_param(ints.at(args, i3), status) -> wrap_type_arg(type_pool.at(declared).name, ints.at(args, i3), status) else -> ints.at(args, i3)),
+				type_params,
+				substitution,
+				status,
+			)
 		}
 	}
 }
@@ -7049,7 +7141,7 @@ pub func report_unbound__map = (int list, mv out List<int>) {
 	var made = List<int>()
 	var i = 0
 	while i < strs.length(list); i += 1 {
-		made.push(N_1171)
+		made.push(N_1173)
 	}
 	return mv made
 }
@@ -7313,7 +7405,7 @@ pub func specialize_method = (int generic_method, int owner, int call_node, int 
 		report_unbound(unbound, generic_method, "method", name, call_node, status)
 		return 0
 	}
-	const args = specialize_function__map_3(type_params, substitution)
+	const args = specialize_function__map_4(type_params, substitution)
 	const lent_args = LentInts(id = args)
 	check_method_bounds(generic_method, owner, status)
 	if !check_type_bounds(

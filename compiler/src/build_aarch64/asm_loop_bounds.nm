@@ -57,12 +57,12 @@ pub var READS_FLAGS_RE = 0
 
 pub func init_build_aarch64_asm_loop_bounds = () {
 	loop_bounds_on = true
-	LABEL_RE__build_aarch64_asm_loop_bounds = regex(260, "^([A-Za-z_.$][\\w.$]*):$", "")
-	CMP_RE__build_aarch64_asm_loop_bounds = regex(653, "^cmp (x\\d+), (x\\d+|#0)$", "")
-	COND_RE = regex(369, "^b\\.(\\w+) ([\\w.$]+)$", "")
-	MOV_RE__build_aarch64_asm_loop_bounds = regex(235, "^mov (x\\d+), (x\\d+)$", "")
+	LABEL_RE__build_aarch64_asm_loop_bounds = regex(262, "^([A-Za-z_.$][\\w.$]*):$", "")
+	CMP_RE__build_aarch64_asm_loop_bounds = regex(655, "^cmp (x\\d+), (x\\d+|#0)$", "")
+	COND_RE = regex(371, "^b\\.(\\w+) ([\\w.$]+)$", "")
+	MOV_RE__build_aarch64_asm_loop_bounds = regex(237, "^mov (x\\d+), (x\\d+)$", "")
 	READS_FLAGS_RE = regex(
-		654,
+		656,
 		"^(?:b\\.\\w+|b[a-z]{2}|cset|csetm|csel|cs?inc|cs?inv|cs?neg|fcsel|f?ccm[pn]|adcs?|sbcs?|ngcs?) ",
 		"",
 	)
@@ -121,7 +121,7 @@ pub func written_in__build_aarch64_asm_loop_bounds = (int t, int loop_, out int)
 				const d = strs.at(list, i2).copy()
 				const unused = dicts.add_id(
 					out_,
-					strs.place(regexes.replace(regex(418, "^w", ""), d, "x")),
+					strs.place(regexes.replace(regex(420, "^w", ""), d, "x")),
 				)
 			}
 
@@ -169,11 +169,11 @@ pub func enters_nonneg = (int t, int head, string reg, out bool) {
 				return false
 			}
 			const low = test_at(t, i)
-			if low != 0 && reg_bound_cond_rec_pool.at(low).branch < head && reg == strs.text(reg_bound_cond_rec_pool.at(low).reg) && (reg_bound_cond_rec_pool.at(low).bound as int) == N_1533 && (reg_bound_cond_rec_pool.at(low).cond as int) == N_lt {
+			if low != 0 && reg_bound_cond_rec_pool.at(low).branch < head && reg == strs.text(reg_bound_cond_rec_pool.at(low).reg) && (reg_bound_cond_rec_pool.at(low).bound as int) == N_1535 && (reg_bound_cond_rec_pool.at(low).cond as int) == N_lt {
 				return true
 			}
 			const instr = parse_asm_instruction_shared(strs.at(t, i).copy(), 0)
-			if instr == 0 || regexes.test(regex(655, "^(?:bl|blr|svc) ", ""), strs.at(t, i)) {
+			if instr == 0 || regexes.test(regex(657, "^(?:bl|blr|svc) ", ""), strs.at(t, i)) {
 				return false
 			}
 			const list = exact_defs(instr)
@@ -181,7 +181,7 @@ pub func enters_nonneg = (int t, int head, string reg, out bool) {
 			var i2 = 0
 			while i2 < strs.length(list); i2 += 1 {
 				const d = strs.at(list, i2).copy()
-				if regexes.replace(regex(418, "^w", ""), d, "x") == reg {
+				if regexes.replace(regex(420, "^w", ""), d, "x") == reg {
 					return false
 				}
 			}
@@ -240,7 +240,7 @@ pub func rewrite_loop__build_aarch64_asm_loop_bounds = (int lines, int loop_, in
 			written,
 			strs.text(reg_bound_cond_rec_pool.at(bottom).bound),
 		)
-		const from_zero = (reg_bound_cond_rec_pool.at(bottom).cond as int) == N_ge && (reg_bound_cond_rec_pool.at(bottom).bound as int) == N_1533
+		const from_zero = (reg_bound_cond_rec_pool.at(bottom).cond as int) == N_ge && (reg_bound_cond_rec_pool.at(bottom).bound as int) == N_1535
 		var ends = Dict()
 		{
 			var i = next_code__build_aarch64_asm_loop_bounds(t, range_pool.at(loop_).back + 1)
@@ -379,7 +379,7 @@ pub func rewrite_loop__build_aarch64_asm_loop_bounds = (int lines, int loop_, in
 				continue
 			}
 			const low = test_at(t, i5)
-			if low == 0 || (reg_bound_cond_rec_pool.at(low).bound as int) != N_1533 || (reg_bound_cond_rec_pool.at(low).cond as int) != N_lt || reg_bound_cond_rec_pool.at(low).branch >= cmp_line {
+			if low == 0 || (reg_bound_cond_rec_pool.at(low).bound as int) != N_1535 || (reg_bound_cond_rec_pool.at(low).cond as int) != N_lt || reg_bound_cond_rec_pool.at(low).branch >= cmp_line {
 				continue
 			}
 			const at_ = next_code__build_aarch64_asm_loop_bounds(
@@ -519,7 +519,7 @@ pub func rewrite_loop__build_aarch64_asm_loop_bounds__filter = (
 		const l = strs.at(list, i).copy()
 		if regexes.test(
 			regexes.compile(
-				"(?:^|[^\\w.$])\{regexes.replace(regex(656, "[.$]", "g"), header, "\\$&")}$",
+				"(?:^|[^\\w.$])\{regexes.replace(regex(658, "[.$]", "g"), header, "\\$&")}$",
 				"",
 			),
 			l,

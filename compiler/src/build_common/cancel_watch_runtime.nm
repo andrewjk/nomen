@@ -39,7 +39,7 @@ pub func task_label_c = (int node, out string) {
 		name = strs.text(node_pool.at(node).value_text).copy()
 	}
 	return json_text(mixed.text_at(strs.place(regexes.replace(
-		regex(183, "[^A-Za-z0-9_:.]", "g"),
+		regex(185, "[^A-Za-z0-9_:.]", "g"),
 		name,
 		"_",
 	))))

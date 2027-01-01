@@ -30,11 +30,11 @@ pub func init_build_aarch64_asm_expand_mov = () {
 	MASK64 = big_sub(big_shl(big("1"), big("64")), big("1"))
 	MASK16 = big("0xffff")
 	MOV_IMM_RE__build_aarch64_asm_expand_mov = regex(
-		457,
+		459,
 		"^(\\s*)mov (x|w)([0-9]+), #(-?\\d+)$",
 		"",
 	)
-	LDR_POOL_RE = regex(458, "^(\\s*)ldr (x[0-9]+), =(-?\\d+)$", "")
+	LDR_POOL_RE = regex(460, "^(\\s*)ldr (x[0-9]+), =(-?\\d+)$", "")
 }
 
 // Materialize any 64-bit integer constant in `reg`, without a literal pool.

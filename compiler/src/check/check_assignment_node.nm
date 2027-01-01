@@ -1804,7 +1804,7 @@ pub func check_assignment_node = (int assign_, int status, out bool) {
 								title = strs.place("Insert 'mv' — write '\{strs.text(node_pool.at(field_access_).name)} = mv \{src_name2}'"),
 								param_start = node_pool.at(node_pool.at(assign_).right_value).start,
 								insert_offset = node_pool.at(node_pool.at(assign_).right_value).start,
-								insert_text = N_3013,
+								insert_text = N_3015,
 							),
 						)
 					}

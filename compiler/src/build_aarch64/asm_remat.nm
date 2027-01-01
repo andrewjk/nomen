@@ -16,9 +16,9 @@ pub var int_hoist_on = false
 
 pub func init_build_aarch64_asm_remat = () {
 	remat_on = true
-	LABEL_LINE_RE__build_aarch64_asm_remat = regex(220, "^([A-Za-z_.$][\\w.$]*|\\d+):$", "")
+	LABEL_LINE_RE__build_aarch64_asm_remat = regex(222, "^([A-Za-z_.$][\\w.$]*|\\d+):$", "")
 	NUM_TARGET_RE__build_aarch64_asm_remat = regex(26, "^(\\d+)([fb])$", "")
-	POOL_LABEL_RE = regex(716, "^_(?:float_op|float_const|float_lit)_\\d+$", "")
+	POOL_LABEL_RE = regex(718, "^_(?:float_op|float_const|float_lit)_\\d+$", "")
 	int_hoist_on = true
 }
 
@@ -38,7 +38,7 @@ pub func collect_double_labels = (int lines, mv out Dict) {
 		const line = strs.at(lines, i).copy()
 		const t = text_trim(line)
 		const m = regexes.exec(
-			regex(717, "^([A-Za-z_.$][\\w.$]*):\\s*\\.double\\s+(\\S+)\\s*$", ""),
+			regex(719, "^([A-Za-z_.$][\\w.$]*):\\s*\\.double\\s+(\\S+)\\s*$", ""),
 			t,
 		)
 		const lent_m = LentStrs(id = m)
@@ -86,7 +86,7 @@ pub func find_pair_candidates = (int lines, Dict doubles, mv out List<int>) {
 			)).name
 			const xR = strs.text(xR_place).copy()
 			if !regexes.test(
-				regex(215, "^x\\d+$", ""),
+				regex(217, "^x\\d+$", ""),
 				xR,
 			) || xR_place == N_xzr || seen_xr.has_id(xR_place) {
 				continue
@@ -103,7 +103,7 @@ pub func find_pair_candidates = (int lines, Dict doubles, mv out List<int>) {
 			)).name
 			const dX = strs.text(dX_place).copy()
 			const mem = ints.at(asm_label_pool.at(ldr).operands, 1)
-			if !regexes.test(regex(222, "^d\\d+$", ""), dX) {
+			if !regexes.test(regex(224, "^d\\d+$", ""), dX) {
 				continue
 			}
 			if xR_place != (parsed_mem_pool.at(mem).base as int) || parsed_mem_pool.at(mem).offset != 0 || has_number(parsed_mem_pool.at(mem).scale) || has_name(parsed_mem_pool.at(mem).writeback) || parsed_mem_pool.at(mem).postOffset != 0 {
@@ -389,7 +389,7 @@ pub func build_tables__resolve_target = (int labels, string token, int from, out
 //  [h, e] names (`.while_update_0:`). Only the cycle itself can jump into it,
 //  so such a label is only reached from the line above.
 pub func only_fallen_into = (int lines, int h, int e, string t, out bool) {
-	if !regexes.test(regex(718, "^\\.[\\w.$]+:$", ""), t) {
+	if !regexes.test(regex(720, "^\\.[\\w.$]+:$", ""), t) {
 		return false
 	}
 	const name = text_slice(t, 0, -1)
@@ -467,7 +467,7 @@ pub func hoist_one_fmov = (int input, out int) {
 			const dst = ints.at(parts_2, 0)
 			const imm_ = ints.at(parts_2, 1)
 			if (parsed_mem_pool.at(dst).kind as int) != N_reg || !regexes.test(
-				regex(222, "^d\\d+$", ""),
+				regex(224, "^d\\d+$", ""),
 				strs.text(parsed_mem_pool.at(dst).name),
 			) {
 				continue
@@ -592,7 +592,7 @@ pub func hoist_one_fmov = (int input, out int) {
 			const indent_ = (if keep_some(
 				ref kept,
 				strs.at(
-					brief2.hold(regexes.match(regex(272, "^\\s*", ""), strs.at(lines, h).copy())),
+					brief2.hold(regexes.match(regex(274, "^\\s*", ""), strs.at(lines, h).copy())),
 					0,
 				),
 			) -> kept.copy() else -> "")
@@ -661,7 +661,7 @@ pub func int_constant_at = (int parsed, int i, out int) {
 	}
 	const dst = ints.at(asm_label_pool.at(instr).operands, 0)
 	if (parsed_mem_pool.at(dst).kind as int) != N_reg || (parsed_mem_pool.at(dst).cls as int) != N_gpr || !regexes.test(
-		regex(215, "^x\\d+$", ""),
+		regex(217, "^x\\d+$", ""),
 		strs.text(parsed_mem_pool.at(dst).name),
 	) {
 		return 0
@@ -850,7 +850,7 @@ pub func hoist_one_int_const = (int input, out int) {
 			const indent_ = (if keep_some(
 				ref kept,
 				strs.at(
-					brief2.hold(regexes.match(regex(272, "^\\s*", ""), strs.at(lines, h).copy())),
+					brief2.hold(regexes.match(regex(274, "^\\s*", ""), strs.at(lines, h).copy())),
 					0,
 				),
 			) -> kept.copy() else -> "")
@@ -977,7 +977,7 @@ pub func remat_int_literals = (int input, out int) {
 			const indent_ = (if keep_some(
 				ref kept,
 				strs.at(
-					brief1.hold(regexes.match(regex(272, "^\\s*", ""), strs.at(lines, i).copy())),
+					brief1.hold(regexes.match(regex(274, "^\\s*", ""), strs.at(lines, i).copy())),
 					0,
 				),
 			) -> kept.copy() else -> "")

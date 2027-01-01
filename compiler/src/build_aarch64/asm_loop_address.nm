@@ -41,32 +41,32 @@ pub var INVERSE__build_aarch64_asm_loop_address = 0
 
 pub func init_build_aarch64_asm_loop_address = () {
 	loop_address_on = true
-	LABEL_RE__build_aarch64_asm_loop_address = regex(260, "^([A-Za-z_.$][\\w.$]*):$", "")
+	LABEL_RE__build_aarch64_asm_loop_address = regex(262, "^([A-Za-z_.$][\\w.$]*):$", "")
 	JUMP_RE__build_aarch64_asm_loop_address = regex(
-		645,
+		647,
 		"^(?:b|b\\.\\w+|b[a-z]{2}|cbn?z|tbn?z|br|ret)\\b",
 		"",
 	)
 	INDEXED_RE__build_aarch64_asm_loop_address = regex(
-		646,
+		648,
 		"^((?:ld|st)r\\w* [a-z]\\d+|str[bh]? [xw]zr), \\[(x\\d+), (x\\d+)(?:, lsl #(\\d))?\\]$",
 		"",
 	)
-	OFFSET_RE = regex(358, "^(add|sub) (x\\d+), (x\\d+), #(\\d+)$", "")
+	OFFSET_RE = regex(360, "^(add|sub) (x\\d+), (x\\d+), #(\\d+)$", "")
 	CONST_RE__build_aarch64_asm_loop_address = regex(
-		647,
+		649,
 		"^(?:mov|movz) ([xw])(\\d+), #(-?\\w+)(?:, lsl #\\d+)?$",
 		"",
 	)
 	MOVK_RE__build_aarch64_asm_loop_address = regex(
-		648,
+		650,
 		"^movk ([xw])(\\d+), #\\w+(?:, lsl #\\d+)?$",
 		"",
 	)
-	SELECT_RE = regex(649, "^csel ([xw])(\\d+), ([xw](?:\\d+|zr)), ([xw](?:\\d+|zr)), (\\w+)$", "")
-	ALL_READ_RE = regex(650, "^(?:str[bh]?|stur|stp|cmp|cmn|tst) ", "")
+	SELECT_RE = regex(651, "^csel ([xw])(\\d+), ([xw](?:\\d+|zr)), ([xw](?:\\d+|zr)), (\\w+)$", "")
+	ALL_READ_RE = regex(652, "^(?:str[bh]?|stur|stp|cmp|cmn|tst) ", "")
 	WRITES_FIRST_RE = regex(
-		651,
+		653,
 		"^(?:mov|add|sub|mul|madd|msub|sdiv|udiv|and|orr|eor|lsl|lsr|asr|csel|cinc|csinc|ldr[bh]?|ldrs[bhw]|sxtw|neg) ",
 		"",
 	)
@@ -176,7 +176,7 @@ pub func rewrite_loop__build_aarch64_asm_loop_address = (int lines, int loop_, o
 			var i2 = 0
 			while i2 < strs.length(list); i2 += 1 {
 				const d = strs.at(list, i2).copy()
-				written.add_id(strs.place(regexes.replace(regex(418, "^w", ""), d, "x")))
+				written.add_id(strs.place(regexes.replace(regex(420, "^w", ""), d, "x")))
 			}
 
 		}
@@ -265,7 +265,7 @@ pub func rewrite_loop__build_aarch64_asm_loop_address = (int lines, int loop_, o
 				strs.find_place("x\{text_slice(one, 1)}"),
 				range_pool.at(loop_).head,
 			)
-			if def < 0 || !regexes.test(regex(652, "^mov [xw]\\d+, #1$", ""), strs.at(t, def)) {
+			if def < 0 || !regexes.test(regex(654, "^mov [xw]\\d+, #1$", ""), strs.at(t, def)) {
 				continue
 			}
 			strs.set(
@@ -336,7 +336,7 @@ pub func rewrite_loop__build_aarch64_asm_loop_address = (int lines, int loop_, o
 					if !regexes.test(ALL_READ_RE, line) && !regexes.test(WRITES_FIRST_RE, line) {
 						break
 					}
-					if regexes.test(regex(268, "\\]!|\\], #", ""), line) {
+					if regexes.test(regex(270, "\\]!|\\], #", ""), line) {
 						break
 					}
 					reads_.push(k)

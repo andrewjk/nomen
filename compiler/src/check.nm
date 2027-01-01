@@ -152,7 +152,7 @@ pub func check_program = (int root, int options, out int) {
 		if dicts.get_id(status_pool.at(status).root_type_namespaces, name2) != 0 {
 			const unused7 = dicts.add_id(
 				dicts.get_id(status_pool.at(status).root_type_namespaces, name2),
-				N_1306,
+				N_1308,
 			)
 		}
 	}

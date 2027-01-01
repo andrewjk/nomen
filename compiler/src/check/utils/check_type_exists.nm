@@ -155,6 +155,14 @@ pub func check_type_exists = (int type_, int status, int start, out bool) {
 					start,
 				)
 			}
+			// (A nested array's rows carry the same name.)
+			{
+				var int row = type_pool.at(type_).elem
+				while row != 0 && (type_pool.at(row).name as int) == (type_pool.at(type_).name as int); row = (type_pool.at(row).elem as int) {
+					type_pool.edit(row).name = ((node_pool.at(declared).name as int)) as int32
+
+				}
+			}
 			type_pool.edit(type_).name = ((node_pool.at(declared).name as int)) as int32
 			// `?` on a payload-carrying enum: the tag word conflates null with the
 			// first case, and a companion flag would need full data-enum nullable

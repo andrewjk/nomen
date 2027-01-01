@@ -336,7 +336,7 @@ pub func plain_or_field_key = (int receiver, out string) {
 
 pub func plain_or_field_key__name_ok = (int v, out bool) {
 	return mixed.kind_at(v) == N_string && mixed.length(v) > 0 && !regexes.test(
-		regex(946, "^[0-9-]", ""),
+		regex(948, "^[0-9-]", ""),
 		strs.text(mixed.text_place(v)),
 	) && !dicts.has_id(NON_NAME_VALUES, mixed.text_place(v))
 }
@@ -900,7 +900,7 @@ pub func inline_call_scratch_safe = (int target, int acc, int status, out bool) 
 	if asm_ == NO_STR {
 		return false
 	}
-	return !regexes.test(regex(947, "\\bx[4-8]\\b", ""), asm_)
+	return !regexes.test(regex(949, "\\bx[4-8]\\b", ""), asm_)
 }
 
 pub func inline_call_scratch_safe__find = (int list, int acc, int struct_, out int) {
@@ -2500,7 +2500,7 @@ pub func plan_nir_registers = (int func_, int nir, int options = 0, out int) {
 								rn = nir_leaf_text(kind_node_name_rec_pool.at(e).right)
 							}
 							case (kind_node_name_rec_pool.at(e).kind as int) == N_leaf && has_name(kind_node_name_rec_pool.at(e).name) && regexes.test(
-								regex(948, "^_param_\\d+$", ""),
+								regex(950, "^_param_\\d+$", ""),
 								strs.text(kind_node_name_rec_pool.at(e).name),
 							) {
 								const terms = (if param_allocs.has_id(kind_node_name_rec_pool.at(e).name) -> ast_pair_terms(param_allocs.get_id(kind_node_name_rec_pool.at(e).name)) else -> 0)
@@ -3085,7 +3085,7 @@ pub func plan_nir_registers__collect = (
 			const a = ints.at(allocs_on_node, i2)
 			const decl = a
 			if node_pool.at(decl).name != 0 && regexes.test(
-				regex(948, "^_param_\\d+$", ""),
+				regex(950, "^_param_\\d+$", ""),
 				strs.text(node_pool.at(decl).name),
 			) && node_pool.at(decl).value != 0 {
 				param_allocs.set_id(node_pool.at(decl).name, node_pool.at(decl).value)
@@ -3573,7 +3573,7 @@ pub func seed_function_allocations__filter = (List<int> list, mv out List<int>) 
 	var i = 0
 	while i < list.length; i += 1 {
 		const r = strs.text(list.at_or(i, 0)).copy()
-		if regexes.test(regex(949, "^x1[2-5]$", ""), r) {
+		if regexes.test(regex(951, "^x1[2-5]$", ""), r) {
 			made.push(list.at_or(i, 0))
 		}
 	}

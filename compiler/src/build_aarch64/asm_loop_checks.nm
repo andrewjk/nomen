@@ -55,13 +55,13 @@ pub const MAX_BODY__build_aarch64_asm_loop_checks = 48
 
 pub func init_build_aarch64_asm_loop_checks = () {
 	loop_checks_on = true
-	LABEL_RE__build_aarch64_asm_loop_checks = regex(260, "^([A-Za-z_.$][\\w.$]*):$", "")
+	LABEL_RE__build_aarch64_asm_loop_checks = regex(262, "^([A-Za-z_.$][\\w.$]*):$", "")
 	TARGET_RE__build_aarch64_asm_loop_checks = regex(
-		657,
+		659,
 		"^(b|b\\.\\w+|cbn?z|tbn?z) (?:.*, )?([A-Za-z_.$][\\w.$]*)$",
 		"",
 	)
-	CHECK_RE = regex(658, "^cmp (x\\d+), (x\\d+|#\\d+)$", "")
+	CHECK_RE = regex(660, "^cmp (x\\d+), (x\\d+|#\\d+)$", "")
 }
 
 pub func loop_checks_enabled = (out bool) {
@@ -90,14 +90,14 @@ pub func shape_of = (int t, int loop_, out int) {
 		return 0
 	}
 	const back = regexes.exec(
-		regex(659, "^b\\.(lt|le) ([\\w.$]+)$", ""),
+		regex(661, "^b\\.(lt|le) ([\\w.$]+)$", ""),
 		strs.at(t, tail.at_or(0, NO_INT)).copy(),
 	)
 	const lent_back = LentStrs(id = back)
 	const cmp = regexes.exec(CHECK_RE, strs.at(t, tail.at_or(1, NO_INT)).copy())
 	const lent_cmp = LentStrs(id = cmp)
 	const step_ = regexes.exec(
-		regex(275, "^add (x\\d+), (x\\d+), #1$", ""),
+		regex(277, "^add (x\\d+), (x\\d+), #1$", ""),
 		strs.at(t, tail.at_or(2, NO_INT)).copy(),
 	)
 	const lent_step_ = LentStrs(id = step_)
@@ -144,7 +144,7 @@ pub func writes_of__build_aarch64_asm_loop_checks = (int t, int loop_, out int) 
 			var i2 = 0
 			while i2 < strs.length(list); i2 += 1 {
 				const d = strs.at(list, i2).copy()
-				const reg = regexes.replace(regex(418, "^w", ""), d, "x")
+				const reg = regexes.replace(regex(420, "^w", ""), d, "x")
 				const list2 = dicts.get_id(out_, strs.find_place(reg))
 				if list2 != 0 {
 					ints.push(list2, i)
@@ -262,7 +262,7 @@ pub func rewrite_loop__build_aarch64_asm_loop_checks = (int lines, int loop_, in
 			while strs.place_at(t, k) == 1 {
 				k += 1
 			}
-			const out_ = regexes.exec(regex(660, "^b\\.hs ([\\w.$]+)$", ""), strs.at(t, k).copy())
+			const out_ = regexes.exec(regex(662, "^b\\.hs ([\\w.$]+)$", ""), strs.at(t, k).copy())
 			const lent_out_ = LentStrs(id = out_)
 			if out_ == 0 || inside_.has_id(strs.place_at(out_, 1)) {
 				continue
@@ -425,7 +425,7 @@ pub func rewrite_loop__build_aarch64_asm_loop_checks = (int lines, int loop_, in
 						copy_.push(strs.place("\{fast}:"))
 					}
 					case jumped.has_id(strs.place_at(label3, 1)) {
-						copy_.push(strs.place("\{fast}_\{regexes.replace(regex(662, "^[.$]+", ""), strs.at(label3, 1), "")}:"))
+						copy_.push(strs.place("\{fast}_\{regexes.replace(regex(664, "^[.$]+", ""), strs.at(label3, 1), "")}:"))
 					}
 				}
 				continue
@@ -436,7 +436,7 @@ pub func rewrite_loop__build_aarch64_asm_loop_checks = (int lines, int loop_, in
 				const to = (if head == strs.place_at(
 					j2,
 					2,
-				) -> fast.copy() else -> "\{fast}_\{regexes.replace(regex(662, "^[.$]+", ""), strs.at(j2, 2), "")}")
+				) -> fast.copy() else -> "\{fast}_\{regexes.replace(regex(664, "^[.$]+", ""), strs.at(j2, 2), "")}")
 				copy_.push(strs.place("\{text_slice(strs.at(t, i7), 0, (0 - text_length_or_none(strs.at(j2, 2))))}\{to}"))
 			} else {
 				copy_.push(strs.place_at(lines, i7))
@@ -538,7 +538,7 @@ pub func rewrite_loop__build_aarch64_asm_loop_checks__trace = (
 			if !ints.includes(dicts.get_id(writes_, strs.find_place(reg)), i) {
 				continue
 			}
-			const mov = regexes.exec(regex(532, "^mov x\\d+, (x\\d+)$", ""), strs.at(t, i).copy())
+			const mov = regexes.exec(regex(534, "^mov x\\d+, (x\\d+)$", ""), strs.at(t, i).copy())
 			const lent_mov = LentStrs(id = mov)
 			if mov != 0 {
 				return rewrite_loop__build_aarch64_asm_loop_checks__trace(
@@ -553,7 +553,7 @@ pub func rewrite_loop__build_aarch64_asm_loop_checks__trace = (
 				)
 			}
 			const sum = regexes.exec(
-				regex(661, "^(add|sub) x\\d+, (x\\d+), (?:(x\\d+)|#(\\d+))$", ""),
+				regex(663, "^(add|sub) x\\d+, (x\\d+), (?:(x\\d+)|#(\\d+))$", ""),
 				strs.at(t, i).copy(),
 			)
 			const lent_sum = LentStrs(id = sum)
@@ -704,7 +704,7 @@ pub func loop_checks_lines__find = (int list, Dict tried, int t, out int) {
 		if (if !tried.has_id(strs.place_at(
 			t,
 			range_pool.at(l).head,
-		)) && !regexes.test(regex(663, "^L(?:un)?checked_", ""), strs.at(t, range_pool.at(l).head)) -> shape_of(t, l) else -> 0) != 0 {
+		)) && !regexes.test(regex(665, "^L(?:un)?checked_", ""), strs.at(t, range_pool.at(l).head)) -> shape_of(t, l) else -> 0) != 0 {
 			return ints.at(list, i)
 		}
 	}

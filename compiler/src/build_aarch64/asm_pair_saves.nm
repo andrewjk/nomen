@@ -35,8 +35,8 @@ pub var POP_RE__build_aarch64_asm_pair_saves = 0
 
 pub func init_build_aarch64_asm_pair_saves = () {
 	pair_saves_on = true
-	PUSH_RE__build_aarch64_asm_pair_saves = regex(709, "^str ([xd]\\d+), \\[sp, #-16\\]!$", "")
-	POP_RE__build_aarch64_asm_pair_saves = regex(710, "^ldr ([xd]\\d+), \\[sp\\], #16$", "")
+	PUSH_RE__build_aarch64_asm_pair_saves = regex(711, "^str ([xd]\\d+), \\[sp, #-16\\]!$", "")
+	POP_RE__build_aarch64_asm_pair_saves = regex(712, "^ldr ([xd]\\d+), \\[sp\\], #16$", "")
 }
 
 pub func pair_saves_enabled = (out bool) {

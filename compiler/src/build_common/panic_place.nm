@@ -49,7 +49,7 @@ pub func place_text = (string file, int line, out string) {
 
 // What a panic prints after its message, escaped as in a source string.
 pub func place_suffix = (string place_, out string) {
-	return (if has_text(place_) -> "\\n  at \{regexes.replace(regex(195, "[\"\\\\]", "g"), place_, "\\$&")}" else -> "")
+	return (if has_text(place_) -> "\\n  at \{regexes.replace(regex(197, "[\"\\\\]", "g"), place_, "\\$&")}" else -> "")
 }
 
 pub func places_in = (int root, out int) {

@@ -1,8 +1,8 @@
 import type BuildStatus from "../build_c/BuildStatus.ts";
 import AccessFieldNode from "../nodes/AccessFieldNode.ts";
 import AccessNode from "../nodes/AccessNode.ts";
-import AssignmentNode from "../nodes/AssignmentNode.ts";
 import type AnonStructNode from "../nodes/AnonStructNode.ts";
+import AssignmentNode from "../nodes/AssignmentNode.ts";
 import type BaseNode from "../nodes/BaseNode.ts";
 import DeclarationNode from "../nodes/DeclarationNode.ts";
 import FunctionCallNode from "../nodes/FunctionCallNode.ts";
@@ -11,7 +11,9 @@ import ValueNode from "../nodes/ValueNode.ts";
 function overrides_of(value: BaseNode): { name: string; value: BaseNode; type?: unknown }[] {
 	const call = value as FunctionCallNode;
 	if (call.field_overrides?.length) return call.field_overrides;
-	return ((value as AnonStructNode).fields as { name: string; value: BaseNode; type?: unknown }[]) ?? [];
+	return (
+		((value as AnonStructNode).fields as { name: string; value: BaseNode; type?: unknown }[]) ?? []
+	);
 }
 
 /**
@@ -73,7 +75,11 @@ export default function emit_field_overrides(
 		if (carrier_type) {
 			(target as unknown as { type: unknown }).type = carrier_type;
 		}
-		const access_field = new AccessFieldNode(override.value.start, override.name, override.type as any);
+		const access_field = new AccessFieldNode(
+			override.value.start,
+			override.name,
+			override.type as any,
+		);
 		const access = new AccessNode(override.value.start, target, access_field);
 		const assign = new AssignmentNode(override.value.start, access, override.value);
 		if (opts?.owning_temp_carrier) {
@@ -213,8 +219,7 @@ export function hoist_field_overrides(
 		const is_class_like =
 			!!(type?.name && status.structs?.find((s: any) => s.name === type.name && s.is_class)) ||
 			!!(type?.name && status.traits?.find((t: any) => t.name === type.name));
-		const is_string =
-			!!type?.name && type.name === "string" && !type.is_array && !type.is_view;
+		const is_string = !!type?.name && type.name === "string" && !type.is_array && !type.is_view;
 		const is_value_struct =
 			!!type?.name &&
 			!type.is_array &&

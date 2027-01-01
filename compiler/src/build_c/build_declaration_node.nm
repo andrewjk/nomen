@@ -104,7 +104,7 @@ pub func borrow_string_dup_lines = (
 	}
 	return (if has_text(guard) -> strs.with_place(
 		strs.extend(strs.with(strs.brief(strs.new()), "if (\{guard}) {\n"), lines),
-		N_1435,
+		N_1437,
 	) else -> lines)
 }
 
@@ -553,7 +553,7 @@ pub func build_declaration = (int node, int status, int nir_init = 0, int nir_sw
 			)
 			const int temp_init = node_pool.at(temp_decl).value
 			const m = regexes.exec(
-				regex(194, "^_(\\d+)$", ""),
+				regex(196, "^_(\\d+)$", ""),
 				(if node_pool.at((node_pool.at(tuple_binding_value).access as int)).name != 0 -> strs.text(node_pool.at((node_pool.at(tuple_binding_value).access as int)).name).copy() else -> ""),
 			)
 			const lent_m = LentStrs(id = m)
@@ -617,7 +617,7 @@ pub func build_declaration = (int node, int status, int nir_init = 0, int nir_sw
 				temp_name2,
 			)).value
 			const m2 = regexes.exec(
-				regex(194, "^_(\\d+)$", ""),
+				regex(196, "^_(\\d+)$", ""),
 				(if node_pool.at((node_pool.at(access).access as int)).name != 0 -> strs.text(node_pool.at((node_pool.at(access).access as int)).name).copy() else -> ""),
 			)
 			const lent_m2 = LentStrs(id = m2)
@@ -2424,7 +2424,7 @@ pub func build_declaration = (int node, int status, int nir_init = 0, int nir_sw
 				)))
 				const init_access = (if (node_pool.at((node_pool.at(node).value as int)).node_type as int) == N_access -> (node_pool.at((node_pool.at(node).value as int)).access as int) else -> 0)
 				const is_borrow_accessor_init = (node_pool.at(init_access).node_type as int) == N_access_func && call_returns_borrow(mixed.node(node_pool.at(node).value))
-				if binding_struct != 0 && owns_strings_uniformly(binding_struct) && is_borrow_accessor_init && !is_borrow_accessor_carrier(node) && !is_pure_borrow_element_load(
+				if binding_struct != 0 && owns_strings_uniformly(binding_struct) && is_borrow_accessor_init && !is_borrow_accessor_carrier(node) && !declaration_node_pool.at(node).copy_on_bind && !is_pure_borrow_element_load(
 					node,
 					status,
 				) {

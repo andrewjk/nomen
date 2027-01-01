@@ -538,10 +538,10 @@ pub func is_spliceable_raw_body = (int func_, out bool) {
 		var i2 = 0
 		while i2 < strs.length(code_); i2 += 1 {
 			const line = strs.at(code_, i2).copy()
-			if regexes.test(regex(984, "^(bl|blr|br|ret|svc|b)\\b", ""), line) {
+			if regexes.test(regex(986, "^(bl|blr|br|ret|svc|b)\\b", ""), line) {
 				return false
 			}
-			if regexes.test(regex(985, "\\b(sp|x29|x30|[xw]2[0-8])\\b", ""), line) {
+			if regexes.test(regex(987, "\\b(sp|x29|x30|[xw]2[0-8])\\b", ""), line) {
 				return false
 			}
 		}

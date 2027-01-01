@@ -43,13 +43,13 @@ pub var memo = 0
 
 pub func init_build_aarch64_asm_float_staging = () {
 	float_staging_on = true
-	LOAD_RE = regex(474, "^ldr (x\\d+), (\\[[^\\]]*\\])$", "")
-	BITS_RE = regex(475, "^fmov (d\\d+), (x\\d+)$", "")
-	PUSH_RE__build_aarch64_asm_float_staging = regex(476, "^str (d\\d+), \\[sp, #-16\\]!$", "")
-	POP_RE__build_aarch64_asm_float_staging = regex(477, "^ldr (d\\d+), \\[sp\\], #16$", "")
+	LOAD_RE = regex(476, "^ldr (x\\d+), (\\[[^\\]]*\\])$", "")
+	BITS_RE = regex(477, "^fmov (d\\d+), (x\\d+)$", "")
+	PUSH_RE__build_aarch64_asm_float_staging = regex(478, "^str (d\\d+), \\[sp, #-16\\]!$", "")
+	POP_RE__build_aarch64_asm_float_staging = regex(479, "^ldr (d\\d+), \\[sp\\], #16$", "")
 	LABEL_RE__build_aarch64_asm_float_staging = regex(50, "^(?:[A-Za-z_.$][\\w.$]*|\\d+):", "")
-	SP_RE = regex(335, "\\bw?sp\\b", "")
-	FP_UNIT_RE = regex(478, "\\b[vqdshb](\\d+)\\b", "g")
+	SP_RE = regex(337, "\\bw?sp\\b", "")
+	FP_UNIT_RE = regex(480, "\\b[vqdshb](\\d+)\\b", "g")
 	PARKING = ints.list(
 		31,
 		30,
@@ -91,7 +91,7 @@ pub func indent_of = (string line, out string) {
 	var brief1 = LentStrs(id = 0)
 	return (if keep_some(
 		ref kept,
-		strs.at(brief1.hold(regexes.match(regex(272, "^\\s*", ""), line)), 0),
+		strs.at(brief1.hold(regexes.match(regex(274, "^\\s*", ""), line)), 0),
 	) -> kept.copy() else -> "")
 }
 

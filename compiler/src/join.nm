@@ -161,7 +161,7 @@ pub func gather_module_parent = (
 	// it is outside the project (a checkout's parent, a scratch dir), and its
 	// `.nm` files are someone else's.
 	var brief1 = LentStrs(id = 0)
-	if fs_exists(path_join(brief1.hold(strs.of_places(strs.place(folder_path), N_1309)))) {
+	if fs_exists(path_join(brief1.hold(strs.of_places(strs.place(folder_path), N_1311)))) {
 		return
 	}
 	var names_ = 0
@@ -257,7 +257,7 @@ pub func gather_src_module = (string src_dir, int inputs, int lib_path, int visi
 // mentions one (a prompt, a code template) and wrongly treat the file as
 // another program's entry point.
 pub func has_main = (string source, out bool) {
-	if !regexes.test(regex(1053, "\\bfunc\\s+main\\b", ""), source) {
+	if !regexes.test(regex(1055, "\\bfunc\\s+main\\b", ""), source) {
 		return false
 	}
 	const n = source.length
@@ -352,7 +352,7 @@ pub func add_source = (
 	{
 		source = fs_read_file(source_path)
 		if raised() {
-			fail("joiner: 'import \{regexes.replace(regex(1054, "^\\./|\\.\\w+$", "g"), file_path, "")}' does not resolve from \{folder_path}")
+			fail("joiner: 'import \{regexes.replace(regex(1056, "^\\./|\\.\\w+$", "g"), file_path, "")}' does not resolve from \{folder_path}")
 			return
 		}
 	}
@@ -372,7 +372,7 @@ pub func add_source = (
 	source = "// file://\{source_path}\n" + source
 	source = add_source__replace(
 		source,
-		regex(1055, "^import(.*)$", "gm"),
+		regex(1057, "^import(.*)$", "gm"),
 		folder_path,
 		source_path,
 		inputs,
@@ -676,7 +676,7 @@ pub func is_main_declaration = (string source, int i, out bool) {
 		source,
 		i,
 	) else -> text_slice(source, i, line_end))
-	return regexes.test(regex(1056, "^\\s*(pub\\s+)?func\\s+main\\b", ""), line)
+	return regexes.test(regex(1058, "^\\s*(pub\\s+)?func\\s+main\\b", ""), line)
 }
 
 // Skip from a `main` declaration past its body (or arrow body), returning the

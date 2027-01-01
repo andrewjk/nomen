@@ -61,9 +61,9 @@ pub func init_build_aarch64_asm_shared_constants = () {
 	)
 	var brief2 = LentStrs(id = 0)
 	ONLY_READS = add_strs(dicts.new(), brief2.hold(text_split("fcmp fcmpe str stur stp", " ")))
-	FP_TOKEN_RE__build_aarch64_asm_shared_constants = regex(478, "\\b[vqdshb](\\d+)\\b", "g")
+	FP_TOKEN_RE__build_aarch64_asm_shared_constants = regex(480, "\\b[vqdshb](\\d+)\\b", "g")
 	READ_RE__build_aarch64_asm_shared_constants = regex(
-		748,
+		750,
 		"\\b(?:d(\\d+)\\b|v(\\d+)(\\.d\\[0\\]))",
 		"g",
 	)
@@ -84,7 +84,7 @@ pub func constant_at__build_aarch64_asm_shared_constants = (int m, int i, Dict d
 	var kept2 = ""
 	const t = code__build_aarch64_asm_fp_values(strs.at(chunk_model_pool.at(m).lines, i))
 	const immediate_ = regexes.exec(
-		regex(749, "^fmov d(\\d+), (?:#(-?[\\d.]+(?:e[-+]?\\d+)?)|xzr)$", ""),
+		regex(751, "^fmov d(\\d+), (?:#(-?[\\d.]+(?:e[-+]?\\d+)?)|xzr)$", ""),
 		t,
 	)
 	const lent_immediate_ = LentStrs(id = immediate_)
@@ -100,7 +100,7 @@ pub func constant_at__build_aarch64_asm_shared_constants = (int m, int i, Dict d
 			) -> strs.place(kept2) else -> N_NaN),
 		)
 	}
-	const load = regexes.exec(regex(750, "^ldr d(\\d+), \\[(x\\d+)\\]$", ""), t)
+	const load = regexes.exec(regex(752, "^ldr d(\\d+), \\[(x\\d+)\\]$", ""), t)
 	const lent_load = LentStrs(id = load)
 	if load == 0 {
 		return 0
@@ -112,7 +112,7 @@ pub func constant_at__build_aarch64_asm_shared_constants = (int m, int i, Dict d
 	if last.starts_with("adr \{strs.at(load, 2)}, ") {
 		label = text_slice(last, last.index_of(",") + 2)
 	} else {
-		const low = regexes.exec(regex(751, "^add (x\\d+), \\1, ([\\w.$]+)@PAGEOFF$", ""), last)
+		const low = regexes.exec(regex(753, "^add (x\\d+), \\1, ([\\w.$]+)@PAGEOFF$", ""), last)
 		const lent_low = LentStrs(id = low)
 		if strs.place_at(low, 1) != strs.place_at(load, 2) {
 			return 0
@@ -174,7 +174,7 @@ pub func step__build_aarch64_asm_shared_constants = (int m, int i, int state, in
 			}
 		}
 		case !dicts.has_id(ONLY_READS, asm_label_pool.at(p).op) {
-			const copy_ = regexes.exec(regex(492, "^fmov d(\\d+), d(\\d+)$", ""), t)
+			const copy_ = regexes.exec(regex(494, "^fmov d(\\d+), d(\\d+)$", ""), t)
 			const lent_copy_ = LentStrs(id = copy_)
 			if copy_ != 0 {
 				strs.set_place(
@@ -516,7 +516,7 @@ pub func rewrite_chunk__build_aarch64_asm_shared_constants__doubled = (
 	out string
 ) {
 	const t = code__build_aarch64_asm_fp_values(line)
-	const scalar = regexes.exec(regex(752, "^fmul (d\\d+), d(\\d+), d(\\d+)$", ""), t)
+	const scalar = regexes.exec(regex(754, "^fmul (d\\d+), d(\\d+), d(\\d+)$", ""), t)
 	const lent_scalar = LentStrs(id = scalar)
 	if scalar != 0 {
 		const to = strs.at(scalar, 1).copy()
@@ -531,7 +531,7 @@ pub func rewrite_chunk__build_aarch64_asm_shared_constants__doubled = (
 		return (if x == NO_STR -> line.copy() else -> "fadd \{to}, d\{x}, d\{x}")
 	}
 	const lanes = regexes.exec(
-		regex(753, "^fmul (v\\d+\\.2d), (v\\d+\\.2d), v(\\d+)\\.d\\[0\\]$", ""),
+		regex(755, "^fmul (v\\d+\\.2d), (v\\d+\\.2d), v(\\d+)\\.d\\[0\\]$", ""),
 		t,
 	)
 	const lent_lanes = LentStrs(id = lanes)
@@ -630,7 +630,7 @@ pub func shared_constants_lines = (int input, out int) {
 			var brief1 = LentStrs(id = 0)
 			const used = dict_plus_all(
 				Dict(),
-				strs.places(brief1.hold(regexes.match(regex(755, "\\b_float_\\w+", "g"), chunk))),
+				strs.places(brief1.hold(regexes.match(regex(757, "\\b_float_\\w+", "g"), chunk))),
 			).key_list()
 			const key = "\{strs.join_places(shared_constants_lines__map(used, doubles), " ")}\n\{chunk}"
 			var text = strs.text(dicts.get_id(cache_, strs.find_place(key))).copy()
@@ -663,7 +663,7 @@ pub func shared_constants_lines__some = (int list, out bool) {
 	var i = 0
 	while i < strs.length(list); i += 1 {
 		const l = strs.at(list, i).copy()
-		if regexes.test(regex(754, "^\\s*(?:ldr|fmov) d", ""), l) {
+		if regexes.test(regex(756, "^\\s*(?:ldr|fmov) d", ""), l) {
 			return true
 		}
 	}

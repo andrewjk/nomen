@@ -77,17 +77,17 @@ pub var CANDIDATES = 0
 
 pub func init_build_aarch64_asm_loop_carry = () {
 	loop_carry_on = true
-	LABEL_RE__build_aarch64_asm_loop_carry = regex(220, "^([A-Za-z_.$][\\w.$]*|\\d+):$", "")
+	LABEL_RE__build_aarch64_asm_loop_carry = regex(222, "^([A-Za-z_.$][\\w.$]*|\\d+):$", "")
 	BACK_RE = regex(
-		357,
+		359,
 		"^b(?:\\.(?:eq|ne|hs|lo|cs|cc|mi|pl|vs|vc|hi|ls|ge|lt|gt|le))? (\\S+)$",
 		"",
 	)
-	ADD_SUB_IMM_RE = regex(358, "^(add|sub) (x\\d+), (x\\d+), #(\\d+)$", "")
-	MOV_RE__build_aarch64_asm_loop_carry = regex(235, "^mov (x\\d+), (x\\d+)$", "")
-	INDEXED_RE = regex(359, "^(ldr|str) (x\\d+), \\[(x\\d+), (x\\d+), lsl #3\\]$", "")
+	ADD_SUB_IMM_RE = regex(360, "^(add|sub) (x\\d+), (x\\d+), #(\\d+)$", "")
+	MOV_RE__build_aarch64_asm_loop_carry = regex(237, "^mov (x\\d+), (x\\d+)$", "")
+	INDEXED_RE = regex(361, "^(ldr|str) (x\\d+), \\[(x\\d+), (x\\d+), lsl #3\\]$", "")
 	PURE_RE = regex(
-		360,
+		362,
 		"^(?:add|sub|mov|orr|and|eor|lsl|lsr|asr|madd|msub|mul|sxtw|sxth|sxtb|uxth|uxtb) ([xw]\\d+),",
 		"",
 	)
@@ -127,7 +127,7 @@ pub func code = (string line, out string) {
 
 pub func regs_named = (string t, mv out Dict) {
 	var out_ = Dict()
-	const list = regexes.match_all(regex(308, "\\b[xw](\\d+)\\b", "g"), t)
+	const list = regexes.match_all(regex(310, "\\b[xw](\\d+)\\b", "g"), t)
 	const lent_list = LentInts(id = list)
 	var i = 0
 	while i < ints.length(list); i += 1 {
@@ -148,7 +148,7 @@ pub func find_loops = (int lines, out int) {
 		if t == "" || regexes.test(LABEL_RE__build_aarch64_asm_loop_carry, t) {
 			continue
 		}
-		const list = regexes.match_all(regex(285, "[A-Za-z_.$][\\w.$]*", "g"), t)
+		const list = regexes.match_all(regex(287, "[A-Za-z_.$][\\w.$]*", "g"), t)
 		const lent_list = LentInts(id = list)
 		var i2 = 0
 		while i2 < ints.length(list); i2 += 1 {
@@ -227,7 +227,7 @@ pub func find_loops = (int lines, out int) {
 				continue
 			}
 			const above = code(strs.at(lines, p))
-			if regexes.test(regex(361, "^(?:b|br|ret)(?: |$)", ""), above) {
+			if regexes.test(regex(363, "^(?:b|br|ret)(?: |$)", ""), above) {
 				continue
 			}
 			ints.push(out_, make_loop(head = h, label = label, back = back, body = body))
@@ -416,7 +416,7 @@ pub func plan_loop__map_2 = (List<int> list, out int) {
 
 pub func writes_memory = (int instr, out bool) {
 	return regexes.test(
-		regex(362, "^(?:st|swp|cas|ldadd|ldclr|ldeor|ldset|prfm|dc)", ""),
+		regex(364, "^(?:st|swp|cas|ldadd|ldclr|ldeor|ldset|prfm|dc)", ""),
 		strs.text(asm_label_pool.at(instr).op),
 	)
 }
@@ -499,7 +499,7 @@ pub func loop_carry_lines = (int input, out int) {
 			ref kept,
 			strs.at(
 				brief1.hold(regexes.match(
-					regex(272, "^\\s*", ""),
+					regex(274, "^\\s*", ""),
 					strs.at(input, plan_pool.at(plan2).store).copy(),
 				)),
 				0,

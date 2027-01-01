@@ -11,7 +11,7 @@ pub var SINGLE_GUARD_OPS = 0
 pub func init_build_aarch64_asm_unroll2 = () {
 	unroll2_on = true
 	NUMERIC_RE = regex(25, "^\\d+$", "")
-	LABEL_LINE_RE__build_aarch64_asm_unroll2 = regex(220, "^([A-Za-z_.$][\\w.$]*|\\d+):$", "")
+	LABEL_LINE_RE__build_aarch64_asm_unroll2 = regex(222, "^([A-Za-z_.$][\\w.$]*|\\d+):$", "")
 	SINGLE_GUARD_OPS = dicts.of_keys(N_cbz, N_cbnz)
 }
 

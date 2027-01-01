@@ -76,7 +76,7 @@ pub func init_build = () {
 	C_EMPTY_STRING_RUNTIME = "#ifndef NOMEN_EMPTY_STR\n#define NOMEN_EMPTY_STR\n" + "#if defined(_WIN32)\n__declspec(selectany) char nomen_empty_buf[1] = {0};\n" + "#else\n__attribute__((weak, visibility(\"hidden\"))) char nomen_empty_buf[1] = {0};\n#endif\n" + C_STATIC_LIT_RUNTIME + "void (free)(void *);\n" + "void *(realloc)(void *, __SIZE_TYPE__);\n" + "void *(malloc)(__SIZE_TYPE__);\n" + "void *(memcpy)(void *, const void *, __SIZE_TYPE__);\n" + "#if defined(__LP64__) && defined(__ENVIRONMENT_MAC_OS_X_VERSION_MIN_REQUIRED__) && __ENVIRONMENT_MAC_OS_X_VERSION_MIN_REQUIRED__ >= 140000\n" + "void *malloc_type_malloc(__SIZE_TYPE__, unsigned long long) __attribute__((malloc, alloc_size(1)));\n" + "#define NOMEN_STRING_MALLOC(n) malloc_type_malloc((n), \{STRING_BYTES_TYPE_ID}ULL)\n" + "#else\n" + "#define NOMEN_STRING_MALLOC(n) (malloc)(n)\n" + "#endif\n" + "__attribute__((malloc, alloc_size(1), unused)) static inline void *(nomen_string_malloc)(__SIZE_TYPE__ n) {\n" + "\treturn NOMEN_STRING_MALLOC(n);\n}\n" + "static inline void nomen_free(void *p) {\n" + "\tif (p != (void *)nomen_empty_buf && !NOMEN_IS_STATIC_LIT(p)) (free)(p);\n}\n" + "__attribute__((noinline, cold, unused)) static void *nomen_realloc_lit(void *p, __SIZE_TYPE__ n) {\n" + "\t__SIZE_TYPE__ avail = NOMEN_LIT_AVAIL(p);\n" + "\tvoid *q = (malloc)(n);\n" + "\tif (q) (memcpy)(q, p, n < avail ? n : avail);\n" + "\treturn q;\n}\n" + "static inline void *nomen_realloc(void *p, __SIZE_TYPE__ n) {\n" + "\tif (p == (void *)nomen_empty_buf) return (malloc)(n);\n" + "\tif (NOMEN_IS_STATIC_LIT(p)) return nomen_realloc_lit(p, n);\n" + "\treturn (realloc)(p, n);\n}\n" + "#endif\n"
 	HEAP_FREE_CALL_RE = regexes.compile("^(\\s*)bl \{HEAP_FREE_SYMBOL}\\b", "gm")
 	C_FREE_CALL_RE = regexes.compile("\{C_LITERAL_OR_COMMENT}|\\b(free|realloc)\\(", "g")
-	OBJC_RE = regex(210, "\\bobjc_msgSend\\b|\\bobjc_getClass\\b|\\bsel_registerName\\b", "")
+	OBJC_RE = regex(212, "\\bobjc_msgSend\\b|\\bobjc_getClass\\b|\\bsel_registerName\\b", "")
 }
 
 // Labels of the program's own (non-library) top-level functions, and the
@@ -1979,15 +1979,15 @@ pub func build_impl = (int root, int options, out int) {
 			asm_ = split_lines(regexes.replace(
 				HEAP_FREE_CALL_RE,
 				regexes.replace(
-					regex(1051, "^(\\s*)bl _free\\b", "gm"),
+					regex(1053, "^(\\s*)bl _free\\b", "gm"),
 					regexes.replace(
-						regex(1050, "^(\\s*)bl _strdup\\b", "gm"),
+						regex(1052, "^(\\s*)bl _strdup\\b", "gm"),
 						regexes.replace(
-							regex(1049, "^(\\s*)bl _realloc\\b", "gm"),
+							regex(1051, "^(\\s*)bl _realloc\\b", "gm"),
 							regexes.replace(
-								regex(1048, "^(\\s*)bl _calloc\\b", "gm"),
+								regex(1050, "^(\\s*)bl _calloc\\b", "gm"),
 								regexes.replace(
-									regex(1047, "^(\\s*)bl (?:_nomen_string)?_malloc\\b", "gm"),
+									regex(1049, "^(\\s*)bl (?:_nomen_string)?_malloc\\b", "gm"),
 									join_lines(asm_),
 									"$1bl _nomen_malloc_wrap",
 								),
@@ -2009,9 +2009,9 @@ pub func build_impl = (int root, int options, out int) {
 			asm_ = split_lines(regexes.replace(
 				HEAP_FREE_CALL_RE,
 				regexes.replace(
-					regex(1049, "^(\\s*)bl _realloc\\b", "gm"),
+					regex(1051, "^(\\s*)bl _realloc\\b", "gm"),
 					regexes.replace(
-						regex(1051, "^(\\s*)bl _free\\b", "gm"),
+						regex(1053, "^(\\s*)bl _free\\b", "gm"),
 						join_lines(asm_),
 						"$1bl _nomen_free",
 					),
@@ -2565,7 +2565,7 @@ pub func drop_unneeded_weak_invalidates = (int status, string companion) {
 
 pub func drop_unneeded_weak_invalidates__registers = (string text, out bool) {
 	return !(!has_text(text)) && regexes.test(
-		regex(1052, "__nomen_weak_register\\((?!void \\*obj\\))", ""),
+		regex(1054, "__nomen_weak_register\\((?!void \\*obj\\))", ""),
 		text,
 	)
 }

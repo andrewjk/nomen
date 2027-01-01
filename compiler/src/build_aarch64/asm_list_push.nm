@@ -59,31 +59,31 @@ pub var FRAME_RE = 0
 
 pub func init_build_aarch64_asm_list_push = () {
 	list_push_on = true
-	LABEL_RE__build_aarch64_asm_list_push = regex(260, "^([A-Za-z_.$][\\w.$]*):$", "")
-	CALL_RE__build_aarch64_asm_list_push = regex(595, "^bl ([\\w.$]+)$", "")
+	LABEL_RE__build_aarch64_asm_list_push = regex(262, "^([A-Za-z_.$][\\w.$]*):$", "")
+	CALL_RE__build_aarch64_asm_list_push = regex(597, "^bl ([\\w.$]+)$", "")
 	MEM_RE__build_aarch64_asm_list_push = regex(
-		606,
+		608,
 		"^(\\w+) ([xw]\\w+), \\[(x\\d+|sp)(?:, #(-?\\d+))?\\]$",
 		"",
 	)
 	INDEXED_RE__build_aarch64_asm_list_push = regex(
-		607,
+		609,
 		"^str[bh]? ([xw]\\d+), \\[(x\\d+), (x\\d+)(?:, lsl #(\\d))?\\]$",
 		"",
 	)
 	STACK_RE = regex(
-		608,
+		610,
 		"^(?:stp x\\d+, x\\d+, \\[sp, #-\\d+\\]!|str x\\d+, \\[sp, #-\\d+\\]!|mov x29, sp|(?:sub|add) sp, sp, #\\d+)$",
 		"",
 	)
 	RESTORE_RE__build_aarch64_asm_list_push = regex(
-		609,
+		611,
 		"^(?:ldp (x\\d+), (x\\d+)|ldr (x\\d+)), \\[sp\\], #\\d+$",
 		"",
 	)
 	STORE_BITS = dicts.of_pairs(N_strb, 8, N_strh, 16)
 	LOAD_BITS = dicts.of_pairs(N_ldrb, 8, N_ldrsb, 8, N_ldrh, 16, N_ldrsh, 16, N_ldrsw, 32)
-	FRAME_RE = regex(613, "^(\\w+) (.*?), \\[x29(?:, #(-?\\d+))?\\]$", "")
+	FRAME_RE = regex(615, "^(\\w+) (.*?), \\[x29(?:, #(-?\\d+))?\\]$", "")
 }
 
 pub func list_push_enabled = (out bool) {
@@ -167,7 +167,7 @@ pub func push_shape = (int t, int start, out int) {
 			}
 			if keep(
 				ref m,
-				strs.renew(m, regexes.exec(regex(376, "^b ([\\w.$]+)$", ""), line)),
+				strs.renew(m, regexes.exec(regex(378, "^b ([\\w.$]+)$", ""), line)),
 			) != 0 {
 				const to = strs.index_of(t, "\{strs.at(m, 1)}:", i)
 				if to < 0 {
@@ -178,7 +178,7 @@ pub func push_shape = (int t, int start, out int) {
 			}
 			if keep(
 				ref m,
-				strs.renew(m, regexes.exec(regex(227, "^cmp (x\\d+), (x\\d+)$", ""), line)),
+				strs.renew(m, regexes.exec(regex(229, "^cmp (x\\d+), (x\\d+)$", ""), line)),
 			) != 0 {
 				compared = new_tuple_hh(
 					regs.get_id(strs.place_at(m, 1)),
@@ -186,7 +186,7 @@ pub func push_shape = (int t, int start, out int) {
 				)
 				continue
 			}
-			if regexes.test(regex(610, "^b\\.ge [\\w.$]+$", ""), line) {
+			if regexes.test(regex(612, "^b\\.ge [\\w.$]+$", ""), line) {
 				const int a = tuple_hh_pool.at(compared).f0
 				const int b = tuple_hh_pool.at(compared).f1
 				if tested != 0 || (is_bits_at_rec_pool.at(a).is as int) != N_word || (is_bits_at_rec_pool.at(b).is as int) != N_word {
@@ -202,7 +202,7 @@ pub func push_shape = (int t, int start, out int) {
 				ref m,
 				strs.renew(
 					m,
-					regexes.exec(regex(611, "^mov ([xw])(\\d+), ([xw])(\\d+)$", ""), line),
+					regexes.exec(regex(613, "^mov ([xw])(\\d+), ([xw])(\\d+)$", ""), line),
 				),
 			) != 0 {
 				const from = regs.get_id(strs.find_place("x\{strs.at(m, 4)}"))
@@ -232,7 +232,7 @@ pub func push_shape = (int t, int start, out int) {
 				ref m,
 				strs.renew(
 					m,
-					regexes.exec(regex(443, "^lsl (x\\d+), (x\\d+), #(\\d+)$", ""), line),
+					regexes.exec(regex(445, "^lsl (x\\d+), (x\\d+), #(\\d+)$", ""), line),
 				),
 			) != 0 {
 				const from2 = regs.get_id(strs.place_at(m, 2))
@@ -251,7 +251,7 @@ pub func push_shape = (int t, int start, out int) {
 				ref m,
 				strs.renew(
 					m,
-					regexes.exec(regex(380, "^add (x\\d+), (x\\d+), #(\\d+)$", ""), line),
+					regexes.exec(regex(382, "^add (x\\d+), (x\\d+), #(\\d+)$", ""), line),
 				),
 			) != 0 {
 				const from3 = regs.get_id(strs.place_at(m, 2))
@@ -270,7 +270,7 @@ pub func push_shape = (int t, int start, out int) {
 				strs.renew(
 					m,
 					regexes.exec(
-						regex(612, "^add (x\\d+), (x\\d+), (x\\d+)(?:, lsl #(\\d+))?$", ""),
+						regex(614, "^add (x\\d+), (x\\d+), (x\\d+)(?:, lsl #(\\d+))?$", ""),
 						line,
 					),
 				),
@@ -537,7 +537,7 @@ pub func passed_pointers = (int t, out int) {
 	while i < strs.length(t); i += 1 {
 		const line_place = strs.place_at(t, i)
 		const line = strs.text(line_place).copy()
-		if line_place == 1 || regexes.test(regex(614, "^\\.|=", ""), line) {
+		if line_place == 1 || regexes.test(regex(616, "^\\.|=", ""), line) {
 			continue
 		}
 		if regexes.test(LABEL_RE__build_aarch64_asm_list_push, line) {
@@ -547,15 +547,15 @@ pub func passed_pointers = (int t, out int) {
 			continue
 		}
 		started = true
-		if regexes.test(regex(536, "^(?:b|bl|blr|br|ret|cbn?z|tbn?z)\\b", ""), line) {
+		if regexes.test(regex(538, "^(?:b|bl|blr|br|ret|cbn?z|tbn?z)\\b", ""), line) {
 			break
 		}
-		const mov = regexes.exec(regex(235, "^mov (x\\d+), (x\\d+)$", ""), line)
+		const mov = regexes.exec(regex(237, "^mov (x\\d+), (x\\d+)$", ""), line)
 		const lent_mov = LentStrs(id = mov)
 		if mov != 0 {
 			if held.has_id(strs.place_at(mov, 2)) {
 				held.add_id(strs.place_at(mov, 1))
-				if regexes.test(regex(615, "^x(?:19|2\\d)$", ""), strs.at(mov, 1)) {
+				if regexes.test(regex(617, "^x(?:19|2\\d)$", ""), strs.at(mov, 1)) {
 					const unused2 = dicts.add_id(regs, strs.place_at(mov, 1))
 				}
 			} else {
@@ -564,7 +564,7 @@ pub func passed_pointers = (int t, out int) {
 			continue
 		}
 		const store = regexes.exec(
-			regex(616, "^st[rp] (x\\d+)(?:, (x\\d+))?, \\[x29(?:, #(\\d+))?\\]$", ""),
+			regex(618, "^st[rp] (x\\d+)(?:, (x\\d+))?, \\[x29(?:, #(\\d+))?\\]$", ""),
 			line,
 		)
 		const lent_store = LentStrs(id = store)
@@ -612,7 +612,7 @@ pub func passed_pointers = (int t, out int) {
 			if !line2.contains(r2) || regexes.test(
 				LABEL_RE__build_aarch64_asm_list_push,
 				line2,
-			) || regexes.test(regex(579, "\\[sp\\], #", ""), line2) {
+			) || regexes.test(regex(581, "\\[sp\\], #", ""), line2) {
 				continue
 			}
 			var brief2 = LentStrs(id = 0)
@@ -691,7 +691,7 @@ pub func place_of__build_aarch64_asm_list_push = (
 				continue
 			}
 			const m = regexes.exec(
-				regex(617, "^(?:add x\\d+, (x\\d+), #(\\d+)|mov x\\d+, (x\\d+))$", ""),
+				regex(619, "^(?:add x\\d+, (x\\d+), #(\\d+)|mov x\\d+, (x\\d+))$", ""),
 				line,
 			)
 			const lent_m = LentStrs(id = m)
@@ -706,7 +706,7 @@ pub func place_of__build_aarch64_asm_list_push = (
 				}
 				continue
 			}
-			const load = regexes.exec(regex(618, "^ldr x\\d+, \\[x29(?:, #(\\d+))?\\]$", ""), line)
+			const load = regexes.exec(regex(620, "^ldr x\\d+, \\[x29(?:, #(\\d+))?\\]$", ""), line)
 			const lent_load = LentStrs(id = load)
 			return (if load != 0 -> make_place3(
 				reg = N_x29,
@@ -769,7 +769,7 @@ pub func rewrite_loop__build_aarch64_asm_list_push = (
 			}
 			const d = defs(strs.at(t, i).copy())
 			const lent_d = LentStrs(id = d)
-			if d == 0 || regexes.test(regex(313, "\\bsp\\b", ""), strs.at(t, i)) {
+			if d == 0 || regexes.test(regex(315, "\\bsp\\b", ""), strs.at(t, i)) {
 				return 0
 			}
 			var i2 = 0
@@ -787,7 +787,7 @@ pub func rewrite_loop__build_aarch64_asm_list_push = (
 	{
 		var i3 = range_pool.at(loop_).head + 1
 		while i3 <= range_pool.at(loop_).back; i3 += 1 {
-			if !regexes.test(regex(333, "\\bx29\\b", ""), strs.at(t, i3)) {
+			if !regexes.test(regex(335, "\\bx29\\b", ""), strs.at(t, i3)) {
 				continue
 			}
 			const bytes = frame_bytes(strs.at(t, i3).copy())
@@ -795,7 +795,7 @@ pub func rewrite_loop__build_aarch64_asm_list_push = (
 				case bytes != 0 {
 					frame.push(with_from_to_store_rec_line(copy_from_to_store_rec(bytes), i3))
 				}
-				case !regexes.test(regex(619, "^add x\\d+, x29, #\\d+$", ""), strs.at(t, i3)) {
+				case !regexes.test(regex(621, "^add x\\d+, x29, #\\d+$", ""), strs.at(t, i3)) {
 					return 0
 				}
 			}
@@ -951,7 +951,7 @@ pub func rewrite_loop__build_aarch64_asm_list_push = (
 	while i9 < frame.length; i9 += 1 {
 		const f = frame.at_or(i9, 0)
 		const m = regexes.exec(
-			regex(621, "^(ldr|str) x(?:\\d+|zr), ", ""),
+			regex(623, "^(ldr|str) x(?:\\d+|zr), ", ""),
 			strs.at(t, from_to_store_rec_pool.at(f).line).copy(),
 		)
 		const lent_m = LentStrs(id = m)
@@ -1003,7 +1003,7 @@ pub func rewrite_loop__build_aarch64_asm_list_push = (
 			strs.set(
 				out_,
 				i12,
-				"mov \{strs.at(brief2.hold(regexes.exec(regex(291, "x\\d+", ""), strs.at(t, i12).copy())), 0)}, \{reg}",
+				"mov \{strs.at(brief2.hold(regexes.exec(regex(293, "x\\d+", ""), strs.at(t, i12).copy())), 0)}, \{reg}",
 			)
 		}
 		const int list2 = loads_stores_plain_rec_pool.at(s5).stores
@@ -1014,7 +1014,7 @@ pub func rewrite_loop__build_aarch64_asm_list_push = (
 			strs.set(
 				out_,
 				i14,
-				"\{strs.at(t, i14)}\nmov \{reg}, \{strs.at(brief3.hold(regexes.exec(regex(622, "x(?:\\d+|zr)", ""), strs.at(t, i14).copy())), 0)}",
+				"\{strs.at(t, i14)}\nmov \{reg}, \{strs.at(brief3.hold(regexes.exec(regex(624, "x(?:\\d+|zr)", ""), strs.at(t, i14).copy())), 0)}",
 			)
 		}
 	}
@@ -1065,7 +1065,7 @@ pub func rewrite_loop__build_aarch64_asm_list_push = (
 	) == 1 || strs.at(t, last).starts_with(".")) {
 		last -= 1
 	}
-	if !regexes.test(regex(623, "^(?:ret|b [\\w.$]+)$", ""), strs.at(t, last)) {
+	if !regexes.test(regex(625, "^(?:ret|b [\\w.$]+)$", ""), strs.at(t, last)) {
 		return 0
 	}
 	strs.set(
@@ -1116,7 +1116,7 @@ pub func rewrite_loop__build_aarch64_asm_list_push__some_2 = (List<int> list, ou
 	var i = 0
 	while i < list.length; i += 1 {
 		const l = strs.text(list.at_or(i, 0)).copy()
-		if regexes.test(regex(620, "^(?:st|cas|swp|ldadd)", ""), l) && !regexes.test(FRAME_RE, l) {
+		if regexes.test(regex(622, "^(?:st|cas|swp|ldadd)", ""), l) && !regexes.test(FRAME_RE, l) {
 			return true
 		}
 	}

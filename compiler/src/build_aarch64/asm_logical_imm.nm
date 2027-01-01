@@ -15,13 +15,13 @@ pub func init_build_aarch64_asm_logical_imm = () {
 	logical_imm_on = true
 	MASK64__build_aarch64_asm_logical_imm = big_sub(big_shl(big("1"), big("64")), big("1"))
 	MOV_RE__build_aarch64_asm_logical_imm = regex(
-		633,
+		635,
 		"^(\\s*)(?:mov\\s+(x\\d+),\\s*#|ldr\\s+(x\\d+),\\s*=)(-?(?:0x[0-9a-fA-F]+|\\d+))\\s*$",
 		"",
 	)
-	LOGIC_RE = regex(634, "^(\\s*)(and|orr|eor)\\s+(x\\d+),\\s*(x\\d+),\\s*(x\\d+)\\s*$", "")
-	ARITH_RE = regex(635, "^(\\s*)(add|sub)\\s+(x\\d+),\\s*(x\\d+),\\s*(x\\d+)\\s*$", "")
-	CMP_RE = regex(636, "^(\\s*)cmp\\s+(x\\d+),\\s*(x\\d+)\\s*$", "")
+	LOGIC_RE = regex(636, "^(\\s*)(and|orr|eor)\\s+(x\\d+),\\s*(x\\d+),\\s*(x\\d+)\\s*$", "")
+	ARITH_RE = regex(637, "^(\\s*)(add|sub)\\s+(x\\d+),\\s*(x\\d+),\\s*(x\\d+)\\s*$", "")
+	CMP_RE = regex(638, "^(\\s*)cmp\\s+(x\\d+),\\s*(x\\d+)\\s*$", "")
 }
 
 pub func logical_imm_enabled = (out bool) {
@@ -215,7 +215,7 @@ pub func fold_logical_immediates_lines = (int input, out int) {
 			var brief1 = LentStrs(id = 0)
 			const xD = strs.at(
 				brief1.hold(regexes.exec(
-					regex(637, "^\\s*(?:cmp\\s|\\w+\\s+(x\\d+),)", ""),
+					regex(639, "^\\s*(?:cmp\\s|\\w+\\s+(x\\d+),)", ""),
 					strs.at(lines, k).copy(),
 				)),
 				1,

@@ -54,36 +54,36 @@ pub var leaf_tidy_on = false
 
 pub func init_build_aarch64_asm_leaf_call_inline = () {
 	PROLOGUE_RE = regex(
-		582,
+		584,
 		"^(str x(19|2[0-8]), \\[sp, #-16\\]!|stp x19, x20, \\[sp, #-16\\]!|sub sp, sp, #\\d+)$",
 		"",
 	)
 	EPILOGUE_RE = regex(
-		583,
+		585,
 		"^(add sp, sp, #\\d+|ldr x(19|2[0-8]), \\[sp\\], #16|ldp x19, x20, \\[sp\\], #16|ldp x29, x30, \\[sp\\], #16)$",
 		"",
 	)
 	FORBIDDEN_REG_RE = regex(
-		584,
+		586,
 		"\\b(sp|x29|x30|[xw]18|[xw]19|[xw]2[0-8]|fp|lr|[vqdshb](8|9|1[0-5]))\\b",
 		"",
 	)
 	FRAME_STORE_RE__build_aarch64_asm_leaf_call_inline = regex(
-		585,
+		587,
 		"^(str|strb|strh|stp|stur)\\s+[^[]*\\[x29(, #\\d+)?\\]$",
 		"",
 	)
 	MOV_IMM_RE__build_aarch64_asm_leaf_call_inline = regex(
-		592,
+		594,
 		"^(?:mov|ldr) ([xw])(\\d+), [#=](-?\\d+)$",
 		"",
 	)
 	PLAIN_STORE_RE__build_aarch64_asm_leaf_call_inline = regex(
-		593,
+		595,
 		"^(str|strb|strh|stp|stur)\\s[^!]*\\]$",
 		"",
 	)
-	STR_X_RE = regex(594, "^str (x\\d+|xzr), \\[(x\\d+)(?:, #(-?\\d+))?\\]$", "")
+	STR_X_RE = regex(596, "^str (x\\d+|xzr), \\[(x\\d+)(?:, #(-?\\d+))?\\]$", "")
 	leaf_inline_on = true
 	leaf_tidy_on = true
 }
@@ -105,13 +105,13 @@ pub func rename_park = (int body, string parked, string arg, out int) {
 	var i = 0
 	while i < strs.length(body); i += 1 {
 		const line = strs.at(body, i).copy()
-		const m = regexes.exec(regex(352, "^(\\w+)\\s+([xw]\\d+)(?:, ([xw]\\d+))?", ""), line)
+		const m = regexes.exec(regex(354, "^(\\w+)\\s+([xw]\\d+)(?:, ([xw]\\d+))?", ""), line)
 		const lent_m = LentStrs(id = m)
 		if arg_written && regexes.test(parked_re, line) {
 			return 0
 		}
 		if m == 0 || regexes.test(
-			regex(586, "^(str\\w*|stp|stur\\w*|cmp|cmn|tst|ccmp|ccmn|prfm)$", ""),
+			regex(588, "^(str\\w*|stp|stur\\w*|cmp|cmn|tst|ccmp|ccmn|prfm)$", ""),
 			strs.at(m, 1),
 		) {
 			continue
@@ -229,7 +229,7 @@ pub func leaf_body = (int lines, int p, out int) {
 			if t2 == "" {
 				continue
 			}
-			if regexes.test(regex(587, "^\\.return_[\\w.$]*:$", ""), t2) {
+			if regexes.test(regex(589, "^\\.return_[\\w.$]*:$", ""), t2) {
 				break
 			}
 			if t2.ends_with(":") {
@@ -238,7 +238,7 @@ pub func leaf_body = (int lines, int p, out int) {
 			if returned {
 				continue
 			}
-			if regexes.test(regex(588, "^b \\.return_[\\w.$]*$", ""), t2) {
+			if regexes.test(regex(590, "^b \\.return_[\\w.$]*$", ""), t2) {
 				returned = true
 				continue
 			}
@@ -259,10 +259,10 @@ pub func leaf_body = (int lines, int p, out int) {
 			}
 			var probe = t2.copy()
 			if self_park {
-				probe = regexes.replace(regex(589, "\\b[xw]19\\b", "g"), probe, "")
+				probe = regexes.replace(regex(591, "\\b[xw]19\\b", "g"), probe, "")
 			}
 			if len_park {
-				probe = regexes.replace(regex(590, "\\b[xw]20\\b", "g"), probe, "")
+				probe = regexes.replace(regex(592, "\\b[xw]20\\b", "g"), probe, "")
 			}
 			if regexes.test(FORBIDDEN_REG_RE, probe) {
 				return 0
@@ -279,7 +279,7 @@ pub func leaf_body = (int lines, int p, out int) {
 	// The rest must be a clean epilogue ending in `ret`.
 	while i < strs.length(lines); i += 1 {
 		const t3 = strip__build_aarch64_asm_leaf_call_inline(strs.at(lines, i))
-		if t3 == "" || regexes.test(regex(587, "^\\.return_[\\w.$]*:$", ""), t3) {
+		if t3 == "" || regexes.test(regex(589, "^\\.return_[\\w.$]*:$", ""), t3) {
 			continue
 		}
 		if t3 == "ret" {
@@ -315,7 +315,7 @@ pub func frameless_body = (int lines, int i, out int) {
 	var returned = false
 	while i2 < strs.length(lines); i2 += 1 {
 		const t = strip__build_aarch64_asm_leaf_call_inline(strs.at(lines, i2))
-		if regexes.test(regex(587, "^\\.return_[\\w.$]*:$", ""), t) {
+		if regexes.test(regex(589, "^\\.return_[\\w.$]*:$", ""), t) {
 			returned = false
 			continue
 		}
@@ -325,7 +325,7 @@ pub func frameless_body = (int lines, int i, out int) {
 		if t == "" || returned {
 			continue
 		}
-		if regexes.test(regex(588, "^b \\.return_[\\w.$]*$", ""), t) {
+		if regexes.test(regex(590, "^b \\.return_[\\w.$]*$", ""), t) {
 			returned = true
 			continue
 		}
@@ -376,7 +376,7 @@ pub func zero_stores = (int body, out int) {
 		var k = 0
 		while k < strs.length(body); k += 1 {
 			const m = regexes.exec(
-				regex(591, "^(?:mov|ldr) ([xw])(\\d+), [#=]0$", ""),
+				regex(593, "^(?:mov|ldr) ([xw])(\\d+), [#=]0$", ""),
 				strs.at(body, k).copy(),
 			)
 			const lent_m = LentStrs(id = m)
@@ -511,7 +511,7 @@ pub func inline_tiny_leaf_calls_lines = (int input, out int) {
 			if t == "" {
 				continue
 			}
-			const label = regexes.exec(regex(216, "^([\\w.$]+):$", ""), t)
+			const label = regexes.exec(regex(218, "^([\\w.$]+):$", ""), t)
 			const lent_label = LentStrs(id = label)
 			if label != 0 {
 				names_.push(strs.place_at(label, 1))
@@ -524,7 +524,7 @@ pub func inline_tiny_leaf_calls_lines = (int input, out int) {
 				)
 				continue
 			}
-			const alias = regexes.exec(regex(299, "^([\\w.$]+) = ([\\w.$]+)$", ""), t)
+			const alias = regexes.exec(regex(301, "^([\\w.$]+) = ([\\w.$]+)$", ""), t)
 			const lent_alias = LentStrs(id = alias)
 			if alias != 0 {
 				names_.push(strs.place_at(alias, 1))
@@ -560,7 +560,7 @@ pub func inline_tiny_leaf_calls_lines = (int input, out int) {
 	{
 		var i3 = 0
 		while i3 < strs.length(lines); i3 += 1 {
-			const m = regexes.exec(regex(595, "^bl ([\\w.$]+)$", ""), text_trim(strs.at(lines, i3)))
+			const m = regexes.exec(regex(597, "^bl ([\\w.$]+)$", ""), text_trim(strs.at(lines, i3)))
 			const lent_m = LentStrs(id = m)
 			if m == 0 {
 				continue

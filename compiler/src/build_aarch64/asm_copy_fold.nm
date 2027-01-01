@@ -20,25 +20,25 @@ pub var ZERO_TEST_RE = 0
 
 pub func init_build_aarch64_asm_copy_fold = () {
 	copy_fold_on = true
-	MOV_RR_RE = regex(235, "^mov (x\\d+), (x\\d+)$", "")
-	COPY_RE = regex(384, "^mov ([xw])(\\d+), \\1(\\d+)$", "")
+	MOV_RR_RE = regex(237, "^mov (x\\d+), (x\\d+)$", "")
+	COPY_RE = regex(386, "^mov ([xw])(\\d+), \\1(\\d+)$", "")
 	PURE_DEF_RE = regex(
-		385,
+		387,
 		"^(add|sub|mov|and|orr|eor|lsl|lsr|asr|mul|madd|msub|neg|mvn|sdiv|udiv|umulh|smulh|ldr|ldrb|ldrh|ldrsw|ldrsb|ldrsh|ubfx|sbfx) ([xw])(\\d+), (.*)$",
 		"",
 	)
-	PAIR_LOAD_RE = regex(386, "^ldp (x\\d+), (x\\d+), \\[(x\\d+)((?:, #\\d+)?)\\]$", "")
-	PUSH_RE = regex(387, "^str x(\\d+), \\[sp, #-16\\]!$", "")
-	POP_RE = regex(388, "^ldr x(\\d+), \\[sp\\], #16$", "")
-	ADD_IMM_RE__build_aarch64_asm_copy_fold = regex(389, "^add x(\\d+), (x\\d+|sp), #(\\d+)$", "")
-	STORE_VIA_RE = regex(390, "^(str|strb|strh) ([xw])(\\d+|zr), \\[x(\\d+)(?:, #(\\d+))?\\]$", "")
-	MOV_IMM_RE__build_aarch64_asm_copy_fold = regex(391, "^mov [xw](\\d+), #-?\\d+$", "")
+	PAIR_LOAD_RE = regex(388, "^ldp (x\\d+), (x\\d+), \\[(x\\d+)((?:, #\\d+)?)\\]$", "")
+	PUSH_RE = regex(389, "^str x(\\d+), \\[sp, #-16\\]!$", "")
+	POP_RE = regex(390, "^ldr x(\\d+), \\[sp\\], #16$", "")
+	ADD_IMM_RE__build_aarch64_asm_copy_fold = regex(391, "^add x(\\d+), (x\\d+|sp), #(\\d+)$", "")
+	STORE_VIA_RE = regex(392, "^(str|strb|strh) ([xw])(\\d+|zr), \\[x(\\d+)(?:, #(\\d+))?\\]$", "")
+	MOV_IMM_RE__build_aarch64_asm_copy_fold = regex(393, "^mov [xw](\\d+), #-?\\d+$", "")
 	READ_ONLY_RE = regex(
-		392,
+		394,
 		"^(?:cmp|cmn|tst|ccmp|ccmn|str|strb|strh|stp) (?!.*(?:\\]!|\\],)).*$",
 		"",
 	)
-	ZERO_TEST_RE = regex(393, "^cbn?z [xw]\\d+, (\\S+)$", "")
+	ZERO_TEST_RE = regex(395, "^cbn?z [xw]\\d+, (\\S+)$", "")
 }
 
 pub func copy_fold_enabled = (out bool) {
@@ -64,7 +64,7 @@ pub func plain = (string t, out bool) {
 
 // A pre- or post-indexed address also writes its base register.
 pub func writes_back = (string operands, out bool) {
-	return regexes.test(regex(394, "\\]!|\\],", ""), operands)
+	return regexes.test(regex(396, "\\]!|\\],", ""), operands)
 }
 
 pub func fixed_ = (int n, out bool) {
@@ -410,7 +410,7 @@ pub func copy_fold_lines = (int input, out int) {
 						if !plain(v2) || regexes.test(
 							names_2,
 							v2,
-						) || regexes.test(regex(313, "\\bsp\\b", ""), v2) {
+						) || regexes.test(regex(315, "\\bsp\\b", ""), v2) {
 							break
 						}
 						seen += 1

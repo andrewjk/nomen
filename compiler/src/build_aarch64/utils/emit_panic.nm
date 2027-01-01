@@ -35,7 +35,7 @@ pub func emit_panic = (int status, string message, int start) {
 // A message as part of a label, different for every message: a space is `__`,
 //  and any other character a label can't hold (or `_`) is its code, `_21_`.
 pub func label_text = (string message, out string) {
-	return label_text__replace(message, regex(960, "[^a-zA-Z0-9]", "g"))
+	return label_text__replace(message, regex(962, "[^a-zA-Z0-9]", "g"))
 }
 
 pub func label_text__replace = (string text, int pattern, out string) {
@@ -52,7 +52,7 @@ pub func label_text__replace = (string text, int pattern, out string) {
 		const c_place = strs.place_at(found, 0)
 		const c = strs.text(c_place).copy()
 		made += text_slice(text, from, match_index(found))
-		made += (if c_place == N_2917 -> "__" else -> "_\{number_radix(code_at(c, 0), 16)}_")
+		made += (if c_place == N_2920 -> "__" else -> "_\{number_radix(code_at(c, 0), 16)}_")
 		from = match_index(found) + strs.at(found, 0).length
 	}
 	made += text_slice(text, from)

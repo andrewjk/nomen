@@ -40,12 +40,12 @@ pub var TAIL = 0
 
 pub func init_build_aarch64_asm_inline_copies = () {
 	inline_copies_on = true
-	CALL_RE__build_aarch64_asm_inline_copies = regex(529, "^bl _(memcpy|memset)$", "")
-	CONST_RE = regex(530, "^mov [xw]\\d+, #(\\d+)$", "")
-	ZERO_RE = regex(531, "^mov (?:x\\d+, xzr|w\\d+, wzr)$", "")
-	COPY_RE__build_aarch64_asm_inline_copies = regex(532, "^mov x\\d+, (x\\d+)$", "")
+	CALL_RE__build_aarch64_asm_inline_copies = regex(531, "^bl _(memcpy|memset)$", "")
+	CONST_RE = regex(532, "^mov [xw]\\d+, #(\\d+)$", "")
+	ZERO_RE = regex(533, "^mov (?:x\\d+, xzr|w\\d+, wzr)$", "")
+	COPY_RE__build_aarch64_asm_inline_copies = regex(534, "^mov x\\d+, (x\\d+)$", "")
 	RESTORE_RE__build_aarch64_asm_inline_copies = regex(
-		533,
+		535,
 		"^(?:ldr x\\d+|ldp x\\d+, x\\d+), \\[sp\\], #\\d+$",
 		"",
 	)
@@ -113,7 +113,7 @@ pub func inline_copies_lines = (int input, out int) {
 		if size == NO_INT || size == 0 || size > MAX_BYTES {
 			continue
 		}
-		const copy_ = strs.place_at(t, i6) == N_1578
+		const copy_ = strs.place_at(t, i6) == N_1580
 		if !copy_ && constant_at(t, i6, "x1") != 0 {
 			continue
 		}
@@ -158,7 +158,7 @@ pub func defs_of__map = (int list, out int) {
 	var i = 0
 	while i < strs.length(list); i += 1 {
 		const r = strs.at(list, i).copy()
-		strs.push(made, regexes.replace(regex(418, "^w", ""), r, "x"))
+		strs.push(made, regexes.replace(regex(420, "^w", ""), r, "x"))
 	}
 	return made
 }
@@ -177,10 +177,10 @@ pub func constant_at = (int t, int at_, string reg, out int) {
 			if regexes.test(LABEL_RE, l) {
 				return entry_constant(t, at_, reg2)
 			}
-			if regexes.test(regex(534, "^(?:b|br|ret)\\b(?!\\.)", ""), l) {
+			if regexes.test(regex(536, "^(?:b|br|ret)\\b(?!\\.)", ""), l) {
 				return NO_INT
 			}
-			if regexes.test(regex(203, "^blr? ", ""), l) {
+			if regexes.test(regex(205, "^blr? ", ""), l) {
 				if !is_saved(reg2) {
 					return NO_INT
 				}
@@ -280,7 +280,7 @@ pub func entry_constant = (int t, int at_, string reg, out int) {
 }
 
 pub func entry_constant__local = (string l, out bool) {
-	return regexes.test(regex(535, "^[.L\\d]", ""), l)
+	return regexes.test(regex(537, "^[.L\\d]", ""), l)
 }
 
 // The line in the call's block that sets argument `reg`, if nothing between
@@ -296,7 +296,7 @@ pub func argument_line = (int t, int at_, string reg, out int) {
 			if regexes.test(
 				LABEL_RE,
 				strs.at(t, k),
-			) || regexes.test(regex(536, "^(?:b|bl|blr|br|ret|cbn?z|tbn?z)\\b", ""), strs.at(t, k)) {
+			) || regexes.test(regex(538, "^(?:b|bl|blr|br|ret|cbn?z|tbn?z)\\b", ""), strs.at(t, k)) {
 				return -1
 			}
 			if !regexes.test(named_, strs.at(t, k)) {
@@ -363,7 +363,7 @@ pub func zero_code = (int size, mv out List<int>) {
 	var out_ = List<int>()
 	var o = 0
 	if size >= 32 {
-		out_.push(N_1577)
+		out_.push(N_1579)
 	}
 	while (size - o) >= 32; o += 32 {
 		out_.push(strs.place("stp q16, q16, \{at("x0", o)}"))

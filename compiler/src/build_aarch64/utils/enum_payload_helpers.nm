@@ -5,7 +5,7 @@ import runtime
 pub var HELPER_REF = 0
 
 pub func init_build_aarch64_enum_payload_helpers = () {
-	HELPER_REF = regex(955, "\\bnomen_(?:enum_(?:free|copy)|tuple_(?:copy|free))_\\w+", "g")
+	HELPER_REF = regex(957, "\\bnomen_(?:enum_(?:free|copy)|tuple_(?:copy|free))_\\w+", "g")
 }
 
 // Callable payload helpers for a `mv enum` that a generic raw body carries by

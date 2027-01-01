@@ -10,24 +10,24 @@ pub var RMW_RE = 0
 
 pub func init_build_aarch64_asm_frame_escape = () {
 	BRANCH_RE__build_aarch64_asm_frame_escape = regex(
-		859,
+		861,
 		"^(b|bl|blr|br|ret|retaa|retab|cbz|cbnz|tbz|tbnz|b\\.\\w+)$",
 		"",
 	)
-	COND_RE__build_aarch64_asm_frame_escape = regex(860, "^(cbz|cbnz|tbz|tbnz|b\\.\\w+)$", "")
+	COND_RE__build_aarch64_asm_frame_escape = regex(862, "^(cbz|cbnz|tbz|tbnz|b\\.\\w+)$", "")
 	STORE_RE__build_aarch64_asm_frame_escape = regex(
-		861,
+		863,
 		"^(st|swp|ld(add|clr|set|eor|smax|smin|umax|umin)|cas)",
 		"",
 	)
-	RMW_RE = regex(862, "^(movk|bfi|bfxil|bfm)$", "")
+	RMW_RE = regex(864, "^(movk|bfi|bfxil|bfm)$", "")
 }
 
 pub func gpr = (string name, out int) {
 	if name == "sp" || name == "wsp" {
 		return SP
 	}
-	const m = regexes.exec(regex(461, "^[xw](\\d+)$", ""), name)
+	const m = regexes.exec(regex(463, "^[xw](\\d+)$", ""), name)
 	const lent_m = LentStrs(id = m)
 	return (if m != 0 -> text_to_number(strs.at(m, 1)) else -> NO_INT)
 }
@@ -50,12 +50,12 @@ pub func frame_escapes = (int lines, int start, int end, out int) {
 			parsed.push(0)
 			// Directives, symbol aliases (`_f = f`) and data (`_k: .double 4.0`).
 			if !has_text(t) || t.starts_with(".") || regexes.test(
-				regex(863, "^[\\w.$]+\\s*=", ""),
+				regex(865, "^[\\w.$]+\\s*=", ""),
 				t,
-			) || regexes.test(regex(864, "^[\\w.$]+:\\s*\\.", ""), t) {
+			) || regexes.test(regex(866, "^[\\w.$]+:\\s*\\.", ""), t) {
 				continue
 			}
-			const label = regexes.exec(regex(216, "^([\\w.$]+):$", ""), t)
+			const label = regexes.exec(regex(218, "^([\\w.$]+):$", ""), t)
 			const lent_label = LentStrs(id = label)
 			if label != 0 {
 				labels.set_id(strs.place_at(label, 1), i)

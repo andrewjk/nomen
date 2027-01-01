@@ -776,7 +776,7 @@ pub func embed_root_for = (int file_path = 0, out string) {
 		var i = 0
 		while i < 32; i += 1 {
 			var brief2 = LentStrs(id = 0)
-			if fs_exists(path_join(brief2.hold(strs.of_places(strs.place(dir), N_1309)))) {
+			if fs_exists(path_join(brief2.hold(strs.of_places(strs.place(dir), N_1311)))) {
 				return dir.copy()
 			}
 			const parent = path_dirname(dir)
@@ -1135,7 +1135,7 @@ pub func resolve_linked_types__declares = (List<int> DECL_KEYWORDS, int tokens, 
 	return DECL_KEYWORDS.contains(strs.find_place(token_pool.at(ints.at(
 		tokens,
 		i,
-	)).value)) || (token_pool.at(ints.at(tokens, i)).value == "error" && regexes.test(regex(110, "^\\w+$", ""), (if keep_some(ref kept, token_pool.at(ints.at(tokens, i + 1)).value) -> kept.copy() else -> "")) && list_of(N_1101, N_1311).contains(strs.find_place(token_pool.at(ints.at(tokens, i + 2)).value)))
+	)).value)) || (token_pool.at(ints.at(tokens, i)).value == "error" && regexes.test(regex(110, "^\\w+$", ""), (if keep_some(ref kept, token_pool.at(ints.at(tokens, i + 1)).value) -> kept.copy() else -> "")) && list_of(N_1101, N_1313).contains(strs.find_place(token_pool.at(ints.at(tokens, i + 2)).value)))
 }
 
 pub func resolve_linked_types__some = (int list, out bool) {

@@ -35,12 +35,12 @@ pub const MAX_LINES__build_aarch64_asm_store_carry = 40
 pub func init_build_aarch64_asm_store_carry = () {
 	store_carry_on = true
 	STORE_RE__build_aarch64_asm_store_carry = regex(
-		808,
+		810,
 		"^str (x\\d+), \\[(x\\d+)(?:, #(\\d+))?\\]$",
 		"",
 	)
 	LOAD_RE__build_aarch64_asm_store_carry = regex(
-		229,
+		231,
 		"^ldr (x\\d+), \\[(x\\d+)(?:, #(\\d+))?\\]$",
 		"",
 	)
@@ -59,7 +59,7 @@ pub func init_build_aarch64_asm_store_carry = () {
 		N_x3,
 	)
 	PLAIN_RE__build_aarch64_asm_store_carry = regex(
-		809,
+		811,
 		"^(?:add|sub|and|orr|eor|bic|lsl|lsr|asr|mul|madd|msub|neg|negs|mvn|smulh|umulh|sdiv|udiv|ubfx|sbfx|sxt[bhw]|uxt[bh]|cmp|cmn|tst|csel|cset|cinc|cneg|csinc|csneg|clz|rbit|mov|movz|movn|movk|adr|adrp|ldr|ldrb|ldrh|ldrsw|ldrsb|ldrsh|ldur|b\\.\\w+|cbn?z|tbn?z) ",
 		"",
 	)
@@ -237,10 +237,10 @@ pub func find_load = (int t, int i, string base, int at_, string value, out int)
 			if !regexes.test(
 				PLAIN_RE__build_aarch64_asm_store_carry,
 				text,
-			) || regexes.test(regex(268, "\\]!|\\], #", ""), text) {
+			) || regexes.test(regex(270, "\\]!|\\], #", ""), text) {
 				return 0
 			}
-			if regexes.test(regex(810, "^(?:b\\.|cbn?z|tbn?z)", ""), text) {
+			if regexes.test(regex(812, "^(?:b\\.|cbn?z|tbn?z)", ""), text) {
 				continue
 			}
 			const instr = parse_asm_instruction_shared(text, k + 1)
@@ -252,7 +252,7 @@ pub func find_load = (int t, int i, string base, int at_, string value, out int)
 			var i2 = 0
 			while i2 < strs.length(list); i2 += 1 {
 				const d = strs.at(list, i2).copy()
-				const reg = regexes.replace(regex(418, "^w", ""), d, "x")
+				const reg = regexes.replace(regex(420, "^w", ""), d, "x")
 				if reg == base {
 					return 0
 				}

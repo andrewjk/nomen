@@ -10,7 +10,7 @@ pub func project_root_for = (string input_path, out string) {
 		var i = 0
 		while i < 20; i += 1 {
 			var brief1 = LentStrs(id = 0)
-			if fs_exists(path_join(brief1.hold(strs.of_places(strs.place(dir), N_1309)))) {
+			if fs_exists(path_join(brief1.hold(strs.of_places(strs.place(dir), N_1311)))) {
 				return dir.copy()
 			}
 			const parent = path_dirname(dir)

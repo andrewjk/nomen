@@ -27,8 +27,8 @@ pub var FUNC_LABEL = 0
 pub var TOKEN = 0
 
 pub func init_build_aarch64_asm_macho_labels = () {
-	FUNC_LABEL = regex(679, "^(L[\\w$]*):\\s*$", "")
-	TOKEN = regex(285, "[A-Za-z_.$][\\w.$]*", "g")
+	FUNC_LABEL = regex(681, "^(L[\\w$]*):\\s*$", "")
+	TOKEN = regex(287, "[A-Za-z_.$][\\w.$]*", "g")
 }
 
 pub func is_macho_platform = (int platform, out bool) {
@@ -78,7 +78,7 @@ pub func rename_macho_local_functions_lines = (int lines, out int) {
 			continue
 		}
 		// `_name = name`: the definition now carries `_name` itself.
-		const alias = regexes.exec(regex(680, "^_([\\w$]+)\\s*=\\s*([\\w$]+)$", ""), t)
+		const alias = regexes.exec(regex(682, "^_([\\w$]+)\\s*=\\s*([\\w$]+)$", ""), t)
 		const lent_alias = LentStrs(id = alias)
 		if alias != 0 && strs.place_at(
 			alias,
@@ -96,7 +96,7 @@ pub func rename_macho_local_functions_lines = (int lines, out int) {
 			code_,
 			rename_,
 		) + (if q < 0 -> "" else -> text_slice(line3, q))
-		const globl = regexes.exec(regex(681, "^\\.globl\\s+(\\S+)$", ""), text_trim(next2))
+		const globl = regexes.exec(regex(683, "^\\.globl\\s+(\\S+)$", ""), text_trim(next2))
 		const lent_globl = LentStrs(id = globl)
 		if globl != 0 && renamed.has_id(strs.place_at(globl, 1)) {
 			if exported.has_id(strs.place_at(globl, 1)) {

@@ -779,7 +779,7 @@ pub func build_function_return = (int node, int status, int nir_value = 0) {
 				emit_return_value(node_pool.at(node).value, nir_value, status)
 				const built = end_code_scratch(status, mv saved)
 				const m = regexes.exec(
-					regex(193, "^nomen_str_lit\\(([\\s\\S]*), (\\d+)\\)$", ""),
+					regex(195, "^nomen_str_lit\\(([\\s\\S]*), (\\d+)\\)$", ""),
 					text_trim(built),
 				)
 				const lent_m = LentStrs(id = m)

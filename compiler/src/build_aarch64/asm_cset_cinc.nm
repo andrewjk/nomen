@@ -9,11 +9,11 @@ pub var ADD_RE = 0
 pub func init_build_aarch64_asm_cset_cinc = () {
 	cinc_on = true
 	CSET_RE__build_aarch64_asm_cset_cinc = regex(
-		395,
+		397,
 		"^(\\s*)cset\\s+(x\\d+),\\s*([a-z]{2})\\s*$",
 		"",
 	)
-	ADD_RE = regex(396, "^(\\s*)add\\s+(x\\d+),\\s*(x\\d+),\\s*(x\\d+)\\s*$", "")
+	ADD_RE = regex(398, "^(\\s*)add\\s+(x\\d+),\\s*(x\\d+),\\s*(x\\d+)\\s*$", "")
 }
 
 pub func cset_cinc_enabled = (out bool) {

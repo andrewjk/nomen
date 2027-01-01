@@ -80,10 +80,10 @@ pub func init_build_aarch64_asm_narrow = () {
 	)
 	LOGICAL = dicts.of_keys(N_and, N_orr, N_eor, N_bic, N_mvn)
 	LOW_MASK = big("0xffffffff")
-	EXTEND_RE = regex(682, "\\b(sxtw|uxtw|sxth|uxth|sxtb|uxtb|sxtx|uxtx|asr|lsr|ror)\\b", "")
-	MASK_RE = regex(683, "^and x(\\d+), x(\\d+), #(?:0x[fF]{8}|4294967295)$", "")
+	EXTEND_RE = regex(684, "\\b(sxtw|uxtw|sxth|uxth|sxtb|uxtb|sxtx|uxtx|asr|lsr|ror)\\b", "")
+	MASK_RE = regex(685, "^and x(\\d+), x(\\d+), #(?:0x[fF]{8}|4294967295)$", "")
 	CANDIDATE_RE__build_aarch64_asm_narrow = regex(
-		684,
+		686,
 		"^\\s*(sxtw x|mov w\\d+, w|and x\\d+, x\\d+, #(0x[fF]{8}|4294967295)\\b|lsr x\\d+, x\\d+, #|asr x\\d+, x\\d+, #)",
 		"",
 	)
@@ -98,8 +98,8 @@ pub func strip__build_aarch64_asm_narrow = (string t, out string) {
 
 pub func to_w = (string t, out string) {
 	return regexes.replace(
-		regex(686, "\\bxzr\\b", "g"),
-		regexes.replace(regex(685, "\\bx(\\d+)\\b", "g"), t, "w$1"),
+		regex(688, "\\bxzr\\b", "g"),
+		regexes.replace(regex(687, "\\bx(\\d+)\\b", "g"), t, "w$1"),
 		"wzr",
 	)
 }
@@ -108,7 +108,7 @@ pub func to_w = (string t, out string) {
 pub func narrowed = (int instr, string t, out string) {
 	const int op = asm_label_pool.at(instr).op
 	if op == N_sxtw {
-		const m = regexes.exec(regex(446, "^sxtw x(\\d+), w(\\d+)$", ""), t)
+		const m = regexes.exec(regex(448, "^sxtw x(\\d+), w(\\d+)$", ""), t)
 		const lent_m = LentStrs(id = m)
 		if m == 0 {
 			return NO_STR.copy()
@@ -121,7 +121,7 @@ pub func narrowed = (int instr, string t, out string) {
 	if !dicts.has_id(NARROW_OPS, op) {
 		return NO_STR.copy()
 	}
-	if regexes.test(EXTEND_RE, regexes.replace(regex(687, "^\\w+ ", ""), t, "")) {
+	if regexes.test(EXTEND_RE, regexes.replace(regex(689, "^\\w+ ", ""), t, "")) {
 		return NO_STR.copy()
 	}
 	// Every register operand must be a GPR x register (no w mixing, no FP).
@@ -160,7 +160,7 @@ pub func narrowed = (int instr, string t, out string) {
 			return NO_STR.copy()
 		}
 	}
-	const shift = regexes.exec(regex(688, "lsl #(\\d+)$", ""), t)
+	const shift = regexes.exec(regex(690, "lsl #(\\d+)$", ""), t)
 	const lent_shift = LentStrs(id = shift)
 	if shift != 0 && op != N_lsl && text_to_number(strs.at(shift, 1)) >= 32 {
 		return NO_STR.copy()
@@ -199,7 +199,7 @@ pub func def_reg = (int instr, out string) {
 	const d_place = strs.place_at(defs_, 0)
 	const d = strs.text(d_place).copy()
 	return (if regexes.test(
-		regex(215, "^x\\d+$", ""),
+		regex(217, "^x\\d+$", ""),
 		d,
 	) && !dicts.has_id(FIXED, d_place) -> d.copy() else -> NO_STR.copy())
 }
@@ -297,7 +297,7 @@ pub func clears_upper = (int ins, string dest, Dict zero_, out bool) {
 	}
 	// Plain register forms only: a shifted operand can refill the upper half.
 	const plain_ = !regexes.test(
-		regex(689, ",\\s*(lsl|lsr|asr|ror|[su]xt[bhwx])\\b", ""),
+		regex(691, ",\\s*(lsl|lsr|asr|ror|[su]xt[bhwx])\\b", ""),
 		strip__build_aarch64_asm_narrow(asm_label_pool.at(ins).text),
 	)
 	match (asm_label_pool.at(ins).op as int) {
@@ -334,7 +334,7 @@ pub func clears_upper = (int ins, string dest, Dict zero_, out bool) {
 pub func clears_upper__src = (int ins, Dict zero_, int k, out bool) {
 	const o = ints.at(asm_label_pool.at(ins).operands, k)
 	return (parsed_mem_pool.at(o).kind as int) == N_reg && regexes.test(
-		regex(215, "^x\\d+$", ""),
+		regex(217, "^x\\d+$", ""),
 		strs.text(parsed_mem_pool.at(o).name),
 	) && zero_.has_id(strs.find_place(text_slice(strs.text(parsed_mem_pool.at(o).name), 1)))
 }
@@ -365,7 +365,7 @@ pub func use_known_zero = (int ctx, int start, func(int, string) set_) {
 				continue
 			}
 			const t = strip__build_aarch64_asm_narrow(strs.at(ctx3_pool.at(ctx).lines, i))
-			const same_ = regexes.exec(regex(690, "^mov w(\\d+), w(\\d+)$", ""), t)
+			const same_ = regexes.exec(regex(692, "^mov w(\\d+), w(\\d+)$", ""), t)
 			const lent_same_ = LentStrs(id = same_)
 			if same_ != 0 && strs.place_at(
 				same_,
@@ -375,7 +375,7 @@ pub func use_known_zero = (int ctx, int start, func(int, string) set_) {
 				continue
 			}
 			// With a zero upper half the sign bit is clear: `asr` is `lsr`.
-			const lsr = regexes.exec(regex(691, "^(?:lsr|asr) x(\\d+), x(\\d+), #(\\d+)$", ""), t)
+			const lsr = regexes.exec(regex(693, "^(?:lsr|asr) x(\\d+), x(\\d+), #(\\d+)$", ""), t)
 			const lent_lsr = LentStrs(id = lsr)
 			if lsr != 0 && zero_.has_id(strs.place_at(
 				lsr,
@@ -393,7 +393,7 @@ pub func use_known_zero = (int ctx, int start, func(int, string) set_) {
 			while i2 < strs.length(defs_); i2 += 1 {
 				k += 1
 				const d = strs.at(defs_, i2).copy()
-				if !regexes.test(regex(692, "^[wx]\\d+$", ""), d) {
+				if !regexes.test(regex(694, "^[wx]\\d+$", ""), d) {
 					continue
 				}
 				if (clears.at_or(k, 0) == 1) {
@@ -449,7 +449,7 @@ pub func combine_rotates = (int ctx, int start, func(int, string) set_) {
 			}
 			const t = strip__build_aarch64_asm_narrow(strs.at(ctx3_pool.at(ctx).lines, i))
 			const join_ = regexes.exec(
-				regex(693, "^(?:orr|eor|add) ([wx])(\\d+), \\1(\\d+), \\1(\\d+)$", ""),
+				regex(695, "^(?:orr|eor|add) ([wx])(\\d+), \\1(\\d+), \\1(\\d+)$", ""),
 				t,
 			)
 			const lent_join_ = LentStrs(id = join_)
@@ -484,7 +484,7 @@ pub func combine_rotates = (int ctx, int start, func(int, string) set_) {
 			var i2 = 0
 			while i2 < strs.length(list); i2 += 1 {
 				const d2 = strs.at(list, i2).copy()
-				if !regexes.test(regex(692, "^[wx]\\d+$", ""), d2) {
+				if !regexes.test(regex(694, "^[wx]\\d+$", ""), d2) {
 					continue
 				}
 				const n = text_slice(d2, 1)
@@ -510,7 +510,7 @@ pub func combine_rotates = (int ctx, int start, func(int, string) set_) {
 				}
 			}
 			const shift = regexes.exec(
-				regex(694, "^(lsl|lsr) ([wx])(\\d+), \\2(\\d+), #(\\d+)$", ""),
+				regex(696, "^(lsl|lsr) ([wx])(\\d+), \\2(\\d+), #(\\d+)$", ""),
 				t,
 			)
 			const lent_shift = LentStrs(id = shift)
@@ -613,7 +613,7 @@ pub func rewrite_block = (int ctx, int start, out bool) {
 		var i3 = start
 		while i3 <= ctx3_pool.at(ctx).block_end; i3 += 1 {
 			const m2 = regexes.exec(
-				regex(690, "^mov w(\\d+), w(\\d+)$", ""),
+				regex(692, "^mov w(\\d+), w(\\d+)$", ""),
 				strip__build_aarch64_asm_narrow(strs.at(ctx3_pool.at(ctx).lines, i3)),
 			)
 			const lent_m2 = LentStrs(id = m2)
@@ -702,7 +702,7 @@ pub func rewrite_block = (int ctx, int start, out bool) {
 				break
 			}
 			const m3 = regexes.exec(
-				regex(690, "^mov w(\\d+), w(\\d+)$", ""),
+				regex(692, "^mov w(\\d+), w(\\d+)$", ""),
 				strip__build_aarch64_asm_narrow(strs.at(ctx3_pool.at(ctx).lines, j3)),
 			)
 			const lent_m3 = LentStrs(id = m3)
@@ -710,7 +710,7 @@ pub func rewrite_block = (int ctx, int start, out bool) {
 				continue
 			}
 			const t3 = strip__build_aarch64_asm_narrow(strs.at(ctx3_pool.at(ctx).lines, i5))
-			const dm = regexes.exec(regex(695, "^(\\w+) w(\\d+), (.*)$", ""), t3)
+			const dm = regexes.exec(regex(697, "^(\\w+) w(\\d+), (.*)$", ""), t3)
 			const lent_dm = LentStrs(id = dm)
 			if dm == 0 || strs.place_at(dm, 2) != strs.place_at(m3, 2) {
 				continue
@@ -786,7 +786,7 @@ pub func narrow_dead_upper_lines = (int input, out int) {
 		var i2 = 0
 		while i2 < strs.length(lines); i2 += 1 {
 			const l = strs.at(lines, i2).copy()
-			const m = regexes.exec(regex(696, "^\\s*([A-Za-z_.$][\\w.$]*):\\s*$", ""), l)
+			const m = regexes.exec(regex(698, "^\\s*([A-Za-z_.$][\\w.$]*):\\s*$", ""), l)
 			const lent_m = LentStrs(id = m)
 			if m != 0 {
 				const unused = dicts.add_id(local_labels, strs.place_at(m, 1))

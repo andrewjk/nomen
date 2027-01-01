@@ -18,7 +18,7 @@ pub func init_build_aarch64_asm_loop_promote = () {
 	PROMO_REGS = strs.of_places(N_x16, N_x17)
 	EXTRA_PROMO_REGS = strs.of_places(N_x15, N_x14, N_x13, N_x12, N_x7, N_x6, N_x5, N_x4, N_x3)
 	RENAME_FORMS = dicts.of_keys(N_ldr, N_str)
-	ATOMIC_RMW_RE = regex(670, "^(?:ldadd|ldclr|ldeor|ldset|swp|cas)", "")
+	ATOMIC_RMW_RE = regex(672, "^(?:ldadd|ldclr|ldeor|ldset|swp|cas)", "")
 }
 
 pub func loop_slot_promotion_enabled = (out bool) {
@@ -100,7 +100,7 @@ pub func address_dies_unread__names = (string n, int xs, out bool) {
 }
 
 pub func label_of = (string text, out string) {
-	const m = regexes.exec(regex(260, "^([A-Za-z_.$][\\w.$]*):$", ""), text_trim(text))
+	const m = regexes.exec(regex(262, "^([A-Za-z_.$][\\w.$]*):$", ""), text_trim(text))
 	const lent_m = LentStrs(id = m)
 	return (if m != 0 -> strs.at(m, 1).copy() else -> NO_STR.copy())
 }
@@ -213,10 +213,10 @@ pub func only_plain_x_loads = (int parsed, int head, int end, int off, out bool)
 pub func frame_access_bytes = (int instr, out int) {
 	const int op_place = asm_label_pool.at(instr).op
 	const op = strs.text(op_place).copy()
-	if regexes.test(regex(664, "^(?:ldrb|strb|ldrsb|ldurb|sturb|ldursb)$", ""), op) {
+	if regexes.test(regex(666, "^(?:ldrb|strb|ldrsb|ldurb|sturb|ldursb)$", ""), op) {
 		return 1
 	}
-	if regexes.test(regex(665, "^(?:ldrh|strh|ldrsh|ldurh|sturh|ldursh)$", ""), op) {
+	if regexes.test(regex(667, "^(?:ldrh|strh|ldrsh|ldurh|sturh|ldursh)$", ""), op) {
 		return 2
 	}
 	if op_place == N_ldrsw || op_place == N_ldursw {
@@ -231,7 +231,7 @@ pub func frame_access_bytes = (int instr, out int) {
 		name,
 		0,
 	) == 113 -> 16 else -> (if code_at(name, 0) == 119 || code_at(name, 0) == 115 -> 4 else -> (if code_at(name, 0) == 104 -> 2 else -> (if code_at(name, 0) == 98 -> 1 else -> 8))))
-	return (if regexes.test(regex(666, "^(?:ldp|stp|ldnp|stnp)$", ""), op) -> one * 2 else -> one)
+	return (if regexes.test(regex(668, "^(?:ldp|stp|ldnp|stnp)$", ""), op) -> one * 2 else -> one)
 }
 
 pub func word_shape = (int instr, out string) {
@@ -240,19 +240,19 @@ pub func word_shape = (int instr, out string) {
 		return NO_STR.copy()
 	}
 	if (asm_label_pool.at(instr).op as int) == N_str && regexes.test(
-		regex(667, "^w(?:\\d+|zr)$", ""),
+		regex(669, "^w(?:\\d+|zr)$", ""),
 		strs.text(parsed_mem_pool.at(r).name),
 	) {
 		return "store"
 	}
 	if (asm_label_pool.at(instr).op as int) == N_ldrsw && regexes.test(
-		regex(215, "^x\\d+$", ""),
+		regex(217, "^x\\d+$", ""),
 		strs.text(parsed_mem_pool.at(r).name),
 	) {
 		return "sload"
 	}
 	if (asm_label_pool.at(instr).op as int) == N_ldr && regexes.test(
-		regex(356, "^w\\d+$", ""),
+		regex(358, "^w\\d+$", ""),
 		strs.text(parsed_mem_pool.at(r).name),
 	) {
 		return "zload"
@@ -322,9 +322,9 @@ pub func staged_offset = (int lines, int i, string reg, out int) {
 
 pub func staged_offset__boundary = (string t, out bool) {
 	return regexes.test(
-		regex(668, "^[A-Za-z_.$][\\w.$]*:", ""),
+		regex(670, "^[A-Za-z_.$][\\w.$]*:", ""),
 		t,
-	) || t.starts_with(".") || regexes.test(regex(669, "^(?:b|b\\.[a-z]+|bl|blr|br|ret|svc)\\b", ""), t)
+	) || t.starts_with(".") || regexes.test(regex(671, "^(?:b|b\\.[a-z]+|bl|blr|br|ret|svc)\\b", ""), t)
 }
 
 pub func staged_offset__names_reg = (string reg, string wreg, string t, out bool) {
@@ -435,7 +435,7 @@ pub func slot_never_holds_frame = (int parsed, int lines, int from, int to, int 
 				if (parsed_mem_pool.at(v).name as int) == N_xzr {
 					continue
 				}
-				if !regexes.test(regex(215, "^x\\d+$", ""), strs.text(parsed_mem_pool.at(v).name)) {
+				if !regexes.test(regex(217, "^x\\d+$", ""), strs.text(parsed_mem_pool.at(v).name)) {
 					return false
 				}
 				const def = straight_def(
@@ -449,11 +449,11 @@ pub func slot_never_holds_frame = (int parsed, int lines, int from, int to, int 
 					return false
 				}
 				const loads = regexes.test(
-					regex(671, "^ld(?:r|ur)$", ""),
+					regex(673, "^ld(?:r|ur)$", ""),
 					strs.text(asm_label_pool.at(def).op),
 				)
 				const imm_ = regexes.test(
-					regex(672, "^mov[zkn]?$", ""),
+					regex(674, "^mov[zkn]?$", ""),
 					strs.text(asm_label_pool.at(def).op),
 				) && ints.length(asm_label_pool.at(def).operands) >= 2 && (parsed_mem_pool.at(ints.at(asm_label_pool.at(def).operands, 1)).kind as int) == N_imm
 				if !loads && !imm_ {
@@ -524,7 +524,7 @@ pub func late_stores_private = (
 				const d = ints.at(asm_label_pool.at(def).operands, 0)
 				const m = ints.at(asm_label_pool.at(def).operands, 1)
 				if (parsed_mem_pool.at(d).kind as int) != N_reg || !regexes.test(
-					regex(215, "^x\\d+$", ""),
+					regex(217, "^x\\d+$", ""),
 					strs.text(parsed_mem_pool.at(d).name),
 				) {
 					return false
@@ -1683,7 +1683,7 @@ pub func promote_loop_slots_impl = (int input, bool late, out int) {
 					ref kept8,
 					strs.at(
 						brief3.hold(regexes.match(
-							regex(272, "^\\s*", ""),
+							regex(274, "^\\s*", ""),
 							strs.at(lines, j8).copy(),
 						)),
 						0,
@@ -1926,7 +1926,7 @@ pub func promote_loop_slots_impl = (int input, bool late, out int) {
 					ref kept9,
 					strs.at(
 						brief4.hold(regexes.match(
-							regex(272, "^\\s*", ""),
+							regex(274, "^\\s*", ""),
 							strs.at(lines, j10).copy(),
 						)),
 						0,
@@ -2161,7 +2161,7 @@ pub func promote_loop_slots_impl__some_7 = (int list, int k, out bool) {
 
 pub func promote_loop_slots_impl__use = (ref Dict cycle_regs, string name) {
 	cycle_regs.add_id(strs.place(name))
-	if regexes.test(regex(673, "^w\\d", ""), name) {
+	if regexes.test(regex(675, "^w\\d", ""), name) {
 		cycle_regs.add_id(strs.place("x\{text_slice(name, 1)}"))
 	}
 }

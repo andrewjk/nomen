@@ -85,7 +85,7 @@ pub const TAIL_LINES = 40
 pub func init_build_aarch64_asm_vectorize = () {
 	vectorize_on = true
 	ALWAYS = big_sub(big_shl(big("1"), big_of(bit_shl(1, MAX_CONDITIONS))), big("1"))
-	LABEL_RE__build_aarch64_asm_vectorize = regex(260, "^([A-Za-z_.$][\\w.$]*):$", "")
+	LABEL_RE__build_aarch64_asm_vectorize = regex(262, "^([A-Za-z_.$][\\w.$]*):$", "")
 	BINARY_FP = dicts.of_pairs(
 		N_fadd,
 		N_fadd,
@@ -178,8 +178,8 @@ pub func init_build_aarch64_asm_vectorize = () {
 		N_lo,
 		new_tuple_sbb(N_cmhs, false, true),
 	)
-	REG__build_aarch64_asm_vectorize = regex(903, "^[xd](?:\\d+|zr)$", "")
-	WRITES_NOTHING = regex(913, "^(?:str|cmp|fcmp|b|b\\.\\w+|cbn?z|tbn?z)$", "")
+	REG__build_aarch64_asm_vectorize = regex(905, "^[xd](?:\\d+|zr)$", "")
+	WRITES_NOTHING = regex(915, "^(?:str|cmp|fcmp|b|b\\.\\w+|cbn?z|tbn?z)$", "")
 }
 
 pub func vectorize_enabled = (out bool) {
@@ -198,11 +198,11 @@ pub func refuse__build_aarch64_asm_vectorize = () {
 // Whether each lane of `n` is all ones or all zeros: a comparison, or a
 //  combination of them.
 pub func is_compare_mask = (int n, out bool) {
-	if regexes.test(regex(904, "^f?cm", ""), strs.text(operation_node_pool.at(n).op)) {
+	if regexes.test(regex(906, "^f?cm", ""), strs.text(operation_node_pool.at(n).op)) {
 		return true
 	}
 	return regexes.test(
-		regex(905, "^(?:and|orr|bic|not)$", ""),
+		regex(907, "^(?:and|orr|bic|not)$", ""),
 		strs.text(operation_node_pool.at(n).op),
 	) && is_compare_mask__every(node_extra_pool.at(n).args)
 }
@@ -708,7 +708,7 @@ pub func body_run = (int this, string line) {
 	const sp = line.index_of(" ")
 	const op = (if sp < 0 -> line.copy() else -> text_slice(line, 0, sp))
 	const args = (if sp < 0 -> "" else -> text_slice(line, sp + 1))
-	const o = regexes.split(regex(906, ", (?![^[]*\\])", ""), args)
+	const o = regexes.split(regex(908, ", (?![^[]*\\])", ""), args)
 	const lent_o = LentStrs(id = o)
 	var m = 0
 	if op == "ldr" || op == "str" {
@@ -724,7 +724,7 @@ pub func body_run = (int this, string line) {
 		const walk_ = (if strs.length(o) == 3 && strs.place_at(
 			o,
 			2,
-		) == N_1625 -> regexes.exec(regex(907, "^\\[(x\\d+)\\]$", ""), strs.at(o, 1).copy()) else -> 0)
+		) == N_1627 -> regexes.exec(regex(909, "^\\[(x\\d+)\\]$", ""), strs.at(o, 1).copy()) else -> 0)
 		const lent_walk_ = LentStrs(id = walk_)
 		if walk_ != 0 {
 			// Once an iteration, on every one.
@@ -774,7 +774,7 @@ pub func body_run = (int this, string line) {
 		m = strs.renew(
 			m,
 			regexes.exec(
-				regex(908, "^\\[(x\\d+)(?:, (x\\d+)(?:, lsl #(\\d))?)?\\]$", ""),
+				regex(910, "^\\[(x\\d+)(?:, (x\\d+)(?:, lsl #(\\d))?)?\\]$", ""),
 				strs.at(o, 1).copy(),
 			),
 		)
@@ -863,7 +863,7 @@ pub func body_run = (int this, string line) {
 	if op == "mov" && strs.at(
 		o,
 		0,
-	).starts_with("x") && regexes.test(regex(757, "^#-?\\d+$", ""), strs.at(o, 1)) {
+	).starts_with("x") && regexes.test(regex(759, "^#-?\\d+$", ""), strs.at(o, 1)) {
 		body_set(this, strs.at(o, 0).copy(), body_operand(this, strs.at(o, 1).copy()))
 		if failing() {
 			return
@@ -994,7 +994,7 @@ pub func body_run = (int this, string line) {
 		const b = (if strs.place_at(
 			o,
 			1,
-		) == N_1627 -> body_node(this, "const", ints.new(), "0") else -> body_lane(this, strs.at(o, 1).copy()))
+		) == N_1629 -> body_node(this, "const", ints.new(), "0") else -> body_lane(this, strs.at(o, 1).copy()))
 		if failing() {
 			return
 		}
@@ -1123,7 +1123,7 @@ pub func body_run = (int this, string line) {
 		return
 	}
 	if (op == "lsl" || op == "lsr" || op == "asr") && regexes.test(
-		regex(909, "^#\\d+$", ""),
+		regex(911, "^#\\d+$", ""),
 		strs.at(o, 2),
 	) {
 		const v = body_read(this, strs.at(o, 1).copy())
@@ -1204,7 +1204,7 @@ pub func body_run = (int this, string line) {
 		if failing() {
 			return
 		}
-		const imm_ = regexes.exec(regex(910, "^#(\\d+)$", ""), strs.at(o, 2).copy())
+		const imm_ = regexes.exec(regex(912, "^#(\\d+)$", ""), strs.at(o, 2).copy())
 		const lent_imm_ = LentStrs(id = imm_)
 		if (op == "add" || op == "sub") && imm_ != 0 && strs.length(o) == 3 {
 			const by2 = (if op == "add" -> text_to_number(strs.at(
@@ -1257,7 +1257,7 @@ pub func body_run = (int this, string line) {
 			const lsl = (if strs.place_at(
 				o,
 				3,
-			) == 0 -> 0 else -> text_to_number((if keep_some(ref kept, strs.at(brief1.hold(regexes.exec(regex(911, "^lsl #(\\d+)$", ""), strs.at(o, 3).copy())), 1)) -> kept.copy() else -> refused_text().copy())))
+			) == 0 -> 0 else -> text_to_number((if keep_some(ref kept, strs.at(brief1.hold(regexes.exec(regex(913, "^lsl #(\\d+)$", ""), strs.at(o, 3).copy())), 1)) -> kept.copy() else -> refused_text().copy())))
 			if failing() {
 				return
 			}
@@ -1598,17 +1598,17 @@ pub func shape_of__build_aarch64_asm_vectorize = (int t, int loop_, out int) {
 		1,
 	)
 	const back = regexes.exec(
-		regex(912, "^b\\.(?:lt|lo) ([\\w.$]+)$", ""),
+		regex(914, "^b\\.(?:lt|lo) ([\\w.$]+)$", ""),
 		strs.at(t, tail.at_or(0, NO_INT)).copy(),
 	)
 	const lent_back = LentStrs(id = back)
 	const cmp = regexes.exec(
-		regex(227, "^cmp (x\\d+), (x\\d+)$", ""),
+		regex(229, "^cmp (x\\d+), (x\\d+)$", ""),
 		strs.at(t, tail.at_or(1, NO_INT)).copy(),
 	)
 	const lent_cmp = LentStrs(id = cmp)
 	const step_ = regexes.exec(
-		regex(275, "^add (x\\d+), (x\\d+), #1$", ""),
+		regex(277, "^add (x\\d+), (x\\d+), #1$", ""),
 		strs.at(t, tail.at_or(2, NO_INT)).copy(),
 	)
 	const lent_step_ = LentStrs(id = step_)
@@ -1670,7 +1670,7 @@ pub func try_body = (int t, int shape, int carried, out int) {
 			) == 1 || regexes.test(LABEL_RE__build_aarch64_asm_vectorize, strs.at(t, i)) {
 				continue
 			}
-			const walk_ = regexes.exec(regex(914, "\\[(x\\d+)\\], #8$", ""), strs.at(t, i).copy())
+			const walk_ = regexes.exec(regex(916, "\\[(x\\d+)\\], #8$", ""), strs.at(t, i).copy())
 			const lent_walk_ = LentStrs(id = walk_)
 			if walk_ != 0 {
 				if dicts.has_id(walks, strs.place_at(walk_, 1)) {
@@ -1679,12 +1679,12 @@ pub func try_body = (int t, int shape, int carried, out int) {
 				const unused = dicts.add_id(walks, strs.place_at(walk_, 1))
 			}
 			const m = regexes.exec(
-				regex(915, "^(\\S+) ([a-z]+\\d+|[xw]zr)\\b", ""),
+				regex(917, "^(\\S+) ([a-z]+\\d+|[xw]zr)\\b", ""),
 				strs.at(t, i).copy(),
 			)
 			const lent_m = LentStrs(id = m)
 			if m == 0 {
-				if regexes.test(regex(916, "^b(?:\\.\\w+)? ", ""), strs.at(t, i)) {
+				if regexes.test(regex(918, "^b(?:\\.\\w+)? ", ""), strs.at(t, i)) {
 					continue
 				}
 				return 0
@@ -1746,7 +1746,7 @@ pub func try_body = (int t, int shape, int carried, out int) {
 				return 0
 			}
 			length += 1
-			const to = regexes.exec(regex(376, "^b ([\\w.$]+)$", ""), line)
+			const to = regexes.exec(regex(378, "^b ([\\w.$]+)$", ""), line)
 			const lent_to = LentStrs(id = to)
 			if to != 0 {
 				try_body__jump(
@@ -1762,11 +1762,11 @@ pub func try_body = (int t, int shape, int carried, out int) {
 			}
 			var taken = 0
 			var target = ""
-			const branch = regexes.exec(regex(369, "^b\\.(\\w+) ([\\w.$]+)$", ""), line)
+			const branch = regexes.exec(regex(371, "^b\\.(\\w+) ([\\w.$]+)$", ""), line)
 			const lent_branch = LentStrs(id = branch)
-			const zero_ = regexes.exec(regex(917, "^cb(n?)z (x\\d+), ([\\w.$]+)$", ""), line)
+			const zero_ = regexes.exec(regex(919, "^cb(n?)z (x\\d+), ([\\w.$]+)$", ""), line)
 			const lent_zero_ = LentStrs(id = zero_)
-			const sign = regexes.exec(regex(918, "^tb(n?)z (x\\d+), #63, ([\\w.$]+)$", ""), line)
+			const sign = regexes.exec(regex(920, "^tb(n?)z (x\\d+), #63, ([\\w.$]+)$", ""), line)
 			const lent_sign = LentStrs(id = sign)
 			switch {
 				case branch != 0 {
@@ -1875,7 +1875,7 @@ pub func total_of = (int body, string reg, out int) {
 	}
 	const int n = node_extra_pool.at(end).node
 	if (operation_node_pool.at(n).op as int) == N_sel && regexes.test(
-		regex(919, "^cm(?:g|h)", ""),
+		regex(921, "^cm(?:g|h)", ""),
 		strs.text(operation_node_pool.at(ints.at(node_extra_pool.at(n).args, 0)).op),
 	) {
 		const int parts_ = node_extra_pool.at(n).args
@@ -2278,7 +2278,7 @@ pub func emitter_pin = (int this) {
 				strs.push(
 					emitter_pool.at(this).before,
 					(if regexes.test(
-						regex(920, "^#0(?:\\.0*)?$", ""),
+						regex(922, "^#0(?:\\.0*)?$", ""),
 						strs.text(node_extra_pool.at(n).of_),
 					) -> "movi v\{r}.2d, #0" else -> "fmov v\{r}.2d, \{strs.text(node_extra_pool.at(n).of_)}"),
 				)
@@ -2778,7 +2778,7 @@ pub func try_pairs = (
 	const vector_named = add_ids(
 		dicts.new(),
 		brief3.hold(ints.from_list(try_pairs__map_2(ints.to_list(brief2.hold(regexes.match_all(
-			regex(921, "\\b[vq](\\d+)\\b", "g"),
+			regex(923, "\\b[vq](\\d+)\\b", "g"),
 			chunk,
 		)))))),
 	)
@@ -3166,7 +3166,7 @@ pub func is_tail = (int t, int loop_, out bool) {
 	{
 		var i = range_pool.at(loop_).head
 		while i >= 0 && i > (range_pool.at(loop_).head - TAIL_LINES); i -= 1 {
-			if regexes.test(regex(922, "^[.\\w]*neon_\\w*:$", ""), strs.at(t, i)) {
+			if regexes.test(regex(924, "^[.\\w]*neon_\\w*:$", ""), strs.at(t, i)) {
 				return true
 			}
 
@@ -3184,23 +3184,23 @@ pub func has_work__build_aarch64_asm_vectorize = (int t, int loop_, out bool) {
 		var i = range_pool.at(loop_).head + 1
 		while i < range_pool.at(loop_).back; i += 1 {
 			if regexes.test(
-				regex(923, "^(?:ldr|str) [bhswq]\\d|^(?:ld|st)[rp]\\w* .*\\[(?:x29|sp)\\b", ""),
+				regex(925, "^(?:ldr|str) [bhswq]\\d|^(?:ld|st)[rp]\\w* .*\\[(?:x29|sp)\\b", ""),
 				strs.at(t, i),
 			) {
 				return false
 			}
 			if !store {
-				store = regexes.test(regex(924, "^str [xd]", ""), strs.at(t, i))
+				store = regexes.test(regex(926, "^str [xd]", ""), strs.at(t, i))
 			}
 			if !load {
 				load = regexes.test(
-					regex(925, "^ldr [xd]\\d+, \\[x\\d+(?:, x\\d+, lsl #3\\]|\\], #8)", ""),
+					regex(927, "^ldr [xd]\\d+, \\[x\\d+(?:, x\\d+, lsl #3\\]|\\], #8)", ""),
 					strs.at(t, i),
 				)
 			}
 			if !total {
 				total = regexes.test(
-					regex(926, "^(?:add|sub|orr|eor|cinc|csinc|csel) (x\\d+), .*\\b\\1\\b", ""),
+					regex(928, "^(?:add|sub|orr|eor|cinc|csinc|csel) (x\\d+), .*\\b\\1\\b", ""),
 					strs.at(t, i),
 				) && i < (range_pool.at(loop_).back - 2)
 			}

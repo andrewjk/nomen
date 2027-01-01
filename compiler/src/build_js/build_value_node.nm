@@ -127,7 +127,7 @@ pub func build_value_node__build_js_build_value_node = (int node, int status, ou
 	// inside raw bodies (never lowered).
 	if regexes.test(
 		regex(
-			1043,
+			1045,
 			"^(?:T|TK|TV)_(?:TAKES_OWNERSHIP|ENUM_OWNS|BOX_OWNS|HAS_COPY|COPY_SHARES|IS_VALUE_STRUCT|NEEDS_STRDUP|FAT|IS_PLAIN)$",
 			"",
 		),
@@ -135,12 +135,12 @@ pub func build_value_node__build_js_build_value_node = (int node, int status, ou
 	) {
 		return "false"
 	}
-	if regexes.test(regex(1044, "^(?:T|TK|TV)_SIZE$", ""), value) {
+	if regexes.test(regex(1046, "^(?:T|TK|TV)_SIZE$", ""), value) {
 		return "0n"
 	}
 	// An equality guard (`List.contains`): the call site already rejected an
 	// element without `==`, so the searching arm is the live one.
-	if regexes.test(regex(1045, "^(?:T|TK|TV)_HAS_(?:EQ|ORDER)$", ""), value) {
+	if regexes.test(regex(1047, "^(?:T|TK|TV)_HAS_(?:EQ|ORDER)$", ""), value) {
 		return "true"
 	}
 	// A reference to a nested function as a VALUE (`apply(plus1, 4)`): the

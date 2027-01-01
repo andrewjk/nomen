@@ -551,6 +551,9 @@ pub func check_struct_node = (int struct_, int status) {
 		} else {
 			const unused7 = check_declaration_node(decl, status)
 		}
+		if type_pool.at((node_pool.at(decl).type_ as int)).elem != 0 && node_pool.at(decl).value != 0 {
+			inline_default_rows(node_pool.at(decl).value, status)
+		}
 	}
 	ints.truncate(status_pool.at(status).values, values_length_before_fields)
 	status_pool.edit(status).function_value_base = old_value_base
@@ -845,6 +848,50 @@ pub func mark_owning_auto_init_params__find_2 = (int list, int param, out int) {
 		}
 	}
 	return 0
+}
+
+// Checking a nested array literal moves its rows to declarations before the statement it
+// is in (hoist_array_elements). A field's default isn't in a statement, so put them back:
+// the constructor builds each row where it goes.
+pub func inline_default_rows = (int value, int status) {
+	if (node_pool.at(value).node_type as int) != N_array {
+		return
+	}
+	const int values = array_values_node_pool.at(value).values
+	var i = -1
+	var i2 = 0
+	while i2 < ints.length(values); i2 += 1 {
+		i += 1
+		const row = ints.at(values, i2)
+		const at_ = (if (node_pool.at(row).node_type as int) == N_value -> inline_default_rows__find_index(
+			status_pool.at(status).allocations,
+			row,
+		) else -> -1)
+		if at_ >= 0 {
+			ints.set(
+				values,
+				i,
+				node_pool.at(ints.take_list(ints.splice(
+					status_pool.at(status).allocations,
+					at_,
+					1,
+					0,
+				)).at_or(0, 0)).value,
+			)
+		}
+		inline_default_rows(ints.at(values, i), status)
+	}
+}
+
+pub func inline_default_rows__find_index = (int list, int row, out int) {
+	var i = 0
+	while i < ints.length(list); i += 1 {
+		const d = ints.at(list, i)
+		if (if (node_pool.at(d).name as int) == (node_pool.at(row).value_text as int) -> tri(declaration_node_pool.at(d).transferred_to_outer) else -> TRI_FALSE) == TRI_TRUE {
+			return i
+		}
+	}
+	return -1
 }
 
 // Rewrite `Buffer<Elem>` field types on a non-generic struct to their

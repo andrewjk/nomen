@@ -44,14 +44,14 @@ pub func init_format_join = () {
 	var brief2 = LentStrs(id = 0)
 	NO_SPACE_BEFORE = add_strs(
 		dicts.new(),
-		brief2.hold(strs.of_places(N_1108, N_1825, N_1100, N_1103, N_1311, N_965, N_1170)),
+		brief2.hold(strs.of_places(N_1108, N_1827, N_1100, N_1103, N_1313, N_965, N_1172)),
 	)
 	var brief3 = LentStrs(id = 0)
 	NO_SPACE_AFTER = add_strs(
 		dicts.new(),
-		brief3.hold(strs.of_places(N_1099, N_1079, N_1115, N_1078, N_1826, N_1171, N_1170)),
+		brief3.hold(strs.of_places(N_1099, N_1079, N_1115, N_1078, N_1828, N_1173, N_1172)),
 	)
-	KEEP_SPACING = dicts.of_keys(N_986, N_988, N_1024, N_877, N_1172)
+	KEEP_SPACING = dicts.of_keys(N_986, N_988, N_1024, N_877, N_1174)
 	var brief4 = LentStrs(id = 0)
 	PREFIX_POSITIONS = add_strs(
 		dicts.new(),
@@ -60,8 +60,8 @@ pub func init_format_join = () {
 			N_1079,
 			N_1101,
 			N_1108,
-			N_1825,
-			N_1311,
+			N_1827,
+			N_1313,
 			N_843,
 			N_990,
 			N_991,
@@ -77,7 +77,7 @@ pub func init_format_join = () {
 			N_985,
 			N_984,
 			N_1057,
-			N_1169,
+			N_1171,
 			N_982,
 			N_995,
 			N_1056,
@@ -85,7 +85,7 @@ pub func init_format_join = () {
 			N_1109,
 			N_1110,
 			N_877,
-			N_1172,
+			N_1174,
 			N_1025,
 			N_1026,
 			N_1027,

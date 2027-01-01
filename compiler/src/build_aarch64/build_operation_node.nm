@@ -253,7 +253,7 @@ pub func tree_is_call_free = (int node, int status, int seen, out bool) {
 	if has_node_type(n, N_raw) {
 		const raw = n
 		return (if mixed.as_tri(any_is_c(raw)) == TRI_TRUE -> false else -> !regexes.test(
-			regex(977, "\\bbl\\b|\\bblr\\b", ""),
+			regex(979, "\\bbl\\b|\\bblr\\b", ""),
 			(if keep_some(
 				ref kept,
 				strs.text(mixed.text_place(any_value(raw))),
@@ -354,7 +354,7 @@ pub func func_statements_call_free = (int statements, int status, int seen, out 
 		switch {
 			case (node_pool.at(stmt_).node_type as int) == N_raw {
 				const text = (if node_pool.at(stmt_).value_text != 0 -> strs.text(node_pool.at(stmt_).value_text).copy() else -> "")
-				if has_text(text) && regexes.test(regex(977, "\\bbl\\b|\\bblr\\b", ""), text) {
+				if has_text(text) && regexes.test(regex(979, "\\bbl\\b|\\bblr\\b", ""), text) {
 					return false
 				}
 			}
@@ -1898,7 +1898,7 @@ pub func build_float_operand = (int node, string target_reg, int status) {
 			emit_asm(status, "ldr \{target_reg}, [x3]\n")
 			return
 		}
-		if regexes.test(regex(942, "^(\\+|-)*\\d+$", ""), value) {
+		if regexes.test(regex(944, "^(\\+|-)*\\d+$", ""), value) {
 			emit_asm(status, "ldr x3, =\{to_decimal_string(value)}\n")
 			emit_asm(status, "scvtf \{target_reg}, x3\n")
 			return
@@ -2079,7 +2079,7 @@ pub func build_operation_node__build_aarch64_build_operation_node = (int node, i
 		// The root emits into the hint register when it took one (the same
 		// test the int direct-source path applies), else x0.
 		const dest = (if hint_used_rec_pool.at(root).used && has_name(hint_used_rec_pool.at(root).hint) && regexes.test(
-			regex(978, "^x(1[2-5]|2[3-8])$", ""),
+			regex(980, "^x(1[2-5]|2[3-8])$", ""),
 			strs.text(hint_used_rec_pool.at(root).hint),
 		) -> strs.text(hint_used_rec_pool.at(root).hint).copy() else -> "x0")
 		emit_sized_wrap(dest, type_pool.at((node_pool.at(node).type_ as int)).name, status)
@@ -3285,9 +3285,9 @@ pub func build_operation_node_root = (int node, int status, int root) {
 		const lv_raw = strs.text(node_pool.at((node_pool.at(node).left_value as int)).value_text).copy()
 		const rv_raw = strs.text(node_pool.at((node_pool.at(node).right_value as int)).value_text).copy()
 		if regexes.test(
-			regex(942, "^(\\+|-)*\\d+$", ""),
+			regex(944, "^(\\+|-)*\\d+$", ""),
 			lv_raw,
-		) && regexes.test(regex(942, "^(\\+|-)*\\d+$", ""), rv_raw) {
+		) && regexes.test(regex(944, "^(\\+|-)*\\d+$", ""), rv_raw) {
 			const left = parse_int_literal_bigint(lv_raw)
 			const right = parse_int_literal_bigint(rv_raw)
 			if left != 0 && right != 0 {
@@ -3431,7 +3431,7 @@ pub func build_operation_node_root = (int node, int status, int root) {
 		// readable until this final instruction, which reads its sources
 		// before writing).
 		const dest = (if has_name(status_pool.at(status).float_dest_hint) && regexes.test(
-			regex(979, "^[d][3-9]|d1[0-9]|d2[0-9]|d3[01]$", ""),
+			regex(981, "^[d][3-9]|d1[0-9]|d2[0-9]|d3[01]$", ""),
 			strs.text(status_pool.at(status).float_dest_hint),
 		) -> strs.text(status_pool.at(status).float_dest_hint).copy() else -> "d0")
 		const hinted = dest != "d0"
@@ -3509,7 +3509,7 @@ pub func build_operation_node_root = (int node, int status, int root) {
 		// → spill, n → d0 → spill, m → d0 → d1, pop n → d0 / c → d2.
 		if status_pool.at(status).fast_math && ((operation_node_pool.at(node).op as int) == N_840 || (operation_node_pool.at(node).op as int) == N_841) {
 			const fma_dest = (if has_name(status_pool.at(status).float_dest_hint) && regexes.test(
-				regex(980, "^[d]([3-9]|1[0-9]|2[0-9]|3[01])$", ""),
+				regex(982, "^[d]([3-9]|1[0-9]|2[0-9]|3[01])$", ""),
 				strs.text(status_pool.at(status).float_dest_hint),
 			) -> strs.text(status_pool.at(status).float_dest_hint).copy() else -> "d0")
 			const hinted_fma = fma_dest != "d0"
@@ -3600,7 +3600,7 @@ pub func build_operation_node_root = (int node, int status, int root) {
 	// needs a fourth register) and short-circuits keep the x0 path.
 	if !is_float && !is_comparison(operation_node_pool.at(node).op) && (operation_node_pool.at(node).op as int) != N_993 {
 		const hint = (if has_name(hint_used_rec_pool.at(root).hint) && regexes.test(
-			regex(978, "^x(1[2-5]|2[3-8])$", ""),
+			regex(980, "^x(1[2-5]|2[3-8])$", ""),
 			strs.text(hint_used_rec_pool.at(root).hint),
 		) -> strs.text(hint_used_rec_pool.at(root).hint).copy() else -> NO_STR.copy())
 		hint_used_rec_pool.edit(root).used = true
@@ -4381,8 +4381,8 @@ pub func nullable_scalar_temp_side = (int n, int status, out bool) {
 //  width (sign-extending signed ints).
 pub func sized_scalar_load = (string type_name_, string dst, string addr, out string) {
 	const size = aarch64_size(strs.find_place(type_name_))
-	const signed_ = regexes.test(regex(981, "^int\\d*$", ""), type_name_)
-	const w = regexes.replace(regex(982, "^x", ""), dst, "w")
+	const signed_ = regexes.test(regex(983, "^int\\d*$", ""), type_name_)
+	const w = regexes.replace(regex(984, "^x", ""), dst, "w")
 	if size == 1 {
 		return (if signed_ -> "ldrsb \{dst}, [\{addr}]" else -> "ldrb \{w}, [\{addr}]")
 	}

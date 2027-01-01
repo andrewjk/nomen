@@ -67,14 +67,14 @@ pub func init_build_aarch64_asm_branch_cinc = () {
 		N_le,
 		N_gt,
 	)
-	COND_B_RE = regex(273, "^b\\.?(eq|ne|hs|lo|cs|cc|mi|pl|vs|vc|hi|ls|ge|lt|gt|le) (\\S+)$", "")
-	CB_RE__build_aarch64_asm_branch_cinc = regex(259, "^(cbz|cbnz) (x\\d+), (\\S+)$", "")
-	TB_RE = regex(274, "^(tbz|tbnz) (x\\d+), #(\\d+), (\\S+)$", "")
-	INC_RE = regex(275, "^add (x\\d+), (x\\d+), #1$", "")
-	MOV_RE = regex(276, "^mov (x\\d+), (x\\d+|xzr|#0|#1)$", "")
-	JUMP_RE__build_aarch64_asm_branch_cinc = regex(277, "^b ([A-Za-z_.$][\\w.$]*)$", "")
+	COND_B_RE = regex(275, "^b\\.?(eq|ne|hs|lo|cs|cc|mi|pl|vs|vc|hi|ls|ge|lt|gt|le) (\\S+)$", "")
+	CB_RE__build_aarch64_asm_branch_cinc = regex(261, "^(cbz|cbnz) (x\\d+), (\\S+)$", "")
+	TB_RE = regex(276, "^(tbz|tbnz) (x\\d+), #(\\d+), (\\S+)$", "")
+	INC_RE = regex(277, "^add (x\\d+), (x\\d+), #1$", "")
+	MOV_RE = regex(278, "^mov (x\\d+), (x\\d+|xzr|#0|#1)$", "")
+	JUMP_RE__build_aarch64_asm_branch_cinc = regex(279, "^b ([A-Za-z_.$][\\w.$]*)$", "")
 	PLAIN_RE = regex(
-		278,
+		280,
 		"^(add|sub|mul|and|orr|eor|lsl|lsr|asr|neg|mvn|mov) (x\\d+), ((?:x\\d+|xzr|#-?\\w+)(?:, (?:x\\d+|xzr|#-?\\w+|(?:lsl|lsr|asr) #\\d+))*)$",
 		"",
 	)
@@ -92,16 +92,16 @@ pub func init_build_aarch64_asm_branch_cinc = () {
 		N_x4,
 		N_x3,
 	)
-	REG_CMP_RE = regex(279, "^cmp x\\d+, x\\d+$", "")
+	REG_CMP_RE = regex(281, "^cmp x\\d+, x\\d+$", "")
 	ELEMENT_RE = regex(
-		280,
+		282,
 		"^(ldrb|ldrh|ldr|ldrsb|ldrsh|ldrsw) ([xw]\\d+), \\[x\\d+, x\\d+(?:, lsl #\\d)?\\]$",
 		"",
 	)
-	CONSTANT_CMP_RE = regex(281, "^cmp x(\\d+), #\\d+$", "")
-	TEST_RE = regex(282, "^(?:cmp|cmn|tst) x\\d+, (?:x\\d+|#-?\\w+)$", "")
+	CONSTANT_CMP_RE = regex(283, "^cmp x(\\d+), #\\d+$", "")
+	TEST_RE = regex(284, "^(?:cmp|cmn|tst) x\\d+, (?:x\\d+|#-?\\w+)$", "")
 	PICK_RE = regex(
-		283,
+		285,
 		"^(?:csel|csinc|csinv|csneg|cinc|cneg|cset) x\\d+(?:, (?:x\\d+|xzr)){0,2}, (?:eq|ne|hs|lo|cs|cc|mi|pl|vs|vc|hi|ls|ge|lt|gt|le)$",
 		"",
 	)
@@ -129,7 +129,7 @@ pub func one_line__each = (int probe, string t, string op, out string) {
 pub func steps_itself = (string compare_, string body, out bool) {
 	var brief1 = LentStrs(id = 0)
 	const reg = (if has_text(compare_) -> strs.at(
-		brief1.hold(regexes.exec(regex(284, "^cmp (x\\d+), #\\d+$", ""), compare_)),
+		brief1.hold(regexes.exec(regex(286, "^cmp (x\\d+), #\\d+$", ""), compare_)),
 		1,
 	).copy() else -> NO_STR.copy())
 	return !(!has_text(reg)) && regexes.test(
@@ -153,15 +153,15 @@ pub func select_sides = (
 	if yes_mov != 0 && strs.place_at(
 		yes_mov,
 		2,
-	) != N_1532 && d != strs.text(strs.place_at(yes_mov, 2)) {
+	) != N_1534 && d != strs.text(strs.place_at(yes_mov, 2)) {
 		return strs.with(
 			strs.with_place(strs.new(), strs.place(no)),
-			"csel \{d}, \{(if strs.place_at(yes_mov, 2) == N_1533 -> "xzr" else -> strs.at(yes_mov, 2).copy())}, \{d}, \{cond}",
+			"csel \{d}, \{(if strs.place_at(yes_mov, 2) == N_1535 -> "xzr" else -> strs.at(yes_mov, 2).copy())}, \{d}, \{cond}",
 		)
 	}
 	const no_mov = regexes.exec(MOV_RE, no)
 	const lent_no_mov = LentStrs(id = no_mov)
-	if no_mov != 0 && strs.place_at(no_mov, 2) == N_1532 {
+	if no_mov != 0 && strs.place_at(no_mov, 2) == N_1534 {
 		return strs.with(
 			strs.with_place(strs.new(), strs.place(yes)),
 			"csinc \{d}, \{d}, xzr, \{cond}",
@@ -170,7 +170,7 @@ pub func select_sides = (
 	if no_mov != 0 && d != strs.text(strs.place_at(no_mov, 2)) {
 		return strs.with(
 			strs.with_place(strs.new(), strs.place(yes)),
-			"csel \{d}, \{d}, \{(if strs.place_at(no_mov, 2) == N_1533 -> "xzr" else -> strs.at(no_mov, 2).copy())}, \{cond}",
+			"csel \{d}, \{d}, \{(if strs.place_at(no_mov, 2) == N_1535 -> "xzr" else -> strs.at(no_mov, 2).copy())}, \{cond}",
 		)
 	}
 	const t = scratch(no)
@@ -390,7 +390,7 @@ pub func select_round = (int input, out int) {
 					ref kept3,
 					strs.at(
 						brief2.hold(regexes.match(
-							regex(272, "^\\s*", ""),
+							regex(274, "^\\s*", ""),
 							strs.at(lines, i4).copy(),
 						)),
 						0,
@@ -437,7 +437,7 @@ pub func select_round = (int input, out int) {
 				const end2 = d_side_end_rec_pool.at(sum).end
 				var brief3 = LentStrs(id = 0)
 				const named_2 = regexes.compile(
-					"\\b[xw](?:\{strs.join(brief3.hold(regexes.match(regex(288, "(?<=\\bx)\\d+\\b", "g"), strs.join(side, "\n"))), "|")})\\b",
+					"\\b[xw](?:\{strs.join(brief3.hold(regexes.match(regex(290, "(?<=\\bx)\\d+\\b", "g"), strs.join(side, "\n"))), "|")})\\b",
 					"",
 				)
 				const t2 = select_round__find_2(SCRATCH, named_2, lines, labels, end2)
@@ -455,7 +455,7 @@ pub func select_round = (int input, out int) {
 					ref kept4,
 					strs.at(
 						brief4.hold(regexes.match(
-							regex(272, "^\\s*", ""),
+							regex(274, "^\\s*", ""),
 							strs.at(lines, i4).copy(),
 						)),
 						0,
@@ -528,10 +528,10 @@ pub func select_round = (int input, out int) {
 					const d3 = strs.at(mov, 1).copy()
 					const src_place = strs.place_at(mov, 2)
 					const src = strs.text(src_place).copy()
-					if src_place == N_1532 {
+					if src_place == N_1534 {
 						select2 = "csinc \{d3}, \{d3}, xzr, \{strs.text(dicts.get_id(INVERSE__build_aarch64_asm_branch_cinc, strs.find_place(cond)))}"
 					} else {
-						select2 = "csel \{d3}, \{(if src_place == N_1533 -> "xzr" else -> src.copy())}, \{d3}, \{cond}"
+						select2 = "csel \{d3}, \{(if src_place == N_1535 -> "xzr" else -> src.copy())}, \{d3}, \{cond}"
 					}
 				}
 				case _ {
@@ -555,7 +555,7 @@ pub func select_round = (int input, out int) {
 			const indent_3 = (if keep_some(
 				ref kept5,
 				strs.at(
-					brief5.hold(regexes.match(regex(272, "^\\s*", ""), strs.at(lines, i4).copy())),
+					brief5.hold(regexes.match(regex(274, "^\\s*", ""), strs.at(lines, i4).copy())),
 					0,
 				),
 			) -> kept5.copy() else -> "")
@@ -577,7 +577,7 @@ pub func select_round__references = (ref int named_, int input, int labels, int 
 		while i < strs.length(input); i += 1 {
 			const line = strs.at(input, i).copy()
 			const list = regexes.match_all(
-				regex(285, "[A-Za-z_.$][\\w.$]*", "g"),
+				regex(287, "[A-Za-z_.$][\\w.$]*", "g"),
 				code__build_aarch64_asm_branch_cinc(line),
 			)
 			const lent_list = LentInts(id = list)
@@ -812,7 +812,7 @@ pub func select_round__compare_before = (int lines, int i, out string) {
 			if regexes.test(TEST_RE, t) {
 				var brief1 = LentStrs(id = 0)
 				return (if select_round__some(
-					brief1.hold(regexes.match(regex(286, "x\\d+", "g"), t)),
+					brief1.hold(regexes.match(regex(288, "x\\d+", "g"), t)),
 					since,
 				) -> NO_STR.copy() else -> t.copy())
 			}
@@ -867,7 +867,7 @@ pub func select_round__tests_data = (int lines, int i, string compare_, out bool
 					var brief2 = LentStrs(id = 0)
 					reg = strs.at(
 						brief2.hold(regexes.exec(
-							regex(287, "x(\\d+)", ""),
+							regex(289, "x(\\d+)", ""),
 							strs.at(plain_, 3).copy(),
 						)),
 						1,
@@ -1111,7 +1111,7 @@ pub func select_round__replace = (string text, int pattern, int to, out string) 
 }
 
 pub func select_round__swap = (int to, string text, out string) {
-	return select_round__replace(text, regex(289, "\\bx\\d+\\b", "g"), to)
+	return select_round__replace(text, regex(291, "\\bx\\d+\\b", "g"), to)
 }
 
 pub func select_round__rename = (ref List<int> spare, int ops, out int) {
@@ -1124,7 +1124,7 @@ pub func select_round__rename = (ref List<int> spare, int ops, out int) {
 			strs.push(out_, select_round__swap(to, t))
 			continue
 		}
-		const parts_ = regexes.exec(regex(290, "^(\\w+) (x\\d+), (.*)$", ""), t)
+		const parts_ = regexes.exec(regex(292, "^(\\w+) (x\\d+), (.*)$", ""), t)
 		const lent_parts_ = LentStrs(id = parts_)
 		const op = strs.at(parts_, 1).copy()
 		const d = strs.place_at(parts_, 2)
@@ -1160,7 +1160,7 @@ pub func select_round__map_3 = (List<int> list, mv out List<int>) {
 	while i < list.length; i += 1 {
 		const t = strs.text(list.at_or(i, 0)).copy()
 		var brief1 = LentStrs(id = 0)
-		made.push(strs.place_at(brief1.hold(regexes.exec(regex(291, "x\\d+", ""), t)), 0))
+		made.push(strs.place_at(brief1.hold(regexes.exec(regex(293, "x\\d+", ""), t)), 0))
 	}
 	return mv made
 }
@@ -1329,7 +1329,7 @@ pub func select_round__both_sides = (
 	const used = dict_plus_all(
 		Dict(),
 		strs.places(brief1.hold(regexes.match(
-			regex(286, "x\\d+", "g"),
+			regex(288, "x\\d+", "g"),
 			"\{strs.join_places(all, " ")} \{compare_}",
 		))),
 	)
@@ -1367,7 +1367,7 @@ pub func select_round__both_sides = (
 	var brief4 = LentStrs(id = 0)
 	const indent_ = (if keep_some(
 		ref kept,
-		strs.at(brief4.hold(regexes.match(regex(272, "^\\s*", ""), strs.at(lines, i).copy())), 0),
+		strs.at(brief4.hold(regexes.match(regex(274, "^\\s*", ""), strs.at(lines, i).copy())), 0),
 	) -> kept.copy() else -> "")
 	const text = list_joined(
 		list_joined(

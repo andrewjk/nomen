@@ -376,7 +376,7 @@ pub func eq_source__map_each = (bool multi, int c, out string) {
 	) else -> "true")
 	var inner = list_of(strs.place("\t\t\t\tcase \{eq_source__pattern(c, theirs)} {\n\t\t\t\t\treturn \{test}\n\t\t\t\t}"))
 	if multi {
-		inner.push(N_1174)
+		inner.push(N_1176)
 	}
 	return "\t\tcase \{eq_source__pattern(c, mine)} {\n\t\t\tmatch other {\n\{strs.join_places(inner, "\n")}\n\t\t\t}\n\t\t}"
 }

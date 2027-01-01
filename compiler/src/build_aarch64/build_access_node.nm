@@ -399,7 +399,7 @@ pub func load_field_from_receiver_home = (
 	out bool
 ) {
 	const paramReg = get_param_reg(strs.find_place(receiver_name), status)
-	if has_text(paramReg) && regexes.test(regex(976, "^x(?:19|2[0-8])$", ""), paramReg) {
+	if has_text(paramReg) && regexes.test(regex(978, "^x(?:19|2[0-8])$", ""), paramReg) {
 		// The receiver's home IS a callee-saved register: one direct load.
 		emit_scalar_field_load(paramReg, offset, field_type_name, target_reg, status)
 		return true
@@ -500,6 +500,10 @@ pub func emit_direct_field_chain = (int access_node, string target_reg, int stat
 			const field = resolve_field_type(hops.at_or(i, 0), type_pool.at(hop_type).name, status)
 			const field_name = (if has_name(type_pool.at(field).name) -> strs.text(type_pool.at(field).name).copy() else -> "")
 			if !has_text(field_name) || type_pool.at(field).is_ref || type_pool.at(field).is_nullable || type_is_view(field) == TRI_TRUE {
+				return false
+			}
+			// An array is named by its element: the generic path knows its width.
+			if i == (hops.length - 1) && type_is_array(field) == TRI_TRUE {
 				return false
 			}
 			const field_struct = branching_join__find_2(structs_named(
@@ -670,6 +674,10 @@ pub func emit_direct_field_load = (int node, string target_reg, int status, out 
 	}
 	const field_type_obj = resolve_field_type(access_field, type_pool.at(target_type).name, status)
 	const resolved_field_type = (if has_name(type_pool.at(field_type_obj).name) -> strs.text(type_pool.at(field_type_obj).name).copy() else -> "")
+	// An array is named by its element: the generic path knows its width.
+	if type_is_array(field_type_obj) == TRI_TRUE {
+		return false
+	}
 	const field_is_struct = !(!has_text(resolved_field_type)) && !type_pool.at(field_type_obj).is_ref && !is_nullable_word(
 		field_type_obj,
 		strs.find_place(resolved_field_type),
@@ -2126,6 +2134,12 @@ pub func resolve_at_element_addr = (int target, int status, out string) {
 	return (if reg_place != 0 -> reg.copy() else -> NO_STR.copy())
 }
 
+// The width of a field's one-word load. An `Array<T>` field is named by its
+//  element but holds a pointer, whatever the element's width.
+pub func field_load_size = (int type_, int name, out int) {
+	return (if type_is_array(type_) == TRI_TRUE -> 8 else -> aarch64_size(name))
+}
+
 pub func build_access_field = (int node, int status) {
 	var kept = ""
 	var kept2 = ""
@@ -2664,7 +2678,7 @@ pub func build_access_field = (int node, int status) {
 			method_field_type,
 			REC_TYPE,
 		)) else -> (if has_name(type_pool.at(method_field_type).name) -> strs.text(type_pool.at(method_field_type).name).copy() else -> ""))
-		if has_text(method_field_name) && !type_pool.at(method_field_type).is_ref && !is_nullable_word(
+		if has_text(method_field_name) && !type_pool.at(method_field_type).is_ref && (type_pool.at(method_field_type).storage_kind as int) != N_heap_array && !is_nullable_word(
 			method_field_type,
 			strs.find_place(method_field_name),
 			status,
@@ -2685,7 +2699,7 @@ pub func build_access_field = (int node, int status) {
 			emit_string_pair_load_at(status, load_base, final_offset)
 			return
 		}
-		const size = aarch64_size(strs.find_place(field_type3))
+		const size = field_load_size(method_field_type, strs.find_place(field_type3))
 		const signed_3 = is_signed_type(strs.find_place(field_type3))
 		if at_reg_place != 0 && size == 8 && is_float_type(strs.find_place(field_type3)) {
 			// Float field straight into d0 — mirrors the Buffer load_float
@@ -2767,7 +2781,7 @@ pub func build_access_field = (int node, int status) {
 			class_access_field_type,
 			REC_TYPE,
 		)) else -> (if keep_text(ref kept2, (if has_name(type_pool.at(class_access_field_type).name) -> strs.text(type_pool.at(class_access_field_type).name).copy() else -> strs.text(type_pool.at((node_pool.at(access_field).type_ as int)).name).copy())) -> kept2.copy() else -> ""))
-		const class_access_is_struct = !(!has_text(field_type4)) && !type_pool.at(class_access_field_type).is_ref && !is_nullable_word(
+		const class_access_is_struct = !(!has_text(field_type4)) && !type_pool.at(class_access_field_type).is_ref && (type_pool.at(class_access_field_type).storage_kind as int) != N_heap_array && !is_nullable_word(
 			class_access_field_type,
 			strs.find_place(field_type4),
 			status,
@@ -2782,7 +2796,7 @@ pub func build_access_field = (int node, int status) {
 			emit_string_pair_load_at(status, "x0", final_offset2)
 			return
 		}
-		const size2 = aarch64_size(strs.find_place(field_type4))
+		const size2 = field_load_size(class_access_field_type, strs.find_place(field_type4))
 		const signed_4 = is_signed_type(strs.find_place(field_type4))
 		switch {
 			case size2 == 1 {
@@ -2813,7 +2827,10 @@ pub func build_access_field = (int node, int status) {
 			status,
 		)
 		const field_type5 = (if has_name(type_pool.at((node_pool.at(access_field).type_ as int)).name) -> strs.text(type_pool.at((node_pool.at(access_field).type_ as int)).name).copy() else -> "")
-		const size3 = aarch64_size(strs.find_place(field_type5))
+		const size3 = field_load_size(
+			node_pool.at(access_field).type_,
+			strs.find_place(field_type5),
+		)
 		const signed_5 = is_signed_type(strs.find_place(field_type5))
 		switch {
 			case size3 == 1 {
@@ -2901,7 +2918,7 @@ pub func build_access_field = (int node, int status) {
 			emit_string_pair_load_at(status, "x0", final_offset4)
 			return
 		}
-		const size4 = aarch64_size(strs.find_place(field_type6))
+		const size4 = field_load_size(field_type_obj, strs.find_place(field_type6))
 		const signed_6 = is_signed_type(strs.find_place(field_type6))
 		switch {
 			case size4 == 1 {
@@ -3038,7 +3055,7 @@ pub func build_access_field = (int node, int status) {
 		emit_string_pair_load_at(status, "x0", offset6)
 		return
 	}
-	const size5 = aarch64_size(strs.find_place(resolved_field_type2))
+	const size5 = field_load_size(field_type_obj2, strs.find_place(resolved_field_type2))
 	const signed_7 = is_signed_type(strs.find_place(resolved_field_type2))
 	switch {
 		case size5 == 1 {
@@ -3353,10 +3370,11 @@ pub func build_access_method = (int node, int access_func, int status) {
 	) && !((node_pool.at((node_pool.at(node).target as int)).node_type as int) == N_value && dicts.has_id(status_pool.at(status).function_variadic_params, node_pool.at((node_pool.at(node).target as int)).value_text))
 	if type_is_array(target_type) == TRI_TRUE && ((node_pool.at(access_func).name as int) == N_at || (node_pool.at(access_func).name as int) == N_set || checked_at) {
 		const int elem_type_name = type_pool.at(target_type).name
-		const elem_struct = branching_join__find_2(structs_named(
+		// (A nested array is named by its innermost element, but its slots are row pointers.)
+		const elem_struct = (if type_pool.at(target_type).elem != 0 -> 0 else -> branching_join__find_2(structs_named(
 			status_pool.at(status).structs,
 			elem_type_name,
-		))
+		)))
 		const is_struct_field_target = (node_pool.at((node_pool.at(node).target as int)).node_type as int) == N_access && (node_pool.at((node_pool.at((node_pool.at(node).target as int)).access as int)).node_type as int) == N_access_field
 		// Fixed-size fields have a length with a real source position (start >= 0).
 		// Dynamic arrays (e.g. constructed at runtime) use length.start = -1 and are stored
@@ -4772,7 +4790,7 @@ pub func build_access_method = (int node, int access_func, int status) {
 				const name6 = strs.text(name6_place).copy()
 				const paramReg5 = get_param_reg(name6_place, status)
 				const is_literal_value_ = regexes.test(
-					regex(986, "^(\\+|-)?\\d+(\\.\\d+)?([eE](\\+|-)?\\d+)?$", ""),
+					regex(988, "^(\\+|-)?\\d+(\\.\\d+)?([eE](\\+|-)?\\d+)?$", ""),
 					name6,
 				) || name6_place == N_true || name6_place == N_false
 				switch {
@@ -4781,7 +4799,7 @@ pub func build_access_method = (int node, int access_func, int status) {
 						// defer the self load past the arg loop (no push/pop).
 						switch {
 							case paramReg5 != "x0" && regexes.test(
-								regex(976, "^x(?:19|2[0-8])$", ""),
+								regex(978, "^x(?:19|2[0-8])$", ""),
 								paramReg5,
 							) {
 								deferred_self_code = "mov x0, \{paramReg5}\n"

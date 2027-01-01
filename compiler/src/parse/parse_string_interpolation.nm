@@ -130,7 +130,7 @@ pub func parse_simple_spec = (string text, int start, out int) {
 		)
 	}
 	if !filled {
-		return make_spec_error_structural_rec_error__structural(error_ = N_3006, structural = true)
+		return make_spec_error_structural_rec_error__structural(error_ = N_3008, structural = true)
 	}
 	if format_spec_pool.at(spec).precision != NO_INT && has_name(format_spec_pool.at(spec).base) && BASE_LETTERS.contains(strs.text(format_spec_pool.at(spec).base)) {
 		return make_spec_error_structural_rec_error_(error_ = strs.place("invalid format spec ':\{text}': precision and base cannot combine"))
@@ -181,7 +181,7 @@ pub func parse_pattern_spec = (string text, int start, out int) {
 	}
 	const pattern = text_substring(text, i)
 	if pattern.length == 0 {
-		return make_spec_error_rec_error_(error_ = N_3006)
+		return make_spec_error_rec_error_(error_ = N_3008)
 	}
 	// Validate the pattern: quote balance, at most two sections, and per
 	// section at least one digit slot, at most one '.', commas only between

@@ -122,7 +122,7 @@ func dump_one = (int what, string lib_dir, string file) {
 pub func run_dump = (int args) {
 	const what = strs.place_at(args, 2)
 	const lib_dir = strs.at(args, 3).copy()
-	if strs.place_at(args, 4) == N_1896 {
+	if strs.place_at(args, 4) == N_1898 {
 		const files = strs.take_places(text_split(fs_read_file(strs.at(args, 5)), "\n"))
 		const length = files.length
 		for i of 0..length {

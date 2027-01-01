@@ -292,7 +292,7 @@ pub func warn_unbounded_orderings = (int root, int status) {
 				title = strs.place("Declare '\{param}: Comparable'"),
 				changes_signature = true,
 				insert_offset = end,
-				insert_text = N_3024,
+				insert_text = N_3026,
 			) else -> 0),
 		)
 	}
@@ -478,7 +478,7 @@ pub func warn_var_not_changed = (int decl, int locals, int status) {
 		"Variable '\{strs.text(node_pool.at(decl).name)}' is never changed, consider using const",
 		(if node_shared_pool.at(decl).name_start != NO_INT -> node_shared_pool.at(decl).name_start else -> node_pool.at(decl).start),
 		(if (declaration_node_pool.at(decl).keyword_text as int) == N_var && declaration_node_pool.at(decl).keyword_start != NO_INT -> make_quick_fix_6(
-			title = N_3025,
+			title = N_3027,
 			param_start = node_pool.at(decl).start,
 			replace_start = declaration_node_pool.at(decl).keyword_start,
 			replace_end = declaration_node_pool.at(decl).keyword_start + "var".length,
@@ -586,7 +586,7 @@ pub func warn_redundant_annotation = (int decl, int status) {
 		"Type annotation on '\{strs.text(node_pool.at(decl).name)}' is redundant — '\{type_display(node_pool.at(decl).type_)}' is already inferred; run 'nomen format' to drop it",
 		node_shared_pool.at(decl).type_start,
 		make_quick_fix_6(
-			title = N_3026,
+			title = N_3028,
 			param_start = node_pool.at(decl).start,
 			replace_start = node_shared_pool.at(decl).type_start,
 			replace_end = node_shared_pool.at(decl).name_start,

@@ -131,7 +131,7 @@ pub func param_field_offsets = (int type_, int status, mv out List<int>) {
 	// An array's length: the first word of an `Array<T>`, the word below the
 	// elements of a `T[]`.
 	if type_is_array(type_) == TRI_TRUE {
-		return list_of((if type_is_array_heap(type_) == TRI_TRUE -> N_0 else -> N_1517))
+		return list_of((if type_is_array_heap(type_) == TRI_TRUE -> N_0 else -> N_1519))
 	}
 	collect__build_aarch64_param_fields(
 		strs.text(type_pool.at(type_).name).copy(),
@@ -231,7 +231,7 @@ pub func read_param_fields = (int chunk, out int) {
 	var i = 0
 	while i < strs.length(chunk); i += 1 {
 		const line = strs.at(chunk, i).copy()
-		const l = regexes.exec(regex(216, "^([\\w.$]+):$", ""), line)
+		const l = regexes.exec(regex(218, "^([\\w.$]+):$", ""), line)
 		const lent_l = LentStrs(id = l)
 		// A body copied into another function leaves its label behind, so a
 		// line under any other label says nothing about this function.
@@ -313,7 +313,7 @@ pub func has_fact = (int chunk, string fact, out bool) {
 			if wanted == strs.text(strs.place_at(chunk, i)) {
 				return true
 			}
-			if !regexes.test(regex(218, "^(?://.*|\\..*|\\S+ = \\S+)?$", ""), strs.at(chunk, i)) {
+			if !regexes.test(regex(220, "^(?://.*|\\..*|\\S+ = \\S+)?$", ""), strs.at(chunk, i)) {
 				return false
 			}
 
@@ -326,7 +326,7 @@ pub func has_fact__find_index = (int list, out int) {
 	var i = 0
 	while i < strs.length(list); i += 1 {
 		const l = strs.at(list, i).copy()
-		if regexes.test(regex(217, "^[\\w.$]+:$", ""), l) {
+		if regexes.test(regex(219, "^[\\w.$]+:$", ""), l) {
 			return i
 		}
 	}
@@ -352,7 +352,7 @@ pub func unread_at_return__some = (int list, out bool) {
 	var i = 0
 	while i < strs.length(list); i += 1 {
 		const l = strs.at(list, i).copy()
-		if regexes.test(regex(219, "^\\s*svc\\b", ""), l) {
+		if regexes.test(regex(221, "^\\s*svc\\b", ""), l) {
 			return true
 		}
 	}

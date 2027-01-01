@@ -47,7 +47,7 @@ pub func init_check_function_call = () {
 			N_replace_all_ci,
 		)),
 	)
-	DEPRECATED_METHODS = dicts.set_id(dicts.new(), N_1253, N_1254)
+	DEPRECATED_METHODS = dicts.set_id(dicts.new(), N_1255, N_1256)
 }
 
 // Whether a call sits inside System-library code. Library internals maintain
@@ -1104,26 +1104,6 @@ pub func check_function_call = (
 		// referencing this variable (e.g. `j < n - d` from an enclosing loop
 		// condition) is stale the moment the callee writes through the
 		// reference — sweep it conservatively.
-		if has_ref_keyword {
-			var args = Dict()
-			if has_text(self_path_) && self_path_ != "?" {
-				args.set_id(N_self, path_to_node(self_path_))
-			}
-			const int list5 = node_shared_pool.at(node).params
-			var i11 = 0
-			while i11 < ints.length(list5); i11 += 1 {
-				const k2 = i11
-				const arg2 = ints.at(list5, i11)
-				const int name2 = node_pool.at(ints.at(
-					node_shared_pool.at(func_).params,
-					k2 + self_offset,
-				)).name
-				if has_name(name2) {
-					args.set_id(name2, arg2)
-				}
-			}
-			check_ref_argument_constraints(param2, func_param, func_, args, status)
-		}
 		// What the callee is given, before that is forgotten. (Unless a later
 		// argument writes it first.)
 		const passed = (if has_ref_keyword && node_shared_pool.at(func_param).constraint != 0 && !check_function_call__some_4(
@@ -1165,7 +1145,7 @@ pub func check_function_call = (
 			if has_text(ref_owner) {
 				// A for-of body may not hand its iterated container out
 				// mutably (`grow(ref xs)` inside `for x of xs`).
-				const unused10 = enforce_not_iterated(
+				const unused8 = enforce_not_iterated(
 					strs.find_place(ref_owner),
 					status,
 					node_pool.at(param2).start,
@@ -1246,7 +1226,7 @@ pub func check_function_call = (
 			// Only borrowed: a static array literal stays valid (see
 			// static_array_literals.ts).
 			if status_pool.at(status).static_array_borrows != 0 {
-				const unused11 = dicts.add_id(status_pool.at(status).static_array_borrows, param2)
+				const unused9 = dicts.add_id(status_pool.at(status).static_array_borrows, param2)
 			}
 		}
 		// A `view string` argument cannot cross into an owned `string`
@@ -1299,7 +1279,7 @@ pub func check_function_call = (
 			// not safely `const` — record it so the warning pass doesn't
 			// recommend `const` for it.
 			if status_pool.at(status).mutated_local_names != 0 {
-				const unused12 = dicts.add_id(
+				const unused10 = dicts.add_id(
 					status_pool.at(status).mutated_local_names,
 					strs.place(param_value),
 				)
@@ -1319,7 +1299,7 @@ pub func check_function_call = (
 				}
 				case has_name(stack_value_pool.at(arg_decl).ref_source) {
 					// A `ref` alias is as read-only as what it was taken from.
-					const unused13 = reject_read_only_change(
+					const unused11 = reject_read_only_change(
 						param2,
 						status,
 						node_pool.at(param2).start,
@@ -1400,7 +1380,7 @@ pub func check_function_call = (
 			// Part of a const local, a plain parameter or plain `self`.
 			// (A const reference is reported below.)
 			if !type_pool.at(param_type).is_const_ref {
-				const unused14 = reject_read_only_change(param2, status, node_pool.at(param2).start)
+				const unused12 = reject_read_only_change(param2, status, node_pool.at(param2).start)
 			}
 			// A readonly field anywhere on the path (`ref c.count`, or
 			// `ref h.ro.inner`, which writes `ro`'s storage).
@@ -1587,11 +1567,11 @@ pub func check_function_call = (
 				// A `mv enum` owns its payloads: handing one to a `mv` parameter
 				// (`list.push(ev)`, `channel.send(ev)`) moves it or copies it, and
 				// the caller spells which.
-				const name3 = strs.text(node_pool.at(param2).value_text).copy()
+				const name2 = strs.text(node_pool.at(param2).value_text).copy()
 				add_error(
 					mixed.object(status, REC_STATUS),
 					"missing_mv_keyword",
-					"Missing 'mv' keyword for mv parameter '\{strs.text(node_pool.at(func_param).name)}' — pass 'mv \{name3}' to move the enum in, or '\{name3}.copy()' to keep it",
+					"Missing 'mv' keyword for mv parameter '\{strs.text(node_pool.at(func_param).name)}' — pass 'mv \{name2}' to move the enum in, or '\{name2}.copy()' to keep it",
 					node_pool.at(param2).start,
 				)
 			}
@@ -1603,11 +1583,11 @@ pub func check_function_call = (
 				// caller frees its array at scope exit: a bare argument would hand
 				// over the caller's buffer and free it twice. (A literal, a call
 				// result or a fixed-size array is copied to a fresh heap array.)
-				const name4 = strs.text(node_pool.at(param2).value_text).copy()
+				const name3 = strs.text(node_pool.at(param2).value_text).copy()
 				add_error(
 					mixed.object(status, REC_STATUS),
 					"missing_mv_keyword",
-					"Missing 'mv' keyword for mv parameter '\{strs.text(node_pool.at(func_param).name)}' — pass 'mv \{name4}' to move the array in, or '\{name4}.copy()' to keep it",
+					"Missing 'mv' keyword for mv parameter '\{strs.text(node_pool.at(func_param).name)}' — pass 'mv \{name3}' to move the array in, or '\{name3}.copy()' to keep it",
 					node_pool.at(param2).start,
 				)
 			}
@@ -1710,7 +1690,7 @@ pub func check_function_call = (
 								)
 							}
 							case !is_moved(param_value, status) {
-								const unused15 = enforce_root_not_frozen(
+								const unused13 = enforce_root_not_frozen(
 									param_value,
 									status,
 									node_pool.at(param2).start,
@@ -1742,7 +1722,7 @@ pub func check_function_call = (
 						// R3: a frozen root (borrowed by a spawned task until the
 						// `async` block exits) cannot be mutable-passed — the callee
 						// could write through it mid-task.
-						const unused16 = enforce_root_not_frozen(
+						const unused14 = enforce_root_not_frozen(
 							param_value,
 							status,
 							node_pool.at(param2).start,
@@ -1910,14 +1890,14 @@ pub func check_function_call = (
 					)
 				}
 				if (node_pool.at(param2).node_type as int) == N_access {
-					const unused17 = reject_read_only_change(
+					const unused15 = reject_read_only_change(
 						param2,
 						status,
 						node_pool.at(param2).start,
 					)
 				}
 				reject_swapped_field(param2, status, node_pool.at(param2).start)
-				const unused18 = check_node(swap_expr, status)
+				const unused16 = check_node(swap_expr, status)
 				const swap_type = type_from_value_node(swap_expr, status)
 				check_type_and_value_match(
 					param_type,
@@ -1963,7 +1943,7 @@ pub func check_function_call = (
 				"param",
 			)
 			if node_shared_pool.at(func_param).is_moved {
-				const unused19 = reject_borrowed_coalesce(param2, status)
+				const unused17 = reject_borrowed_coalesce(param2, status)
 			}
 			// `f(if c -> 1 else -> null)`: an arm can be null.
 			var value = param2
@@ -2087,7 +2067,7 @@ pub func check_function_call = (
 			}
 		}
 		// Collect argument for constraint evaluation
-		const unused20 = dicts.set_id(
+		const unused18 = dicts.set_id(
 			constraint_nodes,
 			strs.place(argument_name(strs.text(node_pool.at(func_param).name))),
 			param2,
@@ -2456,7 +2436,7 @@ pub func check_function_call = (
 			}
 			ints.push(status_pool.at(status).allocations, hoisted)
 			var brief6 = LentInts(id = 0)
-			const unused21 = ints.splice(
+			const unused19 = ints.splice(
 				node_shared_pool.at(node).params,
 				i7,
 				1,
@@ -2565,17 +2545,17 @@ pub func check_function_call = (
 		// reference self.X (e.g. `out < self.count`) resolve at the call site
 		// (e.g. `cur < list.count`), giving the LHS variable a tracked bound.
 		if has_text(self_path_) && self_path_ != "?" {
-			const unused22 = dicts.set_id(param_to_arg, N_self, path_to_node(self_path_))
+			const unused20 = dicts.set_id(param_to_arg, N_self, path_to_node(self_path_))
 		}
 		{
-			var i12 = 0
-			while i12 < ints.length(node_shared_pool.at(node).params); i12 += 1 {
-				const fp = ints.at(node_shared_pool.at(func_).params, i12 + self_offset)
+			var i11 = 0
+			while i11 < ints.length(node_shared_pool.at(node).params); i11 += 1 {
+				const fp = ints.at(node_shared_pool.at(func_).params, i11 + self_offset)
 				if has_name(node_pool.at(fp).name) {
-					const unused23 = dicts.set_id(
+					const unused21 = dicts.set_id(
 						param_to_arg,
 						node_pool.at(fp).name,
-						ints.at(node_shared_pool.at(node).params, i12),
+						ints.at(node_shared_pool.at(node).params, i11),
 					)
 				}
 
@@ -2606,7 +2586,7 @@ pub func check_function_call = (
 		const len_args = dicts.duplicate(param_to_arg)
 		const lent_len_args = LentDict(id = len_args)
 		if self_target != 0 {
-			const unused24 = dicts.set_id(len_args, N_self, self_target)
+			const unused22 = dicts.set_id(len_args, N_self, self_target)
 		}
 		const ret_len = collect_return_length(
 			substitute_constraint(
@@ -2650,40 +2630,40 @@ pub func check_function_call = (
 	if (node_pool.at(func_).name as int) == N_983 && (function_node_pool.at(func_).has_body as int) != TRI_TRUE {
 		const lhs_name3 = find_lhs_var_name(status, node)
 		{
-			var i13 = 0
-			while has_text(lhs_name3) && i13 < ints.length(node_shared_pool.at(node).params); i13 += 1 {
-				const fp2 = ints.at(node_shared_pool.at(func_).params, i13 + self_offset)
-				var arg3 = ints.at(node_shared_pool.at(node).params, i13)
+			var i12 = 0
+			while has_text(lhs_name3) && i12 < ints.length(node_shared_pool.at(node).params); i12 += 1 {
+				const fp2 = ints.at(node_shared_pool.at(func_).params, i12 + self_offset)
+				var arg2 = ints.at(node_shared_pool.at(node).params, i12)
 				// An argument the checker hoisted into a `_param_N` temporary:
 				// the call is the temporary's initializer.
-				if (node_pool.at(arg3).node_type as int) == N_value && strs.text(node_pool.at(arg3).value_text).starts_with("_param_") {
+				if (node_pool.at(arg2).node_type as int) == N_value && strs.text(node_pool.at(arg2).value_text).starts_with("_param_") {
 					const temp = check_function_call__find_last_4(
 						status_pool.at(status).allocations,
-						arg3,
+						arg2,
 					)
 					if node_pool.at(temp).value != 0 {
-						arg3 = (node_pool.at(temp).value as int)
+						arg2 = (node_pool.at(temp).value as int)
 					}
 				}
-				const call = (if (node_pool.at(arg3).node_type as int) == N_access -> (node_pool.at(arg3).access as int) else -> arg3)
+				const call = (if (node_pool.at(arg2).node_type as int) == N_access -> (node_pool.at(arg2).access as int) else -> arg2)
 				if !has_name(node_pool.at(fp2).name) {
 					continue
 				}
 				const field_path = "\{lhs_name3}.\{strs.text(node_pool.at(fp2).name)}"
 				// `Range(1, n)`: the fields are what was passed, until either changes.
-				if (node_pool.at(arg3).node_type as int) == N_value && is_int_type(type_pool.at((node_pool.at(fp2).type_ as int)).name) && type_is_array(node_pool.at(fp2).type_) != TRI_TRUE && !type_pool.at(node_pool.at(fp2).type_).is_nullable && (int_literal(arg3) != NO_INT || is_plain_local(
-					arg3,
+				if (node_pool.at(arg2).node_type as int) == N_value && is_int_type(type_pool.at((node_pool.at(fp2).type_ as int)).name) && type_is_array(node_pool.at(fp2).type_) != TRI_TRUE && !type_pool.at(node_pool.at(fp2).type_).is_nullable && (int_literal(arg2) != NO_INT || is_plain_local(
+					arg2,
 					status,
-				)) && lhs_name3 != strs.text(node_pool.at(arg3).value_text) && !check_function_call__some_10(status_pool.at(status).values, strs.find_place(lhs_name3)) {
-					const list6 = tuple_ss_as_array(new_tuple_ss(N_989, N_987))
-					var i14 = 0
-					while i14 < list6.length; i14 += 1 {
-						const op = list6.at_or(i14, 0)
+				)) && lhs_name3 != strs.text(node_pool.at(arg2).value_text) && !check_function_call__some_10(status_pool.at(status).values, strs.find_place(lhs_name3)) {
+					const list5 = tuple_ss_as_array(new_tuple_ss(N_989, N_987))
+					var i13 = 0
+					while i13 < list5.length; i13 += 1 {
+						const op = list5.at_or(i13, 0)
 						const bound2 = new_operation_node(
 							0,
 							op,
 							path_to_node(field_path),
-							clone_node(arg3),
+							clone_node(arg2),
 						)
 						bind_lhs_bound(strs.place(lhs_name3), bound2, status)
 					}
@@ -2700,26 +2680,26 @@ pub func check_function_call = (
 				// A variable argument (including the checker's own `_param_N`
 				// temporaries): its facts at this point hold for the field's
 				// copy of its value.
-				if (node_pool.at(arg3).node_type as int) == N_value {
-					const int name5_place = node_pool.at(arg3).value_text
-					const name5 = strs.text(name5_place).copy()
+				if (node_pool.at(arg2).node_type as int) == N_value {
+					const int name4_place = node_pool.at(arg2).value_text
+					const name4 = strs.text(name4_place).copy()
 					const decl2 = ultimate_owner__find_last(
 						status_pool.at(status).values,
-						name5_place,
+						name4_place,
 					)
 					const renamed = rename_path_bounds(
 						stack_value_pool.at(decl2).path_bounds,
-						name5,
+						name4,
 						field_path,
 					)
 					var entry2 = dicts.next(renamed, -1)
 					while entry2 >= 0; entry2 = dicts.next(renamed, entry2) {
 						const key = strs.text(dicts.key_id(renamed, entry2)).copy()
 						const entry3 = dicts.value(renamed, entry2)
-						const list7 = path_entry_bounds(key, entry3)
-						var i15 = 0
-						while i15 < list7.length; i15 += 1 {
-							const bound4 = list7.at_or(i15, 0)
+						const list6 = path_entry_bounds(key, entry3)
+						var i14 = 0
+						while i14 < list6.length; i14 += 1 {
+							const bound4 = list6.at_or(i14, 0)
 							bind_lhs_bound(strs.place(lhs_name3), bound4, status)
 						}
 					}
@@ -2728,7 +2708,7 @@ pub func check_function_call = (
 			}
 		}
 	}
-	const unused25 = ints.pop(status_pool.at(status).stack)
+	const unused23 = ints.pop(status_pool.at(status).stack)
 	// Length facts: apply the callee's declared length effects
 	// (`out: self.length += 1`) to the receiver and `ref` arguments; a `ref`
 	// one with no declared effect may change length arbitrarily. A FREE
@@ -2736,7 +2716,41 @@ pub func check_function_call = (
 	// is bounded by a count field) can mutate it freely — the exact
 	// fact dies for that receiver too (guard-derived bounds keep today's
 	// behavior).
-	const owed = receiver_constraints(func_, self_target, status)
+	// Only now, since a later argument may have changed what a constraint compares.
+	const int list7 = node_extra_pool.at(node).ref_param_indices
+	var i15 = 0
+	while i15 < ints.length(list7); i15 += 1 {
+		const i16 = ints.number_at(list7, i15)
+		if ints.at(node_shared_pool.at(node).params, i16) == 0 {
+			continue
+		}
+		var args = Dict()
+		if has_text(self_path_) && self_path_ != "?" {
+			args.set_id(N_self, path_to_node(self_path_))
+		}
+		const int list8 = node_shared_pool.at(node).params
+		var i17 = 0
+		while i17 < ints.length(list8); i17 += 1 {
+			const k2 = i17
+			const arg3 = ints.at(list8, i17)
+			const int name5 = node_pool.at(ints.at(
+				node_shared_pool.at(func_).params,
+				k2 + self_offset,
+			)).name
+			if has_name(name5) {
+				args.set_id(name5, arg3)
+			}
+		}
+		const param3 = ints.at(node_shared_pool.at(func_).params, i16 + self_offset)
+		check_ref_argument_constraints(
+			ints.at(node_shared_pool.at(node).params, i16),
+			param3,
+			func_,
+			args,
+			status,
+		)
+	}
+	const owed = receiver_constraints(func_, self_target, node_shared_pool.at(node).params, status)
 	const lent_owed = LentInts(id = owed)
 	apply_length_effects(
 		func_,
@@ -2748,10 +2762,10 @@ pub func check_function_call = (
 	)
 	check_receiver_constraints(owed, func_, self_target, node_pool.at(node).start, status)
 	if !parse_function__some(node_shared_pool.at(func_).params) {
-		const int list8 = node_shared_pool.at(node).params
-		var i16 = 0
-		while i16 < ints.length(list8); i16 += 1 {
-			const p2 = ints.at(list8, i16)
+		const int list9 = node_shared_pool.at(node).params
+		var i18 = 0
+		while i18 < ints.length(list9); i18 += 1 {
+			const p2 = ints.at(list9, i18)
 			if (node_pool.at(p2).node_type as int) != N_value {
 				continue
 			}
@@ -3933,7 +3947,7 @@ pub func check_argument_constraint = (
 			synthetic_path_bounds = dicts.duplicate(synthetic_path_bounds)
 			const unused2 = dicts.set_id(
 				synthetic_path_bounds,
-				N_1257,
+				N_1259,
 				make_path_bounds_range_lower_range_upper(
 					range_lower = literal_known_length,
 					range_upper = literal_known_length + 1,

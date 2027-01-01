@@ -7,7 +7,7 @@ pub var OBJC_RE__cli_link_flags = 0
 pub func init_cli_link_flags = () {
 	FRAMEWORKS = strs.of_places(N_CoreGraphics, N_Foundation, N_AppKit)
 	OBJC_RE__cli_link_flags = regex(
-		210,
+		212,
 		"\\bobjc_msgSend\\b|\\bobjc_getClass\\b|\\bsel_registerName\\b",
 		"",
 	)
@@ -32,10 +32,10 @@ pub func apple_link_flags = (int platform, int result, mv out List<int>) {
 	))
 	return list_with(
 		list_joined(
-			if uses_objc -> List<int>() else -> list_of(N_1892),
+			if uses_objc -> List<int>() else -> list_of(N_1894),
 			apple_link_flags__flat_map(FRAMEWORKS),
 		),
-		N_1893,
+		N_1895,
 	)
 }
 
@@ -56,7 +56,7 @@ pub func apple_link_flags__flat_map = (int list, mv out List<int>) {
 	var i = 0
 	while i < strs.length(list); i += 1 {
 		const name = strs.place_at(list, i)
-		list_extend(ref made, list_of(N_1894, name))
+		list_extend(ref made, list_of(N_1896, name))
 	}
 	return mv made
 }

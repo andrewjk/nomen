@@ -45,12 +45,12 @@ pub var FRAME_LINES__build_aarch64_asm_slot_copies = 0
 
 pub func init_build_aarch64_asm_slot_copies = () {
 	slot_copies_on = true
-	FRAME_LDR_RE = regex(469, "^ldr x(\\d+), \\[x29(?:, #(\\d+))?\\]$", "")
-	FRAME_STR_RE = regex(785, "^str x(\\d+), \\[x29(?:, #(\\d+))?\\]$", "")
-	MOV_RE__build_aarch64_asm_slot_copies = regex(444, "^mov x(\\d+), x(\\d+)$", "")
+	FRAME_LDR_RE = regex(471, "^ldr x(\\d+), \\[x29(?:, #(\\d+))?\\]$", "")
+	FRAME_STR_RE = regex(787, "^str x(\\d+), \\[x29(?:, #(\\d+))?\\]$", "")
+	MOV_RE__build_aarch64_asm_slot_copies = regex(446, "^mov x(\\d+), x(\\d+)$", "")
 	CALLER_SAVED__build_aarch64_asm_slot_copies = bit_shl(1, 19) - 1
 	ALL__build_aarch64_asm_slot_copies = bit_shl(1, 29) - 1
-	FRAME_LINES__build_aarch64_asm_slot_copies = dicts.of_keys(N_1580, N_1579, N_1534)
+	FRAME_LINES__build_aarch64_asm_slot_copies = dicts.of_keys(N_1582, N_1581, N_1536)
 }
 
 pub func set_slot_copies_enabled = (bool enabled_) {
@@ -59,7 +59,7 @@ pub func set_slot_copies_enabled = (bool enabled_) {
 
 // x0–x28 → its bit; anything else → 0.
 pub func bit = (string name, out int) {
-	const m = regexes.exec(regex(461, "^[xw](\\d+)$", ""), name)
+	const m = regexes.exec(regex(463, "^[xw](\\d+)$", ""), name)
 	const lent_m = LentStrs(id = m)
 	if m == 0 {
 		return 0
@@ -73,7 +73,7 @@ pub func frame_private = (int ins, string text, out bool) {
 	if dicts.has_id(FRAME_LINES__build_aarch64_asm_slot_copies, strs.find_place(text)) {
 		return true
 	}
-	if regexes.test(regex(786, "^(sub|add) sp, sp, #\\d+$", ""), text) {
+	if regexes.test(regex(788, "^(sub|add) sp, sp, #\\d+$", ""), text) {
 		return true
 	}
 	const int list = asm_label_pool.at(ins).operands
@@ -195,7 +195,7 @@ pub func slot_copies_chunk = (List<int> lines, out int) {
 	var i2 = 0
 	while i2 < lines.length; i2 += 1 {
 		const l2 = strs.text(lines.at_or(i2, 0)).copy()
-		const m = regexes.exec(regex(216, "^([\\w.$]+):$", ""), text_trim(l2))
+		const m = regexes.exec(regex(218, "^([\\w.$]+):$", ""), text_trim(l2))
 		const lent_m = LentStrs(id = m)
 		if m != 0 {
 			defined.add_id(strs.place_at(m, 1))
@@ -410,7 +410,7 @@ pub func slot_copies_chunk = (List<int> lines, out int) {
 }
 
 pub func slot_copies_chunk__map_each = (Dict defined, string l, out string) {
-	const m = regexes.exec(regex(376, "^b ([\\w.$]+)$", ""), text_trim(l))
+	const m = regexes.exec(regex(378, "^b ([\\w.$]+)$", ""), text_trim(l))
 	const lent_m = LentStrs(id = m)
 	return (if m != 0 && !defined.has_id(strs.place_at(m, 1)) -> "ret" else -> l.copy())
 }
@@ -597,7 +597,7 @@ pub func slot_copies_chunk__transfer = (
 			bit_or(st.at_or(tuple_nn_pool.at(ld).f0, NO_INT), bit_shl(1, tuple_nn_pool.at(ld).f1)),
 		)
 	}
-	const lp = regexes.exec(regex(787, "^ldp x(\\d+), x(\\d+), \\[x29(?:, #(\\d+))?\\]$", ""), text)
+	const lp = regexes.exec(regex(789, "^ldp x(\\d+), x(\\d+), \\[x29(?:, #(\\d+))?\\]$", ""), text)
 	const lent_lp = LentStrs(id = lp)
 	if lp != 0 {
 		const k = (if strs.place_at(lp, 3) != 0 -> text_to_number(strs.at(lp, 3)) else -> 0)

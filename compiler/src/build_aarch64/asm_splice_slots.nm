@@ -30,7 +30,7 @@ pub var SPARE_REGS__build_aarch64_asm_splice_slots = 0
 pub const SCAN_BACK = 64
 
 pub func init_build_aarch64_asm_splice_slots = () {
-	MARKER_RE = regex(801, "^// splice_slots (\\S+) ([\\d ]+)$", "")
+	MARKER_RE = regex(803, "^// splice_slots (\\S+) ([\\d ]+)$", "")
 	SPARE_REGS__build_aarch64_asm_splice_slots = strs.of_places(
 		N_x15,
 		N_x14,
@@ -45,13 +45,13 @@ pub func init_build_aarch64_asm_splice_slots = () {
 }
 
 pub func label_of__build_aarch64_asm_splice_slots = (string line, out string) {
-	const m = regexes.exec(regex(216, "^([\\w.$]+):$", ""), line)
+	const m = regexes.exec(regex(218, "^([\\w.$]+):$", ""), line)
 	const lent_m = LentStrs(id = m)
 	return (if m != 0 -> strs.at(m, 1).copy() else -> NO_STR.copy())
 }
 
 pub func branch_target__build_aarch64_asm_splice_slots = (string line, out string) {
-	const m = regexes.exec(regex(797, "^(?:b(?:\\.\\w+)?|cbn?z|tbn?z)\\s+(.*)$", ""), line)
+	const m = regexes.exec(regex(799, "^(?:b(?:\\.\\w+)?|cbn?z|tbn?z)\\s+(.*)$", ""), line)
 	const lent_m = LentStrs(id = m)
 	if m == 0 {
 		return NO_STR.copy()
@@ -62,7 +62,7 @@ pub func branch_target__build_aarch64_asm_splice_slots = (string line, out strin
 
 pub func frame_access = (string line, out int) {
 	const m = regexes.exec(
-		regex(802, "^(\\w+) ([xw]\\d+|xzr|wzr)(?:, ([xw]\\d+|xzr|wzr))?, \\[x29, #(\\d+)\\]$", ""),
+		regex(804, "^(\\w+) ([xw]\\d+|xzr|wzr)(?:, ([xw]\\d+|xzr|wzr))?, \\[x29, #(\\d+)\\]$", ""),
 		line,
 	)
 	const lent_m = LentStrs(id = m)
@@ -100,16 +100,16 @@ pub func access_size__build_aarch64_asm_splice_slots = (int a, out int) {
 // Whether a line touches frame bytes [o, o + 8) in a way other than a
 //  plain `frame_access`: an address take or an unparsed x29 form.
 pub func opaque_frame_use = (string line, int o, out bool) {
-	if !regexes.test(regex(333, "\\bx29\\b", ""), line) {
+	if !regexes.test(regex(335, "\\bx29\\b", ""), line) {
 		return false
 	}
 	if frame_access(line) != 0 {
 		return false
 	}
-	const m = regexes.exec(regex(803, "\\bx29, #(\\d+)", ""), line)
+	const m = regexes.exec(regex(805, "\\bx29, #(\\d+)", ""), line)
 	const lent_m = LentStrs(id = m)
 	if m == 0 {
-		return regexes.test(regex(549, "\\[x29\\]", ""), line) && o == 0
+		return regexes.test(regex(551, "\\[x29\\]", ""), line) && o == 0
 	}
 	const k = text_to_number(strs.at(m, 1))
 	return k < (o + 8) && o < (k + 16)
@@ -161,7 +161,7 @@ pub func rehome_function__build_aarch64_asm_splice_slots = (
 		var i = start
 		while i < end; i += 1 {
 			const list = regexes.match_all(
-				regex(308, "\\b[xw](\\d+)\\b", "g"),
+				regex(310, "\\b[xw](\\d+)\\b", "g"),
 				rehome_function__build_aarch64_asm_splice_slots__text(lines, i),
 			)
 			const lent_list = LentInts(id = list)
@@ -388,7 +388,7 @@ pub func rehome_function__build_aarch64_asm_splice_slots = (
 				))
 				var brief1 = LentStrs(id = 0)
 				const indent_ = strs.at(
-					brief1.hold(regexes.exec(regex(272, "^\\s*", ""), strs.at(lines, k5).copy())),
+					brief1.hold(regexes.exec(regex(274, "^\\s*", ""), strs.at(lines, k5).copy())),
 					0,
 				).copy()
 				var out_ = List<int>()

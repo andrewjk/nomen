@@ -47,16 +47,16 @@ pub var HEADER_RE = 0
 pub func init_build_aarch64_asm_prune_functions = () {
 	enabled__build_aarch64_asm_prune_functions = true
 	LABEL_RE__build_aarch64_asm_prune_functions = regex(20, "^([A-Za-z_.$][\\w.$]*):", "")
-	NAME_RE__build_aarch64_asm_prune_functions = regex(285, "[A-Za-z_.$][\\w.$]*", "g")
-	SECTION_RE = regex(729, "^\\.(data|text|section|cstring|const|bss)\\b", "")
-	TRANSFER_RE = regex(301, "^(ret|b|br)\\b(?!\\.)", "")
-	TABLE_LABEL_RE = regex(730, "^_?[\\w.$]+_(?:traits|funcs):$", "")
+	NAME_RE__build_aarch64_asm_prune_functions = regex(287, "[A-Za-z_.$][\\w.$]*", "g")
+	SECTION_RE = regex(731, "^\\.(data|text|section|cstring|const|bss)\\b", "")
+	TRANSFER_RE = regex(303, "^(ret|b|br)\\b(?!\\.)", "")
+	TABLE_LABEL_RE = regex(732, "^_?[\\w.$]+_(?:traits|funcs):$", "")
 	DATA_RE = regex(
-		731,
+		733,
 		"^\\.(quad|word|hword|short|byte|long|space|zero|ascii|asciz|string|double|float)\\b",
 		"",
 	)
-	HEADER_RE = regex(732, "^\\.quad -?\\d+$", "")
+	HEADER_RE = regex(734, "^\\.quad -?\\d+$", "")
 }
 
 pub func set_prune_functions_enabled = (bool on_) {
@@ -280,7 +280,7 @@ pub func prune_unreachable_functions_lines = (
 			}
 			// `_main = main` style aliases define their left side too.
 			const a = regexes.exec(
-				regex(733, "^([\\w.$]+) = [\\w.$]+$", ""),
+				regex(735, "^([\\w.$]+) = [\\w.$]+$", ""),
 				text_trim(strs.at(input, i2)),
 			)
 			const lent_a = LentStrs(id = a)

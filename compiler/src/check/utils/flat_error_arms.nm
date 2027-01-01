@@ -67,10 +67,10 @@ pub func rewrite_flat_error_arms = (int match_node, int match_type, int status) 
 		if (node_pool.at(pattern).node_type as int) == N_value {
 			const int value_place = node_pool.at(pattern).value_text
 			const value = strs.text(value_place).copy()
-			if value_place == N_2898 {
+			if value_place == N_2901 {
 				continue
 			}
-			if value_place == N_2897 {
+			if value_place == N_2900 {
 				has_explicit_fail = true
 				continue
 			}
@@ -619,7 +619,7 @@ pub func reject_flat_error_arms__error_side = (
 	if (node_pool.at(pattern).node_type as int) == N_value {
 		const int value_place = node_pool.at(pattern).value_text
 		const value = strs.text(value_place).copy()
-		if value_place == N_2898 || value_place == N_2897 {
+		if value_place == N_2901 || value_place == N_2900 {
 			return NO_STR.copy()
 		}
 		if value.starts_with(".") && value.length > 1 && !value.starts_with("..") {

@@ -445,7 +445,7 @@ pub func field_set_quick_fix__map = (List<int> list, mv out List<int>) {
 // (a method that never writes through the receiver is a reader).
 pub func drop_ref_self_quick_fix = (int param, out int) {
 	return make_quick_fix_2(
-		title = N_2998,
+		title = N_3000,
 		changes_signature = true,
 		param_start = node_pool.at(param).start,
 		replace_start = node_pool.at(param).start,

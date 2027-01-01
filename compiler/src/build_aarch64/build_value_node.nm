@@ -31,7 +31,7 @@ pub func emit_immediate = (string reg, string value, int status) {
 	// asm reader rejects it).
 	// A float literal: a decimal point, or an exponent (`1e300` — the
 	// checker types it float; `mov` can't take it).
-	if value.contains(".") || regexes.test(regex(964, "^[+-]?\\d+[eE][+-]?\\d+$", ""), value) {
+	if value.contains(".") || regexes.test(regex(966, "^[+-]?\\d+[eE][+-]?\\d+$", ""), value) {
 		const label = "_float_lit_\{bump(ref string_counter, 1)}"
 		const unused = dicts.set_id(
 			status_pool.at(status).float_literals,

@@ -68,22 +68,22 @@ pub var DEST_READ = 0
 
 pub func init_build_aarch64_asm_vector_slot_promote = () {
 	on__build_aarch64_asm_vector_slot_promote = true
-	LABEL_RE__build_aarch64_asm_vector_slot_promote = regex(260, "^([A-Za-z_.$][\\w.$]*):$", "")
+	LABEL_RE__build_aarch64_asm_vector_slot_promote = regex(262, "^([A-Za-z_.$][\\w.$]*):$", "")
 	BRANCH_RE__build_aarch64_asm_vector_slot_promote = regex(
-		873,
+		875,
 		"^(?:b(?:\\.\\w+)?|cbn?z|tbn?z)\\s+(?:[wx]\\d+,\\s*)?(?:#\\d+,\\s*)?([A-Za-z_.$][\\w.$]*)$",
 		"",
 	)
-	Q_ACCESS_RE = regex(874, "^(ldu?r|stu?r) q(\\d+), \\[(x\\d+)(?:, #(-?\\d+))?\\]$", "")
-	STORE_RE__build_aarch64_asm_vector_slot_promote = regex(875, "^(?:st[a-z0-9]*)\\s", "")
+	Q_ACCESS_RE = regex(876, "^(ldu?r|stu?r) q(\\d+), \\[(x\\d+)(?:, #(-?\\d+))?\\]$", "")
+	STORE_RE__build_aarch64_asm_vector_slot_promote = regex(877, "^(?:st[a-z0-9]*)\\s", "")
 	MEM_RE__build_aarch64_asm_vector_slot_promote = regex(
-		880,
+		882,
 		"\\[(x\\d+|sp)(?:, #(-?\\d+))?\\]",
 		"",
 	)
-	ADD_FRAME_RE = regex(228, "^add (x\\d+), x29, #(\\d+)$", "")
-	BROADCAST_FMOV_RE = regex(492, "^fmov d(\\d+), d(\\d+)$", "")
-	DEST_READ = regex(892, "^(?:fml[as]|ml[as]|bsl|bi[tf]|ins|sri|sli|[su]dot|fcmla|tbx)\\b", "")
+	ADD_FRAME_RE = regex(230, "^add (x\\d+), x29, #(\\d+)$", "")
+	BROADCAST_FMOV_RE = regex(494, "^fmov d(\\d+), d(\\d+)$", "")
+	DEST_READ = regex(894, "^(?:fml[as]|ml[as]|bsl|bi[tf]|ins|sri|sli|[su]dot|fcmla|tbx)\\b", "")
 }
 
 pub func vector_slot_promote_enabled = (out bool) {
@@ -99,7 +99,7 @@ pub func set_vector_slot_promote_enabled = (bool enabled_) {
 pub func written_x__build_aarch64_asm_vector_slot_promote = (string t, mv out List<int>) {
 	var kept = ""
 	var out_ = List<int>()
-	const wb = regexes.exec(regex(876, "\\[(x\\d+)[^\\]]*\\]!|\\[(x\\d+)\\], #", ""), t)
+	const wb = regexes.exec(regex(878, "\\[(x\\d+)[^\\]]*\\]!|\\[(x\\d+)\\], #", ""), t)
 	const lent_wb = LentStrs(id = wb)
 	if wb != 0 {
 		out_.push((if keep_some(
@@ -110,15 +110,15 @@ pub func written_x__build_aarch64_asm_vector_slot_promote = (string t, mv out Li
 	if regexes.test(
 		STORE_RE__build_aarch64_asm_vector_slot_promote,
 		t,
-	) || regexes.test(regex(877, "^(?:cmp|cmn|tst|fcmp|b|cbn?z|tbn?z)\\b", ""), t) {
+	) || regexes.test(regex(879, "^(?:cmp|cmn|tst|fcmp|b|cbn?z|tbn?z)\\b", ""), t) {
 		return mv out_
 	}
-	const d = regexes.exec(regex(878, "^\\S+ ([xw])(\\d+)\\b", ""), t)
+	const d = regexes.exec(regex(880, "^\\S+ ([xw])(\\d+)\\b", ""), t)
 	const lent_d = LentStrs(id = d)
 	if d != 0 {
 		out_.push(strs.place("x\{strs.at(d, 2)}"))
 	}
-	const pair = regexes.exec(regex(879, "^ldp ([xw])\\d+, ([xw])(\\d+)\\b", ""), t)
+	const pair = regexes.exec(regex(881, "^ldp ([xw])\\d+, ([xw])(\\d+)\\b", ""), t)
 	const lent_pair = LentStrs(id = pair)
 	if pair != 0 {
 		out_.push(strs.place("x\{strs.at(pair, 3)}"))
@@ -134,7 +134,7 @@ pub func code_of__build_aarch64_asm_vector_slot_promote = (string line, out stri
 
 // Registers named in `t`: their numbers, by family (x/w and vector).
 pub func vector_names = (string t, int out_) {
-	const list = regexes.match_all(regex(414, "\\b[bhsdqv](\\d+)\\b", "g"), t)
+	const list = regexes.match_all(regex(416, "\\b[bhsdqv](\\d+)\\b", "g"), t)
 	const lent_list = LentInts(id = list)
 	var i = 0
 	while i < ints.length(list); i += 1 {
@@ -147,17 +147,17 @@ pub func vector_names = (string t, int out_) {
 pub func store_width = (string t, out int) {
 	if t.starts_with("stp ") {
 		var brief1 = LentStrs(id = 0)
-		const r = strs.place_at(brief1.hold(regexes.exec(regex(881, "^stp ([a-z])", ""), t)), 1)
+		const r = strs.place_at(brief1.hold(regexes.exec(regex(883, "^stp ([a-z])", ""), t)), 1)
 		return (if r == N_q -> 32 else -> (if r == N_x || r == N_d -> 16 else -> 8))
 	}
-	if regexes.test(regex(882, "^st(?:u)?rb ", ""), t) {
+	if regexes.test(regex(884, "^st(?:u)?rb ", ""), t) {
 		return 1
 	}
-	if regexes.test(regex(883, "^st(?:u)?rh ", ""), t) {
+	if regexes.test(regex(885, "^st(?:u)?rh ", ""), t) {
 		return 2
 	}
 	var brief2 = LentStrs(id = 0)
-	const r2 = strs.place_at(brief2.hold(regexes.exec(regex(884, "^stu?r ([a-z])", ""), t)), 1)
+	const r2 = strs.place_at(brief2.hold(regexes.exec(regex(886, "^stu?r ([a-z])", ""), t)), 1)
 	return (if r2 == N_q -> 16 else -> (if r2 == N_x || r2 == N_d -> 8 else -> (if r2 == N_w || r2 == N_s -> 4 else -> (if r2 == N_h -> 2 else -> 1))))
 }
 
@@ -336,7 +336,7 @@ pub func hoist_broadcasts = (int lines, int start, int end, out int) {
 						// Any load naming it (ldp's second register, ld1's list)
 						// counts as a write too.
 						const d = regexes.exec(
-							regex(885, "^(\\S+) [bhsdqv](\\d+)\\b", ""),
+							regex(887, "^(\\S+) [bhsdqv](\\d+)\\b", ""),
 							strs.at(code_, i5).copy(),
 						)
 						const lent_d = LentStrs(id = d)
@@ -350,7 +350,7 @@ pub func hoist_broadcasts = (int lines, int start, int end, out int) {
 							case d != 0 && text_to_number(strs.at(
 								d,
 								2,
-							)) == a2 && !regexes.test(STORE_RE__build_aarch64_asm_vector_slot_promote, strs.at(code_, i5)) && !regexes.test(regex(886, "^(?:fcmp|fcmpe|cmp|tst)\\b", ""), strs.at(code_, i5)) {
+							)) == a2 && !regexes.test(STORE_RE__build_aarch64_asm_vector_slot_promote, strs.at(code_, i5)) && !regexes.test(regex(888, "^(?:fcmp|fcmpe|cmp|tst)\\b", ""), strs.at(code_, i5)) {
 								ok = false
 							}
 						}
@@ -376,7 +376,7 @@ pub func hoist_broadcasts = (int lines, int start, int end, out int) {
 				exits.push(x)
 			}
 		}
-		if !regexes.test(regex(887, "^b\\s", ""), strs.at(code_, e)) {
+		if !regexes.test(regex(889, "^b\\s", ""), strs.at(code_, e)) {
 			exits.push(e + 1)
 		}
 		if !hoist_broadcasts__every(exits, code_, a2, labels) {
@@ -625,7 +625,7 @@ pub func promote_function = (int lines, int start, int end, out int) {
 				const unused7 = strs.extend(out_, pre2)
 				added += strs.length(pre2)
 			}
-			if saved.length != 0 && strs.place_at(code_, i9) == N_1579 {
+			if saved.length != 0 && strs.place_at(code_, i9) == N_1581 {
 				const list3 = list_made_reverse(saved.copy())
 				var i10 = 0
 				while i10 < list3.length; i10 += 1 {
@@ -738,17 +738,17 @@ pub func callee_frame_ok = (int code_, out bool) {
 		var i = 1
 		while i < strs.length(code_); i += 1 {
 			const sub = regexes.exec(
-				regex(307, "^sub sp, sp, #(\\d+)$", ""),
+				regex(309, "^sub sp, sp, #(\\d+)$", ""),
 				strs.at(code_, i).copy(),
 			)
 			const lent_sub = LentStrs(id = sub)
-			if sub != 0 && strs.place_at(code_, i + 1) == N_1534 {
+			if sub != 0 && strs.place_at(code_, i + 1) == N_1536 {
 				frame = text_to_number(strs.at(sub, 1))
 				break
 			}
 			if !regexes.test(
 				regex(
-					888,
+					890,
 					"^(?:str [dx]\\d+, \\[sp, #-16\\]!|stp [dx]\\d+, [dx]\\d+, \\[sp, #-(?:16|32)\\]!|mov x\\d+, x\\d+)$",
 					"",
 				),
@@ -767,13 +767,13 @@ pub func callee_frame_ok = (int code_, out bool) {
 		while i2 < strs.length(code_); i2 += 1 {
 			const t_place = strs.place_at(code_, i2)
 			const t = strs.text(t_place).copy()
-			if t_place == N_1579 && !regexes.test(
-				regex(889, "^(?:ret|b\\s)", ""),
+			if t_place == N_1581 && !regexes.test(
+				regex(891, "^(?:ret|b\\s)", ""),
 				(if keep_some(ref kept, strs.at(code_, i2 + 1)) -> kept.copy() else -> ""),
 			) {
 				return false
 			}
-			const list = regexes.match_all(regex(890, "\\[(?:x29|sp), #(\\d+)\\]", "g"), t)
+			const list = regexes.match_all(regex(892, "\\[(?:x29|sp), #(\\d+)\\]", "g"), t)
 			const lent_list = LentInts(id = list)
 			var i3 = 0
 			while i3 < ints.length(list); i3 += 1 {
@@ -815,7 +815,7 @@ pub func carriers = (int code_, int h, int e, int used, int labels, int jumps, o
 			exits.push(at_)
 		}
 	}
-	if !regexes.test(regex(887, "^b\\s", ""), strs.at(code_, e)) {
+	if !regexes.test(regex(889, "^b\\s", ""), strs.at(code_, e)) {
 		exits.push(e + 1)
 	}
 	const out_ = ints.new()
@@ -899,7 +899,7 @@ pub func gap_carrier = (int code_, int h, int e, int s, int r, int labels, int j
 			if (l != 0 && targets.has_id(strs.place_at(
 				l,
 				1,
-			))) || regexes.test(BRANCH_RE__build_aarch64_asm_vector_slot_promote, t) || regexes.test(regex(891, "^(?:br|ret)\\b", ""), t) {
+			))) || regexes.test(BRANCH_RE__build_aarch64_asm_vector_slot_promote, t) || regexes.test(regex(893, "^(?:br|ret)\\b", ""), t) {
 				return false
 			}
 
@@ -919,7 +919,7 @@ pub func gap_carrier = (int code_, int h, int e, int s, int r, int labels, int j
 			exits.push(at_)
 		}
 	}
-	if !regexes.test(regex(887, "^b\\s", ""), strs.at(code_, e)) {
+	if !regexes.test(regex(889, "^b\\s", ""), strs.at(code_, e)) {
 		exits.push(e + 1)
 	}
 	return gap_carrier__every(exits, code_, r, labels)
@@ -995,9 +995,9 @@ pub func written_first__build_aarch64_asm_vector_slot_promote = (
 				continue
 			}
 			if regexes.test(
-				regex(434, "^ret\\b", ""),
+				regex(436, "^ret\\b", ""),
 				t,
-			) || regexes.test(regex(893, "^bl\\s", ""), t) {
+			) || regexes.test(regex(895, "^bl\\s", ""), t) {
 				return true
 			}
 			const names_ = dicts.new()
@@ -1005,7 +1005,7 @@ pub func written_first__build_aarch64_asm_vector_slot_promote = (
 			vector_names(t, names_)
 			if dicts.has_id(names_, r) {
 				const m = regexes.exec(
-					regex(894, "^(\\S+) ([bhsdqv])(\\d+)(\\.\\w+)?(\\[)?", ""),
+					regex(896, "^(\\S+) ([bhsdqv])(\\d+)(\\.\\w+)?(\\[)?", ""),
 					t,
 				)
 				const lent_m = LentStrs(id = m)
@@ -1015,7 +1015,7 @@ pub func written_first__build_aarch64_asm_vector_slot_promote = (
 				)) != r || has_name(strs.place_at(m, 5)) || regexes.test(STORE_RE__build_aarch64_asm_vector_slot_promote, t) || regexes.test(DEST_READ, t) {
 					return false
 				}
-				if regexes.test(regex(886, "^(?:fcmp|fcmpe|cmp|tst)\\b", ""), t) {
+				if regexes.test(regex(888, "^(?:fcmp|fcmpe|cmp|tst)\\b", ""), t) {
 					return false
 				}
 				const rest = dicts.new()
@@ -1023,7 +1023,7 @@ pub func written_first__build_aarch64_asm_vector_slot_promote = (
 				vector_names(text_slice(t, text_length_or_none(strs.at(m, 0))), rest)
 				return !dicts.has_id(rest, r)
 			}
-			if regexes.test(regex(895, "^(?:b|br|cbn?z|tbn?z)\\b|^b\\.", ""), t) {
+			if regexes.test(regex(897, "^(?:b|br|cbn?z|tbn?z)\\b|^b\\.", ""), t) {
 				const br = regexes.exec(BRANCH_RE__build_aarch64_asm_vector_slot_promote, t)
 				const lent_br = LentStrs(id = br)
 				const to = (if br != 0 && labels != 0 -> dicts.number_id(
@@ -1042,7 +1042,7 @@ pub func written_first__build_aarch64_asm_vector_slot_promote = (
 				) {
 					return false
 				}
-				if regexes.test(regex(887, "^b\\s", ""), t) {
+				if regexes.test(regex(889, "^b\\s", ""), t) {
 					return true
 				}
 			}
@@ -1069,17 +1069,17 @@ pub func known_zero = (int code_, int h, int off, out bool) {
 			}
 			// A conditional branch's fall-through is the run's only way on; a
 			// label is another way in.
-			if regexes.test(regex(896, "^b\\.|^(?:cbn?z|tbn?z)\\b", ""), t) {
+			if regexes.test(regex(898, "^b\\.|^(?:cbn?z|tbn?z)\\b", ""), t) {
 				continue
 			}
 			if regexes.test(
 				LABEL_RE__build_aarch64_asm_vector_slot_promote,
 				t,
-			) || regexes.test(regex(897, "^(?:b|bl|blr|br|ret|svc)\\b", ""), t) {
+			) || regexes.test(regex(899, "^(?:b|bl|blr|br|ret|svc)\\b", ""), t) {
 				return false
 			}
 			if regexes.test(
-				regex(898, "^\\S+ (?:x29|w29)\\b", ""),
+				regex(900, "^\\S+ (?:x29|w29)\\b", ""),
 				t,
 			) && !regexes.test(STORE_RE__build_aarch64_asm_vector_slot_promote, t) {
 				return false
@@ -1092,13 +1092,13 @@ pub func known_zero = (int code_, int h, int off, out bool) {
 			if mem == 0 || strs.place_at(
 				mem,
 				1,
-			) != N_x29 || regexes.test(regex(268, "\\]!|\\], #", ""), t) {
+			) != N_x29 || regexes.test(regex(270, "\\]!|\\], #", ""), t) {
 				return false
 			}
 			const at_ = (if strs.place_at(mem, 2) != 0 -> text_to_number(strs.at(mem, 2)) else -> 0)
 			const w = store_width(t)
 			const zero_ = regexes.test(
-				regex(899, "^st(?:u?r[bh]?|p) (?:[xw]zr)(?:, [xw]zr)?, \\[", ""),
+				regex(901, "^st(?:u?r[bh]?|p) (?:[xw]zr)(?:, [xw]zr)?, \\[", ""),
 				t,
 			)
 			{
@@ -1146,7 +1146,7 @@ pub func loop_ok = (int code_, int h, int e, int labels, int jumps, out bool) {
 				continue
 			}
 			if regexes.test(
-				regex(900, "^(?:b|br|ret)\\b", ""),
+				regex(902, "^(?:b|br|ret)\\b", ""),
 				strs.at(code_, j),
 			) && !strs.at(code_, j).starts_with("b.") {
 				return false
@@ -1175,18 +1175,18 @@ pub func loop_ok = (int code_, int h, int e, int labels, int jumps, out bool) {
 		while i2 <= e; i2 += 1 {
 			const t_place = strs.place_at(code_, i2)
 			const t = strs.text(t_place).copy()
-			if regexes.test(regex(404, "^(?:bl|blr|svc|br)\\b", ""), t) {
+			if regexes.test(regex(406, "^(?:bl|blr|svc|br)\\b", ""), t) {
 				return false
 			}
 			// The frame pop on a return path leaves the loop with it.
-			const pops = t_place == N_1579 && strs.place_at(code_, i2 + 1) == N_ret
+			const pops = t_place == N_1581 && strs.place_at(code_, i2 + 1) == N_ret
 			if regexes.test(
-				regex(898, "^\\S+ (?:x29|w29)\\b", ""),
+				regex(900, "^\\S+ (?:x29|w29)\\b", ""),
 				t,
-			) && !regexes.test(STORE_RE__build_aarch64_asm_vector_slot_promote, t) && !pops && !regexes.test(regex(901, "^(?:cmp|cmn|tst)\\b", ""), t) {
+			) && !regexes.test(STORE_RE__build_aarch64_asm_vector_slot_promote, t) && !pops && !regexes.test(regex(903, "^(?:cmp|cmn|tst)\\b", ""), t) {
 				return false
 			}
-			if regexes.test(regex(902, "\\[x29[^\\]]*\\]!|\\[x29\\], #", ""), t) {
+			if regexes.test(regex(904, "\\[x29[^\\]]*\\]!|\\[x29\\], #", ""), t) {
 				return false
 			}
 

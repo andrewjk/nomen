@@ -44,15 +44,15 @@ pub var INSTR_RE = 0
 
 pub func init_build_aarch64_asm_jump_thread = () {
 	jump_thread_on = true
-	LABEL_RE__build_aarch64_asm_jump_thread = regex(220, "^([A-Za-z_.$][\\w.$]*|\\d+):$", "")
-	B_RE__build_aarch64_asm_jump_thread = regex(277, "^b ([A-Za-z_.$][\\w.$]*)$", "")
-	COND_B_RE__build_aarch64_asm_jump_thread = regex(552, "^(b\\.\\w+) ([A-Za-z_.$][\\w.$]*)$", "")
+	LABEL_RE__build_aarch64_asm_jump_thread = regex(222, "^([A-Za-z_.$][\\w.$]*|\\d+):$", "")
+	B_RE__build_aarch64_asm_jump_thread = regex(279, "^b ([A-Za-z_.$][\\w.$]*)$", "")
+	COND_B_RE__build_aarch64_asm_jump_thread = regex(554, "^(b\\.\\w+) ([A-Za-z_.$][\\w.$]*)$", "")
 	CB_RE__build_aarch64_asm_jump_thread = regex(
-		553,
+		555,
 		"^(cbz|cbnz) ([wx]\\d+), ([A-Za-z_.$][\\w.$]*)$",
 		"",
 	)
-	INSTR_RE = regex(554, "^[a-z][a-z0-9.]*(?:\\s|$)", "")
+	INSTR_RE = regex(556, "^[a-z][a-z0-9.]*(?:\\s|$)", "")
 }
 
 pub func jump_thread_enabled = (out bool) {
@@ -279,7 +279,7 @@ pub func thread_round__some = (int list, out bool) {
 	var i = 0
 	while i < strs.length(list); i += 1 {
 		const l = strs.at(list, i).copy()
-		if regexes.test(regex(303, "^br\\b", ""), text_trim(l)) {
+		if regexes.test(regex(305, "^br\\b", ""), text_trim(l)) {
 			return true
 		}
 	}

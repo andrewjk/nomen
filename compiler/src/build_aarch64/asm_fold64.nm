@@ -23,10 +23,10 @@ pub func init_build_aarch64_asm_fold64 = () {
 	fold64_on = true
 	MASK64__build_aarch64_asm_fold64 = big_sub(big_shl(big("1"), big("64")), big("1"))
 	MASK16__build_aarch64_asm_fold64 = big("0xffff")
-	MOVZ_RE = regex(479, "^(\\s*)movz (x\\d+|w\\d+), #(\\d+)$", "")
-	MOVN_RE = regex(480, "^(\\s*)movn (x\\d+|w\\d+), #(\\d+)$", "")
-	MOVK_RE = regex(481, "^(\\s*)movk (x\\d+|w\\d+), #(\\d+), lsl #(\\d+)$", "")
-	INDENT_RE = regex(272, "^\\s*", "")
+	MOVZ_RE = regex(481, "^(\\s*)movz (x\\d+|w\\d+), #(\\d+)$", "")
+	MOVN_RE = regex(482, "^(\\s*)movn (x\\d+|w\\d+), #(\\d+)$", "")
+	MOVK_RE = regex(483, "^(\\s*)movk (x\\d+|w\\d+), #(\\d+), lsl #(\\d+)$", "")
+	INDENT_RE = regex(274, "^\\s*", "")
 }
 
 pub func fold64_enabled = (out bool) {
@@ -104,7 +104,7 @@ pub func is_branch_op__build_aarch64_asm_fold64 = (string op, out bool) {
 	if op.starts_with("b.") {
 		return true
 	}
-	return regexes.test(regex(482, "^b(eq|ne|lt|le|gt|ge|hs|lo|ls|hi|mi|pl)$", ""), op)
+	return regexes.test(regex(484, "^b(eq|ne|lt|le|gt|ge|hs|lo|ls|hi|mi|pl)$", ""), op)
 }
 
 // Whether `reg` is redefined before anything reads it, scanning forward
@@ -157,7 +157,7 @@ pub func fold_immediate_shifts = (int lines, int parsed, int kind, out bool) {
 				continue
 			}
 			if !regexes.test(
-				regex(483, "^(x|w)\\d+$", ""),
+				regex(485, "^(x|w)\\d+$", ""),
 				strs.text(parsed_mem_pool.at(dst).name),
 			) {
 				continue
@@ -249,7 +249,7 @@ pub func forward_field_stores = (int lines, int parsed, int kind, out bool) {
 				continue
 			}
 			if !regexes.test(
-				regex(483, "^(x|w)\\d+$", ""),
+				regex(485, "^(x|w)\\d+$", ""),
 				strs.text(parsed_mem_pool.at(val).name),
 			) || (parsed_mem_pool.at(val).name as int) == N_xzr || (parsed_mem_pool.at(val).name as int) == N_wzr {
 				continue
@@ -261,7 +261,7 @@ pub func forward_field_stores = (int lines, int parsed, int kind, out bool) {
 				continue
 			}
 			if (parsed_mem_pool.at(mem).base as int) != N_sp && !regexes.test(
-				regex(483, "^(x|w)\\d+$", ""),
+				regex(485, "^(x|w)\\d+$", ""),
 				strs.text(parsed_mem_pool.at(mem).base),
 			) {
 				continue
@@ -278,7 +278,7 @@ pub func forward_field_stores = (int lines, int parsed, int kind, out bool) {
 			if between != 0 && (asm_label_pool.at(between).op as int) == N_mov && ints.length(asm_label_pool.at(between).operands) == 2 && (parsed_mem_pool.at(ints.at(
 				asm_label_pool.at(between).operands,
 				0,
-			)).kind as int) == N_reg && (parsed_mem_pool.at(ints.at(asm_label_pool.at(between).operands, 1)).kind as int) == N_reg && (parsed_mem_pool.at(ints.at(asm_label_pool.at(between).operands, 1)).name as int) == (parsed_mem_pool.at(mem).base as int) && regexes.test(regex(483, "^(x|w)\\d+$", ""), strs.text(parsed_mem_pool.at(ints.at(asm_label_pool.at(between).operands, 0)).name)) && (parsed_mem_pool.at(ints.at(asm_label_pool.at(between).operands, 0)).name as int) != N_xzr && (parsed_mem_pool.at(ints.at(asm_label_pool.at(between).operands, 0)).name as int) != N_wzr {
+			)).kind as int) == N_reg && (parsed_mem_pool.at(ints.at(asm_label_pool.at(between).operands, 1)).kind as int) == N_reg && (parsed_mem_pool.at(ints.at(asm_label_pool.at(between).operands, 1)).name as int) == (parsed_mem_pool.at(mem).base as int) && regexes.test(regex(485, "^(x|w)\\d+$", ""), strs.text(parsed_mem_pool.at(ints.at(asm_label_pool.at(between).operands, 0)).name)) && (parsed_mem_pool.at(ints.at(asm_label_pool.at(between).operands, 0)).name as int) != N_xzr && (parsed_mem_pool.at(ints.at(asm_label_pool.at(between).operands, 0)).name as int) != N_wzr {
 				const j2 = next_meaningful(kind, j)
 				if j2 == (-1) {
 					continue
@@ -300,7 +300,7 @@ pub func forward_field_stores = (int lines, int parsed, int kind, out bool) {
 				continue
 			}
 			if !regexes.test(
-				regex(483, "^(x|w)\\d+$", ""),
+				regex(485, "^(x|w)\\d+$", ""),
 				strs.text(parsed_mem_pool.at(dst).name),
 			) || (parsed_mem_pool.at(dst).name as int) == N_xzr || (parsed_mem_pool.at(dst).name as int) == N_wzr {
 				continue

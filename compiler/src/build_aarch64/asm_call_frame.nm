@@ -11,13 +11,13 @@ pub var CALL_RE = 0
 
 pub func init_build_aarch64_asm_call_frame = () {
 	call_frame_on = true
-	LABEL_RE__build_aarch64_asm_call_frame = regex(260, "^([A-Za-z_.$][\\w.$]*):$", "")
+	LABEL_RE__build_aarch64_asm_call_frame = regex(262, "^([A-Za-z_.$][\\w.$]*):$", "")
 	BRANCH_RE = regex(
-		316,
+		318,
 		"^(b|b\\.\\w+|b(?:eq|ne|cs|hs|cc|lo|mi|pl|vs|vc|hi|ls|ge|lt|gt|le)|cbn?z \\w+,|tbn?z \\w+, #\\d+,) ([A-Za-z_.$][\\w.$]*)$",
 		"",
 	)
-	CALL_RE = regex(317, "^(?:bl [\\w.$]+|blr x\\d+)$", "")
+	CALL_RE = regex(319, "^(?:bl [\\w.$]+|blr x\\d+)$", "")
 }
 
 pub func call_frame_enabled = (out bool) {
@@ -88,7 +88,7 @@ pub func call_frame_plan = (int lines, int p, int names_, out int) {
 				continue
 			}
 			if t.starts_with(".") || t == "ret" || regexes.test(
-				regex(318, "\\b(?:sp|[xw]29|[xw]30)\\b", ""),
+				regex(320, "\\b(?:sp|[xw]29|[xw]30)\\b", ""),
 				t,
 			) {
 				return 0
@@ -103,7 +103,7 @@ pub func call_frame_plan = (int lines, int p, int names_, out int) {
 				case branch != 0 {
 					branches.push(make_at_to_rec_at_to(at = i, to = strs.place_at(branch, 2)))
 				}
-				case regexes.test(regex(319, "^(?:b(?!ic|f|sl|it|if)|cb|tb|svc|ret)", ""), t) {
+				case regexes.test(regex(321, "^(?:b(?!ic|f|sl|it|if)|cb|tb|svc|ret)", ""), t) {
 					return 0
 				}
 			}

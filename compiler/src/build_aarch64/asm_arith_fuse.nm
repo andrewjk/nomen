@@ -13,11 +13,11 @@ pub var CONST_LOAD_RE = 0
 
 pub func init_build_aarch64_asm_arith_fuse = () {
 	arith_fuse_on = true
-	SHIFT_RE = regex(269, "^(asr|lsr) (x\\d+), (x\\d+), #(\\d+)$", "")
-	AND_RE = regex(258, "^and (x\\d+), (x\\d+), #(0x[0-9a-fA-F]+|\\d+)$", "")
-	MUL_RE = regex(270, "^mul (x\\d+), (x\\d+), (x\\d+)$", "")
-	MOV_IMM_RE__build_aarch64_asm_arith_fuse = regex(226, "^mov (x\\d+), #(\\d+)$", "")
-	ADD_SUB_RE = regex(234, "^(add|sub) (x\\d+), (x\\d+), (x\\d+)$", "")
+	SHIFT_RE = regex(271, "^(asr|lsr) (x\\d+), (x\\d+), #(\\d+)$", "")
+	AND_RE = regex(260, "^and (x\\d+), (x\\d+), #(0x[0-9a-fA-F]+|\\d+)$", "")
+	MUL_RE = regex(272, "^mul (x\\d+), (x\\d+), (x\\d+)$", "")
+	MOV_IMM_RE__build_aarch64_asm_arith_fuse = regex(228, "^mov (x\\d+), #(\\d+)$", "")
+	ADD_SUB_RE = regex(236, "^(add|sub) (x\\d+), (x\\d+), (x\\d+)$", "")
 	FREE_REGS = strs.of_places(
 		N_x9,
 		N_x10,
@@ -32,7 +32,7 @@ pub func init_build_aarch64_asm_arith_fuse = () {
 		N_x4,
 		N_x3,
 	)
-	CONST_LOAD_RE = regex(271, "^(?:mov|movz|movn|movk) (x\\d+), #", "")
+	CONST_LOAD_RE = regex(273, "^(?:mov|movz|movn|movk) (x\\d+), #", "")
 }
 
 pub func arith_fuse_enabled = (out bool) {
@@ -174,7 +174,7 @@ pub func arith_fuse_lines = (int input, out int) {
 					ref kept,
 					strs.at(
 						brief1.hold(regexes.match(
-							regex(272, "^\\s*", ""),
+							regex(274, "^\\s*", ""),
 							strs.at(lines, i3).copy(),
 						)),
 						0,
@@ -238,7 +238,7 @@ pub func arith_fuse_lines = (int input, out int) {
 					ref kept2,
 					strs.at(
 						brief2.hold(regexes.match(
-							regex(272, "^\\s*", ""),
+							regex(274, "^\\s*", ""),
 							strs.at(lines, i3).copy(),
 						)),
 						0,
@@ -370,7 +370,7 @@ pub func arith_fuse_lines = (int input, out int) {
 					ref kept5,
 					strs.at(
 						brief3.hold(regexes.match(
-							regex(272, "^\\s*", ""),
+							regex(274, "^\\s*", ""),
 							strs.at(lines, i3).copy(),
 						)),
 						0,

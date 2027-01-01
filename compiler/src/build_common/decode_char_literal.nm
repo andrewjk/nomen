@@ -44,7 +44,7 @@ pub func decode_char_literal = (string raw, out int) {
 		case "x" {
 			{
 				const hex = text_slice(inner, 2)
-				if !regexes.test(regex(204, "^[0-9a-fA-F]+$", ""), hex) {
+				if !regexes.test(regex(206, "^[0-9a-fA-F]+$", ""), hex) {
 					return NO_INT
 				}
 				return digits_value(hex, 16)

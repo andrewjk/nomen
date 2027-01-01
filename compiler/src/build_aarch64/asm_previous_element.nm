@@ -48,14 +48,14 @@ pub const MAX_LINES = 80
 pub func init_build_aarch64_asm_previous_element = () {
 	previous_element_on = true
 	READ_RE = regex(
-		720,
+		722,
 		"^(ldrb|ldrh|ldrsb|ldrsh|ldrsw|ldr) ([xw])(\\d+), \\[(x\\d+), (x\\d+)(, lsl #\\d)?\\]$",
 		"",
 	)
-	BEFORE_RE = regex(721, "^sub (x\\d+), (x\\d+), #1$", "")
-	BACK_RE__build_aarch64_asm_previous_element = regex(722, "^b\\.\\w+ ([\\w.$]+)$", "")
+	BEFORE_RE = regex(723, "^sub (x\\d+), (x\\d+), #1$", "")
+	BACK_RE__build_aarch64_asm_previous_element = regex(724, "^b\\.\\w+ ([\\w.$]+)$", "")
 	BRANCH_RE__build_aarch64_asm_previous_element = regex(
-		723,
+		725,
 		"^(?:b|b\\.?\\w\\w|cbn?z|tbn?z) (?:.*, )?([A-Za-z_.$][\\w.$]*)$",
 		"",
 	)
@@ -93,7 +93,7 @@ pub func previous_element_lines = (int input, out int) {
 		if l_place == 1 || l.starts_with(".") {
 			continue
 		}
-		const list = regexes.match_all(regex(285, "[A-Za-z_.$][\\w.$]*", "g"), l)
+		const list = regexes.match_all(regex(287, "[A-Za-z_.$][\\w.$]*", "g"), l)
 		const lent_list = LentInts(id = list)
 		var i3 = 0
 		while i3 < ints.length(list); i3 += 1 {
@@ -229,7 +229,7 @@ pub func plan_loop__build_aarch64_asm_previous_element = (
 	}
 	// Entered from the line above, not from another label's jumps.
 	if up < 0 || regexes.test(
-		regex(534, "^(?:b|br|ret)\\b(?!\\.)", ""),
+		regex(536, "^(?:b|br|ret)\\b(?!\\.)", ""),
 		strs.at(t, up),
 	) || regexes.test(LABEL_RE, strs.at(t, up)) {
 		return 0
@@ -264,7 +264,7 @@ pub func plan_loop__build_aarch64_asm_previous_element = (
 				return 0
 			}
 			const list = regexes.match_all(
-				regex(308, "\\b[xw](\\d+)\\b", "g"),
+				regex(310, "\\b[xw](\\d+)\\b", "g"),
 				strs.at(t, i).copy(),
 			)
 			const lent_list = LentInts(id = list)
@@ -291,7 +291,7 @@ pub func plan_loop__build_aarch64_asm_previous_element = (
 			}
 			const instr = parse_asm_instruction_shared(strs.at(t, i).copy(), i + 1)
 			if instr == 0 || regexes.test(
-				regex(724, "^(?:bl|blr|br|ret|svc)\\b", ""),
+				regex(726, "^(?:bl|blr|br|ret|svc)\\b", ""),
 				strs.at(t, i),
 			) || writes_memory(instr) {
 				return 0
@@ -323,7 +323,7 @@ pub func plan_loop__build_aarch64_asm_previous_element = (
 
 		}
 	}
-	const list4 = regexes.match_all(regex(685, "\\bx(\\d+)\\b", "g"), strs.at(t, back).copy())
+	const list4 = regexes.match_all(regex(687, "\\bx(\\d+)\\b", "g"), strs.at(t, back).copy())
 	const lent_list4 = LentInts(id = list4)
 	var i5 = 0
 	while i5 < ints.length(list4); i5 += 1 {
@@ -476,7 +476,7 @@ pub func behind_zero_test = (int t, Dict labels, Dict uses, int at_, string inde
 			return true
 		}
 		return regexes.test(
-			regex(725, "^b\\.?(?:eq|le) ", ""),
+			regex(727, "^b\\.?(?:eq|le) ", ""),
 			strs.at(t, top),
 		) && strs.at(t, behind_zero_test__previous(t, top)) == "cmp \{index}, #0"
 	}
@@ -489,7 +489,7 @@ pub func behind_zero_test = (int t, Dict labels, Dict uses, int at_, string inde
 		return false
 	}
 	if !regexes.test(
-		regex(302, "^b [\\w.$]+$", ""),
+		regex(304, "^b [\\w.$]+$", ""),
 		strs.at(t, behind_zero_test__previous(t, top)),
 	) {
 		return false
@@ -498,7 +498,7 @@ pub func behind_zero_test = (int t, Dict labels, Dict uses, int at_, string inde
 		return true
 	}
 	return regexes.test(
-		regex(726, "^b\\.?(?:ne|gt) ", ""),
+		regex(728, "^b\\.?(?:ne|gt) ", ""),
 		strs.at(t, ints.number_at(from, 0)),
 	) && strs.at(t, behind_zero_test__previous(t, ints.number_at(from, 0))) == "cmp \{index}, #0"
 }
@@ -530,12 +530,12 @@ pub func starts_at_zero = (int t, int head, string index, out bool) {
 				continue
 			}
 			const move = regexes.exec(
-				regex(727, "^mov (x\\d+), (x\\d+|xzr|#\\w+)$", ""),
+				regex(729, "^mov (x\\d+), (x\\d+|xzr|#\\w+)$", ""),
 				strs.at(t, i).copy(),
 			)
 			const lent_move = LentStrs(id = move)
 			if reg == strs.text(strs.place_at(move, 1)) {
-				if strs.place_at(move, 2) == N_1533 || strs.place_at(move, 2) == N_xzr {
+				if strs.place_at(move, 2) == N_1535 || strs.place_at(move, 2) == N_xzr {
 					return true
 				}
 				if (strs.place_at(move, 2) != 0 && strs.at(move, 2).starts_with("#")) {
@@ -545,7 +545,7 @@ pub func starts_at_zero = (int t, int head, string index, out bool) {
 				continue
 			}
 			const instr = parse_asm_instruction_shared(strs.at(t, i).copy(), i + 1)
-			if instr == 0 || regexes.test(regex(728, "^(?:bl|blr|svc)\\b", ""), strs.at(t, i)) {
+			if instr == 0 || regexes.test(regex(730, "^(?:bl|blr|svc)\\b", ""), strs.at(t, i)) {
 				return false
 			}
 			var brief1 = LentStrs(id = 0)

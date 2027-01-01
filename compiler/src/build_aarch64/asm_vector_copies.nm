@@ -34,9 +34,9 @@ pub var ACCUM_RE = 0
 
 pub func init_build_aarch64_asm_vector_copies = () {
 	copy_prop_on = true
-	COPY_RE__build_aarch64_asm_vector_copies = regex(488, "^mov v(\\d+)\\.16b, v(\\d+)\\.16b$", "")
+	COPY_RE__build_aarch64_asm_vector_copies = regex(490, "^mov v(\\d+)\\.16b, v(\\d+)\\.16b$", "")
 	ACCUM_RE = regex(
-		855,
+		857,
 		"^(fmla|fmls|mla|mls|bsl|bit|bif|ins|tbx|sdot|udot|fcmla|fmlal|fmlal2|fmlsl|fmlsl2|sqrdmlah|sqrdmlsh|smlal|smlal2|umlal|umlal2|smlsl|smlsl2|umlsl|umlsl2|sadalp|uadalp|sri|sli|srsra|ursra|ssra|usra)$",
 		"",
 	)
@@ -75,17 +75,17 @@ pub func split_operands__build_aarch64_asm_vector_copies = (string s, mv out Lis
 
 // How many leading operands an instruction writes.
 pub func def_count = (string op, string first, out int) {
-	if regexes.test(regex(856, "^(st|cmp|cmn|tst|ccmp|ccmn|fcmp|fcmpe|fccmp|fccmpe)", ""), op) {
+	if regexes.test(regex(858, "^(st|cmp|cmn|tst|ccmp|ccmn|fcmp|fcmpe|fccmp|fccmpe)", ""), op) {
 		return 0
 	}
 	if op == "ldp" || op == "ldnp" || op == "ldpsw" {
 		return 2
 	}
-	return (if first != NO_STR && regexes.test(regex(857, "^[a-z]+\\d+", ""), first) -> 1 else -> 0)
+	return (if first != NO_STR && regexes.test(regex(859, "^[a-z]+\\d+", ""), first) -> 1 else -> 0)
 }
 
 pub func vector_num = (string operand, out int) {
-	const m = regexes.exec(regex(858, "^\\{?\\s*[vqdsbh](\\d+)\\b", ""), operand)
+	const m = regexes.exec(regex(860, "^\\{?\\s*[vqdsbh](\\d+)\\b", ""), operand)
 	const lent_m = LentStrs(id = m)
 	return (if m != 0 -> text_to_number(strs.at(m, 1)) else -> NO_INT)
 }
@@ -148,7 +148,7 @@ pub func propagate_vector_copies_lines = (int input, out int) {
 		if regexes.test(regex(2, "^[\\w.$]+:", ""), t) {
 			continue
 		}
-		const list = regexes.match_all(regex(285, "[A-Za-z_.$][\\w.$]*", "g"), t)
+		const list = regexes.match_all(regex(287, "[A-Za-z_.$][\\w.$]*", "g"), t)
 		const lent_list = LentInts(id = list)
 		var i2 = 0
 		while i2 < ints.length(list); i2 += 1 {
@@ -237,7 +237,7 @@ pub func propagate_vector_copies_lines__info = (
 		return make_kind_op_def_ops_rec_kind(kind = N_skip)
 	}
 	// Labels before directives: a loop's own label starts with a dot too.
-	const label = regexes.exec(regex(304, "^([\\w.$]+):", ""), t)
+	const label = regexes.exec(regex(306, "^([\\w.$]+):", ""), t)
 	const lent_label = LentStrs(id = label)
 	if label != 0 {
 		return (if named_.has_id(strs.place_at(
@@ -252,7 +252,7 @@ pub func propagate_vector_copies_lines__info = (
 	if ins == 0 || ends_straight_line(strs.text(asm_label_pool.at(ins).op)) {
 		return make_kind_op_def_ops_rec_kind(kind = N_stop)
 	}
-	const sp = regexes.search(regex(463, "\\s", ""), t)
+	const sp = regexes.search(regex(465, "\\s", ""), t)
 	const op = (if sp < 0 -> t.copy() else -> text_slice(t, 0, sp))
 	const ops = if sp < 0 -> List<int>() else -> split_operands__build_aarch64_asm_vector_copies(text_slice(
 		t,

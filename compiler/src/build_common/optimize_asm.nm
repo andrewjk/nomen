@@ -17,9 +17,9 @@ pub var REG_RE = 0
 
 pub func init_build_common_optimize_asm = () {
 	LABEL_PREFIX_RE = regex(50, "^(?:[A-Za-z_.$][\\w.$]*|\\d+):", "")
-	TERM_RE = regex(1030, "^(?:b|br|ret)(?:\\s|$)", "")
-	B_RE__build_common_optimize_asm = regex(1031, "^b\\s+(\\S+)$", "")
-	REG_RE = regex(1034, "^[wxsdhbqv][0-9]{1,2}$", "")
+	TERM_RE = regex(1032, "^(?:b|br|ret)(?:\\s|$)", "")
+	B_RE__build_common_optimize_asm = regex(1033, "^b\\s+(\\S+)$", "")
+	REG_RE = regex(1036, "^[wxsdhbqv][0-9]{1,2}$", "")
 }
 
 pub func BLANK_OR_COMMENT = (string line, out bool) {
@@ -30,7 +30,7 @@ pub func BLANK_OR_COMMENT = (string line, out bool) {
 //  (or forward numeric `2f`) label reference. Returns the label text as it
 //  would appear at the start of its definition line.
 pub func branch_target_label = (string target, out string) {
-	const dir = regexes.exec(regex(1032, "^(\\d+)[fb]$", ""), target)
+	const dir = regexes.exec(regex(1034, "^(\\d+)[fb]$", ""), target)
 	const lent_dir = LentStrs(id = dir)
 	if dir != 0 {
 		return "\{strs.at(dir, 1)}:"
@@ -112,7 +112,7 @@ pub func branch_to_next_lines = (int lines, out int) {
 				// Only forward references (plain labels, `Nf`) can be branch-to-next;
 				// a backward `Nb` target by definition precedes this branch.
 				const label = branch_target_label(strs.at(m, 1).copy())
-				if has_text(label) && !regexes.test(regex(1033, "\\d+b$", ""), strs.at(m, 1)) {
+				if has_text(label) && !regexes.test(regex(1035, "\\d+b$", ""), strs.at(m, 1)) {
 					var j = i + 1
 					while j < strs.length(lines) && BLANK_OR_COMMENT(strs.at(lines, j)) {
 						j += 1
@@ -144,7 +144,7 @@ pub func identity_move_lines = (int lines, out int) {
 	while i < strs.length(lines); i += 1 {
 		const line_place = strs.place_at(lines, i)
 		const line = strs.text(line_place).copy()
-		const m = regexes.exec(regex(1035, "^(mov|fmov)\\s+(\\S+), (\\S+)$", ""), text_trim(line))
+		const m = regexes.exec(regex(1037, "^(mov|fmov)\\s+(\\S+), (\\S+)$", ""), text_trim(line))
 		const lent_m = LentStrs(id = m)
 		if m != 0 && regexes.test(
 			REG_RE,
@@ -192,8 +192,8 @@ pub func unreferenced_block_lines = (int lines, out int) {
 		}
 		// A label definition does not count as a use of itself; the rest of
 		// the line (`VT: .quad .Lfn`) does.
-		const body = regexes.replace(regex(668, "^[A-Za-z_.$][\\w.$]*:", ""), t, "")
-		const list = regexes.split(regex(1036, "[\\s,[\\]#@+=:()-]+", ""), body)
+		const body = regexes.replace(regex(670, "^[A-Za-z_.$][\\w.$]*:", ""), t, "")
+		const list = regexes.split(regex(1038, "[\\s,[\\]#@+=:()-]+", ""), body)
 		const lent_list = LentStrs(id = list)
 		var i2 = 0
 		while i2 < strs.length(list); i2 += 1 {
@@ -215,7 +215,7 @@ pub func unreferenced_block_lines = (int lines, out int) {
 		if regexes.test(LABEL_PREFIX_RE, t2) {
 			var brief1 = LentStrs(id = 0)
 			const name_place = strs.place_at(
-				brief1.hold(regexes.exec(regex(1037, "^([^:\\s]+):", ""), t2)),
+				brief1.hold(regexes.exec(regex(1039, "^([^:\\s]+):", ""), t2)),
 				1,
 			)
 			const name = strs.text(name_place).copy()

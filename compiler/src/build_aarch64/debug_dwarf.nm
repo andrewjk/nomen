@@ -18,23 +18,23 @@ pub const DW_OP_piece = 147
 
 pub func init_build_aarch64_debug_dwarf = () {
 	SECTION_SWITCH_RE = regex(
-		987,
+		989,
 		"^\\.(data|text|bss|const|cstring|literal\\d+|section|const_data|zerofill|rodata)\\b",
 		"",
 	)
 	DATA_LABEL_RE = regex(
-		988,
+		990,
 		"^([A-Za-z_$][\\w.$]*):\\s*\\.(asciz|ascii|quad|double|byte|word|long|short|space|zero|float|int)\\b",
 		"",
 	)
 	SYMBOL_DIRECTIVE_RE = regex(
-		989,
+		991,
 		"^\\.(?:globl|global|private_extern|weak_definition|weak_reference|weak|hidden|protected|alt_entry|no_dead_strip)\\s+([^\\s,]+)",
 		"",
 	)
-	SAVE_REG_RE = regex(996, "^(x(?:19|2[0-8]|29|30)|fp|lr|d(?:[89]|1[0-5]))$", "")
+	SAVE_REG_RE = regex(998, "^(x(?:19|2[0-8]|29|30)|fp|lr|d(?:[89]|1[0-5]))$", "")
 	BRANCH_RE__build_aarch64_debug_dwarf = regex(
-		997,
+		999,
 		"^(?:b(?:\\.\\w+)?|cbn?z \\w+,|tbn?z \\w+, #\\d+,) ([\\w.$]+)$",
 		"",
 	)
@@ -43,9 +43,9 @@ pub func init_build_aarch64_debug_dwarf = () {
 // Whether a section switch enters executable code.
 pub func is_text_section = (string t, out bool) {
 	return t == ".text" || regexes.test(
-		regex(990, "^\\.section\\s+__TEXT,__text\\b", ""),
+		regex(992, "^\\.section\\s+__TEXT,__text\\b", ""),
 		t,
-	) || regexes.test(regex(991, "^\\.section\\s+\\.text\\b", ""), t)
+	) || regexes.test(regex(993, "^\\.section\\s+\\.text\\b", ""), t)
 }
 
 pub func strip__build_aarch64_debug_dwarf = (string line, out string) {
@@ -67,9 +67,9 @@ pub func find_functions = (List<int> lines, string local, mv out List<int>) {
 			ref kept2,
 			(if keep(
 				ref kept,
-				strs.brief(regexes.exec(regex(992, "^bl\\s+([A-Za-z_$][\\w.$]*)$", ""), t)),
-			) != 0 -> kept else -> strs.brief(regexes.exec(regex(993, "^adrp?\\s+\\w+,\\s*([A-Za-z_$][\\w.$]*?)(?:@PAGE)?$", ""), t))),
-		) != 0 -> kept2 else -> brief1.hold(regexes.exec(regex(994, "^\\.(?:quad|xword)\\s+([A-Za-z_$][\\w.$]*)$", ""), t)))
+				strs.brief(regexes.exec(regex(994, "^bl\\s+([A-Za-z_$][\\w.$]*)$", ""), t)),
+			) != 0 -> kept else -> strs.brief(regexes.exec(regex(995, "^adrp?\\s+\\w+,\\s*([A-Za-z_$][\\w.$]*?)(?:@PAGE)?$", ""), t))),
+		) != 0 -> kept2 else -> brief1.hold(regexes.exec(regex(996, "^\\.(?:quad|xword)\\s+([A-Za-z_$][\\w.$]*)$", ""), t)))
 		if m != 0 {
 			bl_targets.add_id(strs.place_at(m, 1))
 		}
@@ -83,7 +83,7 @@ pub func find_functions = (List<int> lines, string local, mv out List<int>) {
 				in_text = is_text_section(strs.text(stripped.at_or(i2, 0)))
 			}
 			const m2 = regexes.exec(
-				regex(995, "^([A-Za-z_$][\\w.$]*):$", ""),
+				regex(997, "^([A-Za-z_$][\\w.$]*):$", ""),
 				strs.text(stripped.at_or(i2, 0)).copy(),
 			)
 			const lent_m2 = LentStrs(id = m2)
@@ -118,7 +118,7 @@ pub func find_functions = (List<int> lines, string local, mv out List<int>) {
 						}
 						continue
 					}
-					if t2.starts_with(".p2align") || t2_place == N_1475 {
+					if t2.starts_with(".p2align") || t2_place == N_1477 {
 						marker = true
 					}
 					break
@@ -282,7 +282,7 @@ pub func function_cfi = (List<int> lines, int range, out int) {
 	{
 		var i = function_range_pool.at(range).start + 1
 		while i <= function_range_pool.at(range).end; i += 1 {
-			const m = regexes.exec(regex(216, "^([\\w.$]+):$", ""), function_cfi__text(lines, i))
+			const m = regexes.exec(regex(218, "^([\\w.$]+):$", ""), function_cfi__text(lines, i))
 			const lent_m = LentStrs(id = m)
 			if m != 0 {
 				label_at.set_id(
@@ -340,7 +340,7 @@ pub func function_cfi = (List<int> lines, int range, out int) {
 					strs.renew(
 						m2,
 						regexes.exec(
-							regex(998, "^stp (\\w+), (\\w+), \\[sp, #-(\\d+)\\]!$", ""),
+							regex(1000, "^stp (\\w+), (\\w+), \\[sp, #-(\\d+)\\]!$", ""),
 							t,
 						),
 					),
@@ -353,7 +353,7 @@ pub func function_cfi = (List<int> lines, int range, out int) {
 					ref m2,
 					strs.renew(
 						m2,
-						regexes.exec(regex(999, "^str (\\w+), \\[sp, #-(\\d+)\\]!$", ""), t),
+						regexes.exec(regex(1001, "^str (\\w+), \\[sp, #-(\\d+)\\]!$", ""), t),
 					),
 				) != 0 {
 					function_cfi__push(st, text_to_number(strs.at(m2, 2)))
@@ -364,7 +364,7 @@ pub func function_cfi = (List<int> lines, int range, out int) {
 					strs.renew(
 						m2,
 						regexes.exec(
-							regex(1000, "^stp (\\w+), (\\w+), \\[sp(?:, #(\\d+))?\\]$", ""),
+							regex(1002, "^stp (\\w+), (\\w+), \\[sp(?:, #(\\d+))?\\]$", ""),
 							t,
 						),
 					),
@@ -387,7 +387,7 @@ pub func function_cfi = (List<int> lines, int range, out int) {
 					ref m2,
 					strs.renew(
 						m2,
-						regexes.exec(regex(1001, "^str (\\w+), \\[sp(?:, #(\\d+))?\\]$", ""), t),
+						regexes.exec(regex(1003, "^str (\\w+), \\[sp(?:, #(\\d+))?\\]$", ""), t),
 					),
 				) != 0 {
 					function_cfi__save(
@@ -400,15 +400,15 @@ pub func function_cfi = (List<int> lines, int range, out int) {
 					ref m2,
 					strs.renew(
 						m2,
-						regexes.exec(regex(1002, "^ldp (\\w+), (\\w+), \\[sp\\], #(\\d+)$", ""), t),
+						regexes.exec(regex(1004, "^ldp (\\w+), (\\w+), \\[sp\\], #(\\d+)$", ""), t),
 					),
 				) != 0 {
 					function_cfi__restore(st, strs.at(m2, 1), 0)
 					function_cfi__restore(st, strs.at(m2, 2), 8)
 					if regexes.test(
-						regex(1003, "^(x29|fp)$", ""),
+						regex(1005, "^(x29|fp)$", ""),
 						strs.at(m2, 1),
-					) || regexes.test(regex(1003, "^(x29|fp)$", ""), strs.at(m2, 2)) {
+					) || regexes.test(regex(1005, "^(x29|fp)$", ""), strs.at(m2, 2)) {
 						function_cfi__x29_written(st)
 					}
 					function_cfi__pop(st, text_to_number(strs.at(m2, 3)))
@@ -417,11 +417,11 @@ pub func function_cfi = (List<int> lines, int range, out int) {
 					ref m2,
 					strs.renew(
 						m2,
-						regexes.exec(regex(1004, "^ldr (\\w+), \\[sp\\], #(\\d+)$", ""), t),
+						regexes.exec(regex(1006, "^ldr (\\w+), \\[sp\\], #(\\d+)$", ""), t),
 					),
 				) != 0 {
 					function_cfi__restore(st, strs.at(m2, 1), 0)
-					if regexes.test(regex(1003, "^(x29|fp)$", ""), strs.at(m2, 1)) {
+					if regexes.test(regex(1005, "^(x29|fp)$", ""), strs.at(m2, 1)) {
 						function_cfi__x29_written(st)
 					}
 					function_cfi__pop(st, text_to_number(strs.at(m2, 2)))
@@ -431,7 +431,7 @@ pub func function_cfi = (List<int> lines, int range, out int) {
 					strs.renew(
 						m2,
 						regexes.exec(
-							regex(1005, "^ldp (\\w+), (\\w+), \\[sp(?:, #(\\d+))?\\]$", ""),
+							regex(1007, "^ldp (\\w+), (\\w+), \\[sp(?:, #(\\d+))?\\]$", ""),
 							t,
 						),
 					),
@@ -450,9 +450,9 @@ pub func function_cfi = (List<int> lines, int range, out int) {
 						) != 0 -> text_to_number(strs.at(m2, 3)) else -> 0) + 8,
 					)
 					if regexes.test(
-						regex(1003, "^(x29|fp)$", ""),
+						regex(1005, "^(x29|fp)$", ""),
 						strs.at(m2, 1),
-					) || regexes.test(regex(1003, "^(x29|fp)$", ""), strs.at(m2, 2)) {
+					) || regexes.test(regex(1005, "^(x29|fp)$", ""), strs.at(m2, 2)) {
 						function_cfi__x29_written(st)
 					}
 				}
@@ -460,7 +460,7 @@ pub func function_cfi = (List<int> lines, int range, out int) {
 					ref m2,
 					strs.renew(
 						m2,
-						regexes.exec(regex(1006, "^ldr (\\w+), \\[sp(?:, #(\\d+))?\\]$", ""), t),
+						regexes.exec(regex(1008, "^ldr (\\w+), \\[sp(?:, #(\\d+))?\\]$", ""), t),
 					),
 				) != 0 {
 					function_cfi__restore(
@@ -468,7 +468,7 @@ pub func function_cfi = (List<int> lines, int range, out int) {
 						strs.at(m2, 1),
 						(if strs.place_at(m2, 2) != 0 -> text_to_number(strs.at(m2, 2)) else -> 0),
 					)
-					if regexes.test(regex(1003, "^(x29|fp)$", ""), strs.at(m2, 1)) {
+					if regexes.test(regex(1005, "^(x29|fp)$", ""), strs.at(m2, 1)) {
 						function_cfi__x29_written(st)
 					}
 				}
@@ -476,7 +476,7 @@ pub func function_cfi = (List<int> lines, int range, out int) {
 					ref m2,
 					strs.renew(
 						m2,
-						regexes.exec(regex(1007, "^sub sp, sp, #(\\d+)(, lsl #12)?$", ""), t),
+						regexes.exec(regex(1009, "^sub sp, sp, #(\\d+)(, lsl #12)?$", ""), t),
 					),
 				) != 0 {
 					function_cfi__push(st, imm(strs.at(m2, 1), strs.at(m2, 2)))
@@ -485,12 +485,12 @@ pub func function_cfi = (List<int> lines, int range, out int) {
 					ref m2,
 					strs.renew(
 						m2,
-						regexes.exec(regex(1008, "^add sp, sp, #(\\d+)(, lsl #12)?$", ""), t),
+						regexes.exec(regex(1010, "^add sp, sp, #(\\d+)(, lsl #12)?$", ""), t),
 					),
 				) != 0 {
 					function_cfi__pop(st, imm(strs.at(m2, 1), strs.at(m2, 2)))
 				}
-				case regexes.test(regex(1009, "^mov (x29|fp), sp$", ""), t) {
+				case regexes.test(regex(1011, "^mov (x29|fp), sp$", ""), t) {
 					if frame_state_pool.at(st).sp != NO_INT {
 						const unused4 = with_frame_state_reg_offset(
 							st,
@@ -503,7 +503,7 @@ pub func function_cfi = (List<int> lines, int range, out int) {
 					ref m2,
 					strs.renew(
 						m2,
-						regexes.exec(regex(1010, "^add (?:x29|fp), sp, #(\\d+)$", ""), t),
+						regexes.exec(regex(1012, "^add (?:x29|fp), sp, #(\\d+)$", ""), t),
 					),
 				) != 0 {
 					if frame_state_pool.at(st).sp != NO_INT {
@@ -514,7 +514,7 @@ pub func function_cfi = (List<int> lines, int range, out int) {
 						)
 					}
 				}
-				case regexes.test(regex(1011, "^mov sp, (x29|fp)$", ""), t) {
+				case regexes.test(regex(1013, "^mov sp, (x29|fp)$", ""), t) {
 					if (frame_state_pool.at(st).reg as int) == N_w29 {
 						frame_state_pool.edit(st).sp = frame_state_pool.at(st).offset
 					}
@@ -523,7 +523,7 @@ pub func function_cfi = (List<int> lines, int range, out int) {
 					ref m2,
 					strs.renew(
 						m2,
-						regexes.exec(regex(1012, "^sub sp, (?:x29|fp), #(\\d+)$", ""), t),
+						regexes.exec(regex(1014, "^sub sp, (?:x29|fp), #(\\d+)$", ""), t),
 					),
 				) != 0 {
 					if (frame_state_pool.at(st).reg as int) == N_w29 {
@@ -533,19 +533,19 @@ pub func function_cfi = (List<int> lines, int range, out int) {
 						))
 					}
 				}
-				case regexes.test(regex(1013, "^\\w+ sp,|\\[sp, #-?\\d+\\]!|\\[sp\\], #", ""), t) {
+				case regexes.test(regex(1015, "^\\w+ sp,|\\[sp, #-?\\d+\\]!|\\[sp\\], #", ""), t) {
 					// An sp change this can't follow.
 					frame_state_pool.edit(st).sp = NO_INT
 				}
 				case regexes.test(
-					regex(1014, "^\\w+ (x29|fp),", ""),
+					regex(1016, "^\\w+ (x29|fp),", ""),
 					t,
-				) && !regexes.test(regex(1015, "^(str|stp|cmp|cbn?z|tbn?z)\\b", ""), t) {
+				) && !regexes.test(regex(1017, "^(str|stp|cmp|cbn?z|tbn?z)\\b", ""), t) {
 					function_cfi__x29_written(st)
 				}
 			}
 			if body == 0 && (frame_state_pool.at(st).reg as int) == N_w29 && regexes.test(
-				regex(1016, "^(bl|blr|b|b\\.\\w+|cbn?z|tbn?z|ret)\\b", ""),
+				regex(1018, "^(bl|blr|b|b\\.\\w+|cbn?z|tbn?z|ret)\\b", ""),
 				t,
 			) {
 				body = clone_state(st)
@@ -561,9 +561,9 @@ pub func function_cfi = (List<int> lines, int range, out int) {
 				}
 			}
 			if regexes.test(
-				regex(1017, "^(ret|br)\\b", ""),
+				regex(1019, "^(ret|br)\\b", ""),
 				t,
-			) || regexes.test(regex(302, "^b [\\w.$]+$", ""), t) {
+			) || regexes.test(regex(304, "^b [\\w.$]+$", ""), t) {
 				state = 0
 			}
 
@@ -582,7 +582,7 @@ pub func function_cfi__text = (List<int> lines, int i, out string) {
 
 pub func function_cfi__is_skippable = (string t, out bool) {
 	return !has_text(t) || (t.starts_with(".") && !t.ends_with(":")) || regexes.test(
-		regex(295, "^[\\w.$]+ = [\\w.$]+$", ""),
+		regex(297, "^[\\w.$]+ = [\\w.$]+$", ""),
 		t,
 	)
 }
@@ -694,7 +694,7 @@ pub func make_labels_temporary = (ref List<int> lines, Dict entries) {
 	var i = 0
 	while i < lines.length; i += 1 {
 		const line = strs.text(lines.at_or(i, 0)).copy()
-		const m = regexes.exec(regex(447, "^\\s*([A-Za-z_.$][\\w.$]*):", ""), line)
+		const m = regexes.exec(regex(449, "^\\s*([A-Za-z_.$][\\w.$]*):", ""), line)
 		const lent_m = LentStrs(id = m)
 		if m != 0 {
 			defined.add_id(strs.place_at(m, 1))
@@ -711,7 +711,7 @@ pub func make_labels_temporary = (ref List<int> lines, Dict entries) {
 		const name_place = defined.key_id(entry)
 		const name = strs.text(name_place).copy()
 		if exported.has_id(name_place) || entries.has_id(name_place) || regexes.test(
-			regex(1018, "^(L|l_)", ""),
+			regex(1020, "^(L|l_)", ""),
 			name,
 		) {
 			const unused3 = defined.delete_id(name_place)
@@ -720,7 +720,7 @@ pub func make_labels_temporary = (ref List<int> lines, Dict entries) {
 	if defined.size() == 0 {
 		return
 	}
-	const token = regex(1019, "(^|[^\\w.$])([A-Za-z_.$][\\w.$]*)", "g")
+	const token = regex(1021, "(^|[^\\w.$])([A-Za-z_.$][\\w.$]*)", "g")
 	{
 		var i2 = 0
 		while i2 < lines.length; i2 += 1 {
@@ -732,7 +732,7 @@ pub func make_labels_temporary = (ref List<int> lines, Dict entries) {
 				strs.place(strs.join_places(
 					make_labels_temporary__map(
 						brief1.hold(regexes.split(
-							regex(1020, "(\"[^\"\\\\]*(?:\\\\.[^\"\\\\]*)*\")", ""),
+							regex(1022, "(\"[^\"\\\\]*(?:\\\\.[^\"\\\\]*)*\")", ""),
 							strs.text(lines.at_or(i2, 0)).copy(),
 						)),
 						token,
@@ -840,7 +840,7 @@ pub func asciz = (string s, out string) {
 }
 
 pub func register_number = (string reg, out int) {
-	const m = regexes.exec(regex(1021, "^([xwd])(\\d+)$", ""), reg)
+	const m = regexes.exec(regex(1023, "^([xwd])(\\d+)$", ""), reg)
 	const lent_m = LentStrs(id = m)
 	if m == 0 {
 		return 0
@@ -1456,10 +1456,10 @@ pub func type_table_long_key = (int this, out string) {
 }
 
 pub func type_table_long_type = (int this, out string) {
-	if !dicts.has_id(type_table_pool.at(this).types, N_1748) {
+	if !dicts.has_id(type_table_pool.at(this).types, N_1750) {
 		const unused = dicts.set_id(
 			type_table_pool.at(this).types,
-			N_1748,
+			N_1750,
 			make_kind_name_encoding_rec_2(kind = N_base, name = N_long, encoding = 0x05, size = 8),
 		)
 	}
@@ -1478,7 +1478,7 @@ pub func type_table_string_type = (int this, out string) {
 	if !dicts.has_id(type_table_pool.at(this).types, N_string) {
 		const unused = dicts.set_id(
 			type_table_pool.at(this).types,
-			N_1749,
+			N_1751,
 			make_kind_name_encoding_rec_2(kind = N_base, name = N_char, encoding = 0x06, size = 1),
 		)
 		const unused2 = dicts.set_id(
@@ -1566,7 +1566,7 @@ pub func add_aarch64_debug_info = (
 		var i = 0
 		while i < lines.length; i += 1 {
 			const m = regexes.exec(
-				regex(1022, "^\\s*\\.loc\\b.*// nm_s(\\d+)\\s*$", ""),
+				regex(1024, "^\\s*\\.loc\\b.*// nm_s(\\d+)\\s*$", ""),
 				strs.text(lines.at_or(i, 0)).copy(),
 			)
 			const lent_m = LentStrs(id = m)
@@ -1610,7 +1610,7 @@ pub func add_aarch64_debug_info = (
 			ref after_,
 			function_range_pool.at(range).start,
 			brief3.hold(strs.with_place(
-				strs.with_place(strs.with(strs.new(), begin + ":"), N_1750),
+				strs.with_place(strs.with(strs.new(), begin + ":"), N_1752),
 				strs.place(loc),
 			)),
 		)
@@ -1633,7 +1633,7 @@ pub func add_aarch64_debug_info = (
 		add_aarch64_debug_info__push(
 			ref after_,
 			function_range_pool.at(range).end,
-			brief4.hold(strs.with_place(strs.with(strs.new(), end + ":"), N_1751)),
+			brief4.hold(strs.with_place(strs.with(strs.new(), end + ":"), N_1753)),
 		)
 		const sp = make_dwarf_block(
 			id = id2,
@@ -1960,12 +1960,12 @@ pub func add_aarch64_debug_info__add_list = (
 		list_with(
 			list_with(
 				list_joined(
-					list_of(strs.place(label + ":"), N_1752, strs.place(".quad \{begin}")),
+					list_of(strs.place(label + ":"), N_1754, strs.place(".quad \{begin}")),
 					list_entries,
 				),
-				N_1474,
+				N_1476,
 			),
-			N_1474,
+			N_1476,
 		),
 	)
 	return label.copy()
@@ -2378,7 +2378,7 @@ pub func debug_sections = (
 				),
 				debug_sections__abbrev(17, 0x21, false, list_of(new_tuple_nn(0x37, DW_FORM_ref4))),
 			),
-			N_1753,
+			N_1755,
 		),
 	)
 	const entry = (if has_name(debug_line_map_pool.at((debug_state_pool.at(state).map as int)).entry_file) -> strs.text(debug_line_map_pool.at((debug_state_pool.at(state).map as int)).entry_file).copy() else -> generated_file.copy())
@@ -2404,17 +2404,17 @@ pub func debug_sections = (
 		list_of(
 			strs.place(".long \{local}nm_info_end-\{local}nm_info_start"),
 			strs.place("\{local}nm_info_start:"),
-			N_1754,
-			(if mach_o -> N_1755 else -> strs.place(".long \{local}nm_abbrev")),
 			N_1756,
-			N_1757,
-			strs.place(asciz("nomen")),
+			(if mach_o -> N_1757 else -> strs.place(".long \{local}nm_abbrev")),
 			N_1758,
+			N_1759,
+			strs.place(asciz("nomen")),
+			N_1760,
 			strs.place(asciz(entry)),
 			strs.place(asciz(comp_dir)),
-			(if mach_o -> N_1755 else -> strs.place(".long \{local}nm_line_start")),
-			N_1474,
-			(if mach_o -> N_1755 else -> strs.place(".long \{local}nm_ranges")),
+			(if mach_o -> N_1757 else -> strs.place(".long \{local}nm_line_start")),
+			N_1476,
+			(if mach_o -> N_1757 else -> strs.place(".long \{local}nm_ranges")),
 		),
 	)
 	const loc_base = "\{local}nm_debug_loc"
@@ -2422,11 +2422,11 @@ pub func debug_sections = (
 	var i3 = 0
 	while i3 < subprograms.length; i3 += 1 {
 		const sp = subprograms.at_or(i3, 0)
-		info.push((if dwarf_block_pool.at(sp).line != NO_INT -> N_1759 else -> N_1760))
+		info.push((if dwarf_block_pool.at(sp).line != NO_INT -> N_1761 else -> N_1762))
 		info.push(strs.place(".quad \{local}nm_fbeg\{dwarf_block_pool.at(sp).id}"))
 		info.push(strs.place(".long \{local}nm_fend\{dwarf_block_pool.at(sp).id}-\{local}nm_fbeg\{dwarf_block_pool.at(sp).id}"))
 		// DW_OP_reg29: the frame base is x29 (sp after the prologue).
-		list_extend(ref info, list_of(N_1757, N_1761))
+		list_extend(ref info, list_of(N_1759, N_1763))
 		info.push(strs.place(asciz(strs.text(dwarf_block_pool.at(sp).name))))
 		if dwarf_block_pool.at(sp).line == NO_INT {
 			continue
@@ -2462,7 +2462,7 @@ pub func debug_sections = (
 			loc_base,
 			dwarf_block_pool.at(sp).blocks,
 		)
-		info.push(N_1753)
+		info.push(N_1755)
 	}
 	const int list2 = type_table_pool.at(types).types
 	var entry2 = dicts.next(list2, -1)
@@ -2475,7 +2475,7 @@ pub func debug_sections = (
 				list_extend(
 					ref info,
 					list_of(
-						N_1762,
+						N_1764,
 						strs.place(asciz(strs.text(kind_name_encoding_rec_pool.at(t).name))),
 						strs.place(".byte \{kind_name_encoding_rec_pool.at(t).encoding}"),
 						strs.place(".byte \{kind_name_encoding_rec_pool.at(t).size}"),
@@ -2486,13 +2486,13 @@ pub func debug_sections = (
 				list_extend(
 					ref info,
 					list_of(
-						N_1763,
+						N_1765,
 						strs.place(debug_sections__ref(
 							type_label_,
 							info_base,
 							kind_name_encoding_rec_pool.at(t).to,
 						)),
-						N_1756,
+						N_1758,
 					),
 				)
 			}
@@ -2500,7 +2500,7 @@ pub func debug_sections = (
 				list_extend(
 					ref info,
 					list_of(
-						N_1764,
+						N_1766,
 						strs.place(debug_sections__ref(
 							type_label_,
 							info_base,
@@ -2512,17 +2512,17 @@ pub func debug_sections = (
 				list_extend(
 					ref info,
 					if kind_name_encoding_rec_pool.at(t).count != NO_INT -> list_joined(
-						list_of(N_1765),
+						list_of(N_1767),
 						bytes_(brief4.hold(uleb(kind_name_encoding_rec_pool.at(t).count))),
-					) else -> list_of(N_1766),
+					) else -> list_of(N_1768),
 				)
-				info.push(N_1753)
+				info.push(N_1755)
 			}
 			case N_enum {
 				list_extend(
 					ref info,
 					list_of(
-						N_1767,
+						N_1769,
 						strs.place(asciz(strs.text(kind_name_encoding_rec_pool.at(t).name))),
 						strs.place(".byte \{kind_name_encoding_rec_pool.at(t).size}"),
 					),
@@ -2536,14 +2536,14 @@ pub func debug_sections = (
 						ref info,
 						list_joined(
 							list_of(
-								N_1768,
+								N_1770,
 								strs.place(asciz(strs.text(name_value_rec3_pool.at(v).name))),
 							),
 							bytes_(brief5.hold(sleb(name_value_rec3_pool.at(v).value))),
 						),
 					)
 				}
-				info.push(N_1753)
+				info.push(N_1755)
 			}
 			case N_struct {
 				var brief6 = LentInts(id = 0)
@@ -2551,7 +2551,7 @@ pub func debug_sections = (
 					ref info,
 					list_joined(
 						list_of(
-							N_1769,
+							N_1771,
 							strs.place(asciz(strs.text(kind_name_encoding_rec_pool.at(t).name))),
 						),
 						bytes_(brief6.hold(uleb(kind_name_encoding_rec_pool.at(t).size))),
@@ -2566,7 +2566,7 @@ pub func debug_sections = (
 						ref info,
 						list_joined(
 							list_of(
-								N_1756,
+								N_1758,
 								strs.place(asciz(strs.text(dwarf_member_pool.at(m).name))),
 								strs.place(debug_sections__ref(
 									type_label_,
@@ -2578,14 +2578,14 @@ pub func debug_sections = (
 						),
 					)
 				}
-				info.push(N_1753)
+				info.push(N_1755)
 			}
 			case _ {
 			}
 		}
 	}
 	list_extend(ref info, dynamic_arrays)
-	list_extend(ref info, list_of(N_1753, strs.place("\{local}nm_info_end:")))
+	list_extend(ref info, list_of(N_1755, strs.place("\{local}nm_info_end:")))
 	const loc = list_joined(
 		list_of(
 			strs.place(debug_sections__section(mach_o, "debug_loc")),
@@ -2608,7 +2608,7 @@ pub func debug_sections = (
 			),
 		)
 	}
-	list_extend(ref ranges, list_of(N_1474, N_1474))
+	list_extend(ref ranges, list_of(N_1476, N_1476))
 	const line = list_of(
 		strs.place(debug_sections__section(mach_o, "debug_line")),
 		strs.place("\{local}nm_line_start:"),
@@ -2675,7 +2675,7 @@ pub func debug_sections__emit_vars = (
 				ref info,
 				list_of(
 					strs.place("\{count_}:"),
-					N_1770,
+					N_1772,
 					strs.place(asciz("__len_\{strs.text(dwarf_variable_pool.at(v).name)}")),
 					strs.place(debug_sections__ref(
 						type_label_,
@@ -2694,7 +2694,7 @@ pub func debug_sections__emit_vars = (
 				ref dynamic_arrays,
 				list_of(
 					strs.place("\{array}:"),
-					N_1764,
+					N_1766,
 					strs.place(debug_sections__ref(
 						type_label_,
 						info_base,
@@ -2704,7 +2704,7 @@ pub func debug_sections__emit_vars = (
 			)
 			list_extend(
 				ref dynamic_arrays,
-				list_of(N_1771, strs.place(".long \{count_}-\{info_base}"), N_1753),
+				list_of(N_1773, strs.place(".long \{count_}-\{info_base}"), N_1755),
 			)
 			type_ = ".long \{array}-\{info_base}"
 		}
@@ -2714,7 +2714,7 @@ pub func debug_sections__emit_vars = (
 		list_extend(
 			ref info,
 			list_of(
-				(if dwarf_variable_pool.at(v).is_param && dwarf_variable_pool.at(v).dynamic == 0 -> N_1772 else -> N_1773),
+				(if dwarf_variable_pool.at(v).is_param && dwarf_variable_pool.at(v).dynamic == 0 -> N_1774 else -> N_1775),
 				strs.place(asciz(strs.text(dwarf_variable_pool.at(v).name))),
 				strs.place(type_),
 			),
@@ -2744,7 +2744,7 @@ pub func debug_sections__emit_blocks = (
 		list_extend(
 			ref info,
 			list_of(
-				N_1774,
+				N_1776,
 				strs.place(".quad \{strs.text(dwarf_block_pool.at(b).begin)}"),
 				strs.place(".long \{strs.text(dwarf_block_pool.at(b).end)}-\{strs.text(dwarf_block_pool.at(b).begin)}"),
 			),
@@ -2771,6 +2771,6 @@ pub func debug_sections__emit_blocks = (
 			loc_base,
 			dwarf_block_pool.at(b).blocks,
 		)
-		info.push(N_1753)
+		info.push(N_1755)
 	}
 }

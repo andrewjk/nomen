@@ -87,18 +87,18 @@ pub var SCALED_OF = 0
 
 pub func init_build_aarch64_asm_large_frame = () {
 	MEM_RE__build_aarch64_asm_large_frame = regex(
-		555,
+		557,
 		"^(ldr|str)([bhw]?) ([a-z][a-z0-9]*), \\[x29, #(\\d+)\\](\\s*//.*)?$",
 		"",
 	)
 	PAIR_RE__build_aarch64_asm_large_frame = regex(
-		556,
+		558,
 		"^(ldp|stp) ([^,]+), ([^,]+), \\[x29, #(\\d+)\\](\\s*//.*)?$",
 		"",
 	)
-	ADD_X29_RE = regex(557, "^add (x[0-9]+), x29, #(\\d+)(\\s*//.*)?$", "")
-	SP_ADJ_RE = regex(558, "^(sub|add) sp, sp, #(\\d+)$", "")
-	IS_X_REG = regex(559, "^x([0-9]|[12][0-9]|3[01])$", "")
+	ADD_X29_RE = regex(559, "^add (x[0-9]+), x29, #(\\d+)(\\s*//.*)?$", "")
+	SP_ADJ_RE = regex(560, "^(sub|add) sp, sp, #(\\d+)$", "")
+	IS_X_REG = regex(561, "^x([0-9]|[12][0-9]|3[01])$", "")
 	MEM_RECV_RE = regexes.compile(
 		"^(ldr|ldrb|ldrh|ldrsb|ldrsh|ldrsw|ldur|ldurb|ldurh|ldursb|ldursh|ldursw|str|strb|strh|stur|sturb|sturh) ([a-z][a-z0-9]*), \\[\{X_BASE}, #(\\d+)\\](\\s*\\/\\/.*)?$",
 		"",

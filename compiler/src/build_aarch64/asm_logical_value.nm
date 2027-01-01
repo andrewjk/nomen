@@ -16,21 +16,21 @@ pub var HOLDS = 0
 
 pub func init_build_aarch64_asm_logical_value = () {
 	logical_value_on = true
-	SKIP_RE = regex(638, "^(\\.?L?\\.?Lsc)_skip_(\\d+):$", "")
+	SKIP_RE = regex(640, "^(\\.?L?\\.?Lsc)_skip_(\\d+):$", "")
 	CMP_RE__build_aarch64_asm_logical_value = regex(
-		639,
+		641,
 		"^cmp ([xw])(\\d+), (?:([xw]\\d+)|#(\\d+))$",
 		"",
 	)
-	B_COND_RE = regex(640, "^b\\.?(eq|ne|lt|le|gt|ge|hi|ls|hs|lo) (\\S+)$", "")
-	CB_RE__build_aarch64_asm_logical_value = regex(641, "^(cbz|cbnz) ([xw]\\d+), (\\S+)$", "")
+	B_COND_RE = regex(642, "^b\\.?(eq|ne|lt|le|gt|ge|hi|ls|hs|lo) (\\S+)$", "")
+	CB_RE__build_aarch64_asm_logical_value = regex(643, "^(cbz|cbnz) ([xw]\\d+), (\\S+)$", "")
 	BRANCH_RE__build_aarch64_asm_logical_value = regex(
-		642,
+		644,
 		"^(?:b|b\\.?[a-z]{2}|cbn?z|tbn?z) (?:.*[ ,])?(\\S+)$",
 		"",
 	)
 	FREE_RE = regex(
-		643,
+		645,
 		"^(?:mov (x\\d+), (?:x\\d+|#-?\\d+)|(?:add|sub|and|orr|eor|lsl|lsr) (x\\d+), x\\d+, (?:x\\d+|#(?:0x)?[\\da-fA-F]+)|ldr (x\\d+), \\[x29(?:, #\\d+)?\\])$",
 		"",
 	)
@@ -339,7 +339,7 @@ pub func logical_value_lines__some_2 = (List<int> list, out bool) {
 	var i = 0
 	while i < list.length; i += 1 {
 		const l = strs.text(list.at_or(i, 0)).copy()
-		if regexes.test(regex(644, "\\b[xw]16\\b", ""), l) {
+		if regexes.test(regex(646, "\\b[xw]16\\b", ""), l) {
 			return true
 		}
 	}

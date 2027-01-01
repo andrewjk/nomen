@@ -337,11 +337,11 @@ pub func init_fixed_array_field_default = (
 }
 
 // A dynamic `Array<T>` field's literal default (`var string[] xs = ["a"]`):
-// a fresh heap buffer ([buf] = length, elements from [buf + 8]) built
-// straight into the field slot. The slot holds the buffer while the elements
-// are built, since an element (`"a".copy()`) may call out. String literals
+// a fresh heap buffer ([buf] = length, elements from [buf + 8]). A frame slot
+// holds the buffer while the elements are built, since an element
+// (`"a".copy()`) may call out. String literals
 // are copied in, so the field owns every slot and its destroy frees them all.
-// Returns false for an element type this doesn't lay out (struct elements).
+// Returns false for an element type this doesn't lay out (enums with data).
 pub func init_heap_array_literal_default = (
 	int field,
 	int offset,
@@ -349,63 +349,134 @@ pub func init_heap_array_literal_default = (
 	int status,
 	out bool
 ) {
-	const t = any_type(field)
 	if !mixed.says_at(
-		any_storage_kind(t),
+		any_storage_kind(any_type(field)),
 		N_heap_array,
-	) || mixed.truthy(any_elem(t)) || !has_node_type(any_value(field), N_array) {
+	) || !has_node_type(any_value(field), N_array) {
 		return false
 	}
-	const is_string_ = mixed.says_at(any_name(t), N_string)
-	if !is_string_ && branching_join__find_2(structs_named(
-		status_pool.at(status).structs,
-		mixed.text_place(any_name(t)),
-	)) != 0 {
+	if !can_build_array_literal(
+		any_value(field),
+		mixed.as_object(any_type(field), REC_TYPE),
+		status,
+	) {
 		return false
 	}
-	if !is_string_ && init_heap_array_literal_default__some(status_pool.at(status).enums, t) {
-		return false
-	}
-	const elem_size = (if is_string_ -> 16 else -> aarch64_size(mixed.text_place(any_name(t))))
-	const values = mixed.items_of(any_values(any_value(field)))
-	emit_asm(status, "mov x0, #\{8 + (ints.length(values) * elem_size)}\n")
-	emit_malloc(status)
-	emit_asm(status, "mov x9, #\{ints.length(values)}\n")
-	emit_asm(status, "str x9, [x0]\n")
+	emit_heap_array_literal__build_aarch64_build_struct_node(
+		any_value(field),
+		mixed.as_object(any_type(field), REC_TYPE),
+		status,
+	)
 	emit_asm(status, "str x0, [\{base_reg}, #\{offset}]\n")
-	var i = -1
-	var i2 = 0
-	while i2 < ints.length(values); i2 += 1 {
-		i += 1
-		const v = ints.at(values, i2)
-		status_pool.edit(status).last_result_is_heap = false
-		build_node__build_aarch64_build_node(mixed.as_node(v), status)
-		ensure_newline(status)
-		const at_ = 8 + (i * elem_size)
-		if is_string_ {
-			// A borrowed string (a literal) is copied: the buffer owns it.
-			if !status_pool.at(status).last_result_is_heap {
-				emit_strdup(status)
-			}
-			emit_asm(status, "ldr x9, [\{base_reg}, #\{offset}]\n")
-			emit_pair_store_to(status, "x9", at_, "x0", "x1")
-		} else {
-			emit_asm(status, "ldr x9, [\{base_reg}, #\{offset}]\n")
-			emit_typed_store(status, "x0", "x9", at_, elem_size)
+	return true
+}
+
+pub func can_build_array_literal = (int literal_, int type_, int status, out bool) {
+	// (An empty array holds no elements, so any type will do.)
+	var brief1 = LentInts(id = 0)
+	return can_build_array_literal__every(
+		brief1.hold(mixed.items(any_values(literal_))),
+		type_,
+		status,
+	)
+}
+
+pub func can_build_array_literal__every = (int list, int type_, int status, out bool) {
+	var i = 0
+	while i < ints.length(list); i += 1 {
+		const v = ints.at(list, i)
+		if !((if type_pool.at(type_).elem != 0 -> mixed.text_place(any_node_type(v)) != N_array || can_build_array_literal(
+			v,
+			type_pool.at(type_).elem,
+			status,
+		) else -> !is_inline_aggregate__some_2(status_pool.at(status).enums, type_))) {
+			return false
 		}
 	}
 	return true
 }
 
-pub func init_heap_array_literal_default__some = (int list, int t, out bool) {
-	var i = 0
-	while i < ints.length(list); i += 1 {
-		const e = ints.at(list, i)
-		if mixed.says_at(any_name(t), node_pool.at(e).name) && enum_node_has_associated_data(e) {
-			return true
+// Build an array literal as a heap buffer, leaving its address in x0.
+pub func emit_heap_array_literal__build_aarch64_build_struct_node = (
+	int literal_,
+	int t,
+	int status
+) {
+	const values = mixed.as_array(any_values(literal_), KIND_NODE)
+	const is_string_ = (type_pool.at(t).name as int) == N_string && type_pool.at(t).elem == 0
+	const struct_name = (if has_number(ints.length_or_none(type_pool.at(t).type_args)) -> mono_type_name(
+		mixed.text_at(type_pool.at(t).name),
+		type_pool.at(t).type_args,
+	) else -> strs.text(type_pool.at(t).name).copy())
+	const elem_struct = (if type_pool.at(t).elem != 0 -> 0 else -> branching_join__find_2(structs_named(
+		status_pool.at(status).structs,
+		strs.find_place(struct_name),
+	)))
+	const is_inline_struct = elem_struct != 0 && !node_extra_pool.at(elem_struct).is_class
+	var elem_size = aarch64_size(type_pool.at(t).name)
+	switch {
+		case type_pool.at(t).elem != 0 {
+			elem_size = 8
+		}
+		case is_string_ {
+			elem_size = 16
+		}
+		case is_inline_struct {
+			elem_size = get_struct_size(strs.find_place(struct_name), status)
 		}
 	}
-	return false
+	emit_asm(status, "mov x0, #\{8 + (ints.length(values) * elem_size)}\n")
+	emit_malloc(status)
+	emit_asm(status, "mov x9, #\{ints.length(values)}\n")
+	emit_asm(status, "str x9, [x0]\n")
+	if ints.length(values) == 0 {
+		return
+	}
+	const buffer = allocate_stack_space(status, 8, 8)
+	emit_asm(status, "str x0, [x29, #\{buffer}]\n")
+	var i = -1
+	var i2 = 0
+	while i2 < ints.length(values); i2 += 1 {
+		i += 1
+		const v = ints.at(values, i2)
+		const at_ = 8 + (i * elem_size)
+		if type_pool.at(t).elem != 0 && (node_pool.at(v).node_type as int) == N_array {
+			emit_heap_array_literal__build_aarch64_build_struct_node(
+				mixed.node(v),
+				type_pool.at(t).elem,
+				status,
+			)
+		} else {
+			status_pool.edit(status).last_result_is_heap = false
+			build_node__build_aarch64_build_node(v, status)
+			ensure_newline(status)
+			// A borrowed string (a literal) is copied: the buffer owns it.
+			if is_string_ && !status_pool.at(status).last_result_is_heap {
+				emit_strdup(status)
+			}
+		}
+		emit_asm(status, "ldr x9, [x29, #\{buffer}]\n")
+		switch {
+			case is_string_ {
+				emit_pair_store_to(status, "x9", at_, "x0", "x1")
+			}
+			case is_inline_struct {
+				// x0 is the address of the fresh struct, which moves into the slot.
+				{
+					var w = 0
+					while w < elem_size; w += 8 {
+						emit_asm(status, "ldr x10, [x0, #\{w}]\n")
+						emit_asm(status, "str x10, [x9, #\{at_ + w}]\n")
+
+					}
+				}
+			}
+			case _ {
+				emit_typed_store(status, "x0", "x9", at_, elem_size)
+			}
+		}
+	}
+	emit_asm(status, "ldr x0, [x29, #\{buffer}]\n")
 }
 
 // Initialize a field whose default is a non-literal EXPRESSION (a string op
@@ -521,7 +592,7 @@ pub func resolve_global_const_value = (int name, int status, out string) {
 			const int val_place = node_pool.at((node_pool.at(decl).value as int)).value_text
 			const val = strs.text(val_place).copy()
 			if regexes.test(
-				regex(214, "^(\\+|-)?\\d+$", ""),
+				regex(216, "^(\\+|-)?\\d+$", ""),
 				val,
 			) || val_place == N_true || val_place == N_false {
 				return val.copy()
@@ -635,9 +706,9 @@ pub func build_struct_node__build_aarch64_build_struct_node = (int node, int sta
 		status_pool.edit(status).nested_functions += status_pool.at(status).code
 		status_pool.edit(status).code = mv old_code
 	} else {
-		const added_525 = mv status_pool.edit(status).code swap ""
+		const added_568 = mv status_pool.edit(status).code swap ""
 		status_pool.edit(status).code = mv old_code
-		status_pool.edit(status).code += added_525
+		status_pool.edit(status).code += added_568
 	}
 }
 
@@ -813,7 +884,7 @@ pub func frameless_wrapper_destroy = (string func_label, int status) {
 	}
 	const text = text_slice(status_pool.at(status).code, start + 1)
 	const lines = strs.take_places(text_split(text, "\n"))
-	const frame_set = frameless_wrapper_destroy__at(lines, regex(956, "^mov x29, sp$", ""))
+	const frame_set = frameless_wrapper_destroy__at(lines, regex(958, "^mov x29, sp$", ""))
 	const ret_label = list_index_of(lines, strs.find_place(".return_\{func_label}:"))
 	if frame_set < 0 || ret_label < frame_set {
 		return
@@ -827,7 +898,7 @@ pub func frameless_wrapper_destroy = (string func_label, int status) {
 	// `mov x0, x19; add x0, x0, #K` — then the payload's destroy call.
 	// A headerless wrapper (`__value` at offset 0) passes self as is:
 	// `mov x0, x19` (or `add x0, x19, #0`) then the call.
-	if body.length == 3 && body.at_or(0, 0) == N_1693 {
+	if body.length == 3 && body.at_or(0, 0) == N_1695 {
 		list_put(
 			ref body,
 			0,
@@ -835,19 +906,19 @@ pub func frameless_wrapper_destroy = (string func_label, int status) {
 			list_of(strs.place(text_replace(strs.text(body.at_or(1, 0)), "x0, x0", "x0, x19"))),
 		)
 	}
-	if body.length == 2 && body.at_or(0, 0) == N_1693 {
-		list_set(ref body, 0, N_1686, 0)
+	if body.length == 2 && body.at_or(0, 0) == N_1695 {
+		list_set(ref body, 0, N_1688, 0)
 	}
 	if body.length != 2 {
 		return
 	}
 	const add_ = regexes.exec(
-		regex(957, "^add x0, x19, #(\\d+)$", ""),
+		regex(959, "^add x0, x19, #(\\d+)$", ""),
 		strs.text(body.at_or(0, 0)).copy(),
 	)
 	const lent_add_ = LentStrs(id = add_)
 	const call = regexes.exec(
-		regex(958, "^bl ([A-Za-z_.$][\\w.$]*)$", ""),
+		regex(960, "^bl ([A-Za-z_.$][\\w.$]*)$", ""),
 		strs.text(body.at_or(1, 0)).copy(),
 	)
 	const lent_call = LentStrs(id = call)
@@ -889,23 +960,23 @@ pub func frameless_wrapper_destroy = (string func_label, int status) {
 																list_of(strs.place("\{func_label}:")),
 																exports,
 															),
-															N_1687,
+															N_1689,
 														),
-														N_1688,
+														N_1690,
 													),
-													N_1689,
+													N_1691,
 												),
 												strs.place("cbz x9, \{skip}"),
 											),
-											N_1580,
+											N_1582,
 										),
-										N_1690,
+										N_1692,
 									),
-									N_1691,
+									N_1693,
 								),
-								N_1692,
+								N_1694,
 							),
-							N_1579,
+							N_1581,
 						),
 						strs.place("\{skip}:"),
 					),
@@ -971,7 +1042,7 @@ pub func frameless_wrapper_destroy__filter_2 = (List<int> list, mv out List<int>
 	var i = 0
 	while i < list.length; i += 1 {
 		const t = strs.text(list.at_or(i, 0)).copy()
-		if t.starts_with(".globl ") || regexes.test(regex(416, " = ", ""), t) {
+		if t.starts_with(".globl ") || regexes.test(regex(418, " = ", ""), t) {
 			made.push(list.at_or(i, 0))
 		}
 	}
@@ -1535,7 +1606,7 @@ pub func build_init_function = (int node, int status, string label = NO_STR) {
 							emit_asm(status, "mov x1, #0\n")
 						}
 						case regexes.test(
-							regex(942, "^(\\+|-)*\\d+$", ""),
+							regex(944, "^(\\+|-)*\\d+$", ""),
 							strs.text(mixed.text_place(val)),
 						) || is_int_literal(strs.text(mixed.text_place(val))) {
 							// Hex/binary/octal and `_`-grouped literals too: `ldr =` takes
@@ -1546,7 +1617,7 @@ pub func build_init_function = (int node, int status, string label = NO_STR) {
 							)
 						}
 						case regexes.test(
-							regex(941, "^(\\+|-)*\\d+\\.\\d+$", ""),
+							regex(943, "^(\\+|-)*\\d+\\.\\d+$", ""),
 							strs.text(mixed.text_place(val)),
 						) {
 							// A float literal default: a .double pool entry loaded as BITS
@@ -2482,7 +2553,7 @@ pub func build_custom_init_function = (int node, int func_, int status) {
 							emit_asm(status, "mov x1, #0\n")
 						}
 						case regexes.test(
-							regex(942, "^(\\+|-)*\\d+$", ""),
+							regex(944, "^(\\+|-)*\\d+$", ""),
 							strs.text(mixed.text_place(val)),
 						) || is_int_literal(strs.text(mixed.text_place(val))) {
 							// Hex/binary/octal and `_`-grouped literals too: `ldr =` takes
@@ -2493,7 +2564,7 @@ pub func build_custom_init_function = (int node, int func_, int status) {
 							)
 						}
 						case regexes.test(
-							regex(941, "^(\\+|-)*\\d+\\.\\d+$", ""),
+							regex(943, "^(\\+|-)*\\d+\\.\\d+$", ""),
 							strs.text(mixed.text_place(val)),
 						) {
 							// A float literal default: a .double pool entry loaded as BITS
@@ -2915,17 +2986,17 @@ pub func build_struct_functions__build_aarch64_build_struct_node = (
 			)
 			rename_local_data_labels(status, method_label_)
 			status_pool.edit(status).local_data_labels = outer_local_data_labels as int32
-			const added_2236 = mv status_pool.edit(status).code swap ""
+			const added_2279 = mv status_pool.edit(status).code swap ""
 			status_pool.edit(status).code = mv outer_code
-			status_pool.edit(status).code += added_2236
+			status_pool.edit(status).code += added_2279
 			continue
 		}
 		if (node_pool.at(func_).name as int) == N_983 && (function_node_pool.at(func_).has_body as int) != TRI_TRUE {
 			rename_local_data_labels(status, method_label_)
 			status_pool.edit(status).local_data_labels = outer_local_data_labels as int32
-			const added_2242 = mv status_pool.edit(status).code swap ""
+			const added_2285 = mv status_pool.edit(status).code swap ""
 			status_pool.edit(status).code = mv outer_code
-			status_pool.edit(status).code += added_2242
+			status_pool.edit(status).code += added_2285
 			continue
 		}
 		if (node_pool.at(func_).name as int) == N_983 && (function_node_pool.at(func_).has_body as int) == TRI_TRUE {
@@ -2934,17 +3005,17 @@ pub func build_struct_functions__build_aarch64_build_struct_node = (
 			}
 			rename_local_data_labels(status, method_label_)
 			status_pool.edit(status).local_data_labels = outer_local_data_labels as int32
-			const added_2251 = mv status_pool.edit(status).code swap ""
+			const added_2294 = mv status_pool.edit(status).code swap ""
 			status_pool.edit(status).code = mv outer_code
-			status_pool.edit(status).code += added_2251
+			status_pool.edit(status).code += added_2294
 			continue
 		}
 		if (node_pool.at(func_).name as int) == N_967 {
 			rename_local_data_labels(status, method_label_)
 			status_pool.edit(status).local_data_labels = outer_local_data_labels as int32
-			const added_2257 = mv status_pool.edit(status).code swap ""
+			const added_2300 = mv status_pool.edit(status).code swap ""
 			status_pool.edit(status).code = mv outer_code
-			status_pool.edit(status).code += added_2257
+			status_pool.edit(status).code += added_2300
 			continue
 		}
 		// User-marked inline methods skip standalone emission — every call
@@ -2971,26 +3042,26 @@ pub func build_struct_functions__build_aarch64_build_struct_node = (
 		) {
 			rename_local_data_labels(status, method_label_)
 			status_pool.edit(status).local_data_labels = outer_local_data_labels as int32
-			const added_2276 = mv status_pool.edit(status).code swap ""
+			const added_2319 = mv status_pool.edit(status).code swap ""
 			status_pool.edit(status).code = mv outer_code
-			status_pool.edit(status).code += added_2276
+			status_pool.edit(status).code += added_2319
 			continue
 		}
 		if check_c_fallback(func_, strs.text(node_pool.at(node).name).copy(), status) {
 			rename_local_data_labels(status, method_label_)
 			status_pool.edit(status).local_data_labels = outer_local_data_labels as int32
-			const added_2282 = mv status_pool.edit(status).code swap ""
+			const added_2325 = mv status_pool.edit(status).code swap ""
 			status_pool.edit(status).code = mv outer_code
-			status_pool.edit(status).code += added_2282
+			status_pool.edit(status).code += added_2325
 			continue
 		}
 		if function_node_pool.at(func_).is_foreign {
 			build_foreign__build_aarch64_build_foreign(func_, status, node)
 			rename_local_data_labels(status, method_label_)
 			status_pool.edit(status).local_data_labels = outer_local_data_labels as int32
-			const added_2289 = mv status_pool.edit(status).code swap ""
+			const added_2332 = mv status_pool.edit(status).code swap ""
 			status_pool.edit(status).code = mv outer_code
-			status_pool.edit(status).code += added_2289
+			status_pool.edit(status).code += added_2332
 			continue
 		}
 		const int old_scoped_declarations = status_pool.at(status).scoped_declarations
@@ -4155,7 +4226,7 @@ pub func build_struct_functions__build_aarch64_build_struct_node = (
 			// around the reclaim calls (any `bl` may clobber x1; mirrors
 			// build_function_node's epilogue spill).
 			const returns_fat_pair = (type_pool.at((node_shared_pool.at(func_).return_type as int)).name as int) == N_string && type_is_array(node_shared_pool.at(func_).return_type) != TRI_TRUE
-			const keep_prefix = ".Lkeep_mparam_\{regexes.replace(regex(959, "[^\\w]", "g"), func_label, "_")}"
+			const keep_prefix = ".Lkeep_mparam_\{regexes.replace(regex(961, "[^\\w]", "g"), func_label, "_")}"
 			var return_save = NO_INT
 			if ret_is_class || need_save {
 				return_save = allocate_stack_space(status, (if returns_fat_pair -> 16 else -> 8))
@@ -4370,9 +4441,9 @@ pub func build_struct_functions__build_aarch64_build_struct_node = (
 		status_pool.edit(status).stack_offsets = old_stack_offsets as int32
 		rename_local_data_labels(status, method_label_)
 		status_pool.edit(status).local_data_labels = outer_local_data_labels as int32
-		const added_3223 = mv status_pool.edit(status).code swap ""
+		const added_3266 = mv status_pool.edit(status).code swap ""
 		status_pool.edit(status).code = mv outer_code
-		status_pool.edit(status).code += added_3223
+		status_pool.edit(status).code += added_3266
 	}
 }
 
@@ -4959,8 +5030,8 @@ pub func build_struct_traits__build_aarch64_build_struct_node = (int node, int s
 			continue
 		}
 		status_pool.edit(status).vtable_data += ".p2align 3\n"
-		const text_3676 = "_\{strs.text(node_pool.at(node).name)}_\{trait_name}_funcs:\n"
-		status_pool.edit(status).vtable_data += text_3676
+		const text_3719 = "_\{strs.text(node_pool.at(node).name)}_\{trait_name}_funcs:\n"
+		status_pool.edit(status).vtable_data += text_3719
 		const int list2 = node_extra_pool.at(trait_).functions
 		var i2 = 0
 		while i2 < ints.length(list2); i2 += 1 {
@@ -4978,10 +5049,10 @@ pub func build_struct_traits__build_aarch64_build_struct_node = (int node, int s
 		var i3 = 0
 		while i3 < ints.length(list3); i3 += 1 {
 			const field = ints.at(list3, i3)
-			const text_3691 = ".quad get_\{strs.text(node_pool.at(node).name)}_\{strs.text(node_pool.at(field).name)}\n"
-			status_pool.edit(status).vtable_data += text_3691
-			const text_3692 = ".quad set_\{strs.text(node_pool.at(node).name)}_\{strs.text(node_pool.at(field).name)}\n"
-			status_pool.edit(status).vtable_data += text_3692
+			const text_3734 = ".quad get_\{strs.text(node_pool.at(node).name)}_\{strs.text(node_pool.at(field).name)}\n"
+			status_pool.edit(status).vtable_data += text_3734
+			const text_3735 = ".quad set_\{strs.text(node_pool.at(node).name)}_\{strs.text(node_pool.at(field).name)}\n"
+			status_pool.edit(status).vtable_data += text_3735
 		}
 		// Each field's offset in THIS conformer (see trait_field_offset.ts).
 		const int list4 = node_extra_pool.at(trait_).fields
@@ -5007,20 +5078,20 @@ pub func build_struct_traits__build_aarch64_build_struct_node = (int node, int s
 	))
 	if has_destroy_fn {
 		status_pool.edit(status).vtable_data += ".p2align 3\n"
-		const text_3715 = "_\{strs.text(node_pool.at(node).name)}_destroy_funcs:\n"
-		status_pool.edit(status).vtable_data += text_3715
-		const text_3716 = ".quad \{strs.text(node_pool.at(node).name)}_destroy\n"
-		status_pool.edit(status).vtable_data += text_3716
+		const text_3758 = "_\{strs.text(node_pool.at(node).name)}_destroy_funcs:\n"
+		status_pool.edit(status).vtable_data += text_3758
+		const text_3759 = ".quad \{strs.text(node_pool.at(node).name)}_destroy\n"
+		status_pool.edit(status).vtable_data += text_3759
 	}
 	const destroy_slot = (if has_destroy_fn -> "_\{strs.text(node_pool.at(node).name)}_destroy_funcs" else -> "0")
 	status_pool.edit(status).vtable_data += ".p2align 3\n"
-	const text_3720 = "_\{strs.text(node_pool.at(node).name)}_traits:\n"
-	status_pool.edit(status).vtable_data += text_3720
+	const text_3763 = "_\{strs.text(node_pool.at(node).name)}_traits:\n"
+	status_pool.edit(status).vtable_data += text_3763
 	// Exported (even in single-TU builds) so the companion C — which cannot
 	// see asm symbols otherwise (separate objects) — can install the vtable
 	// pointer for instances it constructs (e.g. spawn-built Task handles).
-	const text_3724 = ".globl _\{strs.text(node_pool.at(node).name)}_traits\n"
-	status_pool.edit(status).vtable_data += text_3724
+	const text_3767 = ".globl _\{strs.text(node_pool.at(node).name)}_traits\n"
+	status_pool.edit(status).vtable_data += text_3767
 	// Slot [0] = destroy funcs (or 0); slots [1..traits.length] = per-trait
 	// funcs. The trait dispatch site in build_access_node.ts shifts
 	// trait_index by +1 to skip the destroy slot.
@@ -5032,8 +5103,8 @@ pub func build_struct_traits__build_aarch64_build_struct_node = (int node, int s
 		const t_place = strs.place_at(list5, i5)
 		const t = strs.text(t_place).copy()
 		if strs.includes_place(node_extra_pool.at(node).traits, t_place) {
-			const text_3734 = ".quad _\{strs.text(node_pool.at(node).name)}_\{t}_funcs\n"
-			status_pool.edit(status).vtable_data += text_3734
+			const text_3777 = ".quad _\{strs.text(node_pool.at(node).name)}_\{t}_funcs\n"
+			status_pool.edit(status).vtable_data += text_3777
 		} else {
 			status_pool.edit(status).vtable_data += ".quad 0\n"
 		}
@@ -5059,13 +5130,13 @@ pub func build_struct_traits__build_aarch64_build_struct_node = (int node, int s
 				status,
 			)
 			status_pool.edit(status).vtable_data += ".p2align 2\n"
-			const text_3753 = "get_\{strs.text(node_pool.at(node).name)}_\{strs.text(node_pool.at(field3).name)}:\n"
-			status_pool.edit(status).vtable_data += text_3753
+			const text_3796 = "get_\{strs.text(node_pool.at(node).name)}_\{strs.text(node_pool.at(field3).name)}:\n"
+			status_pool.edit(status).vtable_data += text_3796
 			status_pool.edit(status).vtable_data += "ldr x0, [x0, #\{offset}]\n"
 			status_pool.edit(status).vtable_data += "ret\n"
 			status_pool.edit(status).vtable_data += ".p2align 2\n"
-			const text_3757 = "set_\{strs.text(node_pool.at(node).name)}_\{strs.text(node_pool.at(field3).name)}:\n"
-			status_pool.edit(status).vtable_data += text_3757
+			const text_3800 = "set_\{strs.text(node_pool.at(node).name)}_\{strs.text(node_pool.at(field3).name)}:\n"
+			status_pool.edit(status).vtable_data += text_3800
 			status_pool.edit(status).vtable_data += "str x1, [x0, #\{offset}]\n"
 			status_pool.edit(status).vtable_data += "ret\n"
 		}

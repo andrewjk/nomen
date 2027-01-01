@@ -43,19 +43,19 @@ pub var LABEL_RE__build_aarch64_asm_const_index = 0
 pub func init_build_aarch64_asm_const_index = () {
 	const_index_on = true
 	MEM_RE__build_aarch64_asm_const_index = regex(
-		378,
+		380,
 		"^(ldr|str|ldrb|strb|ldrh|strh|ldrsw|ldrsb|ldrsh) ([wxdsqhb]\\d+), \\[(x\\d+|sp), (x\\d+)(?:, lsl #(\\d))?\\]$",
 		"",
 	)
-	MOV_IMM_RE__build_aarch64_asm_const_index = regex(226, "^mov (x\\d+), #(\\d+)$", "")
-	ADD_IDX_RE = regex(379, "^add (x\\d+), (x\\d+), (x\\d+)(?:, lsl #(\\d))?$", "")
-	ADD_IMM_RE__build_aarch64_asm_const_index = regex(380, "^add (x\\d+), (x\\d+), #(\\d+)$", "")
+	MOV_IMM_RE__build_aarch64_asm_const_index = regex(228, "^mov (x\\d+), #(\\d+)$", "")
+	ADD_IDX_RE = regex(381, "^add (x\\d+), (x\\d+), (x\\d+)(?:, lsl #(\\d))?$", "")
+	ADD_IMM_RE__build_aarch64_asm_const_index = regex(382, "^add (x\\d+), (x\\d+), #(\\d+)$", "")
 	MEM_IMM_RE = regex(
-		381,
+		383,
 		"^(ldr|str|ldur|stur|ldrb|strb|ldrh|strh|ldrsw|ldrsb|ldrsh) ([wxdsqhb]\\d+), \\[(x\\d+)(?:, #(-?\\d+))?\\]$",
 		"",
 	)
-	FRAME_ADD_RE__build_aarch64_asm_const_index = regex(228, "^add (x\\d+), x29, #(\\d+)$", "")
+	FRAME_ADD_RE__build_aarch64_asm_const_index = regex(230, "^add (x\\d+), x29, #(\\d+)$", "")
 	LABEL_RE__build_aarch64_asm_const_index = regex(50, "^(?:[A-Za-z_.$][\\w.$]*|\\d+):", "")
 }
 
@@ -106,7 +106,7 @@ pub func written_x = (int instr, mv out List<int>) {
 	var i = 0
 	while i < strs.length(list); i += 1 {
 		const d = strs.at(list, i).copy()
-		if regexes.test(regex(223, "^[xw]\\d+$", ""), d) {
+		if regexes.test(regex(225, "^[xw]\\d+$", ""), d) {
 			out_.push(strs.place("x\{text_slice(d, 1)}"))
 		}
 	}
@@ -192,8 +192,8 @@ pub func fold_chunk = (int out_, int start, int end, mv out Dict) {
 				if a != 0 {
 					const off2 = base_off_line_rec_pool.at(a).off + text_to_number((if f2_place != 0 -> f2.copy() else -> "0"))
 					const size2 = access_size(op2_place, rt2)
-					const plain_ = regexes.replace(regex(382, "^(ld|st)ur", ""), op2, "$1r")
-					const unscaled = regexes.replace(regex(383, "^(ld|st)r", ""), plain_, "$1ur")
+					const plain_ = regexes.replace(regex(384, "^(ld|st)ur", ""), op2, "$1r")
+					const unscaled = regexes.replace(regex(385, "^(ld|st)r", ""), plain_, "$1ur")
 					var text = NO_STR.copy()
 					switch {
 						case off2 >= 0 && modulo(

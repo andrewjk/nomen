@@ -236,7 +236,15 @@ pub func emit_struct_node = (int node, int status) {
 								if wrap_dup {
 									status_pool.edit(status).code += "nomen_str_dup("
 								}
-								build_node(node_pool.at(field).value, status)
+								if (type_pool.at((node_pool.at(field).type_ as int)).storage_kind as int) == N_heap_array && (node_pool.at((node_pool.at(field).value as int)).node_type as int) == N_array {
+									emit_heap_array_literal(
+										node_pool.at(field).value,
+										node_pool.at(field).type_,
+										status,
+									)
+								} else {
+									build_node(node_pool.at(field).value, status)
+								}
 								if wrap_dup {
 									status_pool.edit(status).code += ")"
 								}
@@ -269,8 +277,8 @@ pub func emit_struct_node = (int node, int status) {
 							strs.place("self.\{strs.text(node_pool.at(field2).name)}"),
 						)
 					}
-					const text_219 = "self\{accessor}\{strs.text(node_pool.at(field2).name)}"
-					status_pool.edit(status).code += text_219
+					const text_223 = "self\{accessor}\{strs.text(node_pool.at(field2).name)}"
+					status_pool.edit(status).code += text_223
 					if node_pool.at(field2).value != 0 {
 						status_pool.edit(status).code += " = "
 						// A class's — or, B1 cutover, an OWNING struct's —
@@ -440,17 +448,17 @@ pub func emit_struct_node = (int node, int status) {
 		const object_name = "_self"
 		status_pool.edit(status).code += "\{ctor_return} \{auto_label}(\{field_params})\n{\n"
 		if is_class {
-			const text_361 = "struct \{strs.text(node_pool.at(node).name)}* \{object_name} = malloc(sizeof(struct \{strs.text(node_pool.at(node).name)}));\n"
-			status_pool.edit(status).code += text_361
+			const text_365 = "struct \{strs.text(node_pool.at(node).name)}* \{object_name} = malloc(sizeof(struct \{strs.text(node_pool.at(node).name)}));\n"
+			status_pool.edit(status).code += text_365
 		} else {
-			const text_363 = "struct \{strs.text(node_pool.at(node).name)} \{object_name};\n"
-			status_pool.edit(status).code += text_363
+			const text_367 = "struct \{strs.text(node_pool.at(node).name)} \{object_name};\n"
+			status_pool.edit(status).code += text_367
 		}
 		if layout_header_size(node) > 0 {
 			switch {
 				case strs.length(node_extra_pool.at(node).traits) != 0 {
-					const text_368 = "\{object_name}\{accessor}_vt = &_\{strs.text(node_pool.at(node).name)}_traits;\n"
-					status_pool.edit(status).code += text_368
+					const text_372 = "\{object_name}\{accessor}_vt = &_\{strs.text(node_pool.at(node).name)}_traits;\n"
+					status_pool.edit(status).code += text_372
 				}
 				case !is_class {
 					// Constructed stamp (see the custom-init path): `_vt` non-zero
@@ -483,12 +491,12 @@ pub func emit_struct_node = (int node, int status) {
 						case (type_pool.at((node_pool.at(field3).type_ as int)).name as int) == N_string {
 							status_pool.edit(status).code += "{ nomen_string _p = "
 							build_node(node_pool.at(field3).value, status)
-							const text_398 = "; \{object_name}\{accessor}\{strs.text(node_pool.at(field3).name)} = (nomen_view){ _p.ptr, _p.len }; }\n"
-							status_pool.edit(status).code += text_398
+							const text_402 = "; \{object_name}\{accessor}\{strs.text(node_pool.at(field3).name)} = (nomen_view){ _p.ptr, _p.len }; }\n"
+							status_pool.edit(status).code += text_402
 						}
 						case _ {
-							const text_401 = "\{object_name}\{accessor}\{strs.text(node_pool.at(field3).name)} = (nomen_view){0};\n"
-							status_pool.edit(status).code += text_401
+							const text_405 = "\{object_name}\{accessor}\{strs.text(node_pool.at(field3).name)} = (nomen_view){0};\n"
+							status_pool.edit(status).code += text_405
 						}
 					}
 				}
@@ -568,8 +576,8 @@ pub func emit_struct_node = (int node, int status) {
 						const more7 = "\{object_name}\{accessor}\{has_flag_name(strs.text(node_pool.at(field3).name))} = 0;\n"
 						status_pool.edit(status).code += more7
 					} else {
-						const text_457 = "\{object_name}\{accessor}\{strs.text(node_pool.at(field3).name)} = "
-						status_pool.edit(status).code += text_457
+						const text_461 = "\{object_name}\{accessor}\{strs.text(node_pool.at(field3).name)} = "
+						status_pool.edit(status).code += text_461
 						build_node(node_pool.at(field3).value, status)
 						const more8 = ";\n\{object_name}\{accessor}\{has_flag_name(strs.text(node_pool.at(field3).name))} = 1;\n"
 						status_pool.edit(status).code += more8
@@ -607,8 +615,8 @@ pub func emit_struct_node = (int node, int status) {
 						const more13 = "\{object_name}\{accessor}\{strs.text(node_pool.at(field3).name)} = \{field_enum_name}_copy(\{c_function_name(strs.text(node_pool.at(field3).name))});\n"
 						status_pool.edit(status).code += more13
 					} else {
-						const text_492 = "\{object_name}\{accessor}\{strs.text(node_pool.at(field3).name)} = \{field_enum_name}_copy("
-						status_pool.edit(status).code += text_492
+						const text_496 = "\{object_name}\{accessor}\{strs.text(node_pool.at(field3).name)} = \{field_enum_name}_copy("
+						status_pool.edit(status).code += text_496
 						build_node(node_pool.at(field3).value, status)
 						status_pool.edit(status).code += ");\n"
 					}
@@ -633,8 +641,8 @@ pub func emit_struct_node = (int node, int status) {
 					// nomen_str_dup(0)) would be a C type error, and a NULL `.ptr`
 					// keeps the destroy-side free a no-op.
 					const default_is_null2 = node_pool.at(field3).value != 0 && (type_pool.at((node_pool.at(field3).type_ as int)).name as int) == N_string && type_is_array(node_pool.at(field3).type_) != TRI_TRUE && !type_pool.at(node_pool.at(field3).type_).is_ref && type_is_view(node_pool.at(field3).type_) != TRI_TRUE && (node_pool.at((node_pool.at(field3).value as int)).node_type as int) == N_value && (node_pool.at((node_pool.at(field3).value as int)).value_text as int) == N_null
-					const text_514 = "\{object_name}\{accessor}\{strs.text(node_pool.at(field3).name)} = "
-					status_pool.edit(status).code += text_514
+					const text_518 = "\{object_name}\{accessor}\{strs.text(node_pool.at(field3).name)} = "
+					status_pool.edit(status).code += text_518
 					switch {
 						case default_is_null2 {
 							status_pool.edit(status).code += "(nomen_string){0, 0}"
@@ -712,8 +720,8 @@ pub func emit_struct_node = (int node, int status) {
 				while i12 < list10.length; i12 += 1 {
 					const field4 = list10.at_or(i12, 0)
 					// TODO: Set the value properly
-					const text_582 = "\{object_name}\{accessor}\{strs.text(node_pool.at(field4).name)}"
-					status_pool.edit(status).code += text_582
+					const text_586 = "\{object_name}\{accessor}\{strs.text(node_pool.at(field4).name)}"
+					status_pool.edit(status).code += text_586
 					if node_pool.at(field4).value != 0 {
 						status_pool.edit(status).code += " = "
 						// A class's — or, B1 cutover, an OWNING struct's —
@@ -784,8 +792,8 @@ pub func emit_struct_node__map_each = (int status, int f, out string) {
 		node_pool.at(f).type_,
 		status,
 	) || is_nullable_scalar_type(node_pool.at(f).type_, status) {
-		const text_644 = ", unsigned char \{has_flag_name(c_function_name(strs.text(node_pool.at(f).name)))}"
-		decl += text_644
+		const text_648 = ", unsigned char \{has_flag_name(c_function_name(strs.text(node_pool.at(f).name)))}"
+		decl += text_648
 	}
 	return decl.copy()
 }
@@ -805,8 +813,8 @@ pub func emit_struct_node__map_each_ = (int status, int p, out string) {
 	// `name[i]` and `_name_len`.
 	var decl = ""
 	if parameter_node_pool.at(p).is_variadic {
-		const text_664 = "long long _\{strs.text(node_pool.at(p).name)}_len, "
-		decl += text_664
+		const text_668 = "long long _\{strs.text(node_pool.at(p).name)}_len, "
+		decl += text_668
 	}
 	decl += c_param_decl(
 		node_pool.at(p).type_,
@@ -826,8 +834,8 @@ pub func emit_struct_node__map_each_ = (int status, int p, out string) {
 		node_pool.at(p).type_,
 		status,
 	) || is_nullable_scalar_type(node_pool.at(p).type_, status)) {
-		const text_673 = ", unsigned char \{has_flag_name(c_function_name(strs.text(node_pool.at(p).name)))}"
-		decl += text_673
+		const text_677 = ", unsigned char \{has_flag_name(c_function_name(strs.text(node_pool.at(p).name)))}"
+		decl += text_677
 	}
 	return decl.copy()
 }
@@ -963,22 +971,22 @@ pub func build_struct_traits = (int node, int status) {
 		const traitName_place = strs.place_at(list, i)
 		const traitName = strs.text(traitName_place).copy()
 		// E.g. int* _Dog_Animal_vtable_[4];
-		const text_762 = "void *_\{strs.text(node_pool.at(node).name)}_\{traitName}_funcs[] = {"
-		status_pool.edit(status).code += text_762
+		const text_766 = "void *_\{strs.text(node_pool.at(node).name)}_\{traitName}_funcs[] = {"
+		status_pool.edit(status).code += text_766
 		const trait_ = emit_struct_node__find(status_pool.at(status).traits, traitName_place)
-		const text_764 = strs.join_places(
+		const text_768 = strs.join_places(
 			build_struct_traits__map(node_extra_pool.at(trait_).functions, node, trait_),
 			", ",
 		)
-		status_pool.edit(status).code += text_764
+		status_pool.edit(status).code += text_768
 		if ints.length(node_extra_pool.at(trait_).functions) != 0 && ints.length(node_extra_pool.at(trait_).fields) != 0 {
 			status_pool.edit(status).code += ", "
 		}
-		const text_768 = strs.join_places(
+		const text_772 = strs.join_places(
 			build_struct_traits__map_2(node_extra_pool.at(trait_).fields, node),
 			", ",
 		)
-		status_pool.edit(status).code += text_768
+		status_pool.edit(status).code += text_772
 		// Field and flag address accessors (utils/trait_field_lvalue.ts).
 		const int list2 = node_extra_pool.at(trait_).fields
 		var i2 = 0
@@ -988,8 +996,8 @@ pub func build_struct_traits = (int node, int status) {
 				node_pool.at(f).type_,
 				status,
 			) -> "hasaddr_\{strs.text(node_pool.at(node).name)}_\{strs.text(node_pool.at(f).name)}" else -> "NULL")
-			const text_775 = ", addr_\{strs.text(node_pool.at(node).name)}_\{strs.text(node_pool.at(f).name)}, \{has}"
-			status_pool.edit(status).code += text_775
+			const text_779 = ", addr_\{strs.text(node_pool.at(node).name)}_\{strs.text(node_pool.at(f).name)}, \{has}"
+			status_pool.edit(status).code += text_779
 		}
 		status_pool.edit(status).code += "};\n"
 	}
@@ -1027,12 +1035,12 @@ pub func build_struct_traits = (int node, int status) {
 		// the slot, so the wrapper cannot double-fire there.
 		if owns_strings_uniformly(node) && has_destroy__find(node_extra_pool.at(node).functions) != 0 {
 			const wrapper = "\{strs.text(node_pool.at(node).name)}_owning_destroy"
-			const text_810 = "void \{wrapper}(struct \{strs.text(node_pool.at(node).name)} *self);\n"
-			status_pool.edit(status).headers += text_810
-			const text_811 = "void \{wrapper}(struct \{strs.text(node_pool.at(node).name)} *self)\n{\n"
-			status_pool.edit(status).code += text_811
-			const text_812 = "\{strs.text(node_pool.at(node).name)}_destroy(self);\n"
-			status_pool.edit(status).code += text_812
+			const text_814 = "void \{wrapper}(struct \{strs.text(node_pool.at(node).name)} *self);\n"
+			status_pool.edit(status).headers += text_814
+			const text_815 = "void \{wrapper}(struct \{strs.text(node_pool.at(node).name)} *self)\n{\n"
+			status_pool.edit(status).code += text_815
+			const text_816 = "\{strs.text(node_pool.at(node).name)}_destroy(self);\n"
+			status_pool.edit(status).code += text_816
 			const list3 = class_destroy_fields(node, status)
 			var i3 = 0
 			while i3 < ints.length(list3); i3 += 1 {
@@ -1041,8 +1049,8 @@ pub func build_struct_traits = (int node, int status) {
 					continue
 				}
 				if (type_pool.at((node_pool.at(field).type_ as int)).name as int) == N_string {
-					const text_821 = "free(self->\{strs.text(node_pool.at(field).name)}.ptr);\n"
-					status_pool.edit(status).code += text_821
+					const text_825 = "free(self->\{strs.text(node_pool.at(field).name)}.ptr);\n"
+					status_pool.edit(status).code += text_825
 					continue
 				}
 				const mono_name = mono_type_name(mixed.object(node_pool.at(field).type_, REC_TYPE))
@@ -1051,17 +1059,17 @@ pub func build_struct_traits = (int node, int status) {
 					strs.find_place(mono_name),
 				))
 				if field_struct != 0 && struct_needs_auto_destroy(field_struct, status) {
-					const text_827 = "\{strs.text(node_pool.at(field_struct).name)}_destroy(&self->\{strs.text(node_pool.at(field).name)});\n"
-					status_pool.edit(status).code += text_827
+					const text_831 = "\{strs.text(node_pool.at(field_struct).name)}_destroy(&self->\{strs.text(node_pool.at(field).name)});\n"
+					status_pool.edit(status).code += text_831
 				}
 			}
 			status_pool.edit(status).code += "}\n"
 			destroy_label = wrapper.copy()
 		}
-		const text_833 = "void \{destroy_label}(struct \{strs.text(node_pool.at(node).name)} *);\n"
-		status_pool.edit(status).headers += text_833
-		const text_834 = "void *_\{strs.text(node_pool.at(node).name)}_destroy_funcs[] = {\{destroy_label}};\n"
-		status_pool.edit(status).code += text_834
+		const text_837 = "void \{destroy_label}(struct \{strs.text(node_pool.at(node).name)} *);\n"
+		status_pool.edit(status).headers += text_837
+		const text_838 = "void *_\{strs.text(node_pool.at(node).name)}_destroy_funcs[] = {\{destroy_label}};\n"
+		status_pool.edit(status).code += text_838
 	}
 	const destroy_slot = (if has_destroy_fn -> "&_\{strs.text(node_pool.at(node).name)}_destroy_funcs" else -> "NULL")
 	// Build the vtable that points to the above table by index. The destroy
@@ -1069,8 +1077,8 @@ pub func build_struct_traits = (int node, int status) {
 	// trait tables follow at indices 1..traits.length, so _get_trait_func
 	// shifts trait_index by 1 to skip the destroy slot.
 	// E.g. void *_Dog_traits[] = {&_Dog_destroy_funcs, NULL, NULL, &_<...>_funcs};
-	const text_842 = "void *_\{strs.text(node_pool.at(node).name)}_traits[] = {"
-	status_pool.edit(status).code += text_842
+	const text_846 = "void *_\{strs.text(node_pool.at(node).name)}_traits[] = {"
+	status_pool.edit(status).code += text_846
 	var brief1 = LentStrs(id = 0)
 	const more = strs.join_places(
 		list_joined(
@@ -1683,8 +1691,8 @@ pub func build_struct_functions = (int node, int status, bool skip_init = false,
 			))) != 0 {
 				// A row-keyed Array mono (`Array_Array_int`) returning `T`: the
 				// row's heap buffer pointer (docs/ARRAY_NESTED_MONO.md).
-				const text_1309 = "struct Array_\{strs.text(type_pool.at((node_shared_pool.at(func_).return_type as int)).name)} *\{emit_label}("
-				status_pool.edit(status).code += text_1309
+				const text_1313 = "struct Array_\{strs.text(type_pool.at((node_shared_pool.at(func_).return_type as int)).name)} *\{emit_label}("
+				status_pool.edit(status).code += text_1313
 			}
 			case type_is_array(node_shared_pool.at(func_).return_type) == TRI_TRUE {
 				// Returning array data pointer (e.g. out Array<T> becomes T[] after monomorphization)
@@ -1779,8 +1787,8 @@ pub func build_struct_functions = (int node, int status, bool skip_init = false,
 					node_shared_pool.at(func_).params,
 					i4,
 				)).is_variadic {
-					const text_1386 = "long long _\{strs.text(node_pool.at(ints.at(node_shared_pool.at(func_).params, i4)).name)}_len, "
-					status_pool.edit(status).code += text_1386
+					const text_1390 = "long long _\{strs.text(node_pool.at(ints.at(node_shared_pool.at(func_).params, i4)).name)}_len, "
+					status_pool.edit(status).code += text_1390
 				}
 				build_parameter_node(ints.at(node_shared_pool.at(func_).params, i4), status)
 				// A nullable struct/scalar parameter (`T? p`) takes a companion
@@ -1897,8 +1905,8 @@ pub func build_struct_functions = (int node, int status, bool skip_init = false,
 					continue
 				}
 				if (type_pool.at((node_pool.at(field).type_ as int)).name as int) == N_string {
-					const text_1481 = "free(self->\{strs.text(node_pool.at(field).name)}.ptr);\n"
-					status_pool.edit(status).code += text_1481
+					const text_1485 = "free(self->\{strs.text(node_pool.at(field).name)}.ptr);\n"
+					status_pool.edit(status).code += text_1485
 				}
 			}
 		}
@@ -1977,18 +1985,18 @@ pub func build_struct_functions = (int node, int status, bool skip_init = false,
 			const field_c_type_ = trait_field_c_type(field_type, status)
 			const addr_signature = "void *addr_\{strs.text(node_pool.at(node).name)}_\{strs.text(node_pool.at(field2).name)}(struct \{strs.text(node_pool.at(node).name)} *self)"
 			status_pool.edit(status).headers += "\{addr_signature};\n"
-			const text_1557 = "\{addr_signature} { return &self->\{strs.text(node_pool.at(field2).name)}; }\n"
-			status_pool.edit(status).code += text_1557
+			const text_1561 = "\{addr_signature} { return &self->\{strs.text(node_pool.at(field2).name)}; }\n"
+			status_pool.edit(status).code += text_1561
 			if trait_field_has_flag(field_type, status) {
 				const has_signature = "void *hasaddr_\{strs.text(node_pool.at(node).name)}_\{strs.text(node_pool.at(field2).name)}(struct \{strs.text(node_pool.at(node).name)} *self)"
 				status_pool.edit(status).headers += "\{has_signature};\n"
-				const text_1561 = "\{has_signature} { return &self->\{strs.text(node_pool.at(field2).name)}_has; }\n"
-				status_pool.edit(status).code += text_1561
+				const text_1565 = "\{has_signature} { return &self->\{strs.text(node_pool.at(field2).name)}_has; }\n"
+				status_pool.edit(status).code += text_1565
 			}
 			const get_signature = "\{field_c_type_} get_\{strs.text(node_pool.at(node).name)}_\{strs.text(node_pool.at(field2).name)}(struct \{strs.text(node_pool.at(node).name)} *self)"
 			status_pool.edit(status).headers += "\{get_signature};\n"
-			const text_1565 = "\{get_signature} { return self->\{strs.text(node_pool.at(field2).name)}; }\n"
-			status_pool.edit(status).code += text_1565
+			const text_1569 = "\{get_signature} { return self->\{strs.text(node_pool.at(field2).name)}; }\n"
+			status_pool.edit(status).code += text_1569
 			const set_signature = "void set_\{strs.text(node_pool.at(node).name)}_\{strs.text(node_pool.at(field2).name)}(struct \{strs.text(node_pool.at(node).name)} *self, \{field_c_type_} value)"
 			status_pool.edit(status).headers += "\{set_signature};\n"
 			// A trait-declared `string` field on a CLASS or OWNING struct is
@@ -2004,25 +2012,25 @@ pub func build_struct_functions = (int node, int status, bool skip_init = false,
 					// reclaims the displaced instance, like a concrete store.
 					const f = "self->\{strs.text(node_pool.at(field2).name)}"
 					status_pool.edit(status).code += "\{set_signature} {\n"
-					const text_1581 = "if (\{f} && \{f} != value) { \{strs.text(type_pool.at(field_type).name)}_destroy(\{f}); free(\{f}); }\n"
-					status_pool.edit(status).code += text_1581
+					const text_1585 = "if (\{f} && \{f} != value) { \{strs.text(type_pool.at(field_type).name)}_destroy(\{f}); free(\{f}); }\n"
+					status_pool.edit(status).code += text_1585
 					status_pool.edit(status).code += "\{f} = value;\n}\n"
 				}
 				case (type_pool.at(field_type).name as int) == N_string && type_is_view(field_type) != TRI_TRUE && type_is_array(field_type) != TRI_TRUE && (node_extra_pool.at(node).is_class || owns_strings_uniformly(node)) {
 					status_pool.edit(status).code += "\{set_signature} {\n"
 					status_pool.edit(status).code += "nomen_string _set = nomen_str_dup(value);\n"
-					const text_1587 = "free(self->\{strs.text(node_pool.at(field2).name)}.ptr);\n"
-					status_pool.edit(status).code += text_1587
-					const text_1588 = "self->\{strs.text(node_pool.at(field2).name)} = _set;\n}\n"
-					status_pool.edit(status).code += text_1588
+					const text_1591 = "free(self->\{strs.text(node_pool.at(field2).name)}.ptr);\n"
+					status_pool.edit(status).code += text_1591
+					const text_1592 = "self->\{strs.text(node_pool.at(field2).name)} = _set;\n}\n"
+					status_pool.edit(status).code += text_1592
 				}
 				case is_inline_array_field(field_type) {
 					const f2 = "self->\{strs.text(node_pool.at(field2).name)}"
 					status_pool.edit(status).code += "\{set_signature} { memcpy(\{f2}, value, sizeof \{f2}); }\n"
 				}
 				case _ {
-					const text_1595 = "\{set_signature} { self->\{strs.text(node_pool.at(field2).name)} = value; }\n"
-					status_pool.edit(status).code += text_1595
+					const text_1599 = "\{set_signature} { self->\{strs.text(node_pool.at(field2).name)} = value; }\n"
+					status_pool.edit(status).code += text_1599
 				}
 			}
 		}
@@ -2192,8 +2200,8 @@ pub func build_auto_destroy_body = (int node, int status) {
 			field,
 		)) else -> 0)
 		if field_enum != 0 {
-			const text_1747 = "\{strs.text(node_pool.at(field_enum).name)}_free_payloads(&self->\{strs.text(node_pool.at(field).name)});\n"
-			status_pool.edit(status).code += text_1747
+			const text_1751 = "\{strs.text(node_pool.at(field_enum).name)}_free_payloads(&self->\{strs.text(node_pool.at(field).name)});\n"
+			status_pool.edit(status).code += text_1751
 			continue
 		}
 		// A `string` field owns heap memory: for VALUE structs the Buffer
@@ -2201,8 +2209,8 @@ pub func build_auto_destroy_body = (int node, int status) {
 		// CLASSES the field is always heap-owned (`_init` strdup's defaults,
 		// assignments strdup non-heap RHS), so the destroy frees it too.
 		if (type_pool.at((node_pool.at(field).type_ as int)).name as int) == N_string && type_is_array(node_pool.at(field).type_) != TRI_TRUE && type_is_view(node_pool.at(field).type_) != TRI_TRUE {
-			const text_1755 = "free(self->\{strs.text(node_pool.at(field).name)}.ptr);\n"
-			status_pool.edit(status).code += text_1755
+			const text_1759 = "free(self->\{strs.text(node_pool.at(field).name)}.ptr);\n"
+			status_pool.edit(status).code += text_1759
 			continue
 		}
 		// A dynamic `Array<T>` field owns its heap buffer (an mv struct
@@ -2243,8 +2251,8 @@ pub func build_auto_destroy_body = (int node, int status) {
 		// trait shim (the concrete type is only known at run time), then free.
 		if is_trait_field_type(node_pool.at(field).type_, status) {
 			const f2 = "self->\{strs.text(node_pool.at(field).name)}"
-			const text_1788 = "if (\{f2}) { \{strs.text(type_pool.at((node_pool.at(field).type_ as int)).name)}_destroy(\{f2}); free(\{f2}); }\n"
-			status_pool.edit(status).code += text_1788
+			const text_1792 = "if (\{f2}) { \{strs.text(type_pool.at((node_pool.at(field).type_ as int)).name)}_destroy(\{f2}); free(\{f2}); }\n"
+			status_pool.edit(status).code += text_1792
 			continue
 		}
 		// Resolve the MONOMORPHIZED struct for a generic field type (e.g.
@@ -2279,8 +2287,8 @@ pub func build_auto_destroy_body = (int node, int status) {
 				field_struct,
 				status,
 			)) {
-				const text_1811 = "for (long long _i = 0; _i < \{arr_len}; _i++) { \{strs.text(node_pool.at(field_struct).name)}_destroy(&self->\{strs.text(node_pool.at(field).name)}[_i]); }\n"
-				status_pool.edit(status).code += text_1811
+				const text_1815 = "for (long long _i = 0; _i < \{arr_len}; _i++) { \{strs.text(node_pool.at(field_struct).name)}_destroy(&self->\{strs.text(node_pool.at(field).name)}[_i]); }\n"
+				status_pool.edit(status).code += text_1815
 			}
 			continue
 		}
@@ -2311,12 +2319,12 @@ pub func build_auto_destroy_body = (int node, int status) {
 				const free_fn = (if status_pool.at(status).audit -> "free" else -> "(free)")
 				switch {
 					case field_has_destroy {
-						const text_1842 = "if (self->\{strs.text(node_pool.at(field).name)}) {\n"
-						status_pool.edit(status).code += text_1842
-						const text_1843 = "\{strs.text(node_pool.at(field_struct).name)}_destroy(self->\{strs.text(node_pool.at(field).name)});\n"
-						status_pool.edit(status).code += text_1843
-						const text_1844 = "\{free_fn}(self->\{strs.text(node_pool.at(field).name)});\n"
-						status_pool.edit(status).code += text_1844
+						const text_1846 = "if (self->\{strs.text(node_pool.at(field).name)}) {\n"
+						status_pool.edit(status).code += text_1846
+						const text_1847 = "\{strs.text(node_pool.at(field_struct).name)}_destroy(self->\{strs.text(node_pool.at(field).name)});\n"
+						status_pool.edit(status).code += text_1847
+						const text_1848 = "\{free_fn}(self->\{strs.text(node_pool.at(field).name)});\n"
+						status_pool.edit(status).code += text_1848
 						status_pool.edit(status).code += "}\n"
 					}
 					case field_is_owned {
@@ -2324,23 +2332,23 @@ pub func build_auto_destroy_body = (int node, int status) {
 						// memset) reach the per-element destroy, and a stale (transferred)
 						// slot must not be re-reclaimed either. free(NULL) is a no-op; the
 						// guard keeps Dog_destroy(0) from dereferencing.
-						const text_1852 = "if (self->\{strs.text(node_pool.at(field).name)}) {\n"
-						status_pool.edit(status).code += text_1852
-						const text_1853 = "\{strs.text(node_pool.at(field_struct).name)}_destroy(self->\{strs.text(node_pool.at(field).name)});\n"
-						status_pool.edit(status).code += text_1853
-						const text_1854 = "\{free_fn}(self->\{strs.text(node_pool.at(field).name)});\n"
-						status_pool.edit(status).code += text_1854
+						const text_1856 = "if (self->\{strs.text(node_pool.at(field).name)}) {\n"
+						status_pool.edit(status).code += text_1856
+						const text_1857 = "\{strs.text(node_pool.at(field_struct).name)}_destroy(self->\{strs.text(node_pool.at(field).name)});\n"
+						status_pool.edit(status).code += text_1857
+						const text_1858 = "\{free_fn}(self->\{strs.text(node_pool.at(field).name)});\n"
+						status_pool.edit(status).code += text_1858
 						status_pool.edit(status).code += "}\n"
 					}
 				}
 			}
 			case has_destroy__find(node_extra_pool.at(field_struct).functions) != 0 {
 				if is_nullable_struct_type(node_pool.at(field).type_, status) {
-					const text_1861 = "if (self->\{strs.text(node_pool.at(field).name)}_has) { \{strs.text(node_pool.at(field_struct).name)}_destroy(&self->\{strs.text(node_pool.at(field).name)}); }\n"
-					status_pool.edit(status).code += text_1861
+					const text_1865 = "if (self->\{strs.text(node_pool.at(field).name)}_has) { \{strs.text(node_pool.at(field_struct).name)}_destroy(&self->\{strs.text(node_pool.at(field).name)}); }\n"
+					status_pool.edit(status).code += text_1865
 				} else {
-					const text_1863 = "\{strs.text(node_pool.at(field_struct).name)}_destroy(&self->\{strs.text(node_pool.at(field).name)});\n"
-					status_pool.edit(status).code += text_1863
+					const text_1867 = "\{strs.text(node_pool.at(field_struct).name)}_destroy(&self->\{strs.text(node_pool.at(field).name)});\n"
+					status_pool.edit(status).code += text_1867
 				}
 			}
 			case struct_needs_destroy__build_common_destroy_analysis(
@@ -2352,11 +2360,11 @@ pub func build_auto_destroy_body = (int node, int status) {
 				// owned resources. A nullable struct field destroys only when its
 				// companion `_has` flag is set (the null value's bytes are stale).
 				if is_nullable_struct_type(node_pool.at(field).type_, status) {
-					const text_1872 = "if (self->\{strs.text(node_pool.at(field).name)}_has) { \{strs.text(node_pool.at(field_struct).name)}_destroy(&self->\{strs.text(node_pool.at(field).name)}); }\n"
-					status_pool.edit(status).code += text_1872
+					const text_1876 = "if (self->\{strs.text(node_pool.at(field).name)}_has) { \{strs.text(node_pool.at(field_struct).name)}_destroy(&self->\{strs.text(node_pool.at(field).name)}); }\n"
+					status_pool.edit(status).code += text_1876
 				} else {
-					const text_1874 = "\{strs.text(node_pool.at(field_struct).name)}_destroy(&self->\{strs.text(node_pool.at(field).name)});\n"
-					status_pool.edit(status).code += text_1874
+					const text_1878 = "\{strs.text(node_pool.at(field_struct).name)}_destroy(&self->\{strs.text(node_pool.at(field).name)});\n"
+					status_pool.edit(status).code += text_1878
 				}
 			}
 		}
@@ -2404,6 +2412,31 @@ pub func forward_decl_referenced_types = (int func_, int status) {
 // holding the elements. String literals are copied in (build_array_values_node),
 // so the field owns every slot and its destroy frees them all.
 pub func emit_heap_array_literal = (int arr, int type_, int status) {
+	if type_pool.at(type_).elem != 0 {
+		// Rows: the slots are pointers to the rows' own buffers.
+		const row = "struct Array_\{strs.text(type_pool.at(type_).name)}*"
+		const size = "sizeof(struct Array_\{strs.text(type_pool.at(type_).name)})"
+		const text_1921 = "({ \{row} _hr = malloc(\{size} + \{ints.length(array_values_node_pool.at(arr).values)}L * sizeof(void*)); "
+		status_pool.edit(status).code += text_1921
+		const text_1922 = "_hr->_vt = 0; _hr->length = \{ints.length(array_values_node_pool.at(arr).values)}L; "
+		status_pool.edit(status).code += text_1922
+		var i = -1
+		const int list = array_values_node_pool.at(arr).values
+		var i2 = 0
+		while i2 < ints.length(list); i2 += 1 {
+			i += 1
+			const value = ints.at(list, i2)
+			status_pool.edit(status).code += "((void**)((char *)_hr + \{size}))[\{i}] = "
+			if (node_pool.at(value).node_type as int) == N_array {
+				emit_heap_array_literal(value, type_pool.at(type_).elem, status)
+			} else {
+				build_node(value, status)
+			}
+			status_pool.edit(status).code += "; "
+		}
+		status_pool.edit(status).code += "_hr; })"
+		return
+	}
 	const elem_name = strs.text(type_pool.at(type_).name).copy()
 	const elem_c = heap_elem_c_type(elem_name, status)
 	const header = "sizeof(struct Array_\{elem_name})"
@@ -2444,8 +2477,8 @@ pub func emit_fixed_array_field_default = (
 				i += 1
 				const v = ints.at(list, i2)
 				const borrowed = owned_length > 0 && (node_pool.at(v).node_type as int) == N_value
-				const text_1948 = "\{dst}[\{i}] = \{(if borrowed -> "nomen_str_dup(" else -> "")}"
-				status_pool.edit(status).code += text_1948
+				const text_1975 = "\{dst}[\{i}] = \{(if borrowed -> "nomen_str_dup(" else -> "")}"
+				status_pool.edit(status).code += text_1975
 				build_node(v, status)
 				status_pool.edit(status).code += "\{(if borrowed -> ")" else -> "")};\n"
 			}

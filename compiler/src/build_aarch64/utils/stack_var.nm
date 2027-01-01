@@ -512,7 +512,7 @@ pub func emit_var_store = (int status, string reg, string name, int size) {
 			if (size == 16 || dicts.has_id(
 				status_pool.at(status).string_globals,
 				strs.find_place(name),
-			)) && regexes.test(regex(215, "^x\\d+$", ""), reg) {
+			)) && regexes.test(regex(217, "^x\\d+$", ""), reg) {
 				// A module-scope string global: store the fat pair.
 				const n3 = digits_value(text_substring(reg, 1), 10)
 				emit_asm(status, "adr x9, \{name}\n")

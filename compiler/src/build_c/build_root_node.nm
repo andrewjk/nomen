@@ -101,14 +101,14 @@ pub func build_root_node = (int node, int status) {
 	// of the same name. Only emit them when the generated code actually
 	// references ObjC runtime symbols (e.g. GUI code via `objc_msgSend`).
 	const needs_objc = regexes.test(
-		regex(210, "\\bobjc_msgSend\\b|\\bobjc_getClass\\b|\\bsel_registerName\\b", ""),
+		regex(212, "\\bobjc_msgSend\\b|\\bobjc_getClass\\b|\\bsel_registerName\\b", ""),
 		status_pool.at(status).code,
-	) || regexes.test(regex(210, "\\bobjc_msgSend\\b|\\bobjc_getClass\\b|\\bsel_registerName\\b", ""), status_pool.at(status).headers)
+	) || regexes.test(regex(212, "\\bobjc_msgSend\\b|\\bobjc_getClass\\b|\\bsel_registerName\\b", ""), status_pool.at(status).headers)
 	// A split build's system header can import them too, so the renames follow
 	// the whole build's setting, not this file's use of the runtime.
 	if c_typedef_mangling() {
 		const tags = regexes.match_all(
-			regex(211, "^typedef struct (\\w+)$", "gm"),
+			regex(213, "^typedef struct (\\w+)$", "gm"),
 			status_pool.at(status).headers + status_pool.at(status).code,
 		)
 		const lent_tags = LentInts(id = tags)
@@ -246,10 +246,10 @@ pub func build_root_node = (int node, int status) {
 		// file includes at the top) — the runtime section is emitted after
 		// the user/library bodies, so every call site needs it. A static
 		// DECLARATION without a definition in this TU is not warned.
-		const text_204 = "\{regexes.replace(regex(212, "^nomen_string ", ""), declaration2, "static nomen_string ")};\n"
+		const text_204 = "\{regexes.replace(regex(214, "^nomen_string ", ""), declaration2, "static nomen_string ")};\n"
 		status_pool.edit(status).headers += text_204
 		const range2 = build_root_node__map_2(ints.take_list(ints.of_length(arity, 0)))
-		const text_206 = "\{regexes.replace(regex(212, "^nomen_string ", ""), declaration2, "static nomen_string ")}\n"
+		const text_206 = "\{regexes.replace(regex(214, "^nomen_string ", ""), declaration2, "static nomen_string ")}\n"
 		status_pool.edit(status).code += text_206
 		status_pool.edit(status).code += "{\n"
 		if build_root_node__some(kinds) {

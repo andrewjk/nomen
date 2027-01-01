@@ -268,7 +268,7 @@ pub func needless_copy = (int entry, int body, string source = NO_STR, out int) 
 		start = node_pool.at(node_pool.at(copy_).access).start,
 		message = "This copy is only read\{unchanged} — \{instead}",
 		quick_fix = (if (hoisted || copy_source_pool.at(from).root == 0) && text == ".copy()" -> make_quick_fix_5(
-			title = N_3023,
+			title = N_3025,
 			replace_start = dot,
 			replace_end = dot + 7,
 			replace_text = 1,
@@ -524,7 +524,7 @@ pub func only_reads__needless_copies = (int use, bool kept, out bool) {
 						}
 					}
 					if is_scalar__needless_copies(node_pool.at((node_pool.at(access).access as int)).type_) {
-						return true
+						return !changes_place(parent)
 					}
 				}
 			}
@@ -586,6 +586,43 @@ pub func only_reads__needless_copies = (int use, bool kept, out bool) {
 		}
 		entry = parent
 
+	}
+	return false
+}
+
+// Whether a number or flag inside a value (`p.k`) is set there, or lent with `ref`.
+pub func changes_place = (int entry, out bool) {
+	const int node = entry_pool.at(entry).node
+	const int parent = entry_pool.at(entry).parent
+	if node_shared_pool.at(node).is_moved {
+		return true
+	}
+	if parent == 0 {
+		return false
+	}
+	const int outer = entry_pool.at(parent).node
+	match (node_pool.at(outer).node_type as int) {
+		case N_grouped {
+			return changes_place(parent)
+		}
+		case N_assign {
+			return (node_pool.at(outer).left_value as int) == node
+		}
+		case N_func_call, N_access_func {
+			{
+				const call = outer
+				const index = ints.index_of(node_shared_pool.at(call).params, node)
+				const params = (if node_shared_pool.at((node_pool.at(call).resolved_function as int)).params != 0 -> copy_protocol_method__filter(node_shared_pool.at((node_pool.at(call).resolved_function as int)).params) else -> 0)
+				const lent_params = LentInts(id = params)
+				return !(!ints.includes(
+					node_extra_pool.at(call).ref_param_indices,
+					index,
+				)) || !(!type_pool.at(node_pool.at(ints.at(params, index)).type_).is_ref)
+			}
+		}
+		case _ {
+			return false
+		}
 	}
 	return false
 }

@@ -35,7 +35,7 @@ pub func get_raw_value = (int node, int status, out string) {
 
 pub func is_literal_value = (string raw, out bool) {
 	return is_int_literal(raw) || regexes.test(
-		regex(189, "^(\\+|-)?\\d+(\\.\\d+)?$", ""),
+		regex(191, "^(\\+|-)?\\d+(\\.\\d+)?$", ""),
 		raw,
 	) || raw == "true" || raw == "false" || raw.starts_with("\"")
 }

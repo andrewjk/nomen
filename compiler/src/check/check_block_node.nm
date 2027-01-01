@@ -1430,10 +1430,18 @@ pub func gather_declarations = (int statements, int block_, int status, int name
 								node_shared_pool.at(func_2).return_type,
 								node_shared_pool.at(func_2).type_params,
 							) {
+								// (With the block on the stack: see `push_block` above.)
+								const push_block2 = (node_pool.at(block_).node_type as int) == N_func
+								if push_block2 {
+									ints.push(status_pool.at(status).stack, block_)
+								}
 								instantiate_generic_type(
 									node_shared_pool.at(func_2).return_type,
 									status,
 								)
+								if push_block2 {
+									const unused7 = ints.pop(status_pool.at(status).stack)
+								}
 							}
 						}
 						status_pool.edit(status).type_params = old_type_params as int32
@@ -1467,7 +1475,7 @@ pub func gather_declarations = (int statements, int block_, int status, int name
 							node_pool.at(enum_node).start,
 						)
 					} else {
-						const unused7 = dicts.add_id(
+						const unused8 = dicts.add_id(
 							block_names_pool.at(names_).enums,
 							strs.place(type_key(enum_node, block_)),
 						)
@@ -1497,7 +1505,7 @@ pub func gather_declarations = (int statements, int block_, int status, int name
 							node_pool.at(bitset_node).start,
 						)
 					} else {
-						const unused8 = dicts.add_id(
+						const unused9 = dicts.add_id(
 							block_names_pool.at(names_).bitsets,
 							strs.place(type_key(bitset_node, block_)),
 						)

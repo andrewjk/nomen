@@ -22,7 +22,7 @@ pub const NO_OBJC_EXCEPTIONS = "-fno-objc-exceptions"
 pub var C_SEMANTICS_FLAGS_STR = NO_STR.copy()
 
 pub func init_c_flags = () {
-	C_SEMANTICS_FLAGS = strs.with_place(strs.new(), N_1824)
+	C_SEMANTICS_FLAGS = strs.with_place(strs.new(), N_1826)
 	C_SEMANTICS_FLAGS_STR = strs.join_places(init__map_11(C_SEMANTICS_FLAGS), "")
 }
 

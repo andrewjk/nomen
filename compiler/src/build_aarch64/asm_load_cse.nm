@@ -178,7 +178,7 @@ pub func mem_info = (int mem, string text, out int) {
 	}
 	// The raw bracket: every component past the base/offset must be a
 	// shift or extend, and it joins the key verbatim (normalized).
-	const bracket = regexes.exec(regex(624, "\\[([^\\]]*)\\]", ""), text)
+	const bracket = regexes.exec(regex(626, "\\[([^\\]]*)\\]", ""), text)
 	const lent_bracket = LentStrs(id = bracket)
 	if bracket == 0 {
 		return 0
@@ -198,10 +198,10 @@ pub func mem_info = (int mem, string text, out int) {
 		if has_text(reg_class(comp)) {
 			continue
 		}
-		if regexes.test(regex(625, "^[a-z_.$][\\w.$]*@[a-z0-9_]+$", ""), comp) {
+		if regexes.test(regex(627, "^[a-z_.$][\\w.$]*@[a-z0-9_]+$", ""), comp) {
 			continue
 		}
-		if regexes.test(regex(626, "^(lsl|[su]xt[bhwx])( #\\d+)?$", ""), comp) {
+		if regexes.test(regex(628, "^(lsl|[su]xt[bhwx])( #\\d+)?$", ""), comp) {
 			parts_.push(strs.place("(\{comp})"))
 			continue
 		}
@@ -234,10 +234,10 @@ pub func mem_info__map = (List<int> list, mv out List<int>) {
 pub func may_write_memory_unmodeled = (int instr, out bool) {
 	const int op_place = asm_label_pool.at(instr).op
 	const op = strs.text(op_place).copy()
-	if regexes.test(regex(627, "^(st|cas|swp|dc$|sys)", ""), op) {
+	if regexes.test(regex(629, "^(st|cas|swp|dc$|sys)", ""), op) {
 		return true
 	}
-	if regexes.test(regex(628, "^ld(add|clr|eor|set|smax|smin|umax|umin)", ""), op) {
+	if regexes.test(regex(630, "^ld(add|clr|eor|set|smax|smin|umax|umin)", ""), op) {
 		return true
 	}
 	if dicts.has_id(PURE_LOADS, op_place) {
@@ -256,12 +256,12 @@ pub func is_frame_base__build_aarch64_asm_load_cse = (int base, out bool) {
 //  ANY view of the same storage — conservatively for the lane/arrangement
 //  forms, where a partial write still stale-dates the wider views.
 pub func reg_family = (string name, out string) {
-	const v = regexes.exec(regex(629, "^([dsqv])(\\d+)", ""), name)
+	const v = regexes.exec(regex(631, "^([dsqv])(\\d+)", ""), name)
 	const lent_v = LentStrs(id = v)
 	if v != 0 {
 		return "v\{strs.at(v, 2)}"
 	}
-	const g = regexes.exec(regex(630, "^(x|w)(\\d+)$", ""), name)
+	const g = regexes.exec(regex(632, "^(x|w)(\\d+)$", ""), name)
 	const lent_g = LentStrs(id = g)
 	if g != 0 {
 		return "x\{strs.at(g, 2)}"
@@ -390,7 +390,7 @@ pub func eliminate_duplicate_fpr_loads_lines = (int input, out int) {
 							const indent_ = (if keep_some(
 								ref kept,
 								strs.at(
-									brief1.hold(regexes.match(regex(272, "^\\s*", ""), text)),
+									brief1.hold(regexes.match(regex(274, "^\\s*", ""), text)),
 									0,
 								),
 							) -> kept.copy() else -> "")
@@ -661,7 +661,7 @@ pub func convert_float_selects_lines = (int input, out int) {
 				)
 				const label_line = text_trim(strs.text(lines.at_or(i2 + 3, 0)))
 				const branch_m = (if branch != 0 && regexes.test(
-					regex(631, "^b\\.[a-z]{2}$", ""),
+					regex(633, "^b\\.[a-z]{2}$", ""),
 					strs.text(asm_label_pool.at(branch).op),
 				) -> branch else -> 0)
 				const cc = (if branch_m != 0 -> text_slice(
@@ -682,7 +682,7 @@ pub func convert_float_selects_lines = (int input, out int) {
 					var brief1 = LentStrs(id = 0)
 					const indent_ = (if keep_some(
 						ref kept3,
-						strs.at(brief1.hold(regexes.match(regex(272, "^\\s*", ""), text2)), 0),
+						strs.at(brief1.hold(regexes.match(regex(274, "^\\s*", ""), text2)), 0),
 					) -> kept3.copy() else -> "")
 					const dst = strs.text(parsed_mem_pool.at(ints.at(
 						asm_label_pool.at(move).operands,

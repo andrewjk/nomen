@@ -63,7 +63,7 @@ pub func walk__build_common_raw_refs = (int node, int pattern, ref Dict out_) {
 // The `Box<T>` monos whose `<Box_T>_box_clone` a struct's raw bodies call.
 pub func box_clone_refs = (int node, int structs, mv out List<int>) {
 	var out_ = List<int>()
-	const list = collect_raw_refs(node, regex(179, "\\b\\w+_box_clone\\b", "g"))
+	const list = collect_raw_refs(node, regex(181, "\\b\\w+_box_clone\\b", "g"))
 	var entry = list.next(-1)
 	while entry >= 0; entry = list.next(entry) {
 		const sym = strs.text(list.key_id(entry)).copy()

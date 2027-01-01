@@ -182,7 +182,7 @@ pub func call_may_read_old_value__some = (int list, out bool) {
 
 pub func is_literal__build_common_call_init_string_fields = (int node, out bool) {
 	return (node_pool.at(node).node_type as int) == N_value && regexes.test(
-		regex(182, "^(?:[\"'\\d-]|true$|false$|null$)", ""),
+		regex(184, "^(?:[\"'\\d-]|true$|false$|null$)", ""),
 		strs.text(node_pool.at(node).value_text),
 	)
 }

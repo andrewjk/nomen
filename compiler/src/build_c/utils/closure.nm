@@ -150,7 +150,7 @@ pub func materialize_named_function_descriptor = (int func_, int status, out str
 		}
 	}
 	if has_null_flag(node_shared_pool.at(func_).return_type, status) {
-		sig_params.push(N_1436)
+		sig_params.push(N_1438)
 		forwards.push(N__ret_has)
 	}
 	const sig = strs.join_places(sig_params, ", ")

@@ -911,7 +911,7 @@ pub func library_dir_prefixes = (int library, mv out Dict) {
 /** The library's own manifest. **/
 pub func read_library_config = (int lib_dir, out int) {
 	var brief1 = LentStrs(id = 0)
-	const raw = fs_read_file(path_join(brief1.hold(strs.of_places(lib_dir, N_1309))))
+	const raw = fs_read_file(path_join(brief1.hold(strs.of_places(lib_dir, N_1311))))
 	const data = json_parse(strip_jsonc_comments(raw))
 	const exports = dicts.brief(dicts.new())
 	const given = mixed.strings(object_get(data, N_exports))

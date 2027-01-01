@@ -310,7 +310,7 @@ pub func materialize_func_value_a64 = (int func_, int status, out string) {
 		slots += 1
 	}
 	var lines = List<int>()
-	lines.push(N_1476)
+	lines.push(N_1478)
 	lines.push(strs.place("\{thunk}:"))
 	// A named function used as a FUNC VALUE is only ever called indirectly
 	// (through this thunk's descriptor), and the call site cannot know the
@@ -344,7 +344,7 @@ pub func materialize_func_value_a64 = (int func_, int status, out string) {
 	) * 16 else -> 0)
 	const frame_pad = (if normalizes_borrow_return -> dest_area + 16 else -> 0)
 	if normalizes_borrow_return {
-		lines.push(N_1580)
+		lines.push(N_1582)
 		if dest_area > 0 {
 			lines.push(strs.place("sub sp, sp, #\{dest_area}"))
 		}
@@ -380,19 +380,19 @@ pub func materialize_func_value_a64 = (int func_, int status, out string) {
 		lines.push(strs.place("bl \{target}"))
 		const skip = ".Lthunk_dup_null_\{keep(ref status_pool.edit(status).label_counter, (if status_pool.at(status).label_counter != NO_INT -> status_pool.at(status).label_counter else -> 0) + 1)}"
 		lines.push(strs.place("cbz x0, \{skip}"))
-		lines.push(N_1654)
-		lines.push(N_1655)
-		lines.push((if status_pool.at(status).audit -> N_1656 else -> N_1657))
-		lines.push(N_1658)
-		lines.push(N_1659)
+		lines.push(N_1656)
+		lines.push(N_1657)
+		lines.push((if status_pool.at(status).audit -> N_1658 else -> N_1659))
 		lines.push(N_1660)
 		lines.push(N_1661)
 		lines.push(N_1662)
+		lines.push(N_1663)
+		lines.push(N_1664)
 		lines.push(strs.place("\{skip}:"))
 		if dest_area > 0 {
 			lines.push(strs.place("add sp, sp, #\{dest_area}"))
 		}
-		lines.push(N_1579)
+		lines.push(N_1581)
 		lines.push(N_ret)
 	} else {
 		// Deliberately a bare `b` (not `bl`+`ret`): it preserves the incoming

@@ -18,7 +18,7 @@ pub var ASM_WORDS = 0
 
 pub func init_build_aarch64_asm_register_labels = () {
 	REGISTER_NAME = regex(
-		746,
+		748,
 		"^(?:[xwbhsdqv](?:[0-9]|[12][0-9]|3[01])|sp|wsp|xzr|wzr|lr|fp)$",
 		"i",
 	)
@@ -35,7 +35,7 @@ pub func init_build_aarch64_asm_register_labels = () {
 pub func rename_register_labels = (string code_, int globals = 0, out string) {
 	const globals2 = if globals == 0 -> strs.brief(strs.new()) else -> globals
 	var names_ = Dict()
-	const list = regexes.match_all(regex(747, "^([A-Za-z_][\\w$.]*):", "gm"), code_)
+	const list = regexes.match_all(regex(749, "^([A-Za-z_][\\w$.]*):", "gm"), code_)
 	const lent_list = LentInts(id = list)
 	var i = 0
 	while i < ints.length(list); i += 1 {
@@ -47,7 +47,7 @@ pub func rename_register_labels = (string code_, int globals = 0, out string) {
 	const branch_alt = strs.join_places(names_.key_list(), "|")
 	const reserved = dict_plus_all(Dict(), rename_register_labels__filter(globals2))
 	if reserved.size() > 0 {
-		const list2 = regexes.match_all(regex(747, "^([A-Za-z_][\\w$.]*):", "gm"), code_)
+		const list2 = regexes.match_all(regex(749, "^([A-Za-z_][\\w$.]*):", "gm"), code_)
 		const lent_list2 = LentInts(id = list2)
 		var i2 = 0
 		while i2 < ints.length(list2); i2 += 1 {

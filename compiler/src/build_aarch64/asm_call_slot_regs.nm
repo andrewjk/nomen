@@ -64,14 +64,14 @@ pub func init_build_aarch64_asm_call_slot_regs = () {
 		N_x20,
 		N_x19,
 	)
-	MEM_RE = regex(320, "\\[x29(?:, #(-?\\d+))?\\]", "")
-	LABEL_RE__build_aarch64_asm_call_slot_regs = regex(216, "^([\\w.$]+):$", "")
+	MEM_RE = regex(322, "\\[x29(?:, #(-?\\d+))?\\]", "")
+	LABEL_RE__build_aarch64_asm_call_slot_regs = regex(218, "^([\\w.$]+):$", "")
 	PLAIN_DEF_RE__build_aarch64_asm_call_slot_regs = regex(
-		321,
+		323,
 		"^(ldr|ldrb|ldrh|ldrsw|ldrsb|ldrsh|ldur|mov|movz|movn|add|sub|and|orr|eor|lsl|lsr|asr|mul|madd|adrp|adr|csel|cset) [xw](\\d+), (.*)$",
 		"",
 	)
-	PAIR_RE = regex(324, "^(stp|ldp) (x\\d+|xzr), (x\\d+|xzr), \\[x29, #(\\d+)\\]$", "")
+	PAIR_RE = regex(326, "^(stp|ldp) (x\\d+|xzr), (x\\d+|xzr), \\[x29, #(\\d+)\\]$", "")
 }
 
 pub func set_call_slot_locals_enabled = (bool enabled_) {
@@ -93,7 +93,7 @@ pub func mentions__build_aarch64_asm_call_slot_regs = (string text, string num, 
 // `add xK, x29, #k` whose next code line overwrites xK without reading it.
 pub func dead_frame_address = (int lines, int i, int end, out bool) {
 	const m = regexes.exec(
-		regex(322, "^(?:add|sub) x(\\d+), x29, #\\d+$", ""),
+		regex(324, "^(?:add|sub) x(\\d+), x29, #\\d+$", ""),
 		text_trim(strs.at(lines, i)),
 	)
 	const lent_m = LentStrs(id = m)
@@ -112,7 +112,7 @@ pub func dead_frame_address = (int lines, int i, int end, out bool) {
 			if d == 0 || strs.place_at(d, 2) != strs.place_at(m, 1) {
 				return false
 			}
-			if regexes.test(regex(250, "!\\s*$|\\], #", ""), strs.at(d, 3)) {
+			if regexes.test(regex(252, "!\\s*$|\\], #", ""), strs.at(d, 3)) {
 				return false
 			}
 			return !mentions__build_aarch64_asm_call_slot_regs(strs.at(d, 3), strs.at(m, 1))
@@ -146,7 +146,7 @@ pub func store_bytes = (string op, string reg, out int) {
 }
 
 pub func branch_target = (string t, out string) {
-	const m = regexes.exec(regex(323, "^(?:b|bl|b\\.\\w+|cbn?z|tbn?z)\\s+(.*)$", ""), t)
+	const m = regexes.exec(regex(325, "^(?:b|bl|b\\.\\w+|cbn?z|tbn?z)\\s+(.*)$", ""), t)
 	const lent_m = LentStrs(id = m)
 	if m == 0 {
 		return NO_STR.copy()
@@ -157,16 +157,16 @@ pub func branch_target = (string t, out string) {
 
 // Bytes a frame access covers, from its mnemonic and first register.
 pub func access_bytes = (string op, string reg, out int) {
-	if regexes.test(regex(325, "^(ldp|stp|ldnp|stnp|ldpsw)$", ""), op) {
+	if regexes.test(regex(327, "^(ldp|stp|ldnp|stnp|ldpsw)$", ""), op) {
 		return store_bytes("stp", reg)
 	}
-	if regexes.test(regex(326, "^(ldrb|ldrsb|ldurb|strb|sturb)$", ""), op) {
+	if regexes.test(regex(328, "^(ldrb|ldrsb|ldurb|strb|sturb)$", ""), op) {
 		return 1
 	}
-	if regexes.test(regex(327, "^(ldrh|ldrsh|ldurh|strh|sturh)$", ""), op) {
+	if regexes.test(regex(329, "^(ldrh|ldrsh|ldurh|strh|sturh)$", ""), op) {
 		return 2
 	}
-	if regexes.test(regex(328, "^(ldrsw|ldursw)$", ""), op) {
+	if regexes.test(regex(330, "^(ldrsw|ldursw)$", ""), op) {
 		return 4
 	}
 	return store_bytes("str", reg)
@@ -188,13 +188,13 @@ pub func local_slots = (int lines, int body, int end, bool pairs = false, out in
 				continue
 			}
 			const off = (if strs.place_at(mm, 1) == 0 -> 0 else -> text_to_number(strs.at(mm, 1)))
-			const m = regexes.exec(regex(329, "^(\\w+)\\s+([xwsdqbh]\\d+|xzr|wzr)\\b", ""), t)
+			const m = regexes.exec(regex(331, "^(\\w+)\\s+([xwsdqbh]\\d+|xzr|wzr)\\b", ""), t)
 			const lent_m = LentStrs(id = m)
 			if m == 0 {
 				return ints.new()
 			}
 			if regexes.test(
-				regex(330, "^(?:str (?:x\\d+|xzr)|ldr x\\d+), \\[x29, #\\d+\\]$", ""),
+				regex(332, "^(?:str (?:x\\d+|xzr)|ldr x\\d+), \\[x29, #\\d+\\]$", ""),
 				t,
 			) {
 				const list = plain_.get_id(off)
@@ -277,11 +277,11 @@ pub func private_frame_top = (int lines, int start, int body, int end, int addre
 			if t == "" || t.starts_with("//") {
 				continue
 			}
-			const code_ = regexes.replace(regex(331, "\\s*//.*$", ""), t, "")
+			const code_ = regexes.replace(regex(333, "\\s*//.*$", ""), t, "")
 			if code_ == LDP_FRAME__build_aarch64_asm_call_slot_regs {
 				continue
 			}
-			const address = regexes.exec(regex(332, "^add x\\d+, x29, #(\\d+)$", ""), code_)
+			const address = regexes.exec(regex(334, "^add x\\d+, x29, #(\\d+)$", ""), code_)
 			const lent_address = LentStrs(id = address)
 			if address != 0 {
 				top = number_min(top, text_to_number(strs.at(address, 1)) - 8)
@@ -291,25 +291,25 @@ pub func private_frame_top = (int lines, int start, int body, int end, int addre
 				continue
 			}
 			if regexes.test(
-				regex(333, "\\bx29\\b", ""),
-				regexes.replace(regex(334, "\\[x29(?:, #\\d+)?\\]", "g"), code_, ""),
+				regex(335, "\\bx29\\b", ""),
+				regexes.replace(regex(336, "\\[x29(?:, #\\d+)?\\]", "g"), code_, ""),
 			) {
 				return NO_INT
 			}
-			if !regexes.test(regex(335, "\\bw?sp\\b", ""), code_) {
+			if !regexes.test(regex(337, "\\bw?sp\\b", ""), code_) {
 				continue
 			}
 			var m = 0
 			switch {
 				case keep(
 					ref m,
-					strs.renew(m, regexes.exec(regex(307, "^sub sp, sp, #(\\d+)$", ""), code_)),
+					strs.renew(m, regexes.exec(regex(309, "^sub sp, sp, #(\\d+)$", ""), code_)),
 				) != 0 {
 					depth += text_to_number(strs.at(m, 1))
 				}
 				case keep(
 					ref m,
-					strs.renew(m, regexes.exec(regex(336, "^add sp, sp, #(\\d+)$", ""), code_)),
+					strs.renew(m, regexes.exec(regex(338, "^add sp, sp, #(\\d+)$", ""), code_)),
 				) != 0 {
 					depth -= text_to_number(strs.at(m, 1))
 					// The function's own frame release, before the saved registers pop.
@@ -319,13 +319,13 @@ pub func private_frame_top = (int lines, int start, int body, int end, int addre
 				}
 				case keep(
 					ref m,
-					strs.renew(m, regexes.exec(regex(337, "\\[sp, #-(\\d+)\\]!$", ""), code_)),
+					strs.renew(m, regexes.exec(regex(339, "\\[sp, #-(\\d+)\\]!$", ""), code_)),
 				) != 0 {
 					depth += text_to_number(strs.at(m, 1))
 				}
 				case keep(
 					ref m,
-					strs.renew(m, regexes.exec(regex(338, "\\[sp\\], #(\\d+)$", ""), code_)),
+					strs.renew(m, regexes.exec(regex(340, "\\[sp\\], #(\\d+)$", ""), code_)),
 				) != 0 {
 					depth -= text_to_number(strs.at(m, 1))
 					if depth < 0 {
@@ -334,13 +334,13 @@ pub func private_frame_top = (int lines, int start, int body, int end, int addre
 				}
 				case keep(
 					ref m,
-					strs.renew(m, regexes.exec(regex(339, "\\[sp(?:, #(\\d+))?\\]$", ""), code_)),
+					strs.renew(m, regexes.exec(regex(341, "\\[sp(?:, #(\\d+))?\\]$", ""), code_)),
 				) != 0 {
 					const k = (if strs.place_at(
 						m,
 						1,
 					) == 0 -> 0 else -> text_to_number(strs.at(m, 1)))
-					const access = regexes.exec(regex(340, "^(\\w+) (\\w+)", ""), code_)
+					const access = regexes.exec(regex(342, "^(\\w+) (\\w+)", ""), code_)
 					const lent_access = LentStrs(id = access)
 					if access == 0 || (k + access_bytes(
 						strs.at(access, 1),
@@ -351,7 +351,7 @@ pub func private_frame_top = (int lines, int start, int body, int end, int addre
 				}
 				case keep(
 					ref m,
-					strs.renew(m, regexes.exec(regex(341, "^add x\\d+, sp, #(\\d+)$", ""), code_)),
+					strs.renew(m, regexes.exec(regex(343, "^add x\\d+, sp, #(\\d+)$", ""), code_)),
 				) != 0 {
 					// An address into the pushed area: assume it spans to its top.
 					if text_to_number(strs.at(m, 1)) >= depth {
@@ -538,7 +538,7 @@ pub func rewrite_function = (int lines, int start, int end, out bool) {
 				body = i + 1
 				break
 			}
-			const sm = regexes.exec(regex(307, "^sub sp, sp, #(\\d+)$", ""), t)
+			const sm = regexes.exec(regex(309, "^sub sp, sp, #(\\d+)$", ""), t)
 			const lent_sm = LentStrs(id = sm)
 			if sm != 0 {
 				frame = text_to_number(strs.at(sm, 1))
@@ -546,13 +546,13 @@ pub func rewrite_function = (int lines, int start, int end, out bool) {
 			// An incoming stack argument read off sp (`ldr x20, [sp, #48]`): its
 			// offset counts the pushes so far, and the saves added here would
 			// shift it.
-			if regexes.test(regex(342, "\\[sp(?:, #\\d+)?\\]$", ""), t) {
+			if regexes.test(regex(344, "\\[sp(?:, #\\d+)?\\]$", ""), t) {
 				return false
 			}
 			if regexes.test(
 				LABEL_RE__build_aarch64_asm_call_slot_regs,
 				t,
-			) || regexes.test(regex(343, "^(b|b\\.\\w+|cbn?z|tbn?z|br|ret|bl|blr)\\b", ""), t) {
+			) || regexes.test(regex(345, "^(b|b\\.\\w+|cbn?z|tbn?z|br|ret|bl|blr)\\b", ""), t) {
 				return false
 			}
 
@@ -593,20 +593,20 @@ pub func rewrite_function = (int lines, int start, int end, out bool) {
 			if t2 == "" || t2.starts_with("//") {
 				continue
 			}
-			const list = regexes.match_all(regex(308, "\\b[xw](\\d+)\\b", "g"), t2)
+			const list = regexes.match_all(regex(310, "\\b[xw](\\d+)\\b", "g"), t2)
 			const lent_list = LentInts(id = list)
 			var i4 = 0
 			while i4 < ints.length(list); i4 += 1 {
 				const m2 = ints.at(list, i4)
 				used.add_id(strs.place("x\{strs.at(m2, 1)}"))
 			}
-			if regexes.test(regex(344, "^(br|blr)\\b", ""), t2) {
+			if regexes.test(regex(346, "^(br|blr)\\b", ""), t2) {
 				return false
 			}
 			if t2 == STP_FRAME__build_aarch64_asm_call_slot_regs && i3 != start {
 				return false
 			}
-			if regexes.test(regex(345, "^bl\\b", ""), t2) {
+			if regexes.test(regex(347, "^bl\\b", ""), t2) {
 				has_call_ = true
 			}
 			if t2 == "ret" {
@@ -616,7 +616,7 @@ pub func rewrite_function = (int lines, int start, int end, out bool) {
 				rets += 1
 			}
 			const target = branch_target(t2)
-			if has_text(target) && !regexes.test(regex(345, "^bl\\b", ""), t2) {
+			if has_text(target) && !regexes.test(regex(347, "^bl\\b", ""), t2) {
 				const at_ = labels.number_id(strs.find_place(target))
 				if at_ == NO_INT {
 					return false
@@ -628,10 +628,10 @@ pub func rewrite_function = (int lines, int start, int end, out bool) {
 				}
 			}
 			if regexes.test(
-				regex(346, "^(add|sub|mov)\\s+[xw]\\d+, x29\\b", ""),
+				regex(348, "^(add|sub|mov)\\s+[xw]\\d+, x29\\b", ""),
 				t2,
 			) && !dead_frame_address(lines, i3, end) {
-				const address = regexes.exec(regex(332, "^add x\\d+, x29, #(\\d+)$", ""), t2)
+				const address = regexes.exec(regex(334, "^add x\\d+, x29, #(\\d+)$", ""), t2)
 				const lent_address = LentStrs(id = address)
 				if address == 0 || !mutable_slots_on {
 					return false
@@ -642,9 +642,9 @@ pub func rewrite_function = (int lines, int start, int end, out bool) {
 			const lent_mm = LentStrs(id = mm)
 			if mm != 0 {
 				if regexes.test(
-					regex(347, "\\[x29[^\\]]*\\]!", ""),
+					regex(349, "\\[x29[^\\]]*\\]!", ""),
 					t2,
-				) || regexes.test(regex(348, "\\[x29\\],", ""), t2) {
+				) || regexes.test(regex(350, "\\[x29\\],", ""), t2) {
 					return false
 				}
 				const off = (if strs.place_at(
@@ -684,7 +684,7 @@ pub func rewrite_function = (int lines, int start, int end, out bool) {
 			if regexes.test(
 				LABEL_RE__build_aarch64_asm_call_slot_regs,
 				t3,
-			) || regexes.test(regex(349, "^(b|b\\.\\w+|cbn?z|tbn?z|br|ret|bl|blr|svc)\\b", ""), t3) {
+			) || regexes.test(regex(351, "^(b|b\\.\\w+|cbn?z|tbn?z|br|ret|bl|blr|svc)\\b", ""), t3) {
 				prologue_end = i6
 				break
 			}
@@ -709,7 +709,7 @@ pub func rewrite_function = (int lines, int start, int end, out bool) {
 				1,
 			) == 0 -> 0 else -> text_to_number(strs.at(mm2, 1)))
 			const m3 = regexes.exec(
-				regex(350, "^(\\w+)\\s+([xwsdqb]\\d+|xzr|wzr)(?:, ([xwsdqb]\\d+|xzr|wzr))?", ""),
+				regex(352, "^(\\w+)\\s+([xwsdqb]\\d+|xzr|wzr)(?:, ([xwsdqb]\\d+|xzr|wzr))?", ""),
 				t4,
 			)
 			const lent_m3 = LentStrs(id = m3)
@@ -754,7 +754,7 @@ pub func rewrite_function = (int lines, int start, int end, out bool) {
 			continue
 		}
 		const t5 = rewrite_function__text(lines, line_off_size_rec_pool.at(w).line)
-		const m4 = regexes.exec(regex(351, "^str (x\\d+), \\[x29, #(\\d+)\\]$", ""), t5)
+		const m4 = regexes.exec(regex(353, "^str (x\\d+), \\[x29, #(\\d+)\\]$", ""), t5)
 		const lent_m4 = LentStrs(id = m4)
 		if m4 == 0 || text_to_number(strs.at(m4, 2)) != line_off_size_rec_pool.at(w).off {
 			continue
@@ -770,12 +770,12 @@ pub func rewrite_function = (int lines, int start, int end, out bool) {
 			var i9 = start + 1
 			while i9 < line_off_size_rec_pool.at(w).line; i9 += 1 {
 				const ti = rewrite_function__text(lines, i9)
-				const d = regexes.exec(regex(352, "^(\\w+)\\s+([xw]\\d+)(?:, ([xw]\\d+))?", ""), ti)
+				const d = regexes.exec(regex(354, "^(\\w+)\\s+([xw]\\d+)(?:, ([xw]\\d+))?", ""), ti)
 				const lent_d = LentStrs(id = d)
 				if d == 0 {
 					continue
 				}
-				if regexes.test(regex(353, "^(str\\w*|stp|cmp|cmn|tst|ccmp)$", ""), strs.at(d, 1)) {
+				if regexes.test(regex(355, "^(str\\w*|stp|cmp|cmn|tst|ccmp)$", ""), strs.at(d, 1)) {
 					continue
 				}
 				if text_slice(
@@ -940,7 +940,7 @@ pub func rewrite_function = (int lines, int start, int end, out bool) {
 				)
 			} else {
 				const m5 = regexes.exec(
-					regex(354, "^(str|ldr) (x\\d+|xzr), ", ""),
+					regex(356, "^(str|ldr) (x\\d+|xzr), ", ""),
 					rewrite_function__text(lines, i16),
 				)
 				const lent_m5 = LentStrs(id = m5)
@@ -975,7 +975,7 @@ pub func rewrite_function = (int lines, int start, int end, out bool) {
 				continue
 			}
 			const m6 = regexes.exec(
-				regex(355, "^ldr (x\\d+), ", ""),
+				regex(357, "^ldr (x\\d+), ", ""),
 				rewrite_function__text(lines, l5),
 			)
 			const lent_m6 = LentStrs(id = m6)
@@ -1109,7 +1109,7 @@ pub func rewrite_function__filter_each = (int lines, int given, out bool) {
 	{
 		var i = a
 		while i < b; i += 1 {
-			if regexes.test(regex(345, "^bl\\b", ""), rewrite_function__text(lines, i)) {
+			if regexes.test(regex(347, "^bl\\b", ""), rewrite_function__text(lines, i)) {
 				return true
 			}
 

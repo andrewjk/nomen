@@ -14,16 +14,16 @@ pub var SHIFTED_CMP_RE = 0
 pub func init_build_aarch64_asm_global_copy_prop = () {
 	enabled = true
 	SHIFTED_ALU_RE = regex(
-		526,
+		528,
 		"^(\\s*)(add|adds|sub|subs|and|ands|orr|eor|bic|orn|eon) (x\\d+), ([^[/]*)$",
 		"",
 	)
 	SCALED_MEM_RE = regex(
-		527,
+		529,
 		"^(\\s*(?:ldr|str)[a-z]* [xwdsq]\\w+, )\\[(x\\d+, x\\d+, lsl #\\d)\\]$",
 		"",
 	)
-	SHIFTED_CMP_RE = regex(528, "^(\\s*)(cmp|cmn|tst) ([^[/]*)$", "")
+	SHIFTED_CMP_RE = regex(530, "^(\\s*)(cmp|cmn|tst) ([^[/]*)$", "")
 }
 
 pub func set_global_copy_prop_enabled = (bool on_) {
@@ -96,7 +96,7 @@ pub func function_ranges = (int lines, mv out List<int>) {
 			if t.starts_with(".data") || t.starts_with(".text") {
 				stops.add_id(i)
 			}
-			if regexes.test(regex(217, "^[\\w.$]+:$", ""), t) && prev.starts_with(".p2align") {
+			if regexes.test(regex(219, "^[\\w.$]+:$", ""), t) && prev.starts_with(".p2align") {
 				starts.push(i)
 			}
 			if !t.starts_with(".globl") {
@@ -143,14 +143,14 @@ pub func step__build_aarch64_asm_global_copy_prop = (
 	var kept2 = ""
 	const t = text_trim(text)
 	if !has_text(t) || t.starts_with("//") || t.starts_with(".") || regexes.test(
-		regex(217, "^[\\w.$]+:$", ""),
+		regex(219, "^[\\w.$]+:$", ""),
 		t,
 	) {
 		return text.copy()
 	}
 	const instr = parse_asm_instruction(text, line_no)
 	if instr == 0 || regexes.test(
-		regex(525, "^(bl|blr|svc)$", ""),
+		regex(527, "^(bl|blr|svc)$", ""),
 		strs.text(asm_label_pool.at(instr).op),
 	) {
 		dicts.clear(copies)
@@ -162,7 +162,7 @@ pub func step__build_aarch64_asm_global_copy_prop = (
 		var brief1 = LentStrs(id = 0)
 		const indent_ = (if keep_some(
 			ref kept,
-			strs.at(brief1.hold(regexes.match(regex(272, "^\\s*", ""), text)), 0),
+			strs.at(brief1.hold(regexes.match(regex(274, "^\\s*", ""), text)), 0),
 		) -> kept.copy() else -> "")
 		if !has_writeback_mem(instr) && !has_substitution_conflict(
 			instr,
@@ -235,9 +235,9 @@ pub func step__build_aarch64_asm_global_copy_prop = (
 	}
 	const mv_2 = mov_copy_operands(instr)
 	if mv_2 != 0 && regexes.test(
-		regex(215, "^x\\d+$", ""),
+		regex(217, "^x\\d+$", ""),
 		strs.text(dst_src_rec_pool.at(mv_2).dst),
-	) && regexes.test(regex(215, "^x\\d+$", ""), strs.text(dst_src_rec_pool.at(mv_2).src)) && (dst_src_rec_pool.at(mv_2).dst as int) != N_x30 && (dst_src_rec_pool.at(mv_2).src as int) != N_x30 {
+	) && regexes.test(regex(217, "^x\\d+$", ""), strs.text(dst_src_rec_pool.at(mv_2).src)) && (dst_src_rec_pool.at(mv_2).dst as int) != N_x30 && (dst_src_rec_pool.at(mv_2).src as int) != N_x30 {
 		const unused = dicts.set_id(
 			copies,
 			dst_src_rec_pool.at(mv_2).dst,
@@ -295,7 +295,7 @@ pub func substitute_shifted__replace = (string text, int pattern, int copies, ou
 }
 
 pub func substitute_shifted__sub = (int copies, string rest, out string) {
-	return substitute_shifted__replace(rest, regex(289, "\\bx\\d+\\b", "g"), copies)
+	return substitute_shifted__replace(rest, regex(291, "\\bx\\d+\\b", "g"), copies)
 }
 
 pub func propagate = (int lines, int start, int end, out bool) {

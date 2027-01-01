@@ -57,8 +57,8 @@ pub func init_build_aarch64_asm_save_free_regs = () {
 	RESTORE_RE = regexes.compile("^ldr (\{SAVED}), \\[sp\\], #16$", "")
 	RESTORE_PAIR_RE = regexes.compile("^ldp (\{SAVED}), (\{SAVED}), \\[sp\\], #(?:16|32)$", "")
 	PARK_RE = regexes.compile("^mov \{SAVED}, x[0-7]$", "")
-	OTHER_PROLOGUE_RE = regex(305, "^(?:str d\\d+, \\[sp, #-16\\]!|//.*)?$", "")
-	X29_OFFSET_RE = regex(306, "\\[x29, #(-?\\d+)|\\bx29, #(\\d+)", "")
+	OTHER_PROLOGUE_RE = regex(307, "^(?:str d\\d+, \\[sp, #-16\\]!|//.*)?$", "")
+	X29_OFFSET_RE = regex(308, "\\[x29, #(-?\\d+)|\\bx29, #(\\d+)", "")
 }
 
 pub func save_free_regs_enabled = (out bool) {
@@ -107,7 +107,7 @@ pub func free_saved_registers = (int lines, int start, int end, int callees = 0,
 				))
 				continue
 			}
-			const sub = regexes.exec(regex(307, "^sub sp, sp, #(\\d+)$", ""), t)
+			const sub = regexes.exec(regex(309, "^sub sp, sp, #(\\d+)$", ""), t)
 			const lent_sub = LentStrs(id = sub)
 			switch {
 				case sub != 0 {
@@ -260,7 +260,7 @@ pub func free_saved_registers = (int lines, int start, int end, int callees = 0,
 	var i6 = 0
 	while i6 < chunk.length; i6 += 1 {
 		const l = strs.text(chunk.at_or(i6, 0)).copy()
-		const list3 = regexes.match_all(regex(308, "\\b[xw](\\d+)\\b", "g"), l)
+		const list3 = regexes.match_all(regex(310, "\\b[xw](\\d+)\\b", "g"), l)
 		const lent_list3 = LentInts(id = list3)
 		var i7 = 0
 		while i7 < ints.length(list3); i7 += 1 {
@@ -607,7 +607,7 @@ pub func free_saved_registers__replace = (string text, int pattern, Dict home, o
 }
 
 pub func free_saved_registers__rename = (Dict home, string l, out string) {
-	return free_saved_registers__replace(l, regex(309, "\\b([xw])(19|2[0-8])\\b", "g"), home)
+	return free_saved_registers__replace(l, regex(311, "\\b([xw])(19|2[0-8])\\b", "g"), home)
 }
 
 // save_free_regs over lines: returns `input` itself when nothing changed.

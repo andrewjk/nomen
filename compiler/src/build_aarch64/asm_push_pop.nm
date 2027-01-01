@@ -48,13 +48,13 @@ pub const WINDOW__build_aarch64_asm_push_pop = 16
 
 pub func init_build_aarch64_asm_push_pop = () {
 	push_pop_on = true
-	PUSH_RE__build_aarch64_asm_push_pop = regex(737, "^str (x\\d+), \\[sp, #-16\\]!$", "")
-	POP_RE__build_aarch64_asm_push_pop = regex(738, "^ldr (x\\d+), \\[sp\\], #16$", "")
-	PUSH_PAIR_RE = regex(739, "^stp (x\\d+), (x\\d+), \\[sp, #-16\\]!$", "")
-	POP_PAIR_RE = regex(740, "^ldp (x\\d+), (x\\d+), \\[sp\\], #16$", "")
-	FLOAT_COPY_RE = regex(513, "^fmov (x\\d+), d(\\d+)$", "")
+	PUSH_RE__build_aarch64_asm_push_pop = regex(739, "^str (x\\d+), \\[sp, #-16\\]!$", "")
+	POP_RE__build_aarch64_asm_push_pop = regex(740, "^ldr (x\\d+), \\[sp\\], #16$", "")
+	PUSH_PAIR_RE = regex(741, "^stp (x\\d+), (x\\d+), \\[sp, #-16\\]!$", "")
+	POP_PAIR_RE = regex(742, "^ldp (x\\d+), (x\\d+), \\[sp\\], #16$", "")
+	FLOAT_COPY_RE = regex(515, "^fmov (x\\d+), d(\\d+)$", "")
 	LABEL_RE__build_aarch64_asm_push_pop = regex(50, "^(?:[A-Za-z_.$][\\w.$]*|\\d+):", "")
-	SP_RE__build_aarch64_asm_push_pop = regex(741, "\\bsp\\b|\\bwsp\\b", "")
+	SP_RE__build_aarch64_asm_push_pop = regex(743, "\\bsp\\b|\\bwsp\\b", "")
 }
 
 pub func push_pop_forward_enabled = (out bool) {
@@ -194,7 +194,7 @@ pub func forward_round__build_aarch64_asm_push_pop = (int input, out int) {
 							ref kept3,
 							strs.at(
 								brief2.hold(regexes.match(
-									regex(272, "^\\s*", ""),
+									regex(274, "^\\s*", ""),
 									strs.at(input, j).copy(),
 								)),
 								0,

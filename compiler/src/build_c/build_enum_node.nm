@@ -416,7 +416,7 @@ pub func ensure_enum_case_take_c = (int enum_node, int case_index, int status) {
 		out_.push(strs.place("\{ENUM_CTOR_RESULT}._data._\{strs.text(node_pool.at(c).name)}.\{strs.text(node_pool.at(p).name)} = \{c_function_name(strs.text(node_pool.at(p).name))};\n"))
 	}
 	out_.push(strs.place("return \{ENUM_CTOR_RESULT};\n"))
-	out_.push(N_1435)
+	out_.push(N_1437)
 	const more_365 = strs.join_places(out_, "")
 	if status_pool.at(status).enum_case_take_definitions == NO_STR {
 		status_pool.edit(status).enum_case_take_definitions = ""

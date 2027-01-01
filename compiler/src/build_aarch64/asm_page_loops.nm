@@ -33,7 +33,7 @@ pub func init_build_aarch64_asm_page_loops = () {
 	page_loops_on = true
 	LABEL_RE__build_aarch64_asm_page_loops = regex(20, "^([A-Za-z_.$][\\w.$]*):", "")
 	BRANCH_RE__build_aarch64_asm_page_loops = regex(
-		707,
+		709,
 		"^(?:b(?:\\.\\w+)?|cbn?z|tbn?z)\\b.*?([A-Za-z_.$][\\w.$]*)\\s*(?://.*)?$",
 		"",
 	)

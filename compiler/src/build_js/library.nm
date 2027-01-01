@@ -168,6 +168,9 @@ pub func list_method = (int name, string list, List<int> args, out string) {
 		case N_clear {
 			return "(\{list}.length = 0)"
 		}
+		case N_truncate {
+			return "(\{list}.length = Math.min(\{list}.length, Number(\{strs.text(args.at_or(0, 0))})))"
+		}
 		case N_insert {
 			return "\{list}.splice(Number(\{strs.text(args.at_or(0, 0))}), 0, \{strs.text(args.at_or(1, 0))})"
 		}
@@ -303,7 +306,7 @@ pub func map_method = (string name, string map, List<int> args, out string) {
 
 pub func buffer_method = (string name, string buf, int args, int options, out string) {
 	const zero_ = (if regexes.test(
-		regex(1039, "_(int|u32|u8)$", ""),
+		regex(1041, "_(int|u32|u8)$", ""),
 		name,
 	) -> "0n" else -> (if name.ends_with("_float") -> "0" else -> strs.text(buffer_options_pool.at(options).zero).copy()))
 	match name {

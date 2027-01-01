@@ -20,7 +20,7 @@ pub func init_build_common_apple_tags = () {
 		)),
 	)
 	APPLE_TAG_FAMILIES = regex(
-		209,
+		211,
 		"^(?:(?:AE|AFP|AIFF|ALMX|ATS|AU|AX|BT|CA|CF|CG|CI|CK|CL|CM|CS|CT|CV|DCS|FM|FS|HFS|IC|IO|IOSurface|KC|LS|MD|MIDI|MP|MTL|NS|PEF|PM|QL|ROTA|SCS|SFNT|SK|SSL|ST|STX|TEC|UC|UI|UN|UT|WS)[A-Z]\\w*[a-z0-9]|(?:BigEndian|Bsln|Component|Fndr|Just|Kern|Kerx|Lcar|Mort|Morx|Opaque|Opbd|Sec)[A-Z])",
 		"",
 	)

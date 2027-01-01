@@ -33,9 +33,9 @@ pub func ensure_box_clone = (int box_mono, int status, out string) {
 	status_pool.edit(status).headers += text_25
 	var out_ = List<int>()
 	out_.push(strs.place("struct \{strs.text(node_pool.at(box_mono).name)} *\{fn}(struct \{strs.text(node_pool.at(box_mono).name)} *src)\n{\n"))
-	out_.push(N_1490)
+	out_.push(N_1492)
 	out_.push(strs.place("struct \{strs.text(node_pool.at(box_mono).name)} *_dst = (struct \{strs.text(node_pool.at(box_mono).name)} *)malloc(sizeof(struct \{strs.text(node_pool.at(box_mono).name)}));\n"))
-	out_.push(N_1491)
+	out_.push(N_1493)
 	const pointee_type = box_pointee_type(box_mono)
 	if pointee_type != 0 {
 		var brief1 = LentDict(id = 0)
@@ -47,8 +47,8 @@ pub func ensure_box_clone = (int box_mono, int status, out string) {
 			ref out_,
 		)
 	}
-	out_.push(N_1492)
-	out_.push(N_1435)
+	out_.push(N_1494)
+	out_.push(N_1437)
 	const more_37 = strs.join_places(out_, "")
 	if status_pool.at(status).box_clone_definitions == NO_STR {
 		status_pool.edit(status).box_clone_definitions = ""

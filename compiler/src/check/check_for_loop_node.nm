@@ -1023,7 +1023,7 @@ pub func check_for_loop_node = (int for_loop, int status) {
 		if !for_loop_node_pool.at(for_loop).item_is_ref && is_call_result(for_loop_node_pool.at(for_loop).list) && (list_element_type(
 			list_type2,
 			for_status,
-		) != 0 || (type_is_array(list_type2) == TRI_TRUE && type_pool.at(list_type2).elem == 0)) {
+		) != 0 || type_is_array(list_type2) == TRI_TRUE) {
 			const int list = for_loop_node_pool.at(for_loop).list
 			const dropped_errors = ints.take_list(ints.splice(
 				status_pool.at(for_status).errors,

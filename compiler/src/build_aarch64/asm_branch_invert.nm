@@ -73,15 +73,15 @@ pub func init_build_aarch64_asm_branch_invert = () {
 		N_vc,
 		N_vs,
 	)
-	COND_B_RE__build_aarch64_asm_branch_invert = regex(292, "^b\\.(\\w+) (\\S+)$", "")
-	CB_RE__build_aarch64_asm_branch_invert = regex(293, "^(cbz|cbnz) ([wx]\\d+), (\\S+)$", "")
+	COND_B_RE__build_aarch64_asm_branch_invert = regex(294, "^b\\.(\\w+) (\\S+)$", "")
+	CB_RE__build_aarch64_asm_branch_invert = regex(295, "^(cbz|cbnz) ([wx]\\d+), (\\S+)$", "")
 	TB_RE__build_aarch64_asm_branch_invert = regex(
-		294,
+		296,
 		"^(tbz|tbnz) ([wx]\\d+, #\\d+), (\\S+)$",
 		"",
 	)
-	B_RE__build_aarch64_asm_branch_invert = regex(262, "^b (\\S+)$", "")
-	LABEL_RE__build_aarch64_asm_branch_invert = regex(260, "^([A-Za-z_.$][\\w.$]*):$", "")
+	B_RE__build_aarch64_asm_branch_invert = regex(264, "^b (\\S+)$", "")
+	LABEL_RE__build_aarch64_asm_branch_invert = regex(262, "^([A-Za-z_.$][\\w.$]*):$", "")
 }
 
 pub func branch_invert_enabled = (out bool) {

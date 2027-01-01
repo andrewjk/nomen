@@ -27,7 +27,7 @@ pub func set_pointer_walk_enabled = (bool enabled_) {
 
 pub func is_x_reg = (string name, out bool) {
 	return regexes.test(
-		regex(215, "^x\\d+$", ""),
+		regex(217, "^x\\d+$", ""),
 		name,
 	) && !dicts.has_id(FORBIDDEN_REGS, strs.find_place(name))
 }
@@ -254,7 +254,7 @@ pub func find_walk_one__some = (int list, out bool) {
 	while i < ints.length(list); i += 1 {
 		const o = ints.at(list, i)
 		if (parsed_mem_pool.at(o).kind as int) == N_reg && regexes.test(
-			regex(719, "^[qv]\\d+", ""),
+			regex(721, "^[qv]\\d+", ""),
 			strs.text(parsed_mem_pool.at(o).name),
 		) {
 			return true
@@ -335,7 +335,7 @@ pub func apply_walk = (int lines, int c, out int) {
 		ref kept,
 		strs.at(
 			brief2.hold(regexes.match(
-				regex(272, "^\\s*", ""),
+				regex(274, "^\\s*", ""),
 				strs.at(lines, walk_candidate_pool.at(c).header).copy(),
 			)),
 			0,

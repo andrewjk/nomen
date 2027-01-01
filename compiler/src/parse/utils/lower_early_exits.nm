@@ -421,7 +421,7 @@ pub func hoist_nested_exits = (int statements, int i, int status, out int) {
 
 pub func hoist_nested_exits__header = (int n) {
 	if is_early_exit_op(n) {
-		operation_node_pool.edit(n).early_exit_refusal = N_1220 as int32
+		operation_node_pool.edit(n).early_exit_refusal = N_1222 as int32
 	}
 	if (node_pool.at(n).node_type as int) == N_branch || (node_pool.at(n).node_type as int) == N_func {
 		return
@@ -455,7 +455,7 @@ pub func find_hoistable_exit = (int stmt_, out int) {
 	var earlier_call = false
 	find_hoistable_exit__scan(ref earlier_call, op, ancestors, stmt_, stmt_)
 	if earlier_call {
-		operation_node_pool.edit(op).early_exit_refusal = N_1221 as int32
+		operation_node_pool.edit(op).early_exit_refusal = N_1223 as int32
 		return 0
 	}
 	return make_op_parent_rec_op_parent(op = op, parent = parent)
@@ -511,7 +511,7 @@ pub func find_hoistable_exit__walk = (
 	if is_early_exit_op(node) {
 		const lazy = find_hoistable_exit__find(path, path, node)
 		if parent == 0 || lazy != 0 {
-			operation_node_pool.edit(node).early_exit_refusal = ((if parent == 0 -> N_1222 else -> N_1223)) as int32
+			operation_node_pool.edit(node).early_exit_refusal = ((if parent == 0 -> N_1224 else -> N_1225)) as int32
 			refused = true
 			return
 		}

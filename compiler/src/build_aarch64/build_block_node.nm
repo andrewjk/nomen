@@ -389,7 +389,7 @@ pub func build_block_node__build_aarch64_build_block_node__is_literal_init = (in
 	}
 	const text = (if node_pool.at(value).value_text != 0 -> strs.text(node_pool.at(value).value_text).copy() else -> "")
 	return text.starts_with("\"") || regexes.test(
-		regex(189, "^(\\+|-)?\\d+(\\.\\d+)?$", ""),
+		regex(191, "^(\\+|-)?\\d+(\\.\\d+)?$", ""),
 		text,
 	) || text == "true" || text == "false" || text == "null"
 }

@@ -25,11 +25,11 @@ pub const A64_RUNTIME = "\n.text\n.p2align 2\n_nomen_panic_caller:\nstp x29, x30
 
 pub func init_build_common_library_call_places = () {
 	C_DEFINITION = regex(
-		196,
+		198,
 		"^(?!(?:if|else|while|for|switch|return|do)\\b)[A-Za-z_][^;=]*?\\b(\\w+)\\(",
 		"",
 	)
-	C_LINE = regex(197, "^#line (\\d+) \"(.*)\"$", "")
+	C_LINE = regex(199, "^#line (\\d+) \"(.*)\"$", "")
 }
 
 pub func add_c_call_places = (string code_, string headers, int root, out int) {
@@ -48,7 +48,7 @@ pub func add_c_call_places = (string code_, string headers, int root, out int) {
 				case directive != 0 {
 					place_ = make_file_line_rec_file_line(
 						file = strs.place(regexes.replace(
-							regex(198, "\\\\(.)", "g"),
+							regex(200, "\\\\(.)", "g"),
 							strs.at(directive, 2),
 							"$1",
 						)),
@@ -71,7 +71,7 @@ pub func add_c_call_places = (string code_, string headers, int root, out int) {
 		}
 	}
 	const calls_ = regex(
-		199,
+		201,
 		"\"(?:\\\\.|[^\"\\\\])*\"|'(?:\\\\.|[^'\\\\])*'|\\b([A-Za-z_]\\w*)\\(",
 		"g",
 	)
@@ -207,11 +207,11 @@ pub func add_a64_call_places = (string code_, int state, int root, out string) {
 		out_.push(line_place)
 		const text = text_trim(line)
 		switch {
-			case regexes.test(regex(200, "^\\.(?:p2align|globl)\\b", ""), text) {
+			case regexes.test(regex(202, "^\\.(?:p2align|globl)\\b", ""), text) {
 				between_functions = true
 			}
 			case regexes.test(
-				regex(201, "^(?!L)[A-Za-z_][\\w.$]*:", ""),
+				regex(203, "^(?!L)[A-Za-z_][\\w.$]*:", ""),
 				text,
 			) && between_functions {
 				place_ = NO_STR.copy()
@@ -220,7 +220,7 @@ pub func add_a64_call_places = (string code_, int state, int root, out string) {
 				between_functions = false
 			}
 		}
-		const loc = regexes.exec(regex(202, "^\\.loc (\\d+) (\\d+)\\b", ""), text)
+		const loc = regexes.exec(regex(204, "^\\.loc (\\d+) (\\d+)\\b", ""), text)
 		const lent_loc = LentStrs(id = loc)
 		if loc != 0 {
 			const file_place = file_names.get_id(text_to_number(strs.at(loc, 1)))
@@ -230,7 +230,7 @@ pub func add_a64_call_places = (string code_, int state, int root, out string) {
 				place_ = place_text(file, text_to_number(strs.at(loc, 2)))
 			}
 		}
-		if !has_text(place_) || !regexes.test(regex(203, "^blr? ", ""), text) {
+		if !has_text(place_) || !regexes.test(regex(205, "^blr? ", ""), text) {
 			continue
 		}
 		if !dicts.has_id(texts, strs.find_place(place_)) {
@@ -254,23 +254,23 @@ pub func add_a64_call_places = (string code_, int state, int root, out string) {
 										list_with(
 											list_with(
 												list_with(out_.copy(), strs.place(A64_RUNTIME)),
-												N_1470,
+												N_1472,
 											),
-											N_1471,
+											N_1473,
 										),
-										N_1472,
+										N_1474,
 									),
-									N_1473,
+									N_1475,
 								),
 								table,
 							),
-							N_1474,
+							N_1476,
 						),
 						strings,
 					),
-					N_1475,
+					N_1477,
 				),
-				N_1476,
+				N_1478,
 			),
 			1,
 		),
@@ -297,7 +297,7 @@ pub func add_a64_call_places__map_2 = (List<int> list, mv out List<int>) {
 		const parts_ = list.at_or(i, 0)
 		const text = strs.text(tuple_sn_pool.at(parts_).f0).copy()
 		const id = tuple_sn_pool.at(parts_).f1
-		made.push(strs.place("Lnomen_place_\{id}:\n.asciz \"  at \{regexes.replace(regex(195, "[\"\\\\]", "g"), text, "\\$&")}\\n\""))
+		made.push(strs.place("Lnomen_place_\{id}:\n.asciz \"  at \{regexes.replace(regex(197, "[\"\\\\]", "g"), text, "\\$&")}\\n\""))
 	}
 	return mv made
 }

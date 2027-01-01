@@ -478,9 +478,9 @@ pub func emit_pnode = (int p, string dest, int temps, int status) {
 				var lstr = lop.copy()
 				var rstr = rop.copy()
 				var dup_left = false
-				if has_text(lop) && regexes.test(regex(944, "\\[\\d+\\]$", ""), lop) {
+				if has_text(lop) && regexes.test(regex(946, "\\[\\d+\\]$", ""), lop) {
 					switch {
-						case has_text(rop) && !regexes.test(regex(944, "\\[\\d+\\]$", ""), rop) {
+						case has_text(rop) && !regexes.test(regex(946, "\\[\\d+\\]$", ""), rop) {
 							if (kab_rec_pool.at(p).op as int) != N_841 {
 								const parts_ = new_tuple_ss(strs.place(rstr), strs.place(lstr))
 								lstr = strs.text(tuple_ss_pool.at(parts_).f0).copy()

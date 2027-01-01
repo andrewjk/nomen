@@ -233,7 +233,7 @@ pub func window_clean = (int status, int from, string reg, out bool) {
 		if line.starts_with(".") || line.ends_with(":") {
 			return false
 		}
-		if regexes.test(regex(983, "^(b|bl|blr|br|cbz|cbnz|tbz|tbnz|ret)\\b", ""), line) {
+		if regexes.test(regex(985, "^(b|bl|blr|br|cbz|cbnz|tbz|tbnz|ret)\\b", ""), line) {
 			return false
 		}
 		const no_mem = regexes.replace(regex(68, "\\[[^\\]]*\\]", "g"), line, "")
@@ -491,7 +491,7 @@ pub func forwarded_param_tree = (int param, int status, out int) {
 	}
 	const int name_place = node_pool.at(param).value_text
 	const name = strs.text(name_place).copy()
-	if name_place == 0 || !regexes.test(regex(948, "^_param_\\d+$", ""), name) {
+	if name_place == 0 || !regexes.test(regex(950, "^_param_\\d+$", ""), name) {
 		return 0
 	}
 	return (if keep(
@@ -651,7 +651,7 @@ pub func hoistable_hoisted_param = (int alloc, int statement, out int) {
 	}
 	const decl = alloc
 	if node_pool.at(decl).name == 0 || !regexes.test(
-		regex(948, "^_param_\\d+$", ""),
+		regex(950, "^_param_\\d+$", ""),
 		strs.text(node_pool.at(decl).name),
 	) {
 		return 0

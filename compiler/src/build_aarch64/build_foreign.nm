@@ -11,19 +11,19 @@ pub var NARROW_RETURN_EXTEND = 0
 pub func init_build_aarch64_build_foreign = () {
 	NARROW_RETURN_EXTEND = dicts.of_pairs(
 		N_int32,
-		N_1637,
-		N_int16,
-		N_1638,
-		N_int8,
 		N_1639,
-		N_uint32,
+		N_int16,
 		N_1640,
-		N_uint16,
+		N_int8,
 		N_1641,
+		N_uint32,
+		N_1642,
+		N_uint16,
+		N_1643,
 		N_uint8,
-		N_1642,
+		N_1644,
 		N_bool,
-		N_1642,
+		N_1644,
 	)
 }
 

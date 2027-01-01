@@ -18,18 +18,18 @@ pub var PLAIN_DEF_RE = 0
 
 pub func init_build_aarch64_asm_addr_fold = () {
 	addr_fold_on = true
-	ADD_IMM_RE = regex(238, "^(\\s*)add (x\\d+), (x\\d+), #(\\d+)\\s*$", "")
-	MOV_REG_RE__build_aarch64_asm_addr_fold = regex(239, "^(\\s*)mov (x\\d+), (x\\d+)\\s*$", "")
-	LSL_RE = regex(240, "^\\s*lsl (x\\d+), (x\\d+), #(\\d+)\\s*$", "")
-	ADD_REG_RE = regex(241, "^\\s*add (x\\d+), (x\\d+), (x\\d+)\\s*$", "")
+	ADD_IMM_RE = regex(240, "^(\\s*)add (x\\d+), (x\\d+), #(\\d+)\\s*$", "")
+	MOV_REG_RE__build_aarch64_asm_addr_fold = regex(241, "^(\\s*)mov (x\\d+), (x\\d+)\\s*$", "")
+	LSL_RE = regex(242, "^\\s*lsl (x\\d+), (x\\d+), #(\\d+)\\s*$", "")
+	ADD_REG_RE = regex(243, "^\\s*add (x\\d+), (x\\d+), (x\\d+)\\s*$", "")
 	ACCESS_RE = regex(
-		242,
+		244,
 		"^(\\s*)(ldr|ldrb|ldrh|ldrsw|ldrsb|ldrsh|str|strb|strh) ([xwds]\\d+), \\[(x\\d+)(?:, #(-?\\d+))?\\]\\s*$",
 		"",
 	)
 	LABEL_RE__build_aarch64_asm_addr_fold = regex(50, "^(?:[A-Za-z_.$][\\w.$]*|\\d+):", "")
 	PLAIN_DEF_RE = regex(
-		249,
+		251,
 		"^\\s*(ldr|ldrb|ldrh|ldrsw|ldrsb|ldrsh|ldur|mov|movz|movn|add|sub|and|orr|eor|lsl|lsr|asr|mul|madd|adrp|adr|csel|cset) ([xw])(\\d+), (.*)$",
 		"",
 	)
@@ -54,7 +54,7 @@ pub func access_bytes__build_aarch64_asm_addr_fold = (int op, string reg, out in
 	if op == N_ldrsw {
 		return 4
 	}
-	if regexes.test(regex(243, "^[xd]", ""), reg) {
+	if regexes.test(regex(245, "^[xd]", ""), reg) {
 		return 8
 	}
 	return 4
@@ -80,26 +80,26 @@ pub func mentions__build_aarch64_asm_addr_fold = (string line, string reg, out b
 //  the destination position or any write-back/pair/call/flow.
 pub func may_write__build_aarch64_asm_addr_fold = (string line, string reg, out bool) {
 	const t = text_trim(line)
-	if regexes.test(regex(244, "^(bl|blr|svc)\\b", ""), t) {
+	if regexes.test(regex(246, "^(bl|blr|svc)\\b", ""), t) {
 		return true
 	}
-	const m = regexes.exec(regex(245, "^\\w[\\w.]*\\s+([xw]\\d+)", ""), t)
+	const m = regexes.exec(regex(247, "^\\w[\\w.]*\\s+([xw]\\d+)", ""), t)
 	const lent_m = LentStrs(id = m)
 	if m != 0 && text_slice(
 		strs.at(m, 1),
 		1,
-	) == text_slice(reg, 1) && !regexes.test(regex(246, "^(str|strb|strh|stur|stp|cmp|cmn|tst|ccmp|ccmn)\\b", ""), t) {
+	) == text_slice(reg, 1) && !regexes.test(regex(248, "^(str|strb|strh|stur|stp|cmp|cmn|tst|ccmp|ccmn)\\b", ""), t) {
 		return true
 	}
 	var brief1 = LentStrs(id = 0)
 	if regexes.test(
-		regex(247, "^ldp\\b", ""),
+		regex(249, "^ldp\\b", ""),
 		t,
 	) && mentions__build_aarch64_asm_addr_fold(strs.at(brief1.hold(text_split(t, "[")), 0), reg) {
 		return true
 	}
 	if regexes.test(
-		regex(248, "!$|\\], #", ""),
+		regex(250, "!$|\\], #", ""),
 		t,
 	) && mentions__build_aarch64_asm_addr_fold(t, reg) {
 		return true
@@ -115,7 +115,7 @@ pub func overwrites_unread = (string line, string reg, out bool) {
 		return false
 	}
 	const rest = strs.at(m, 4).copy()
-	if regexes.test(regex(250, "!\\s*$|\\], #", ""), rest) {
+	if regexes.test(regex(252, "!\\s*$|\\], #", ""), rest) {
 		return false
 	}
 	return !mentions__build_aarch64_asm_addr_fold(rest, reg)
@@ -142,8 +142,8 @@ pub func render_access = (
 		return (if k == 0 -> "\{indent_}\{op} \{reg}, [\{base}]" else -> "\{indent_}\{op} \{reg}, [\{base}, #\{k}]")
 	}
 	const u = regexes.replace(
-		regex(252, "^str", ""),
-		regexes.replace(regex(251, "^ldr", ""), op, "ldur"),
+		regex(254, "^str", ""),
+		regexes.replace(regex(253, "^ldr", ""), op, "ldur"),
 		"stur",
 	)
 	return "\{indent_}\{u} \{reg}, [\{base}, #\{k}]"
@@ -313,7 +313,7 @@ pub func fold_address_arithmetic_lines = (int input, out int) {
 				if regexes.test(
 					LABEL_RE__build_aarch64_asm_addr_fold,
 					s,
-				) || s.starts_with(".") || regexes.test(regex(253, "^(b|br|ret|cbz|cbnz|tbz|tbnz)\\b|^b\\.", ""), s) {
+				) || s.starts_with(".") || regexes.test(regex(255, "^(b|br|ret|cbz|cbnz|tbz|tbnz)\\b|^b\\.", ""), s) {
 					break
 				}
 				const am2 = regexes.exec(ACCESS_RE, strs.at(lines, k2).copy())

@@ -18,20 +18,20 @@ pub var ns_tmp_counter = NO_INT
 pub func init_build_c_build_operation_node = () {
 	PROMOTED_SIZED = dicts.of_pairs(
 		N_int8,
-		N_1462,
+		N_1464,
 		N_uint8,
-		N_1463,
+		N_1465,
 		N_int16,
 		N_short,
 		N_uint16,
-		N_1464,
+		N_1466,
 	)
-	LITERAL_WIDENED = dicts.of_pairs(N_int32, N_int, N_uint32, N_1465)
+	LITERAL_WIDENED = dicts.of_pairs(N_int32, N_int, N_uint32, N_1467)
 	WRAP_SAFE_SIGNED = dicts.of_pairs(
 		N_int,
-		new_tuple_ss(N_1481, N_1725),
+		new_tuple_ss(N_1483, N_1727),
 		N_int64,
-		new_tuple_ss(N_1481, N_1725),
+		new_tuple_ss(N_1483, N_1727),
 	)
 	SIGNED_DIV_WIDTH = dicts.of_pairs(N_int32, N_32, N_int, N_64, N_int64, N_64)
 	ns_tmp_counter = 0

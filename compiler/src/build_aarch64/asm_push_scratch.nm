@@ -54,17 +54,17 @@ pub func init_build_aarch64_asm_push_scratch = () {
 		N_x4,
 	)
 	PUSH_RE__build_aarch64_asm_push_scratch = regex(
-		742,
+		744,
 		"^(?:str (x\\d+)|stp (x\\d+), (x\\d+)), \\[sp, #-16\\]!$",
 		"",
 	)
 	POP_RE__build_aarch64_asm_push_scratch = regex(
-		743,
+		745,
 		"^(?:ldr (x\\d+)|ldp (x\\d+), (x\\d+)), \\[sp\\], #16$",
 		"",
 	)
 	LABEL_RE__build_aarch64_asm_push_scratch = regex(50, "^(?:[A-Za-z_.$][\\w.$]*|\\d+):", "")
-	SP_RE__build_aarch64_asm_push_scratch = regex(744, "\\b(?:sp|wsp|svc)\\b", "")
+	SP_RE__build_aarch64_asm_push_scratch = regex(746, "\\b(?:sp|wsp|svc)\\b", "")
 }
 
 pub func push_scratch_enabled = (out bool) {
@@ -149,13 +149,13 @@ pub func find_region = (int lines, int push_, int end, out int) {
 				const d = strs.at(list, i2).copy()
 				const x = "x\{text_slice(d, 1)}"
 				if regexes.test(
-					regex(223, "^[xw]\\d+$", ""),
+					regex(225, "^[xw]\\d+$", ""),
 					d,
 				) && strs.includes_place(pushed, strs.find_place(x)) {
 					const unused2 = dicts.add_id(changed, strs.place(x))
 				}
 			}
-			const list2 = regexes.match_all(regex(308, "\\b[xw](\\d+)\\b", "g"), t)
+			const list2 = regexes.match_all(regex(310, "\\b[xw](\\d+)\\b", "g"), t)
 			const lent_list2 = LentInts(id = list2)
 			var i3 = 0
 			while i3 < ints.length(list2); i3 += 1 {
@@ -357,7 +357,7 @@ pub func rewrite_region__build_aarch64_asm_push_scratch = (
 				i,
 				rewrite_region__build_aarch64_asm_push_scratch__replace(
 					strs.at(lines, i).copy(),
-					regex(745, "\\b([xw])(\\d+)\\b", "g"),
+					regex(747, "\\b([xw])(\\d+)\\b", "g"),
 					renames,
 				),
 			)

@@ -10,21 +10,21 @@ pub var FOREIGN_VALUES = 0
 pub func init_check_value_node = () {
 	FOREIGN_VALUES = dicts.of_pairs(
 		N_nil,
-		N_1230,
+		N_1232,
 		N_None,
-		N_1230,
+		N_1232,
 		N_NULL,
-		N_1230,
+		N_1232,
 		N_nullptr,
-		N_1230,
+		N_1232,
 		N_undefined,
-		N_1230,
+		N_1232,
 		N_True,
-		N_1236,
-		N_False,
 		N_1238,
-		N_this,
+		N_False,
 		N_1240,
+		N_this,
+		N_1242,
 	)
 }
 

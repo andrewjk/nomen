@@ -37,7 +37,7 @@ pub func init_cli_args = () {
 		N_lib,
 		N_l,
 		N_lib,
-		N_1838,
+		N_1840,
 		N_audit_runtime,
 		N_jobs,
 		N_jobs,
@@ -61,7 +61,7 @@ pub func init_cli_args = () {
 		N_debug,
 		N_g,
 		N_debug,
-		N_1846,
+		N_1848,
 		N_fast_math,
 		N_stdio,
 		N_stdio,
@@ -96,11 +96,11 @@ pub func parse_args = (int argv = 0, out int) {
 			// A bare `--` ends nomen's own option parsing; everything that follows
 			// is captured verbatim as the compiled program's argv (forwarded by
 			// `nomen run`). This matches the conventional `--` passthrough.
-			if arg_place == N_2984 {
+			if arg_place == N_2987 {
 				args_pool.edit(args).program_args = strs.slice(argv2, i + 1) as int32
 				break
 			}
-			if arg_place == N_2983 || arg_place == N_2982 {
+			if arg_place == N_2986 || arg_place == N_2985 {
 				print_help()
 				process_exit(0)
 			}
@@ -136,7 +136,7 @@ pub func parse_args = (int argv = 0, out int) {
 							return 0
 						}
 						if inline_ != NO_STR && !regexes.test(
-							regex(1061, "^(true|false|summary|time|alloc|.+\\.(json|folded))$", ""),
+							regex(1063, "^(true|false|summary|time|alloc|.+\\.(json|folded))$", ""),
 							inline_,
 						) {
 							fail("Unknown trace report: \{inline_} (expected summary, time, alloc, <name>.json or <name>.folded)")
@@ -182,7 +182,7 @@ pub func parse_args = (int argv = 0, out int) {
 			}
 			// Short option(s): -i value, -ivalue, -i=value, or combined -wv
 			if arg.starts_with("-") && arg.length > 1 && !regexes.test(
-				regex(1062, "^-\\d", ""),
+				regex(1064, "^-\\d", ""),
 				arg,
 			) {
 				const chars = text_slice(arg, 1)
@@ -258,8 +258,6 @@ pub func parse_args__next_value = (int argv, int i, string spelling, out string)
 pub func print_help = () {
 	print_line(strs.join_places(
 		list_of(
-			N_1851,
-			N_1852,
 			N_1853,
 			N_1854,
 			N_1855,
@@ -272,9 +270,9 @@ pub func print_help = () {
 			N_1862,
 			N_1863,
 			N_1864,
-			1,
 			N_1865,
 			N_1866,
+			1,
 			N_1867,
 			N_1868,
 			N_1869,
@@ -296,6 +294,8 @@ pub func print_help = () {
 			N_1885,
 			N_1886,
 			N_1887,
+			N_1888,
+			N_1889,
 		),
 		"\n",
 	))

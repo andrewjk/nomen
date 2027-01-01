@@ -78,7 +78,7 @@ pub func init_build_aarch64_asm_fp_pairs = () {
 			" ",
 		)),
 	)
-	FP_RE__build_aarch64_asm_fp_pairs = regex(520, "\\b[vqdshb]\\d+\\b", "")
+	FP_RE__build_aarch64_asm_fp_pairs = regex(522, "\\b[vqdshb]\\d+\\b", "")
 	CALLER_SAVED__build_aarch64_asm_fp_pairs = ints.list(
 		16,
 		17,
@@ -177,7 +177,7 @@ pub func read_body = (int m, int start, int end, out int) {
 				strs.push_place(body3_pool.at(body).general, strs.place(t))
 				continue
 			}
-			const copy_ = regexes.exec(regex(492, "^fmov d(\\d+), d(\\d+)$", ""), t)
+			const copy_ = regexes.exec(regex(494, "^fmov d(\\d+), d(\\d+)$", ""), t)
 			const lent_copy_ = LentStrs(id = copy_)
 			if copy_ != 0 {
 				const unused3 = dicts.set_id(
@@ -187,7 +187,7 @@ pub func read_body = (int m, int start, int end, out int) {
 				)
 				continue
 			}
-			const parts_2 = regexes.exec(regex(521, "^(\\w+) d(\\d+), (.+)$", ""), t)
+			const parts_2 = regexes.exec(regex(523, "^(\\w+) d(\\d+), (.+)$", ""), t)
 			const lent_parts_2 = LentStrs(id = parts_2)
 			if parts_2 == 0 {
 				return 0
@@ -197,7 +197,7 @@ pub func read_body = (int m, int start, int end, out int) {
 			const dest = strs.place_at(parts_2, 2)
 			const rest = strs.at(parts_2, 3).copy()
 			if (if op_place == N_fmov -> !regexes.test(
-				regex(522, "^#[-\\d.e+]+$", ""),
+				regex(524, "^#[-\\d.e+]+$", ""),
 				rest,
 			) else -> !dicts.has_id(SCALAR__build_aarch64_asm_fp_pairs, op_place)) {
 				return 0
@@ -310,7 +310,7 @@ pub func read_body__map = (List<int> list, mv out List<int>) {
 	var i = 0
 	while i < list.length; i += 1 {
 		const a = strs.text(list.at_or(i, 0)).copy()
-		made.push(regexes.exec(regex(486, "^d(\\d+)$", ""), a))
+		made.push(regexes.exec(regex(488, "^d(\\d+)$", ""), a))
 	}
 	return mv made
 }
@@ -1445,7 +1445,7 @@ pub func assign = (int body, int plan, int live, out int) {
 				list_insert(ref names_, 0, r3)
 			}
 			var n = 0
-			strs.push(lines, assign__replace(text, regex(523, "\\$", "g"), names_, ref n))
+			strs.push(lines, assign__replace(text, regex(525, "\\$", "g"), names_, ref n))
 
 		}
 	}
@@ -1876,7 +1876,7 @@ pub func rewrite_chunk__build_aarch64_asm_fp_pairs = (string chunk, out string) 
 		while end > start && (strs.place_at(
 			chunk_model_pool.at(m).kind,
 			end,
-		) != N_instr || !regexes.test(regex(516, "\\bd\\d+\\b", ""), code__build_aarch64_asm_fp_values(strs.at(chunk_model_pool.at(m).lines, end)))) {
+		) != N_instr || !regexes.test(regex(518, "\\bd\\d+\\b", ""), code__build_aarch64_asm_fp_values(strs.at(chunk_model_pool.at(m).lines, end)))) {
 			end -= 1
 		}
 		var size = 0
@@ -1998,7 +1998,7 @@ pub func fp_pairs_lines__some = (int list, out bool) {
 	var i = 0
 	while i < strs.length(list); i += 1 {
 		const l = strs.at(list, i).copy()
-		if regexes.test(regex(524, "^\\s*fadd d", ""), l) {
+		if regexes.test(regex(526, "^\\s*fadd d", ""), l) {
 			return true
 		}
 	}

@@ -14,7 +14,7 @@ pub var MARKER_RE__build_js_source_map = 0
 pub const BASE64 = "ABCDEFGHIJKLMNOPQRSTUVWXYZabcdefghijklmnopqrstuvwxyz0123456789+/"
 
 pub func init_build_js_source_map = () {
-	MARKER_RE__build_js_source_map = regex(1046, "/\\*@nm:(\\d+)\\*/", "g")
+	MARKER_RE__build_js_source_map = regex(1048, "/\\*@nm:(\\d+)\\*/", "g")
 }
 
 pub func source_map_marker = (int offset, out string) {

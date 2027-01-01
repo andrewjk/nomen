@@ -55,6 +55,17 @@ pub func build_root_node__build_js_build_root_node = (int root, int status) {
 		}
 		stmt(statement, status)
 	}
+	const int list2 = status_pool.at(status).local_structs
+	var entry = dicts.next(list2, -1)
+	while entry >= 0; entry = dicts.next(list2, entry) {
+		const text = strs.text(dicts.value(list2, entry)).copy()
+		const list3 = strs.take_places(text_split(text, "\n"))
+		var i2 = 0
+		while i2 < list3.length; i2 += 1 {
+			const line = strs.text(list3.at_or(i2, 0)).copy()
+			emit(status, line)
+		}
+	}
 	const args = (if main_ != 0 && ints.length(node_shared_pool.at(main_).params) > 0 -> "(__init())" else -> "()")
 	emit(status, "main\{args};")
 }

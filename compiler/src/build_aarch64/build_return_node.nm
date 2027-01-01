@@ -1044,7 +1044,7 @@ pub func build_function_return__build_aarch64_build_return_node = (
 				const int raw_value_place = node_pool.at((node_pool.at(node).value as int)).value_text
 				const raw_value = strs.text(raw_value_place).copy()
 				const is_str_lit = raw_value.length >= 2 && raw_value.starts_with("\"") && raw_value.ends_with("\"")
-				const is_numeric_ = regexes.test(regex(214, "^(\\+|-)?\\d+$", ""), raw_value)
+				const is_numeric_ = regexes.test(regex(216, "^(\\+|-)?\\d+$", ""), raw_value)
 				// A bare VARIABLE whose current value is not a heap allocation
 				// owned by this frame (not in heap_strings) holds a borrow — copy
 				// it. String literals are excluded (handled above), numerics are

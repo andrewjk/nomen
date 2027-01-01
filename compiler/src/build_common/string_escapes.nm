@@ -113,7 +113,7 @@ pub func scan_string_escapes = (string raw, out int) {
 				digits += 1
 			}
 			if digits == 0 {
-				strs.push_place(issues, N_1228)
+				strs.push_place(issues, N_1230)
 			}
 			// Hex runs are CAPPED at 2 digits by definition (matching the
 			// length counter and the emitters' octal re-encode): a following

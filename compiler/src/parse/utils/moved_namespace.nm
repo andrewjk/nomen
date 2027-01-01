@@ -8,7 +8,7 @@ pub func init_moved_namespace = () {
 	MOVED_NAMESPACES = dicts.set_id(
 		dicts.new(),
 		N_1106,
-		make_now_hint_rec_now_hint(now = strs.of_places(N_1104, N_1105), hint = N_3004),
+		make_now_hint_rec_now_hint(now = strs.of_places(N_1104, N_1105), hint = N_3006),
 	)
 }
 

@@ -691,7 +691,7 @@ pub func run_cli = (int argv, out int) {
 				args_pool.at(args).check,
 			)
 		}
-		case N_2988 {
+		case N_2991 {
 			const lib = find_bundled("core")
 			print_line(if lib != NO_STR -> lib.copy() else -> "No bundled System library found alongside the CLI.")
 			return if lib != NO_STR -> 0 else -> 1

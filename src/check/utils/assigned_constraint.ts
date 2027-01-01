@@ -547,10 +547,13 @@ export function receiver_constraints(
 	const self = func.params[0];
 	if (!receiver || !self?.is_self_param || !(self.is_ref || self.type.is_ref)) return [];
 	const owed = constraints_on(receiver, status);
-	const others = args.flatMap((arg, i) => {
+	const others: string[] = [];
+	for (let i = 0; i < args.length; i++) {
 		const param = func.params[i + 1];
-		return (param && (param.is_ref || param.type.is_ref) && expr_to_string(arg)) || [];
-	});
+		if (!param || !(param.is_ref || param.type.is_ref)) continue;
+		const text = expr_to_string(args[i]);
+		if (text) others.push(text);
+	}
 	for (const o of owed) {
 		o.before = new Map();
 		for (const term of terms_of(o.constraint)) {

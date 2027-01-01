@@ -54,19 +54,19 @@ pub var counter_ = NO_INT
 pub func init_build_aarch64_asm_value_reuse = () {
 	value_reuse_on = true
 	PURE_RE__build_aarch64_asm_value_reuse = regex(
-		838,
+		840,
 		"^(add|sub|and|orr|eor|lsl|lsr|asr|mul|madd|msub|neg|mvn|smulh|umulh|sdiv|udiv|ubfx|sbfx|sxtw) ([xw])(\\d+), ([^[\\]=@!]+)$",
 		"",
 	)
 	LOAD_RE__build_aarch64_asm_value_reuse = regex(
-		839,
+		841,
 		"^(ldr|ldur|ldrb|ldrh|ldrsb|ldrsh|ldrsw) ([xw])(\\d+), \\[([^\\]=@]+)\\]$",
 		"",
 	)
-	LOAD_PAIR_RE = regex(840, "^ldp x(\\d+), x(\\d+), \\[(x\\d+|sp)(?:, #(-?\\d+))?\\]$", "")
-	MOVE_RE__build_aarch64_asm_value_reuse = regex(841, "^mov x(\\d+), (x\\d+|sp|xzr|#-?\\d+)$", "")
-	COMPARE_RE__build_aarch64_asm_value_reuse = regex(658, "^cmp (x\\d+), (x\\d+|#\\d+)$", "")
-	RANGE_BRANCH_RE = regex(842, "^b\\.(hs|lo|hi|ls|lt|ge|gt|le) ([\\w.$]+)$", "")
+	LOAD_PAIR_RE = regex(842, "^ldp x(\\d+), x(\\d+), \\[(x\\d+|sp)(?:, #(-?\\d+))?\\]$", "")
+	MOVE_RE__build_aarch64_asm_value_reuse = regex(843, "^mov x(\\d+), (x\\d+|sp|xzr|#-?\\d+)$", "")
+	COMPARE_RE__build_aarch64_asm_value_reuse = regex(660, "^cmp (x\\d+), (x\\d+|#\\d+)$", "")
+	RANGE_BRANCH_RE = regex(844, "^b\\.(hs|lo|hi|ls|lt|ge|gt|le) ([\\w.$]+)$", "")
 	RANGE_CONDITIONS = dicts.of_pairs(
 		N_lo,
 		new_tuple_sbb(N_u, false, true),
@@ -86,7 +86,7 @@ pub func init_build_aarch64_asm_value_reuse = () {
 		new_tuple_sbb(N_s, true, false),
 	)
 	NO_STORE_RE = regex(
-		843,
+		845,
 		"^(?:cmp|cmn|tst|ccmp|ccmn|fcmpe?|csel|cset|cinc|c?negs?|csinc|csinv|csneg|b|cbn?z|tbn?z|movk?|movz|movn|adrp?|adds|subs|ands|bic|orn|clz|rbit|rev|sxt[bh]|uxt[bhw]|ubfiz|sbfiz|f\\w+|scvtf|ucvtf|ldr\\w*|ldur|ldp)(?:\\.\\w+)?(?: |$)",
 		"",
 	)
@@ -118,7 +118,7 @@ pub func number_of = (int k, int reg, out string) {
 
 // Operand text with each register replaced by its value's number.
 pub func numbered = (int k, string text, out string) {
-	return numbered__replace(text, regex(844, "\\b([xw])(\\d+|zr)\\b|\\bsp\\b", "g"), k)
+	return numbered__replace(text, regex(846, "\\b([xw])(\\d+|zr)\\b|\\bsp\\b", "g"), k)
 }
 
 pub func numbered__replace = (string text, int pattern, int k, out string) {
@@ -153,7 +153,7 @@ pub func holder = (int k, string value, string not, out string) {
 		const reg = strs.text(dicts.key_id(list, entry)).copy()
 		const v = strs.text(dicts.value(list, entry)).copy()
 		if v == value && reg != not && regexes.test(
-			regex(845, "^x(?:[0-9]|1\\d|2[0-8])$", ""),
+			regex(847, "^x(?:[0-9]|1\\d|2[0-8])$", ""),
 			reg,
 		) {
 			return reg.copy()
@@ -165,7 +165,7 @@ pub func holder = (int k, string value, string not, out string) {
 pub func load_key = (int k, string op, string view_, string address, out string) {
 	const a = regexes.replace(
 		regex(96, "\\s+", "g"),
-		regexes.replace(regex(846, ", #0$", ""), address, ""),
+		regexes.replace(regex(848, ", #0$", ""), address, ""),
 		" ",
 	)
 	return "\{known_pool.at(k).memory}:\{(if op == "ldur" -> "ldr" else -> op.copy())} \{view_} [\{numbered(k, a)}]"
@@ -173,7 +173,7 @@ pub func load_key = (int k, string op, string view_, string address, out string)
 
 // Forget what `instr` may have changed.
 pub func forget = (int k, string t, int instr) {
-	if instr == 0 || regexes.test(regex(779, "^(?:bl|blr|svc|br|mrs|msr)\\b", ""), t) {
+	if instr == 0 || regexes.test(regex(781, "^(?:bl|blr|svc|br|mrs|msr)\\b", ""), t) {
 		dicts.clear(known_pool.at(k).regs)
 		known_pool.edit(k).memory = (bump(ref counter_, 1) + 1)
 		return
@@ -184,7 +184,7 @@ pub func forget = (int k, string t, int instr) {
 	while i < strs.length(list); i += 1 {
 		const d_place = strs.place_at(list, i)
 		const d = strs.text(d_place).copy()
-		const m = regexes.exec(regex(461, "^[xw](\\d+)$", ""), d)
+		const m = regexes.exec(regex(463, "^[xw](\\d+)$", ""), d)
 		const lent_m = LentStrs(id = m)
 		switch {
 			case m != 0 {
@@ -211,7 +211,7 @@ pub func forget = (int k, string t, int instr) {
 			)
 		}
 	}
-	if regexes.test(regex(847, "^(?:add|sub|mov) sp\\b", ""), t) {
+	if regexes.test(regex(849, "^(?:add|sub|mov) sp\\b", ""), t) {
 		const unused4 = dicts.set_id(known_pool.at(k).regs, N_sp, strs.place(fresh()))
 	}
 	if !regexes.test(NO_STORE_RE, t) && !regexes.test(PURE_RE__build_aarch64_asm_value_reuse, t) {
@@ -688,12 +688,12 @@ pub func reuse = (int lines, int start, int end, out bool) {
 						continue
 					}
 					// These read a register, or none.
-					if regexes.test(regex(848, "^(?:cbn?z|tbn?z|b|b\\.\\w+) ", ""), text) {
+					if regexes.test(regex(850, "^(?:cbn?z|tbn?z|b|b\\.\\w+) ", ""), text) {
 						continue
 					}
 					if regexes.test(
 						regex(
-							849,
+							851,
 							"^(?:adds|subs|ands|bics|negs|cmp|cmn|tst|ccmp|ccmn|fcmpe?)\\b",
 							"",
 						),
@@ -709,7 +709,7 @@ pub func reuse = (int lines, int start, int end, out bool) {
 							ints.at(analysis_pool.at(a).parsed, i7),
 						) != 0 -> kept2 else -> parse_asm_instruction_shared(text, i7 + 1)),
 					)
-					if regexes.test(regex(728, "^(?:bl|blr|svc)\\b", ""), text) {
+					if regexes.test(regex(730, "^(?:bl|blr|svc)\\b", ""), text) {
 						compare_ = 0
 					}
 

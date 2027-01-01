@@ -54,13 +54,13 @@ pub var CANDIDATE_RE = 0
 pub func init_build_aarch64_asm_inline_rebind = () {
 	enabled__build_aarch64_asm_inline_rebind = true
 	PUSH_RE__build_aarch64_asm_inline_rebind = regex(
-		537,
+		539,
 		"^str (x(?:19|2[0-8])), \\[sp, #-16\\]!$",
 		"",
 	)
-	LABEL_RE__build_aarch64_asm_inline_rebind = regex(216, "^([\\w.$]+):$", "")
+	LABEL_RE__build_aarch64_asm_inline_rebind = regex(218, "^([\\w.$]+):$", "")
 	BRANCH_RE__build_aarch64_asm_inline_rebind = regex(
-		538,
+		540,
 		"^(?:b|b\\.\\w+|bl|cbn?z\\s+[xw]\\d+,|tbn?z\\s+[xw]\\d+, #\\d+,)\\s*([\\w.$]+)$",
 		"",
 	)
@@ -78,7 +78,7 @@ pub func init_build_aarch64_asm_inline_rebind = () {
 	names__build_aarch64_asm_inline_rebind = 0
 	extents = 0
 	shapes_ = dicts.new()
-	CANDIDATE_RE = regex(550, "[xw]2[1-8]", "")
+	CANDIDATE_RE = regex(552, "[xw]2[1-8]", "")
 }
 
 pub func set_inline_rebind_enabled = (bool on_) {
@@ -87,7 +87,7 @@ pub func set_inline_rebind_enabled = (bool on_) {
 
 pub func code_of__build_aarch64_asm_inline_rebind = (string line, out string) {
 	return (if line.index_of("//") < 0 -> text_trim(line) else -> text_trim(regexes.replace(
-		regex(331, "\\s*//.*$", ""),
+		regex(333, "\\s*//.*$", ""),
 		line,
 		"",
 	)))
@@ -127,7 +127,7 @@ pub func writes = (string t, string num, out bool) {
 	var kept3 = ""
 	// The leading operand of a defining op, or either of an ldp pair, or a
 	// writeback base.
-	const m = regexes.exec(regex(539, "^(\\w+(?:\\.\\w+)?)\\s+(.*)$", ""), t)
+	const m = regexes.exec(regex(541, "^(\\w+(?:\\.\\w+)?)\\s+(.*)$", ""), t)
 	const lent_m = LentStrs(id = m)
 	if m == 0 {
 		return false
@@ -138,14 +138,14 @@ pub func writes = (string t, string num, out bool) {
 	const re = regexes.compile("^[xw]\{num}\\b", "")
 	if regexes.test(
 		regex(
-			540,
+			542,
 			"^(str\\w*|stp|stur\\w*|cmp|cmn|tst|ccmp|ccmn|b|b\\.\\w+|cbn?z|tbn?z|ret|br|blr|bl|svc|fcmp\\w*)$",
 			"",
 		),
 		op,
 	) {
 		// Writeback stores move their base.
-		const wb = regexes.exec(regex(541, "\\[([xw]\\d+)[^\\]]*\\]!|\\[([xw]\\d+)\\],", ""), ops)
+		const wb = regexes.exec(regex(543, "\\[([xw]\\d+)[^\\]]*\\]!|\\[([xw]\\d+)\\],", ""), ops)
 		const lent_wb = LentStrs(id = wb)
 		if wb != 0 && text_slice(
 			(if keep_some(ref kept, strs.at(wb, 1)) -> kept.copy() else -> strs.at(wb, 2).copy()),
@@ -168,7 +168,7 @@ pub func writes = (string t, string num, out bool) {
 			return true
 		}
 	}
-	const wb2 = regexes.exec(regex(541, "\\[([xw]\\d+)[^\\]]*\\]!|\\[([xw]\\d+)\\],", ""), ops)
+	const wb2 = regexes.exec(regex(543, "\\[([xw]\\d+)[^\\]]*\\]!|\\[([xw]\\d+)\\],", ""), ops)
 	const lent_wb2 = LentStrs(id = wb2)
 	if wb2 != 0 && text_slice(
 		(if keep_some(ref kept3, strs.at(wb2, 1)) -> kept3.copy() else -> strs.at(wb2, 2).copy()),
@@ -223,14 +223,14 @@ pub func try_region = (int lines, int i, Dict refs, out bool) {
 			if t == "" {
 				continue
 			}
-			if regexes.test(regex(542, "^\\.p2align|^\\.data|^\\.text", ""), t) {
+			if regexes.test(regex(544, "^\\.p2align|^\\.data|^\\.text", ""), t) {
 				return false
 			}
-			if regexes.test(regex(543, "\\[sp, #-\\d+\\]!$", ""), t) {
+			if regexes.test(regex(545, "\\[sp, #-\\d+\\]!$", ""), t) {
 				depth += 1
 				continue
 			}
-			if regexes.test(regex(544, "\\[sp\\], #\\d+$", ""), t) {
+			if regexes.test(regex(546, "\\[sp\\], #\\d+$", ""), t) {
 				if depth == 0 {
 					if t == "ldr \{r}, [sp], #16" {
 						j = q
@@ -248,7 +248,7 @@ pub func try_region = (int lines, int i, Dict refs, out bool) {
 	}
 	const rn = text_slice(r, 1)
 	const kn = text_slice(k, 1)
-	const callee_saved_k = regexes.test(regex(545, "^x(19|2[0-8])$", ""), k)
+	const callee_saved_k = regexes.test(regex(547, "^x(19|2[0-8])$", ""), k)
 	var inside_ = Dict()
 	{
 		var q2 = mi + 1
@@ -275,18 +275,18 @@ pub func try_region = (int lines, int i, Dict refs, out bool) {
 			if t2 == "" || regexes.test(LABEL_RE__build_aarch64_asm_inline_rebind, t2) {
 				continue
 			}
-			if regexes.test(regex(546, "^(ret|br|blr)\\b", ""), t2) {
+			if regexes.test(regex(548, "^(ret|br|blr)\\b", ""), t2) {
 				return false
 			}
-			if regexes.test(regex(345, "^bl\\b", ""), t2) {
+			if regexes.test(regex(347, "^bl\\b", ""), t2) {
 				has_call_ = true
 			}
-			if regexes.test(regex(313, "\\bsp\\b", ""), t2) {
+			if regexes.test(regex(315, "\\bsp\\b", ""), t2) {
 				// Only writeback pushes/pops (balanced: checked above).
 				if !regexes.test(
-					regex(543, "\\[sp, #-\\d+\\]!$", ""),
+					regex(545, "\\[sp, #-\\d+\\]!$", ""),
 					t2,
-				) && !regexes.test(regex(544, "\\[sp\\], #\\d+$", ""), t2) {
+				) && !regexes.test(regex(546, "\\[sp\\], #\\d+$", ""), t2) {
 					return false
 				}
 			}
@@ -299,7 +299,7 @@ pub func try_region = (int lines, int i, Dict refs, out bool) {
 			const b = regexes.exec(BRANCH_RE__build_aarch64_asm_inline_rebind, t2)
 			const lent_b = LentStrs(id = b)
 			if b != 0 && !regexes.test(
-				regex(345, "^bl\\b", ""),
+				regex(347, "^bl\\b", ""),
 				t2,
 			) && !inside_.has_id(strs.place_at(b, 1)) {
 				return false
@@ -449,7 +449,7 @@ pub func frame_shape = (int lines, int start, int end, out int) {
 	while entry < end {
 		const t = code_of__build_aarch64_asm_inline_rebind(strs.at(lines, entry))
 		if t == "" || t.starts_with(".globl") || regexes.test(
-			regex(295, "^[\\w.$]+ = [\\w.$]+$", ""),
+			regex(297, "^[\\w.$]+ = [\\w.$]+$", ""),
 			t,
 		) {
 			entry += 1
@@ -464,7 +464,7 @@ pub func frame_shape = (int lines, int start, int end, out int) {
 			strs.at(lines, entry),
 		) -> kept.copy() else -> ""))),
 		0,
-	) != N_1580 {
+	) != N_1582 {
 		return 0
 	}
 	// The frame size: x29-relative accesses must stay below it (incoming
@@ -478,7 +478,7 @@ pub func frame_shape = (int lines, int start, int end, out int) {
 				ref kept2,
 				strs.last(brief2.hold(parts(strs.at(lines, q).copy()))),
 			) -> kept2.copy() else -> "")
-			const m = regexes.exec(regex(307, "^sub sp, sp, #(\\d+)$", ""), t2)
+			const m = regexes.exec(regex(309, "^sub sp, sp, #(\\d+)$", ""), t2)
 			const lent_m = LentStrs(id = m)
 			if m != 0 {
 				frame = text_to_number(strs.at(m, 1))
@@ -489,7 +489,7 @@ pub func frame_shape = (int lines, int start, int end, out int) {
 			if regexes.test(
 				LABEL_RE__build_aarch64_asm_inline_rebind,
 				t2,
-			) || regexes.test(regex(547, "^(b|b\\.\\w+|cbn?z|tbn?z|ret|bl)\\b", ""), t2) {
+			) || regexes.test(regex(549, "^(b|b\\.\\w+|cbn?z|tbn?z|ret|bl)\\b", ""), t2) {
 				return 0
 			}
 
@@ -504,7 +504,7 @@ pub func frame_shape = (int lines, int start, int end, out int) {
 		var q2 = start
 		while q2 < end; q2 += 1 {
 			const t3 = code_of__build_aarch64_asm_inline_rebind(strs.at(lines, q2))
-			const list = regexes.match_all(regex(548, "\\[x29, #(\\d+)\\]", "g"), t3)
+			const list = regexes.match_all(regex(550, "\\[x29, #(\\d+)\\]", "g"), t3)
 			const lent_list = LentInts(id = list)
 			var i = 0
 			while i < ints.length(list); i += 1 {
@@ -513,11 +513,11 @@ pub func frame_shape = (int lines, int start, int end, out int) {
 					return 0
 				}
 			}
-			if regexes.test(regex(549, "\\[x29\\]", ""), t3) && frame < 16 {
+			if regexes.test(regex(551, "\\[x29\\]", ""), t3) && frame < 16 {
 				return 0
 			}
 			var brief3 = LentStrs(id = 0)
-			if strs.includes_place(brief3.hold(parts(strs.at(lines, q2).copy())), N_1579) {
+			if strs.includes_place(brief3.hold(parts(strs.at(lines, q2).copy())), N_1581) {
 				ints.push(restores, q2)
 			}
 			if t3 == "ret" {
@@ -578,7 +578,7 @@ pub func add_function_save = (int lines, int start, int at_, out string) {
 				continue
 			}
 			const list2 = regexes.match_all(
-				regex(551, "\\b[xw](2[1-8])\\b", "g"),
+				regex(553, "\\b[xw](2[1-8])\\b", "g"),
 				code_of__build_aarch64_asm_inline_rebind(strs.at(lines, q2)),
 			)
 			const lent_list2 = LentInts(id = list2)
@@ -598,7 +598,7 @@ pub func add_function_save = (int lines, int start, int at_, out string) {
 	const indent_ = (if keep_some(
 		ref kept,
 		strs.at(
-			brief2.hold(regexes.match(regex(272, "^\\s*", ""), strs.at(lines, entry).copy())),
+			brief2.hold(regexes.match(regex(274, "^\\s*", ""), strs.at(lines, entry).copy())),
 			0,
 		),
 	) -> kept.copy() else -> "")

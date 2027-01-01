@@ -90,11 +90,11 @@ pub func init_build_aarch64_asm_loop_rotate = () {
 		N_vc,
 		N_vs,
 	)
-	LABEL_RE__build_aarch64_asm_loop_rotate = regex(260, "^([A-Za-z_.$][\\w.$]*):$", "")
-	B_RE__build_aarch64_asm_loop_rotate = regex(277, "^b ([A-Za-z_.$][\\w.$]*)$", "")
-	COND_B_RE__build_aarch64_asm_loop_rotate = regex(292, "^b\\.(\\w+) (\\S+)$", "")
-	CB_RE__build_aarch64_asm_loop_rotate = regex(293, "^(cbz|cbnz) ([wx]\\d+), (\\S+)$", "")
-	HEADER_BAD_RE = regex(674, "^\\.|:$|^#|^//", "")
+	LABEL_RE__build_aarch64_asm_loop_rotate = regex(262, "^([A-Za-z_.$][\\w.$]*):$", "")
+	B_RE__build_aarch64_asm_loop_rotate = regex(279, "^b ([A-Za-z_.$][\\w.$]*)$", "")
+	COND_B_RE__build_aarch64_asm_loop_rotate = regex(294, "^b\\.(\\w+) (\\S+)$", "")
+	CB_RE__build_aarch64_asm_loop_rotate = regex(295, "^(cbz|cbnz) ([wx]\\d+), (\\S+)$", "")
+	HEADER_BAD_RE = regex(676, "^\\.|:$|^#|^//", "")
 }
 
 pub func loop_rotate_enabled = (out bool) {

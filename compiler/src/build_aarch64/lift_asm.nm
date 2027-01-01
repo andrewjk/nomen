@@ -1496,7 +1496,7 @@ pub func prev_is_entry_marker = (int stripped, int prev_nonblank, int i, out boo
 	}
 	const t_place = strs.place_at(stripped, j)
 	const t = strs.text(t_place).copy()
-	return t.starts_with(".p2align") || t_place == N_1475
+	return t.starts_with(".p2align") || t_place == N_1477
 }
 
 // True when a label starts a fresh sp-root: the first non-blank line above
@@ -1510,7 +1510,7 @@ pub func entry_marker_above = (List<int> stripped, int prev_nb, int name, out bo
 	}
 	const t_place = stripped.at_or(prev_nb, 0)
 	const t = strs.text(t_place).copy()
-	if t.starts_with(".p2align") || t_place == N_1475 {
+	if t.starts_with(".p2align") || t_place == N_1477 {
 		return true
 	}
 	const gm = regexes.exec(regex(29, "^\\.glob(?:al|l)\\s+(\\S+)$", ""), t)
@@ -1644,7 +1644,7 @@ pub func lift_functions_lines = (int program, int options = 0, out int) {
 				ints.push(functions, current)
 			}
 			if current == 0 {
-				current = make_lifted_function_name_body(name = N_2996, body = ints.new())
+				current = make_lifted_function_name_body(name = N_2998, body = ints.new())
 				ints.push(functions, current)
 			}
 			// Blank and comment-only lines carry no structure but MUST be kept —

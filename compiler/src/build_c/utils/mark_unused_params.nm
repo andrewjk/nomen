@@ -36,15 +36,15 @@ pub func mark_unused_params = (string signature, string emitted, out string) {
 	parts_.push(strs.place(cur))
 	// A folded-away `#if 0` arm (a raw block for another target) names the
 	// params without using them.
-	const body = regexes.replace(regex(190, "^#if 0$[\\s\\S]*?^#endif$", "gm"), emitted, "")
+	const body = regexes.replace(regex(192, "^#if 0$[\\s\\S]*?^#endif$", "gm"), emitted, "")
 	var casts = ""
 	var i2 = 0
 	while i2 < parts_.length; i2 += 1 {
 		const part = strs.text(parts_.at_or(i2, 0)).copy()
-		const fn_ptr = regexes.match(regex(191, "\\(\\s*\\*\\s*([A-Za-z_]\\w*)\\s*\\)", ""), part)
+		const fn_ptr = regexes.match(regex(193, "\\(\\s*\\*\\s*([A-Za-z_]\\w*)\\s*\\)", ""), part)
 		const lent_fn_ptr = LentStrs(id = fn_ptr)
 		const plain_ = regexes.match(
-			regex(192, "([A-Za-z_]\\w*)\\s*(\\[[^\\]]*\\]\\s*)*$", ""),
+			regex(194, "([A-Za-z_]\\w*)\\s*(\\[[^\\]]*\\]\\s*)*$", ""),
 			text_trim(part),
 		)
 		const lent_plain_ = LentStrs(id = plain_)

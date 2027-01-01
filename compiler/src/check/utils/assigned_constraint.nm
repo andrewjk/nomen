@@ -1045,6 +1045,7 @@ pub func reads__some = (int list, string name, out bool) {
 // call passes for each parameter.
 pub func check_ref_argument_constraints = (int arg, int param, int callee, Dict args, int status) {
 	const clones_here = Clones(from = clones_made())
+	var kept = ""
 	const owed = constraints_on(arg, status)
 	const lent_owed = LentInts(id = owed)
 	if ints.length(owed) == 0 {
@@ -1090,20 +1091,33 @@ pub func check_ref_argument_constraints = (int arg, int param, int callee, Dict 
 		const int declared = owed_pool.at(parts_).declared
 		const int constraint = owed_pool.at(parts_).constraint
 		var brief2 = LentInts(id = 0)
-		const holds = check_ref_argument_constraints__every(
+		const broken = check_ref_argument_constraints__filter_3(
 			brief2.hold(terms_of(constraint)),
 			others,
 			promised_,
 			known_,
 		)
-		if holds {
+		const needs = check_ref_argument_constraints__map_3(
+			broken,
+			param,
+			callee,
+			arg,
+			others,
+			status,
+		)
+		const lent_needs = LentInts(id = needs)
+		if check_ref_argument_constraints__every(needs, status) {
 			continue
 		}
+		const advice = (if keep_some(
+			ref kept,
+			advice_before(callee, needs),
+		) -> kept.copy() else -> "'\{strs.text(node_pool.at(callee).name)}' may write any value to it through 'ref' --> give its parameter the same constraint, or pass a copy and check it before storing it back")
 		const text = expression_to_source(declared)
 		add_error(
 			mixed.object(status, REC_STATUS),
 			"constraint_not_verified",
-			"Constraint cannot be verified: \{name}\n  \{text}\n  '\{strs.text(node_pool.at(callee).name)}' may write any value to it through 'ref' --> give its parameter the same constraint, or pass a copy and check it before storing it back",
+			"Constraint cannot be verified: \{name}\n  \{text}\n  \{advice}",
 			node_pool.at(arg).start,
 		)
 	}
@@ -1164,20 +1178,53 @@ pub func check_ref_argument_constraints__some = (List<int> list, int term, out b
 	return false
 }
 
-pub func check_ref_argument_constraints__every = (
+pub func check_ref_argument_constraints__filter_3 = (
 	int list,
 	List<int> others,
 	List<int> promised_,
 	int known_,
-	out bool
+	mv out List<int>
 ) {
+	var made = List<int>()
 	var i = 0
 	while i < ints.length(list); i += 1 {
 		const term = ints.at(list, i)
-		if !(!check_ref_argument_constraints__some(
+		if check_ref_argument_constraints__some(
 			others,
 			term,
-		) && (promised_.contains(strs.find_place(expression_to_source(term))) || mixed.as_flag(evaluate_const_condition(term, known_)))) {
+		) || (!promised_.contains(strs.find_place(expression_to_source(term))) && !mixed.as_flag(evaluate_const_condition(term, known_))) {
+			made.push(ints.at(list, i))
+		}
+	}
+	return mv made
+}
+
+pub func check_ref_argument_constraints__map_3 = (
+	List<int> list,
+	int param,
+	int callee,
+	int arg,
+	List<int> others,
+	int status,
+	out int
+) {
+	const made = ints.new()
+	var i = 0
+	while i < list.length; i += 1 {
+		const term = list.at_or(i, 0)
+		ints.push(
+			made,
+			(if param != 0 -> before_call(term, callee, param, arg, others, status) else -> 0),
+		)
+	}
+	return made
+}
+
+pub func check_ref_argument_constraints__every = (int list, int status, out bool) {
+	var i = 0
+	while i < ints.length(list); i += 1 {
+		const n = ints.at(list, i)
+		if !(n != 0 && holds_now(n, status)) {
 			return false
 		}
 	}
@@ -1202,15 +1249,53 @@ pub func terms_of = (int constraint, out int) {
 // The constraints that a `ref self` method could break by changing `receiver`,
 // in the caller's words. They hold before the call, so are recorded as facts for
 // its declared effects to change (`push` leaves `xs.length > 0` true).
-pub func receiver_constraints = (int func_, int receiver, int status, out int) {
+pub func receiver_constraints = (int func_, int receiver, int args, int status, out int) {
 	const self_ = ints.at(node_shared_pool.at(func_).params, 0)
 	if receiver == 0 || !parameter_node_pool.at(self_).is_self_param || !(parameter_node_pool.at(self_).is_ref || type_pool.at(node_pool.at(self_).type_).is_ref) {
 		return ints.new()
 	}
 	const owed = constraints_on(receiver, status)
-	var i = 0
-	while i < ints.length(owed); i += 1 {
-		const parts_ = ints.at(owed, i)
+	var others = List<int>()
+	{
+		var i = 0
+		while i < ints.length(args); i += 1 {
+			const param = ints.at(node_shared_pool.at(func_).params, i + 1)
+			if param == 0 || !(parameter_node_pool.at(param).is_ref || type_pool.at(node_pool.at(param).type_).is_ref) {
+				continue
+			}
+			const text = expr_to_string(ints.at(args, i))
+			if has_text(text) {
+				others.push(strs.place(text))
+			}
+
+		}
+	}
+	var i2 = 0
+	while i2 < ints.length(owed); i2 += 1 {
+		const o = ints.at(owed, i2)
+		owed_pool.edit(o).before = dicts.brief(dicts.new()) as int32
+		const list = terms_of(owed_pool.at(o).constraint)
+		const lent_list = LentInts(id = list)
+		var i3 = 0
+		while i3 < ints.length(list); i3 += 1 {
+			const term = ints.at(list, i3)
+			const needs = before_call(term, func_, self_, receiver, others, status)
+			if needs == 0 {
+				continue
+			}
+			const unused = dicts.set_id(
+				owed_pool.at(o).before,
+				term,
+				make_needs_is_known_rec_needs_is_known(
+					needs = needs,
+					is_known = holds_now(needs, status),
+				),
+			)
+		}
+	}
+	var i4 = 0
+	while i4 < ints.length(owed); i4 += 1 {
+		const parts_ = ints.at(owed, i4)
 		const int constraint = owed_pool.at(parts_).constraint
 		const names_ = dicts.set_id(dicts.new(), N_out, receiver)
 		const lent_names_ = LentDict(id = names_)
@@ -1219,25 +1304,203 @@ pub func receiver_constraints = (int func_, int receiver, int status, out int) {
 	return owed
 }
 
+// What has to be true before a call of `func` for `term`, about `out`, to be true after
+// it, where `out` is the `receiver` passed as `param`, and `others` are passed by `ref`:
+// `pos <= xs.length - 1` for `pos <= xs.length`, with `out: self.length -= 1`.
+// Undefined if the call may change anything else that `term` reads. (A method may do less
+// than it declares, as `pop` does for an empty list, but then the constraint still holds.)
+pub func before_call = (
+	int term,
+	int func_,
+	int param,
+	int receiver,
+	List<int> others,
+	int status,
+	out int
+) {
+	const fields = fields_read(term)
+	if !has_number(strs.length_or_none(fields)) || !has_number(ints.length_or_none(function_node_pool.at(func_).length_effects)) {
+		return 0
+	}
+	// A callee can write a global by its own name.
+	if stack_value_pool.at(before_call__find_last(
+		status_pool.at(status).values,
+		receiver,
+	)).is_global {
+		return 0
+	}
+	if check_ref_argument_constraints__some(others, term) {
+		return 0
+	}
+	var names_ = Dict()
+	const list = dict_plus_all(Dict(), strs.places(fields))
+	var entry = list.next(-1)
+	while entry >= 0; entry = list.next(entry) {
+		const name_place = list.key_id(entry)
+		const name = strs.text(name_place).copy()
+		const place_ = new_access_node(0, receiver, new_access_field_node(0, name_place))
+		const effects = before_call__filter(
+			function_node_pool.at(func_).length_effects,
+			param,
+			name,
+		)
+		if effects.length == 0 {
+			if !leaves_field(func_, node_pool.at(param).name, name_place, status) {
+				return 0
+			}
+			names_.set_id(name_place, place_)
+			continue
+		}
+		const parts_ = effects.at_or(0, 0)
+		const int left_value = node_pool.at(parts_).left_value
+		const int operator = assignment_node_pool.at(parts_).operator
+		const int right_value = node_pool.at(parts_).right_value
+		const amount = ungroup(right_value)
+		const is_number_ = (node_pool.at(amount).node_type as int) == N_value && regexes.test(
+			regex(25, "^\\d+$", ""),
+			strs.text(node_pool.at(amount).value_text),
+		)
+		if effects.length > 1 || expr_to_string(left_value) != "\{strs.text(node_pool.at(param).name)}.\{name}" || !is_number_ {
+			return 0
+		}
+		switch {
+			case operator == 0 {
+				names_.set_id(name_place, amount)
+			}
+			case operator == N_995 || operator == N_1056 {
+				const op = (if operator == N_995 -> "+" else -> "-")
+				names_.set_id(
+					name_place,
+					new_operation_node(
+						0,
+						strs.place(op),
+						place_,
+						amount,
+						type_from_value_node(place_, status),
+					),
+				)
+			}
+			case _ {
+				return 0
+			}
+		}
+	}
+	return with_fields_of_out(term, names_)
+}
+
+pub func before_call__find_last = (int list, int receiver, out int) {
+	var i = ints.length(list) - 1
+	while i >= 0; i -= 1 {
+		const v = ints.at(list, i)
+		if strs.text(stack_value_pool.at(v).name) == root_name__assigned_constraint(receiver) {
+			return ints.at(list, i)
+		}
+	}
+	return 0
+}
+
+pub func before_call__filter_each = (int param, string name, int effect, out int) {
+	const path = expr_to_string(node_pool.at(effect).left_value)
+	return tri((path == "\{strs.text(node_pool.at(param).name)}.\{name}") || (path != NO_STR && path.starts_with("\{strs.text(node_pool.at(param).name)}.\{name}.")))
+}
+
+pub func before_call__filter = (int list, int param, string name, mv out List<int>) {
+	var made = List<int>()
+	var i = 0
+	while i < ints.length(list); i += 1 {
+		if before_call__filter_each(param, name, ints.at(list, i)) == TRI_TRUE {
+			made.push(ints.at(list, i))
+		}
+	}
+	return mv made
+}
+
+pub func holds_now = (int term, int status, out bool) {
+	return proves_linearly(term, status) || mixed.as_flag(evaluate_const_condition(term, status))
+}
+
+pub func advice_before = (int func_, int needs, out string) {
+	if !advice_before__every(needs) {
+		return NO_STR.copy()
+	}
+	const terms = strs.join_places(call_source__map(needs), " && ")
+	return "'\{strs.text(node_pool.at(func_).name)}' keeps it only if this is true before the call: \{terms} --> check that first"
+}
+
+pub func advice_before__every = (int list, out bool) {
+	var i = 0
+	while i < ints.length(list); i += 1 {
+		const n = ints.at(list, i)
+		if !(n != 0) {
+			return false
+		}
+	}
+	return true
+}
+
+// `node` with what `names` has for each `out.name`.
+pub func with_fields_of_out = (int node, Dict names_, out int) {
+	var node2 = node
+	node2 = ungroup(node2)
+	if (node_pool.at(node2).node_type as int) == N_op {
+		const start = node_pool.at(node2).start
+		const int op = operation_node_pool.at(node2).op
+		const int left_value = node_pool.at(node2).left_value
+		const int right_value = node_pool.at(node2).right_value
+		const int type_ = node_pool.at(node2).type_
+		const left = (if left_value != 0 -> with_fields_of_out(left_value, names_) else -> 0)
+		const right = (if right_value != 0 -> with_fields_of_out(right_value, names_) else -> 0)
+		return (if left != 0 && right != 0 -> new_operation_node(
+			start,
+			op,
+			left,
+			right,
+			type_,
+		) else -> 0)
+	}
+	if (node_pool.at(node2).node_type as int) != N_access {
+		return (if (node_pool.at(node2).node_type as int) == N_value -> node2 else -> 0)
+	}
+	const int target = node_pool.at(node2).target
+	const int access = node_pool.at(node2).access
+	if (node_pool.at(access).node_type as int) != N_access_field {
+		return 0
+	}
+	const is_out = (node_pool.at(target).node_type as int) == N_value && (node_pool.at(target).value_text as int) == N_out
+	if is_out {
+		return names_.get_id(node_pool.at(access).name)
+	}
+	return (if names_value(target, N_out) -> 0 else -> node2)
+}
+
 // Once the effects of the call are applied.
 pub func check_receiver_constraints = (int owed, int func_, int receiver, int start, int status) {
+	var kept = ""
 	if receiver == 0 || ints.length(owed) == 0 {
 		return
 	}
 	const type_ = type_from_value_node(receiver, status)
 	const doubt = tri(status_pool.at(status).owner_constraints_in_doubt)
 	status_pool.edit(status).owner_constraints_in_doubt = true
-	const broken = check_receiver_constraints__filter(owed, receiver, type_, status, func_)
+	const broken = check_receiver_constraints__flat_map(owed, receiver, type_, status, func_)
 	status_pool.edit(status).owner_constraints_in_doubt = doubt == TRI_TRUE
 	var i = 0
 	while i < broken.length; i += 1 {
 		const parts_ = broken.at_or(i, 0)
 		const name = strs.text(owed_pool.at(parts_).name).copy()
 		const int declared = owed_pool.at(parts_).declared
+		const int terms = owed_pool.at(parts_).terms
+		const int before = owed_pool.at(parts_).before
+		const needs = check_receiver_constraints__map(terms, before)
+		const lent_needs = LentInts(id = needs)
+		const advice = (if keep_some(
+			ref kept,
+			advice_before(func_, needs),
+		) -> kept.copy() else -> "'\{strs.text(node_pool.at(func_).name)}' may change it --> call it on a copy, and check that before storing it back")
 		add_error(
 			mixed.object(status, REC_STATUS),
 			"constraint_not_verified",
-			"Constraint cannot be verified: \{name}\n  \{expression_to_source(declared)}\n  '\{strs.text(node_pool.at(func_).name)}' may change it --> call it on a copy, and check that before storing it back",
+			"Constraint cannot be verified: \{name}\n  \{expression_to_source(declared)}\n  \{advice}",
 			start,
 		)
 	}
@@ -1247,17 +1510,11 @@ pub func check_receiver_constraints__each = (out bool) {
 	return false
 }
 
-pub func check_receiver_constraints__every_2 = (
-	int list,
-	int own,
-	int func_,
-	int status,
-	out bool
-) {
+pub func check_receiver_constraints__every = (int list, int own, int func_, int status, out bool) {
 	var i = 0
 	while i < strs.length(list); i += 1 {
 		const name = strs.place_at(list, i)
-		if !(struct_has_function__some(own, name) && leaves_field(func_, name, status)) {
+		if !(struct_has_function__some(own, name) && leaves_field(func_, N_self, name, status)) {
 			return false
 		}
 	}
@@ -1282,7 +1539,7 @@ pub func check_receiver_constraints__is_kept = (
 		ref kept,
 		node_extra_pool.at(find_struct(type_, status)).fields,
 	) != 0 -> kept else -> brief1.hold(ints.new()))
-	return !(!has_number(strs.length_or_none(fields))) && check_receiver_constraints__every_2(
+	return !(!has_number(strs.length_or_none(fields))) && check_receiver_constraints__every(
 		fields,
 		own,
 		func_,
@@ -1290,30 +1547,53 @@ pub func check_receiver_constraints__is_kept = (
 	)
 }
 
-pub func check_receiver_constraints__every = (
+pub func check_receiver_constraints__filter = (
 	int list,
+	int o,
 	int receiver,
 	int type_,
 	int status,
 	int func_,
-	out bool
+	out int
 ) {
+	const made = ints.brief(ints.new())
 	var i = 0
 	while i < ints.length(list); i += 1 {
-		if !(check_receiver_constraints__is_kept(
-			receiver,
-			type_,
-			status,
-			func_,
-			ints.at(list, i),
-		)) {
-			return false
+		const term = ints.at(list, i)
+		if !needs_is_known_rec_pool.at(dicts.get_id(
+			owed_pool.at(o).before,
+			term,
+		)).is_known && !check_receiver_constraints__is_kept(receiver, type_, status, func_, term) {
+			ints.push(made, ints.at(list, i))
 		}
 	}
-	return true
+	return made
 }
 
-pub func check_receiver_constraints__filter = (
+pub func check_receiver_constraints__flat_map_each = (
+	int receiver,
+	int type_,
+	int status,
+	int func_,
+	int o,
+	mv out List<int>
+) {
+	var brief1 = LentInts(id = 0)
+	const terms = check_receiver_constraints__filter(
+		brief1.hold(terms_of(owed_pool.at(o).constraint)),
+		o,
+		receiver,
+		type_,
+		status,
+		func_,
+	)
+	return if ints.length(terms) != 0 -> list_of(with_owed_terms(
+		copy_owed(o),
+		terms,
+	)) else -> List<int>()
+}
+
+pub func check_receiver_constraints__flat_map = (
 	int list,
 	int receiver,
 	int type_,
@@ -1324,20 +1604,28 @@ pub func check_receiver_constraints__filter = (
 	var made = List<int>()
 	var i = 0
 	while i < ints.length(list); i += 1 {
-		const parts_ = ints.at(list, i)
-		const int constraint = owed_pool.at(parts_).constraint
-		var brief1 = LentInts(id = 0)
-		if !check_receiver_constraints__every(
-			brief1.hold(terms_of(constraint)),
-			receiver,
-			type_,
-			status,
-			func_,
-		) {
-			made.push(ints.at(list, i))
-		}
+		list_extend(
+			ref made,
+			check_receiver_constraints__flat_map_each(
+				receiver,
+				type_,
+				status,
+				func_,
+				ints.at(list, i),
+			),
+		)
 	}
 	return mv made
+}
+
+pub func check_receiver_constraints__map = (int list, int before, out int) {
+	const made = ints.new()
+	var i = 0
+	while i < ints.length(list); i += 1 {
+		const term = ints.at(list, i)
+		ints.push(made, needs_is_known_rec_pool.at(dicts.get_id(before, term)).needs)
+	}
+	return made
 }
 
 // The fields of `out` that `term` reads; undefined if it reads it whole.
@@ -1375,38 +1663,38 @@ pub func fields_read__map = (int list, out int) {
 
 // Whether the body of a method shows that it leaves `self.field` alone: it is
 // only read, and `self` isn't passed on, or used other than for its fields.
-pub func leaves_field = (int func_, int field, int status, out bool) {
+pub func leaves_field = (int func_, int param, int field, int status, out bool) {
 	if (function_node_pool.at(func_).has_body as int) != TRI_TRUE || returned_field__some_2(
 		status_pool.at(status).traits,
 		func_,
 	) {
 		return false
 	}
-	return leaves_field__every_2(node_shared_pool.at(func_).statements, field)
+	return leaves_field__every_2(node_shared_pool.at(func_).statements, field, param)
 }
 
-pub func leaves_field__is_self = (int node, out bool) {
-	return (node_pool.at(node).node_type as int) == N_value && (node_pool.at(node).value_text as int) == N_self
+pub func leaves_field__is_self = (int param, int node, out bool) {
+	return (node_pool.at(node).node_type as int) == N_value && param == (node_pool.at(node).value_text as int)
 }
 
-pub func leaves_field__every_2 = (int list, int field, out bool) {
+pub func leaves_field__every_2 = (int list, int field, int param, out bool) {
 	var i = 0
 	while i < ints.length(list); i += 1 {
-		if !(leaves_field__is_harmless(field, ints.at(list, i))) {
+		if !(leaves_field__is_harmless(field, param, ints.at(list, i))) {
 			return false
 		}
 	}
 	return true
 }
 
-pub func leaves_field__is_harmless = (int field, int node, out bool) {
-	if (node_pool.at(node).node_type as int) == N_raw || leaves_field__is_self(node) {
+pub func leaves_field__is_harmless = (int field, int param, int node, out bool) {
+	if (node_pool.at(node).node_type as int) == N_raw || leaves_field__is_self(param, node) {
 		return false
 	}
 	if (node_pool.at(node).node_type as int) == N_access {
 		const int target = node_pool.at(node).target
 		const int access = node_pool.at(node).access
-		if leaves_field__is_self(target) {
+		if leaves_field__is_self(param, target) {
 			if (node_pool.at(access).node_type as int) != N_access_field {
 				return false
 			}
@@ -1414,5 +1702,5 @@ pub func leaves_field__is_harmless = (int field, int node, out bool) {
 		}
 	}
 	var brief1 = LentInts(id = 0)
-	return leaves_field__every_2(brief1.hold(child_nodes(node)), field)
+	return leaves_field__every_2(brief1.hold(child_nodes(node)), field, param)
 }

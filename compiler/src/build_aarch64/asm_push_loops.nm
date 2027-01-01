@@ -48,12 +48,12 @@ pub func init_build_aarch64_asm_push_loops = () {
 		N_x4,
 	)
 	PUSH_RE__build_aarch64_asm_push_loops = regex(
-		734,
+		736,
 		"^str (x(?:\\d|1[0-7])), \\[sp, #-16\\]!$",
 		"",
 	)
-	POP_RE__build_aarch64_asm_push_loops = regex(735, "^ldr (x(?:\\d|1[0-7])), \\[sp\\], #16$", "")
-	LEAVES_RE__build_aarch64_asm_push_loops = regex(736, "\\b(?:sp|wsp|svc|bl|blr|br|ret)\\b", "")
+	POP_RE__build_aarch64_asm_push_loops = regex(737, "^ldr (x(?:\\d|1[0-7])), \\[sp\\], #16$", "")
+	LEAVES_RE__build_aarch64_asm_push_loops = regex(738, "\\b(?:sp|wsp|svc|bl|blr|br|ret)\\b", "")
 }
 
 pub func set_push_loops_enabled = (bool enabled_) {
@@ -241,7 +241,7 @@ pub func follow = (int a, int t, int preds, int push_, out int) {
 				}
 				const unused = dicts.add_id(seen, i)
 				const list = regexes.match_all(
-					regex(308, "\\b[xw](\\d+)\\b", "g"),
+					regex(310, "\\b[xw](\\d+)\\b", "g"),
 					strs.at(t, i).copy(),
 				)
 				const lent_list = LentInts(id = list)

@@ -2394,6 +2394,14 @@ pub func emit_fixed_array_local_destroys = (int status, int decl, out bool) {
 	if declaration_node_pool.at(decl).moved_to_owner {
 		return true
 	}
+	// A heap `Array<T>` keeps its literal's length in its type, but its slot
+	// holds a pointer: the array arms free its elements with the buffer.
+	if type_pool.at((node_pool.at(decl).type_ as int)).elem == 0 && dicts.has_id(
+		status_pool.at(status).heap_array_vars,
+		node_pool.at(decl).name,
+	) {
+		return false
+	}
 	const arr_len = digits_value(
 		(if keep_text(
 			ref kept,
@@ -2556,6 +2564,16 @@ pub func emit_destroy_for_decl = (
 		decl_name,
 		strs.place(decl_type_name),
 	) {
+		return
+	}
+	// Any other array is in the frame. Its type is named by its element, so the struct
+	// walk below would destroy only the first.
+	const array_decl = (if addr_offset == NO_INT -> emit_destroy_for_decl__find_last_2(
+		flatten(all_scope_frames(status)),
+		strs.find_place(decl_name),
+	) else -> 0)
+	if array_decl != 0 {
+		const unused = emit_fixed_array_local_destroys(status, array_decl)
 		return
 	}
 	// A func-typed local holding a closure descriptor (CLOSURE.md Phase 2):
@@ -2770,6 +2788,17 @@ pub func emit_destroy_for_decl__some = (int list, int decl_name, out bool) {
 		}
 	}
 	return false
+}
+
+pub func emit_destroy_for_decl__find_last_2 = (int list, int decl_name, out int) {
+	var i = ints.length(list) - 1
+	while i >= 0; i -= 1 {
+		const d = ints.at(list, i)
+		if (if decl_name == (node_pool.at(d).name as int) -> type_is_array(node_pool.at(d).type_) else -> TRI_FALSE) == TRI_TRUE {
+			return ints.at(list, i)
+		}
+	}
+	return 0
 }
 
 pub func emit_destroy_for_decl__find = (int list, int decl_type_name, out int) {
@@ -4285,7 +4314,7 @@ pub func nullable_struct_flag = (int status, string name, out int) {
 	}
 	const struct_ = resolve_struct_type(type_, status)
 	if !node_extra_pool.at(struct_).is_owning || regexes.test(
-		regex(945, "^_(Tuple|Anon)_", ""),
+		regex(947, "^_(Tuple|Anon)_", ""),
 		strs.text(node_pool.at(struct_).name),
 	) {
 		return NO_INT

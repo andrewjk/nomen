@@ -24,9 +24,9 @@ pub var LABEL_DEF__build_aarch64_asm_local_labels = 0
 pub var BARE_INTERNAL = 0
 
 pub func init_build_aarch64_asm_local_labels = () {
-	LABEL_DEF__build_aarch64_asm_local_labels = regex(447, "^\\s*([A-Za-z_.$][\\w.$]*):", "")
+	LABEL_DEF__build_aarch64_asm_local_labels = regex(449, "^\\s*([A-Za-z_.$][\\w.$]*):", "")
 	BARE_INTERNAL = regex(
-		632,
+		634,
 		"^(?:end|else|end_match|end_switch)_\\d+$|^(?:sw_next|case_next)_\\d+_\\d+$",
 		"",
 	)
@@ -81,7 +81,7 @@ pub func localize_labels_lines = (int lines, int platform, out int) {
 	if rename_.size() == 0 {
 		return lines
 	}
-	const token = regex(285, "[A-Za-z_.$][\\w.$]*", "g")
+	const token = regex(287, "[A-Za-z_.$][\\w.$]*", "g")
 	return localize_labels_lines__map(lines, token, rename_)
 }
 

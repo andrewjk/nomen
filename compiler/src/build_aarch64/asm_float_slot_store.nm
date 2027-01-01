@@ -31,16 +31,16 @@ pub var UNMODELLED_RE = 0
 
 pub func init_build_aarch64_asm_float_slot_store = () {
 	on = true
-	SPILL_RE = regex(468, "^str d(\\d+), \\[x29(?:, #(\\d+))?\\]$", "")
-	RELOAD_RE = regex(469, "^ldr x(\\d+), \\[x29(?:, #(\\d+))?\\]$", "")
-	STORE_X_RE = regex(470, "^(stu?r) x(\\d+), (\\[.*)$", "")
+	SPILL_RE = regex(470, "^str d(\\d+), \\[x29(?:, #(\\d+))?\\]$", "")
+	RELOAD_RE = regex(471, "^ldr x(\\d+), \\[x29(?:, #(\\d+))?\\]$", "")
+	STORE_X_RE = regex(472, "^(stu?r) x(\\d+), (\\[.*)$", "")
 	FRAME_STORE_RE__build_aarch64_asm_float_slot_store = regex(
-		471,
+		473,
 		"^st(?:p|u?rb?|u?rh) .*\\[x29(?:, #(-?\\d+))?\\]$",
 		"",
 	)
 	UNMODELLED_RE = regex(
-		472,
+		474,
 		"^(?:st|swp|cas|ld(?:add|clr|set|eor|smax|smin|umax|umin|x|ax|1|2|3|4))",
 		"",
 	)
@@ -78,7 +78,7 @@ pub func float_slot_store_lines = (int input, out int) {
 			}
 			var brief1 = LentStrs(id = 0)
 			if t.contains("\n") || t.starts_with(".") || t.ends_with(":") || ends_straight_line(strs.at(
-				brief1.hold(regexes.split(regex(463, "\\s", ""), t)),
+				brief1.hold(regexes.split(regex(465, "\\s", ""), t)),
 				0,
 			)) || parse_asm_instruction_shared(t, i + 1) == 0 {
 				float_slot_store_lines__forget(ref slots, ref same_)
@@ -139,7 +139,7 @@ pub func float_slot_store_lines = (int input, out int) {
 						slots.set_id(lo, text_to_number(strs.at(spill, 1)))
 					}
 				}
-				if !regexes.test(regex(473, "^st(?:p|u?r[bh]?) ", ""), t) {
+				if !regexes.test(regex(475, "^st(?:p|u?r[bh]?) ", ""), t) {
 					float_slot_store_lines__forget(ref slots, ref same_)
 				}
 			}

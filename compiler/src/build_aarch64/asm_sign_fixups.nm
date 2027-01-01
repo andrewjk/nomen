@@ -60,16 +60,16 @@ pub var INVERSE__build_aarch64_asm_sign_fixups = 0
 
 pub func init_build_aarch64_asm_sign_fixups = () {
 	sign_fixups_on = true
-	ASR_SIGN_RE = regex(768, "^asr (x\\d+), (x\\d+), #63$", "")
-	ADD_BIAS_RE = regex(769, "^add (x\\d+), (x\\d+), (x\\d+), lsr #(\\d+)$", "")
-	ASR_RE = regex(770, "^asr (x\\d+), (x\\d+), #(\\d+)$", "")
-	AND_RE__build_aarch64_asm_sign_fixups = regex(771, "^and (x\\d+), (x\\d+), #(-?\\w+)$", "")
-	SUB_RE__build_aarch64_asm_sign_fixups = regex(772, "^sub (x\\d+), (x\\d+), (x\\d+)$", "")
-	CMP_RE__build_aarch64_asm_sign_fixups = regex(773, "^cmp (x\\d+), (x\\d+|#-?\\w+)$", "")
-	BRANCH_RE__build_aarch64_asm_sign_fixups = regex(774, "^(b\\.\\w+|b\\w\\w) ([\\w.$]+)$", "")
-	BIT_BRANCH_RE = regex(775, "^(tbn?z) (x\\d+), #(0|63), ([\\w.$]+)$", "")
-	ZERO_BRANCH_RE = regex(776, "^cbn?z (x\\d+), ([\\w.$]+)$", "")
-	OP_RE = regex(777, "^(\\w+) ([xw])(\\d+), (.*)$", "")
+	ASR_SIGN_RE = regex(770, "^asr (x\\d+), (x\\d+), #63$", "")
+	ADD_BIAS_RE = regex(771, "^add (x\\d+), (x\\d+), (x\\d+), lsr #(\\d+)$", "")
+	ASR_RE = regex(772, "^asr (x\\d+), (x\\d+), #(\\d+)$", "")
+	AND_RE__build_aarch64_asm_sign_fixups = regex(773, "^and (x\\d+), (x\\d+), #(-?\\w+)$", "")
+	SUB_RE__build_aarch64_asm_sign_fixups = regex(774, "^sub (x\\d+), (x\\d+), (x\\d+)$", "")
+	CMP_RE__build_aarch64_asm_sign_fixups = regex(775, "^cmp (x\\d+), (x\\d+|#-?\\w+)$", "")
+	BRANCH_RE__build_aarch64_asm_sign_fixups = regex(776, "^(b\\.\\w+|b\\w\\w) ([\\w.$]+)$", "")
+	BIT_BRANCH_RE = regex(777, "^(tbn?z) (x\\d+), #(0|63), ([\\w.$]+)$", "")
+	ZERO_BRANCH_RE = regex(778, "^cbn?z (x\\d+), ([\\w.$]+)$", "")
+	OP_RE = regex(779, "^(\\w+) ([xw])(\\d+), (.*)$", "")
 	ALL = big_sub(big_shl(big("1"), big("64")), big("1"))
 	KEYS = new_tuple_sss(N_positive, N_below, N_even)
 	INVERSE__build_aarch64_asm_sign_fixups = dicts.of_pairs(
@@ -105,7 +105,7 @@ pub func set_sign_fixups_enabled = (bool enabled_) {
 }
 
 pub func immediate = (string text, out int) {
-	if !regexes.test(regex(778, "^#-?(?:0x[0-9a-fA-F]+|\\d+)$", ""), text) {
+	if !regexes.test(regex(780, "^#-?(?:0x[0-9a-fA-F]+|\\d+)$", ""), text) {
 		return 0
 	}
 	return (if code_at(
@@ -177,7 +177,7 @@ pub func gives_positive = (int f, int op, string rest, out bool) {
 			return args.length == 2 && args.at_or(
 				1,
 				0,
-			) == N_1532 && dicts.has_id(facts_pool.at(f).positive, args.at_or(0, 0)) && dicts.has_id(facts_pool.at(f).below, args.at_or(0, 0))
+			) == N_1534 && dicts.has_id(facts_pool.at(f).positive, args.at_or(0, 0)) && dicts.has_id(facts_pool.at(f).below, args.at_or(0, 0))
 		}
 		case _ {
 		}
@@ -198,7 +198,7 @@ pub func step__build_aarch64_asm_sign_fixups = (int f, string t, int i) {
 		1,
 	) == N_mov && (immediate(strs.at(m, 4).copy()) != 0 || dicts.has_id(facts_pool.at(f).below, strs.place_at(m, 4)))
 	const instr = parse_asm_instruction_shared(t, i + 1)
-	if instr == 0 || regexes.test(regex(779, "^(?:bl|blr|svc|br|mrs|msr)\\b", ""), t) {
+	if instr == 0 || regexes.test(regex(781, "^(?:bl|blr|svc|br|mrs|msr)\\b", ""), t) {
 		const list = tuple_sss_as_array(KEYS)
 		var i2 = 0
 		while i2 < list.length; i2 += 1 {
@@ -213,7 +213,7 @@ pub func step__build_aarch64_asm_sign_fixups = (int f, string t, int i) {
 	var i3 = 0
 	while i3 < strs.length(list2); i3 += 1 {
 		const d = strs.at(list2, i3).copy()
-		written.push(strs.place(regexes.replace(regex(418, "^w", ""), d, "x")))
+		written.push(strs.place(regexes.replace(regex(420, "^w", ""), d, "x")))
 	}
 	const int list3 = asm_label_pool.at(instr).operands
 	var i4 = 0
@@ -362,12 +362,12 @@ pub func facts_at_blocks = (int a, int t, out int) {
 				}
 				// Only a compare right before the branch counts.
 				compare_ = 0
-				if regexes.test(regex(780, "^(?:b|cbn?z|tbn?z) ", ""), last) {
+				if regexes.test(regex(782, "^(?:b|cbn?z|tbn?z) ", ""), last) {
 					continue
 				}
 				step__build_aarch64_asm_sign_fixups(f, last, i3)
 				// `mov a, b`: what a branch proves of one holds for the other.
-				const moved = regexes.exec(regex(235, "^mov (x\\d+), (x\\d+)$", ""), last)
+				const moved = regexes.exec(regex(237, "^mov (x\\d+), (x\\d+)$", ""), last)
 				const lent_moved = LentStrs(id = moved)
 				const wrote = regexes.exec(OP_RE, last)
 				const lent_wrote = LentStrs(id = wrote)
@@ -378,7 +378,7 @@ pub func facts_at_blocks = (int a, int t, out int) {
 					}
 				}
 				if moved == 0 && (wrote == 0 || !regexes.test(
-					regex(781, "^(?:str|cmp|tst)", ""),
+					regex(783, "^(?:str|cmp|tst)", ""),
 					strs.at(wrote, 1),
 				)) {
 					same_ = facts_at_blocks__filter_2(same_, last)
@@ -412,7 +412,7 @@ pub func facts_at_blocks = (int a, int t, out int) {
 				switch {
 					case branch != 0 && compare_ != 0 {
 						const cond = regexes.replace(
-							regex(782, "^b\\.?", ""),
+							regex(784, "^b\\.?", ""),
 							strs.at(branch, 1),
 							"",
 						)
@@ -910,7 +910,7 @@ pub func only_tested = (int t, int labels, string reg, int at_, out bool) {
 	}
 	const use = only_tested__code_after(t, test)
 	const branch = regexes.exec(
-		regex(783, "^b\\.?(?:eq|ne) ([\\w.$]+)$", ""),
+		regex(785, "^b\\.?(?:eq|ne) ([\\w.$]+)$", ""),
 		(if keep_some(ref kept2, strs.at(t, use)) -> kept2.copy() else -> ""),
 	)
 	const lent_branch = LentStrs(id = branch)
@@ -928,7 +928,7 @@ pub func only_tested = (int t, int labels, string reg, int at_, out bool) {
 	}
 	// `cset`, `csel`, `cinc`…: one reader, and `reg` itself isn't among its operands.
 	const pick = regexes.exec(
-		regex(784, "^c(?:set|sel|inc|sinc|neg) (x\\d+), (?:.*, )?(?:eq|ne)$", ""),
+		regex(786, "^c(?:set|sel|inc|sinc|neg) (x\\d+), (?:.*, )?(?:eq|ne)$", ""),
 		(if keep_some(ref kept3, strs.at(t, use)) -> kept3.copy() else -> ""),
 	)
 	const lent_pick = LentStrs(id = pick)

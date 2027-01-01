@@ -183,7 +183,7 @@ pub func check_return_node_inner = (int ret, int status, out int) {
 					) else -> (node_pool.at(ret).value as int))
 					node_pool.edit(ret).value = new_function_call_node(
 						name_start_rec2_pool.at(shorthand).start,
-						N_2897,
+						N_2900,
 						0,
 						ints.with(ints.new(), fail_value),
 					) as int32
@@ -191,7 +191,7 @@ pub func check_return_node_inner = (int ret, int status, out int) {
 				case on_ok {
 					node_pool.edit(ret).value = new_function_call_node(
 						name_start_rec2_pool.at(shorthand).start,
-						N_2898,
+						N_2901,
 						0,
 						ints.with(ints.new(), node_pool.at(ret).value),
 					) as int32

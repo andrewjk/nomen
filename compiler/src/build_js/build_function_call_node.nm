@@ -62,7 +62,7 @@ pub func build_function_call_node__build_js_build_function_call_node = (
 		)
 		if enum_node != 0 {
 			const case_name = text_replace(
-				regexes.replace(regex(1042, "^\\.", ""), name, ""),
+				regexes.replace(regex(1044, "^\\.", ""), name, ""),
 				"\{strs.text(node_pool.at(enum_node).name)}_",
 				"",
 			)

@@ -92,7 +92,7 @@ pub func find_nested_use_c_block__visit = (ref int found_, int value) {
 		const raw = n
 		if raw_node_pool.at(raw).is_c && (node_shared_pool.at(raw).scope_text as int) != N_file {
 			found_ = make_use_c_mixed_body_dropped_start(
-				dropped = N_3001,
+				dropped = N_3003,
 				start = node_pool.at(n).start,
 			)
 		}

@@ -46,10 +46,10 @@ pub func init_build_aarch64_asm_tail_calls = () {
 		"^(add sp, sp, #\\d+|ldr \{CS__build_aarch64_asm_tail_calls}, \\[sp\\], #\\d+|ldp \{CS__build_aarch64_asm_tail_calls}, \{CS__build_aarch64_asm_tail_calls}, \\[sp\\], #\\d+|ldp x29, x30, \\[sp\\], #16)$",
 		"",
 	)
-	LOCAL_B_RE = regex(376, "^b ([\\w.$]+)$", "")
-	LABEL_RE__build_aarch64_asm_tail_calls = regex(216, "^([\\w.$]+):$", "")
+	LOCAL_B_RE = regex(378, "^b ([\\w.$]+)$", "")
+	LABEL_RE__build_aarch64_asm_tail_calls = regex(218, "^([\\w.$]+):$", "")
 	FREE_RE__build_aarch64_asm_tail_calls = regex(
-		829,
+		831,
 		"^\\s*bl (_free|_nomen_free|_nomen_free_wrap)\\b",
 		"",
 	)
@@ -68,7 +68,7 @@ pub func tail_calls_lines = (int input, out int) {
 	var i = 0
 	while i < strs.length(input); i += 1 {
 		const l = strs.at(input, i).copy()
-		const m = regexes.exec(regex(824, "^\\s*\\.globl\\s+(\\S+)", ""), l)
+		const m = regexes.exec(regex(826, "^\\s*\\.globl\\s+(\\S+)", ""), l)
 		const lent_m = LentStrs(id = m)
 		if m != 0 {
 			defined.add_id(strs.place_at(m, 1))
@@ -154,24 +154,24 @@ pub func rewrite_function__build_aarch64_asm_tail_calls = (
 			}
 			// The frame must not escape into a register or onto the stack.
 			if regexes.test(
-				regex(825, "^(add|sub|mov|adds|subs)\\s+[xw]\\d+, (x29|sp|fp)\\b", ""),
+				regex(827, "^(add|sub|mov|adds|subs)\\s+[xw]\\d+, (x29|sp|fp)\\b", ""),
 				t,
 			) {
 				return 0
 			}
-			if regexes.test(regex(826, "^st\\w*\\s.*\\[sp(, #-?\\d+)?\\]$", ""), t) {
+			if regexes.test(regex(828, "^st\\w*\\s.*\\[sp(, #-?\\d+)?\\]$", ""), t) {
 				return 0
 			}
 			if regexes.test(
-				regex(827, "^st\\w*\\s.*\\[sp, #-?\\d+\\]!$", ""),
+				regex(829, "^st\\w*\\s.*\\[sp, #-?\\d+\\]!$", ""),
 				t,
-			) && !regexes.test(regex(543, "\\[sp, #-\\d+\\]!$", ""), t) {
+			) && !regexes.test(regex(545, "\\[sp, #-\\d+\\]!$", ""), t) {
 				return 0
 			}
-			if regexes.test(regex(828, "^(blr|br|svc)\\b", ""), t) {
+			if regexes.test(regex(830, "^(blr|br|svc)\\b", ""), t) {
 				return 0
 			}
-			const bm = regexes.exec(regex(595, "^bl ([\\w.$]+)$", ""), t)
+			const bm = regexes.exec(regex(597, "^bl ([\\w.$]+)$", ""), t)
 			const lent_bm = LentStrs(id = bm)
 			if bm != 0 && defined.has_id(strs.place_at(bm, 1)) {
 				calls_.push(i)
@@ -189,7 +189,7 @@ pub func rewrite_function__build_aarch64_asm_tail_calls = (
 		var brief1 = LentStrs(id = 0)
 		const target_place = strs.place_at(
 			brief1.hold(regexes.exec(
-				regex(595, "^bl ([\\w.$]+)$", ""),
+				regex(597, "^bl ([\\w.$]+)$", ""),
 				code__build_aarch64_asm_tail_calls(strs.at(lines, c)),
 			)),
 			1,
@@ -227,7 +227,7 @@ pub func epilogue_after = (int lines, int i, int end, Dict labels, out int) {
 				continue
 			}
 			if t == "ret" {
-				return (if strs.includes_place(epi, N_1579) -> epi else -> 0)
+				return (if strs.includes_place(epi, N_1581) -> epi else -> 0)
 			}
 			if regexes.test(EPILOGUE_RE__build_aarch64_asm_tail_calls, t) {
 				strs.push_place(epi, strs.place(t))

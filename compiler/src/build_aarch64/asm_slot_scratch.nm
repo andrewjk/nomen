@@ -59,8 +59,8 @@ pub func init_build_aarch64_asm_slot_scratch = () {
 		N_x1,
 		N_x0,
 	)
-	STR_RE__build_aarch64_asm_slot_scratch = regex(793, "^str (x\\d+|xzr), \\[x29, #(\\d+)\\]$", "")
-	LDR_RE = regex(789, "^ldr (x\\d+), \\[x29, #(\\d+)\\]$", "")
+	STR_RE__build_aarch64_asm_slot_scratch = regex(795, "^str (x\\d+|xzr), \\[x29, #(\\d+)\\]$", "")
+	LDR_RE = regex(791, "^ldr (x\\d+), \\[x29, #(\\d+)\\]$", "")
 }
 
 pub func set_slot_scratch_enabled = (bool enabled_) {

@@ -271,7 +271,7 @@ pub func check_match_node = (int match_node, int status) {
 									strs.place_at(node_shared_pool.at(match_case).params_texts, i2),
 									type_,
 									TRI_TRUE,
-									(if (node_pool.at((node_pool.at(match_node).value as int)).node_type as int) == N_value -> strs.place("'\{strs.text(node_pool.at((node_pool.at(match_node).value as int)).value_text)}'") else -> N_3016),
+									(if (node_pool.at((node_pool.at(match_node).value as int)).node_type as int) == N_value -> strs.place("'\{strs.text(node_pool.at((node_pool.at(match_node).value as int)).value_text)}'") else -> N_3018),
 								),
 							)
 

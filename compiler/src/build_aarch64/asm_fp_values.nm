@@ -106,13 +106,13 @@ pub func init_build_aarch64_asm_fp_values = () {
 			" ",
 		)),
 	)
-	MEMORY_OP_RE = regex(498, "^(?:st|ld|swp|cas|prfm|dc|dmb|dsb|isb)", "")
-	CONTROL_RE = regex(499, "^(?:b|bl|blr|br|b\\..*|cbn?z|tbn?z|ret|svc|brk)$", "")
-	FP_TOKEN_RE__build_aarch64_asm_fp_values = regex(500, "\\b[vqdshb](\\d+)\\b", "")
-	D_TOKEN_RE = regex(501, "\\bd(\\d+)\\b", "g")
-	OTHER_FP_RE = regex(502, "\\b[vqshb]\\d+\\b", "")
-	FRAME_WORD_RE = regex(503, "^(ldr|ldur|str|stur) ([dx])(\\d+), \\[x29(?:, #(\\d+))?\\]$", "")
-	IDLE_RE = regex(504, "^(?:fmov x\\d+, d\\d+|ldr x\\d+, \\[x29(?:, #\\d+)?\\])$", "")
+	MEMORY_OP_RE = regex(500, "^(?:st|ld|swp|cas|prfm|dc|dmb|dsb|isb)", "")
+	CONTROL_RE = regex(501, "^(?:b|bl|blr|br|b\\..*|cbn?z|tbn?z|ret|svc|brk)$", "")
+	FP_TOKEN_RE__build_aarch64_asm_fp_values = regex(502, "\\b[vqdshb](\\d+)\\b", "")
+	D_TOKEN_RE = regex(503, "\\bd(\\d+)\\b", "g")
+	OTHER_FP_RE = regex(504, "\\b[vqshb]\\d+\\b", "")
+	FRAME_WORD_RE = regex(505, "^(ldr|ldur|str|stur) ([dx])(\\d+), \\[x29(?:, #(\\d+))?\\]$", "")
+	IDLE_RE = regex(506, "^(?:fmov x\\d+, d\\d+|ldr x\\d+, \\[x29(?:, #\\d+)?\\])$", "")
 	CALLER_SAVED = ints.list(
 		16,
 		17,
@@ -160,17 +160,17 @@ pub func code__build_aarch64_asm_fp_values = (string line, out string) {
 // Bytes a load or store touches, by its op and first register.
 pub func access_size__build_aarch64_asm_fp_values = (string op, int reg, out int) {
 	const pair = (if op == "stp" || op == "ldp" || op == "ldpsw" -> 2 else -> 1)
-	if regexes.test(regex(505, "rs?b$", ""), op) {
+	if regexes.test(regex(507, "rs?b$", ""), op) {
 		return 1
 	}
-	if regexes.test(regex(506, "rs?h$", ""), op) {
+	if regexes.test(regex(508, "rs?h$", ""), op) {
 		return 2
 	}
 	if op.ends_with("sw") {
 		return 4 * pair
 	}
 	const name = (if (parsed_mem_pool.at(reg).kind as int) == N_reg -> strs.text(parsed_mem_pool.at(reg).name).copy() else -> "")
-	return (if regexes.test(regex(507, "^[ws]", ""), name) && name != "sp" -> 4 else -> 8) * pair
+	return (if regexes.test(regex(509, "^[ws]", ""), name) && name != "sp" -> 4 else -> 8) * pair
 }
 
 pub func mem_of = (int p, out int) {
@@ -377,7 +377,7 @@ pub func attempt = (
 			// A read answered from an FP register leaves its general one unread.
 			var brief1 = LentStrs(id = 0)
 			const moved = strs.place_at(
-				brief1.hold(regexes.exec(regex(508, "^(?:fmov d\\d+, |str )(x\\d+)\\b", ""), t)),
+				brief1.hold(regexes.exec(regex(510, "^(?:fmov d\\d+, |str )(x\\d+)\\b", ""), t)),
 				1,
 			)
 			const source = (if moved == 0 -> 0 else -> idle.get_id(moved))
@@ -386,7 +386,7 @@ pub func attempt = (
 			var i3 = 0
 			while i3 < strs.length(list); i3 += 1 {
 				const r = strs.at(list, i3).copy()
-				if regexes.test(regex(509, "^[xw]\\d", ""), r) {
+				if regexes.test(regex(511, "^[xw]\\d", ""), r) {
 					const unused3 = idle.delete_id(strs.find_place("x\{text_slice(r, 1)}"))
 				}
 			}
@@ -395,7 +395,7 @@ pub func attempt = (
 			var i4 = 0
 			while i4 < strs.length(list2); i4 += 1 {
 				const d = strs.at(list2, i4).copy()
-				if !regexes.test(regex(509, "^[xw]\\d", ""), d) {
+				if !regexes.test(regex(511, "^[xw]\\d", ""), d) {
 					continue
 				}
 				const before = idle.get_id(strs.find_place("x\{text_slice(d, 1)}"))
@@ -407,7 +407,7 @@ pub func attempt = (
 			if regexes.test(IDLE_RE, t) {
 				idle.set_id(strs.place(text_slice(t, t.index_of(" ") + 1, t.index_of(","))), item)
 			}
-			const copy_ = regexes.exec(regex(510, "^fmov d(\\d+), ([dx])(\\d+)$", ""), t)
+			const copy_ = regexes.exec(regex(512, "^fmov d(\\d+), ([dx])(\\d+)$", ""), t)
 			const lent_copy_ = LentStrs(id = copy_)
 			if copy_ != 0 {
 				const from = (if strs.place_at(
@@ -468,7 +468,7 @@ pub func attempt = (
 						forwards.push(make_rewrite_line_value(line = i2, value = v2))
 						attempt__still_idle(moved, source, ref idle)
 						item_pool.edit(item).text = regexes.replace(
-							regex(511, "\\bx\\d+\\b", ""),
+							regex(513, "\\bx\\d+\\b", ""),
 							item_pool.at(item).text,
 							"d0",
 						)
@@ -520,7 +520,7 @@ pub func attempt = (
 			const names_ = attempt__map(ints.to_list(brief2.hold(regexes.match_all(D_TOKEN_RE, t))))
 			const first = ints.at(asm_label_pool.at(p).operands, 0)
 			const writes_d = (parsed_mem_pool.at(first).kind as int) == N_reg && regexes.test(
-				regex(222, "^d\\d+$", ""),
+				regex(224, "^d\\d+$", ""),
 				strs.text(parsed_mem_pool.at(first).name),
 			)
 			const count_ = (if dicts.has_id(
@@ -544,11 +544,11 @@ pub func attempt = (
 			var i7 = 0
 			while i7 < strs.length(list5); i7 += 1 {
 				const d2 = strs.at(list5, i7).copy()
-				if regexes.test(regex(512, "^[xw]", ""), d2) {
+				if regexes.test(regex(514, "^[xw]", ""), d2) {
 					const unused12 = bits.delete_id(strs.find_place("x\{text_slice(d2, 1)}"))
 				}
 			}
-			const out_ = regexes.exec(regex(513, "^fmov (x\\d+), d(\\d+)$", ""), t)
+			const out_ = regexes.exec(regex(515, "^fmov (x\\d+), d(\\d+)$", ""), t)
 			const lent_out_ = LentStrs(id = out_)
 			if out_ != 0 {
 				bits.set_id(strs.place_at(out_, 1), ints.at(item_pool.at(item).srcs, 0))
@@ -1012,7 +1012,7 @@ pub func loop_ranges = (int m, out int) {
 				case strs.place_at(
 					chunk_model_pool.at(m).kind,
 					i,
-				) == N_instr && regexes.test(regex(514, "^(?:b|cb|tb)", ""), t) {
+				) == N_instr && regexes.test(regex(516, "^(?:b|cb|tb)", ""), t) {
 					const at_ = labels.number_id(strs.find_place(text_trim(text_slice(
 						t,
 						number_max(t.last_index_of(" "), t.last_index_of(",")) + 1,
@@ -1087,7 +1087,7 @@ pub func whole_loop__filter = (int list, int name, mv out List<int>) {
 		var brief1 = LentStrs(id = 0)
 		if strs.includes_place(
 			brief1.hold(regexes.split(
-				regex(515, "[\\s,:]+", ""),
+				regex(517, "[\\s,:]+", ""),
 				code__build_aarch64_asm_fp_values(l),
 			)),
 			name,
@@ -1311,7 +1311,7 @@ pub func run__some = (int list, out bool) {
 	var i = 0
 	while i < strs.length(list); i += 1 {
 		const l = strs.at(list, i).copy()
-		if regexes.test(regex(516, "\\bd\\d+\\b", ""), l) {
+		if regexes.test(regex(518, "\\bd\\d+\\b", ""), l) {
 			return true
 		}
 	}

@@ -30,7 +30,7 @@ pub func init_build_aarch64_asm_staging_elide = () {
 		dicts.new(),
 		brief1.hold(strs.of_places(N_sp, N_xzr, N_x29, N_x30, N_fp, N_lr, N_wzr)),
 	)
-	LABEL_LINE_RE__build_aarch64_asm_staging_elide = regex(804, "^([A-Za-z_.$][\\w.$]*):\\s*$", "")
+	LABEL_LINE_RE__build_aarch64_asm_staging_elide = regex(806, "^([A-Za-z_.$][\\w.$]*):\\s*$", "")
 }
 
 pub func staging_elide_enabled = (out bool) {
@@ -43,7 +43,7 @@ pub func set_staging_elide_enabled = (bool enabled_) {
 
 pub func is_x_reg__build_aarch64_asm_staging_elide = (string name, out bool) {
 	return regexes.test(
-		regex(215, "^x\\d+$", ""),
+		regex(217, "^x\\d+$", ""),
 		name,
 	) && !dicts.has_id(FORBIDDEN_REGS__build_aarch64_asm_staging_elide, strs.find_place(name))
 }
@@ -99,7 +99,7 @@ pub func is_pop = (int instr, int xS, out bool) {
 //  x view's low half (the if-conversion pass's discipline).
 pub func sibling_reg__build_aarch64_asm_staging_elide = (string name, out string) {
 	return (if regexes.test(
-		regex(215, "^x\\d+$", ""),
+		regex(217, "^x\\d+$", ""),
 		name,
 	) -> "w\{text_slice(name, 1)}" else -> "x\{text_slice(name, 1)}")
 }
@@ -229,7 +229,7 @@ pub func find_recompute_pairs = (int lines, mv out List<int>) {
 			const int xB_place = parsed_mem_pool.at(b).name
 			const xB = strs.text(xB_place).copy()
 			if xB == xS || !regexes.test(
-				regex(805, "^x(\\d+)$", ""),
+				regex(807, "^x(\\d+)$", ""),
 				xB,
 			) || text_to_number(text_slice(xB, 1)) > 29 {
 				continue
@@ -326,7 +326,7 @@ pub func find_recompute_pairs__is_referenced = (
 			const l = strs.at(lines, i3).copy()
 			const list2 = regexes.match_all(
 				regex(
-					806,
+					808,
 					"(?:=|adrp?\\s+x\\d+,\\s*|\\.(?:quad|word|xword)\\s+)([A-Za-z_.$][\\w.$]*)",
 					"g",
 				),
@@ -353,7 +353,7 @@ pub func find_region_pop = (
 	out int
 ) {
 	const xV_w = sibling_reg__build_aarch64_asm_staging_elide(xV)
-	const callee_saved = regexes.test(regex(545, "^x(19|2[0-8])$", ""), xV)
+	const callee_saved = regexes.test(regex(547, "^x(19|2[0-8])$", ""), xV)
 	var inside_ = Dict()
 	var targets = List<int>()
 	var depth = 0
@@ -474,7 +474,7 @@ pub func label_refs = (int lines, int parsed, mv out Dict) {
 				continue
 			}
 			const list2 = regexes.match_all(
-				regex(807, "(?:=|\\.(?:quad|word|xword)\\s+)([A-Za-z_.$][\\w.$]*)", "g"),
+				regex(809, "(?:=|\\.(?:quad|word|xword)\\s+)([A-Za-z_.$][\\w.$]*)", "g"),
 				strs.at(lines, i).copy(),
 			)
 			const lent_list2 = LentInts(id = list2)

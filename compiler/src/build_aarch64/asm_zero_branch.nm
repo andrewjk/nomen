@@ -70,10 +70,10 @@ pub var CMP_REG_RE__build_aarch64_asm_zero_branch = 0
 
 pub func init_build_aarch64_asm_zero_branch = () {
 	zero_branch_on = true
-	CMP_ZERO_RE = regex(254, "^cmp ([wx]\\d+), #0(?:x0)?$", "")
-	B_EQ_NE_RE = regex(255, "^b\\.?(eq|ne) (\\S+)$", "")
-	COND_B_OP_RE = regex(256, "^b\\.?(?:eq|ne|lt|le|gt|ge|hi|ls|hs|lo|cs|cc|mi|pl|vs|vc)$", "")
-	CSET_RE = regex(257, "^cset ([xw])(\\d+), (eq|ne|lt|le|gt|ge|hi|ls|hs|lo|mi|pl)$", "")
+	CMP_ZERO_RE = regex(256, "^cmp ([wx]\\d+), #0(?:x0)?$", "")
+	B_EQ_NE_RE = regex(257, "^b\\.?(eq|ne) (\\S+)$", "")
+	COND_B_OP_RE = regex(258, "^b\\.?(?:eq|ne|lt|le|gt|ge|hi|ls|hs|lo|cs|cc|mi|pl|vs|vc)$", "")
+	CSET_RE = regex(259, "^cset ([xw])(\\d+), (eq|ne|lt|le|gt|ge|hi|ls|hs|lo|mi|pl)$", "")
 	INVERSE = dicts.of_pairs(
 		N_eq,
 		N_ne,
@@ -100,14 +100,14 @@ pub func init_build_aarch64_asm_zero_branch = () {
 		N_pl,
 		N_mi,
 	)
-	AND_BIT_RE = regex(258, "^and (x\\d+), (x\\d+), #(0x[0-9a-fA-F]+|\\d+)$", "")
-	CB_RE = regex(259, "^(cbz|cbnz) (x\\d+), (\\S+)$", "")
-	LABEL_RE = regex(260, "^([A-Za-z_.$][\\w.$]*):$", "")
-	TEST_BRANCH_RE = regex(261, "^(?:cbz|cbnz|tbz|tbnz) .*?(\\S+)$", "")
-	B_RE = regex(262, "^b (\\S+)$", "")
-	LDP_RE = regex(263, "^ldp x\\d+, x\\d+, (\\[.*)$", "")
+	AND_BIT_RE = regex(260, "^and (x\\d+), (x\\d+), #(0x[0-9a-fA-F]+|\\d+)$", "")
+	CB_RE = regex(261, "^(cbz|cbnz) (x\\d+), (\\S+)$", "")
+	LABEL_RE = regex(262, "^([A-Za-z_.$][\\w.$]*):$", "")
+	TEST_BRANCH_RE = regex(263, "^(?:cbz|cbnz|tbz|tbnz) .*?(\\S+)$", "")
+	B_RE = regex(264, "^b (\\S+)$", "")
+	LDP_RE = regex(265, "^ldp x\\d+, x\\d+, (\\[.*)$", "")
 	MOV_IMM_RE__build_aarch64_asm_zero_branch = regex(
-		264,
+		266,
 		"^mov (x\\d+), #(-?\\d+|0x[0-9a-fA-F]+)$",
 		"",
 	)
@@ -129,8 +129,8 @@ pub func init_build_aarch64_asm_zero_branch = () {
 			N_negs,
 		)),
 	)
-	FLAG_READER_RE = regex(265, "^(?:cs|cc|ci|cn|fcs|fcc|adc|sbc|ngc|mrs\\b)", "")
-	CMP_REG_RE__build_aarch64_asm_zero_branch = regex(227, "^cmp (x\\d+), (x\\d+)$", "")
+	FLAG_READER_RE = regex(267, "^(?:cs|cc|ci|cn|fcs|fcc|adc|sbc|ngc|mrs\\b)", "")
+	CMP_REG_RE__build_aarch64_asm_zero_branch = regex(229, "^cmp (x\\d+), (x\\d+)$", "")
 }
 
 pub func zero_branch_enabled = (out bool) {
@@ -295,7 +295,7 @@ pub func zero_before = (int lines, int at_, string reg, out bool) {
 			if regexes.test(
 				COND_B_OP_RE,
 				op,
-			) || op == "b" || regexes.test(regex(266, "^(cbn?z|tbn?z)$", ""), op) {
+			) || op == "b" || regexes.test(regex(268, "^(cbn?z|tbn?z)$", ""), op) {
 				return false
 			}
 			if t == "mov \{reg}, #0" || t == "mov \{reg}, xzr" {
@@ -311,9 +311,9 @@ pub func zero_before = (int lines, int at_, string reg, out bool) {
 				ref kept,
 				text_trim(strs.at(brief1.hold(text_split(ops, ",")), 0)),
 			) -> kept.copy() else -> "")
-			const stores = regexes.test(regex(267, "^(st|cmp|cmn|tst|ccmp|fcmp)", ""), op)
+			const stores = regexes.test(regex(269, "^(st|cmp|cmn|tst|ccmp|fcmp)", ""), op)
 			const writes_back_ = regexes.test(
-				regex(268, "\\]!|\\], #", ""),
+				regex(270, "\\]!|\\], #", ""),
 				ops,
 			) && regexes.test(regexes.compile("\\[[xw]\{n}\\b", ""), ops)
 			if writes_back_ {

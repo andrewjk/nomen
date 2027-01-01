@@ -39,15 +39,15 @@ pub func init_build_c_prune_c_functions = () {
 	enabled__build_c_prune_c_functions = true
 	NAME_RE__build_c_prune_c_functions = regex(107, "[A-Za-z_]\\w*", "g")
 	LITERAL_RE = regex(
-		1023,
+		1025,
 		"\"[^\"\\\\\\n]*(?:\\\\.[^\"\\\\\\n]*)*\"|'[^'\\\\\\n]*(?:\\\\.[^'\\\\\\n]*)*'|//[^\\n]*|/\\*[\\s\\S]*?\\*/",
 		"g",
 	)
-	HEADER_RE__build_c_prune_c_functions = regex(1024, "^[A-Za-z_][\\w \\t*]*\\(.*\\)\\s*$", "")
-	TABLE_RE = regex(1025, "^void \\*(_\\w+_(?:traits|funcs))\\[\\] = \\{.*\\};$", "")
-	PROTOTYPE_RE = regex(1026, "^[A-Za-z_][\\w \\t*]*\\b[A-Za-z_]\\w*\\s*\\(.*\\)\\s*;$", "")
+	HEADER_RE__build_c_prune_c_functions = regex(1026, "^[A-Za-z_][\\w \\t*]*\\(.*\\)\\s*$", "")
+	TABLE_RE = regex(1027, "^void \\*(_\\w+_(?:traits|funcs))\\[\\] = \\{.*\\};$", "")
+	PROTOTYPE_RE = regex(1028, "^[A-Za-z_][\\w \\t*]*\\b[A-Za-z_]\\w*\\s*\\(.*\\)\\s*;$", "")
 	CONTROL_RE__build_c_prune_c_functions = regex(
-		1027,
+		1029,
 		"^(if|for|while|switch|else|do|return|case)\\b",
 		"",
 	)
@@ -90,7 +90,7 @@ pub func brace_deltas__map_each = (ref List<int> at_if, ref int depth, string li
 	var kept = NO_INT
 	var brief1 = LentStrs(id = 0)
 	const directive = strs.place_at(
-		brief1.hold(regexes.exec(regex(1028, "^\\s*#\\s*(if|el|endif)", ""), line)),
+		brief1.hold(regexes.exec(regex(1030, "^\\s*#\\s*(if|el|endif)", ""), line)),
 		1,
 	)
 	var delta = (if has_name(directive) -> 0 else -> brace_delta(line))
@@ -141,7 +141,7 @@ pub func header_name = (string header, out string) {
 					depth -= 1
 					if depth == 0 {
 						const m = regexes.exec(
-							regex(1029, "([A-Za-z_]\\w*)\\s*$", ""),
+							regex(1031, "([A-Za-z_]\\w*)\\s*$", ""),
 							text_slice(header, 0, i),
 						)
 						const lent_m = LentStrs(id = m)

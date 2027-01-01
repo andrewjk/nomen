@@ -158,12 +158,12 @@ pub func init_build_aarch64_asm_fp_dce = () {
 		dicts.new(),
 		brief4.hold(strs.of_places(N_str, N_stur, N_strb, N_strh, N_sturb, N_sturh, N_stp, N_stnp)),
 	)
-	FP_NAME_RE__build_aarch64_asm_fp_dce = regex(485, "^[vqdshb](\\d+)(?:$|\\.)", "")
-	FP_TOKEN_RE = regex(478, "\\b[vqdshb](\\d+)\\b", "g")
-	SCALAR_D_RE = regex(486, "^d(\\d+)$", "")
+	FP_NAME_RE__build_aarch64_asm_fp_dce = regex(487, "^[vqdshb](\\d+)(?:$|\\.)", "")
+	FP_TOKEN_RE = regex(480, "\\b[vqdshb](\\d+)\\b", "g")
+	SCALAR_D_RE = regex(488, "^d(\\d+)$", "")
 	ARG_FP = ints.list(0, 1, 2, 3, 4, 5, 6, 7)
 	RET_FP = ints.list(0, 1, 2, 3, 8, 9, 10, 11, 12, 13, 14, 15)
-	VCOPY_RE = regex(488, "^mov v(\\d+)\\.16b, v(\\d+)\\.16b$", "")
+	VCOPY_RE = regex(490, "^mov v(\\d+)\\.16b, v(\\d+)\\.16b$", "")
 	FP_SCRATCH = ints.list(
 		16,
 		17,
@@ -186,12 +186,12 @@ pub func init_build_aarch64_asm_fp_dce = () {
 		5,
 		4,
 	)
-	SLOT_STR_RE = regex(489, "^(?:str|stur) ([dx]\\d+|xzr), \\[x29, #(\\d+)\\]$", "")
-	SLOT_LDR_RE = regex(490, "^(?:ldr|ldur) ([dx]\\d+), \\[x29, #(\\d+)\\]$", "")
-	MEM_FWD_RE = regex(491, "^(ldr|ldur|str|stur) ([dq])(\\d+), \\[(x\\d+)(?:, #(-?\\d+))?\\]$", "")
-	SCALAR_COPY_RE = regex(492, "^fmov d(\\d+), d(\\d+)$", "")
-	HAS_FP_RE = regex(496, "\\b[vqd]\\d+\\b", "")
-	HAS_FRAME_STORE_RE = regex(497, "\\b(?:stn?p|stu?r[bh]?) [^\\n]*\\[x29\\b", "")
+	SLOT_STR_RE = regex(491, "^(?:str|stur) ([dx]\\d+|xzr), \\[x29, #(\\d+)\\]$", "")
+	SLOT_LDR_RE = regex(492, "^(?:ldr|ldur) ([dx]\\d+), \\[x29, #(\\d+)\\]$", "")
+	MEM_FWD_RE = regex(493, "^(ldr|ldur|str|stur) ([dq])(\\d+), \\[(x\\d+)(?:, #(-?\\d+))?\\]$", "")
+	SCALAR_COPY_RE = regex(494, "^fmov d(\\d+), d(\\d+)$", "")
+	HAS_FP_RE = regex(498, "\\b[vqd]\\d+\\b", "")
+	HAS_FRAME_STORE_RE = regex(499, "\\b(?:stn?p|stu?r[bh]?) [^\\n]*\\[x29\\b", "")
 	fp_memo = new_chunk_memo()
 }
 
@@ -433,7 +433,7 @@ pub func effect_of__find_index = (int list, out int) {
 
 // Same GPR, either view (`x3` / `w3`).
 pub func gpr_num = (string name, out int) {
-	const g = regexes.exec(regex(461, "^[xw](\\d+)$", ""), name)
+	const g = regexes.exec(regex(463, "^[xw](\\d+)$", ""), name)
 	const lent_g = LentStrs(id = g)
 	return (if g != 0 -> text_to_number(strs.at(g, 1)) else -> -1)
 }
@@ -507,7 +507,7 @@ pub func frame_privacy = (int lines, int parsed, out int) {
 		var i = 0
 		while i < strs.length(lines); i += 1 {
 			const t = text_trim(strs.at(lines, i))
-			if !regexes.test(regex(487, "\\b(x29|sp|fp)\\b", ""), t) {
+			if !regexes.test(regex(489, "\\b(x29|sp|fp)\\b", ""), t) {
 				continue
 			}
 			const instr = ints.at(parsed, i)
@@ -515,7 +515,7 @@ pub func frame_privacy = (int lines, int parsed, out int) {
 				// Labels/directives never name registers; an unparsed
 				// instruction that does is beyond the model.
 				if regexes.test(
-					regex(220, "^([A-Za-z_.$][\\w.$]*|\\d+):$", ""),
+					regex(222, "^([A-Za-z_.$][\\w.$]*|\\d+):$", ""),
 					t,
 				) || t.starts_with(".") || t.starts_with("//") {
 					continue
@@ -1709,7 +1709,7 @@ pub func promote_fp_slots = (int m, int deleted, mv out Dict) {
 				ref kept2,
 				strs.at(
 					brief1.hold(regexes.match(
-						regex(272, "^\\s*", ""),
+						regex(274, "^\\s*", ""),
 						strs.at(chunk_model_pool.at(m).lines, i_st_reg_rec_pool.at(x).i).copy(),
 					)),
 					0,
@@ -1934,9 +1934,9 @@ pub func base_identities = (int m, int deleted, int blk, mv out Dict) {
 				)
 			}
 			const t = text_trim(strs.at(chunk_model_pool.at(m).lines, i))
-			const mv_ = regexes.exec(regex(235, "^mov (x\\d+), (x\\d+)$", ""), t)
+			const mv_ = regexes.exec(regex(237, "^mov (x\\d+), (x\\d+)$", ""), t)
 			const lent_mv_ = LentStrs(id = mv_)
-			const ad = regexes.exec(regex(380, "^add (x\\d+), (x\\d+), #(\\d+)$", ""), t)
+			const ad = regexes.exec(regex(382, "^add (x\\d+), (x\\d+), #(\\d+)$", ""), t)
 			const lent_ad = LentStrs(id = ad)
 			if mv_ != 0 && strs.place_at(mv_, 2) != N_sp {
 				cur.set_id(
@@ -2323,7 +2323,7 @@ pub func try_forward__ind = (int m, int k, out string) {
 		ref kept,
 		strs.at(
 			brief1.hold(regexes.match(
-				regex(272, "^\\s*", ""),
+				regex(274, "^\\s*", ""),
 				strs.at(chunk_model_pool.at(m).lines, k).copy(),
 			)),
 			0,
@@ -2559,9 +2559,9 @@ pub func forward_copies = (int m, int deleted, mv out Dict) {
 						}
 						if rA {
 							if sm != 0 && regexes.test(
-								regex(493, "\\b[vq]", ""),
+								regex(495, "\\b[vq]", ""),
 								regexes.replace(
-									regex(494, "\\b[ds]\\d+\\b", "g"),
+									regex(496, "\\b[ds]\\d+\\b", "g"),
 									strs.at(chunk_model_pool.at(m).lines, k),
 									"",
 								),
@@ -2658,12 +2658,12 @@ pub func split_operands__build_aarch64_asm_fp_dce = (string text, string op, out
 	var brief1 = LentStrs(id = 0)
 	const indent_ = (if keep_some(
 		ref kept,
-		strs.at(brief1.hold(regexes.match(regex(272, "^\\s*", ""), text)), 0),
+		strs.at(brief1.hold(regexes.match(regex(274, "^\\s*", ""), text)), 0),
 	) -> kept.copy() else -> "")
 	const body = text_trim(text_slice(text_trim(text), op.length))
 	var brief2 = LentStrs(id = 0)
 	const args = split_operands__build_aarch64_asm_fp_dce__map(brief2.hold(regexes.split(
-		regex(495, ",(?![^[]*\\])", ""),
+		regex(497, ",(?![^[]*\\])", ""),
 		body,
 	)))
 	return make_indent_args_rec_indent_args(indent = indent_, args = args)

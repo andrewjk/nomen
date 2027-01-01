@@ -1161,500 +1161,500 @@ pub const N_accepts = 1158
 pub const N_size_of = 1159
 pub const N_align_of = 1160
 pub const N_offset_of = 1161
-pub const N_is_struct = 1162
-pub const N_is_container = 1163
-pub const N_is_named_type = 1164
-pub const N_is_scalar = 1165
-pub const N_ChannelElement = 1166
-pub const N_Comparable = 1167
-pub const N_Buffer = 1168
-pub const N_1169 = 1169
-pub const N_1170 = 1170
+pub const N_generic_name = 1162
+pub const N_is_array = 1163
+pub const N_is_struct = 1164
+pub const N_is_container = 1165
+pub const N_is_named_type = 1166
+pub const N_is_scalar = 1167
+pub const N_ChannelElement = 1168
+pub const N_Comparable = 1169
+pub const N_Buffer = 1170
 pub const N_1171 = 1171
 pub const N_1172 = 1172
-pub const N_hash = 1173
+pub const N_1173 = 1173
 pub const N_1174 = 1174
-pub const N_file_id = 1175
-pub const N_namespace = 1176
-pub const N_is_library = 1177
-pub const N_load_from = 1178
-pub const N_load = 1179
-pub const N_Appendable = 1180
-pub const N_BoxReferable = 1181
-pub const N_Disposable = 1182
-pub const N_Drainable = 1183
-pub const N_Enumerable = 1184
-pub const N_Iterable = 1185
-pub const N_SlotBorrowable = 1186
-pub const N_StableIndexable = 1187
-pub const N_WeakReferable = 1188
-pub const N_Format = 1189
-pub const N_pad = 1190
-pub const N_float_pattern = 1191
-pub const N_int_pattern = 1192
-pub const N_uint_pattern = 1193
-pub const N_float_grouped = 1194
-pub const N_float_fixed = 1195
-pub const N_int_base = 1196
-pub const N_uint_base = 1197
-pub const N_e = 1198
-pub const N_E = 1199
-pub const N_X = 1200
-pub const N_o = 1201
-pub const N_append_char = 1202
-pub const N_append_fixed = 1203
-pub const N_append_float = 1204
-pub const N_append_int = 1205
-pub const N_append_padded = 1206
-pub const N_append_padded_int = 1207
-pub const N_append_string_view = 1208
-pub const N_Thread = 1209
-pub const N_Coroutine = 1210
-pub const N__recv_ = 1211
-pub const N__disc_ = 1212
-pub const N__tuple_dst_ = 1213
-pub const N__param_ = 1214
-pub const N_SlotWalkable = 1215
-pub const N_receive = 1216
-pub const N_next = 1217
-pub const N_key_at = 1218
-pub const N_bigint = 1219
-pub const N_1220 = 1220
-pub const N_1221 = 1221
+pub const N_hash = 1175
+pub const N_1176 = 1176
+pub const N_file_id = 1177
+pub const N_namespace = 1178
+pub const N_is_library = 1179
+pub const N_load_from = 1180
+pub const N_load = 1181
+pub const N_Appendable = 1182
+pub const N_BoxReferable = 1183
+pub const N_Disposable = 1184
+pub const N_Drainable = 1185
+pub const N_Enumerable = 1186
+pub const N_Iterable = 1187
+pub const N_SlotBorrowable = 1188
+pub const N_StableIndexable = 1189
+pub const N_WeakReferable = 1190
+pub const N_Format = 1191
+pub const N_pad = 1192
+pub const N_float_pattern = 1193
+pub const N_int_pattern = 1194
+pub const N_uint_pattern = 1195
+pub const N_float_grouped = 1196
+pub const N_float_fixed = 1197
+pub const N_int_base = 1198
+pub const N_uint_base = 1199
+pub const N_e = 1200
+pub const N_E = 1201
+pub const N_X = 1202
+pub const N_o = 1203
+pub const N_append_char = 1204
+pub const N_append_fixed = 1205
+pub const N_append_float = 1206
+pub const N_append_int = 1207
+pub const N_append_padded = 1208
+pub const N_append_padded_int = 1209
+pub const N_append_string_view = 1210
+pub const N_Thread = 1211
+pub const N_Coroutine = 1212
+pub const N__recv_ = 1213
+pub const N__disc_ = 1214
+pub const N__tuple_dst_ = 1215
+pub const N__param_ = 1216
+pub const N_SlotWalkable = 1217
+pub const N_receive = 1218
+pub const N_next = 1219
+pub const N_key_at = 1220
+pub const N_bigint = 1221
 pub const N_1222 = 1222
 pub const N_1223 = 1223
-pub const N_call = 1224
-pub const N_named = 1225
-pub const N_literal = 1226
-pub const N_fresh = 1227
-pub const N_1228 = 1228
-pub const N_nil = 1229
+pub const N_1224 = 1224
+pub const N_1225 = 1225
+pub const N_call = 1226
+pub const N_named = 1227
+pub const N_literal = 1228
+pub const N_fresh = 1229
 pub const N_1230 = 1230
-pub const N_None = 1231
-pub const N_NULL = 1232
-pub const N_nullptr = 1233
-pub const N_undefined = 1234
-pub const N_True = 1235
-pub const N_1236 = 1236
-pub const N_False = 1237
+pub const N_nil = 1231
+pub const N_1232 = 1232
+pub const N_None = 1233
+pub const N_NULL = 1234
+pub const N_nullptr = 1235
+pub const N_undefined = 1236
+pub const N_True = 1237
 pub const N_1238 = 1238
-pub const N_this = 1239
+pub const N_False = 1239
 pub const N_1240 = 1240
-pub const N_compile = 1241
-pub const N_compile_ci = 1242
-pub const N_test = 1243
-pub const N_find = 1244
-pub const N_replace_all = 1245
-pub const N_captures = 1246
-pub const N_test_ci = 1247
-pub const N_match_ci = 1248
-pub const N_find_ci = 1249
-pub const N_captures_ci = 1250
-pub const N_count_ci = 1251
-pub const N_replace_all_ci = 1252
-pub const N_1253 = 1253
-pub const N_1254 = 1254
-pub const N_s = 1255
-pub const N__return = 1256
-pub const N_1257 = 1257
-pub const N_HandleBuffer = 1258
-pub const N_Regex = 1259
-pub const N_append_slot_ptr = 1260
-pub const N_compare = 1261
-pub const N_drop = 1262
-pub const N_equals = 1263
-pub const N_iter = 1264
-pub const N_key_ptr = 1265
-pub const N_len = 1266
-pub const N_reserve = 1267
-pub const N_slot_ptr = 1268
-pub const N_value_at = 1269
-pub const N_value_ptr = 1270
-pub const N_write = 1271
-pub const N_box_clone = 1272
-pub const N_free_payloads = 1273
-pub const N_init_take = 1274
-pub const N_owning_destroy = 1275
-pub const N_reclaim = 1276
-pub const N_release = 1277
-pub const N_set_slot_ptr = 1278
-pub const N_append = 1279
-pub const N_Cancelled = 1280
-pub const N_defer = 1281
-pub const N_library = 1282
-pub const N_user = 1283
-pub const N_container = 1284
-pub const N_get_or_insert = 1285
-pub const N_get_or_panic = 1286
-pub const N_App = 1287
-pub const N_Window = 1288
-pub const N_run_handler = 1289
-pub const N_tick = 1290
-pub const N_add_lent = 1291
-pub const N_start_on = 1292
-pub const N_Map = 1293
-pub const N_Tester = 1294
-pub const N_Stringable = 1295
-pub const N_named_type = 1296
-pub const N_check = 1297
-pub const N_current_cancelled = 1298
-pub const N_cancelled = 1299
-pub const N_sleep_ms = 1300
-pub const N_sleep = 1301
-pub const N_Time = 1302
-pub const N_receive_for = 1303
-pub const N_wait_for = 1304
-pub const N_ChannelSet = 1305
-pub const N_1306 = 1306
-pub const N_checked = 1307
-pub const N_Console = 1308
-pub const N_1309 = 1309
-pub const N_range_array = 1310
+pub const N_this = 1241
+pub const N_1242 = 1242
+pub const N_compile = 1243
+pub const N_compile_ci = 1244
+pub const N_test = 1245
+pub const N_find = 1246
+pub const N_replace_all = 1247
+pub const N_captures = 1248
+pub const N_test_ci = 1249
+pub const N_match_ci = 1250
+pub const N_find_ci = 1251
+pub const N_captures_ci = 1252
+pub const N_count_ci = 1253
+pub const N_replace_all_ci = 1254
+pub const N_1255 = 1255
+pub const N_1256 = 1256
+pub const N_s = 1257
+pub const N__return = 1258
+pub const N_1259 = 1259
+pub const N_HandleBuffer = 1260
+pub const N_Regex = 1261
+pub const N_append_slot_ptr = 1262
+pub const N_compare = 1263
+pub const N_drop = 1264
+pub const N_equals = 1265
+pub const N_iter = 1266
+pub const N_key_ptr = 1267
+pub const N_len = 1268
+pub const N_reserve = 1269
+pub const N_slot_ptr = 1270
+pub const N_value_at = 1271
+pub const N_value_ptr = 1272
+pub const N_write = 1273
+pub const N_box_clone = 1274
+pub const N_free_payloads = 1275
+pub const N_init_take = 1276
+pub const N_owning_destroy = 1277
+pub const N_reclaim = 1278
+pub const N_release = 1279
+pub const N_set_slot_ptr = 1280
+pub const N_append = 1281
+pub const N_Cancelled = 1282
+pub const N_defer = 1283
+pub const N_library = 1284
+pub const N_user = 1285
+pub const N_container = 1286
+pub const N_get_or_insert = 1287
+pub const N_get_or_panic = 1288
+pub const N_App = 1289
+pub const N_Window = 1290
+pub const N_run_handler = 1291
+pub const N_tick = 1292
+pub const N_add_lent = 1293
+pub const N_start_on = 1294
+pub const N_Map = 1295
+pub const N_Tester = 1296
+pub const N_Stringable = 1297
+pub const N_named_type = 1298
+pub const N_check = 1299
+pub const N_current_cancelled = 1300
+pub const N_cancelled = 1301
+pub const N_sleep_ms = 1302
+pub const N_sleep = 1303
+pub const N_Time = 1304
+pub const N_receive_for = 1305
+pub const N_wait_for = 1306
+pub const N_ChannelSet = 1307
+pub const N_1308 = 1308
+pub const N_checked = 1309
+pub const N_Console = 1310
 pub const N_1311 = 1311
-pub const N_String = 1312
-pub const N_Math = 1313
-pub const N_lower = 1314
-pub const N_lower_inclusive = 1315
-pub const N_upper = 1316
-pub const N_upper_inclusive = 1317
-pub const N_up = 1318
-pub const N_auto = 1319
-pub const N_default = 1320
-pub const N_do = 1321
-pub const N_double = 1322
-pub const N_goto = 1323
-pub const N_long = 1324
-pub const N_register = 1325
-pub const N_restrict = 1326
-pub const N_short = 1327
-pub const N_signed = 1328
-pub const N_sizeof = 1329
-pub const N_static = 1330
-pub const N_typedef = 1331
-pub const N_union = 1332
-pub const N_unsigned = 1333
-pub const N_volatile = 1334
-pub const N__Bool = 1335
-pub const N__Complex = 1336
-pub const N__Imaginary = 1337
-pub const N_exit = 1338
-pub const N_atexit = 1339
-pub const N_abort = 1340
-pub const N_atoi = 1341
-pub const N_atof = 1342
-pub const N_atol = 1343
-pub const N_getchar = 1344
-pub const N_putchar = 1345
-pub const N_puts = 1346
-pub const N_gets = 1347
-pub const N_system = 1348
-pub const N_rand = 1349
-pub const N_srand = 1350
-pub const N_log = 1351
-pub const N_log2 = 1352
-pub const N_log10 = 1353
-pub const N_exp = 1354
-pub const N_exp2 = 1355
-pub const N_pow = 1356
-pub const N_sqrt = 1357
-pub const N_cbrt = 1358
-pub const N_sin = 1359
-pub const N_cos = 1360
-pub const N_tan = 1361
-pub const N_asin = 1362
-pub const N_acos = 1363
-pub const N_atan = 1364
-pub const N_atan2 = 1365
-pub const N_sinh = 1366
-pub const N_cosh = 1367
-pub const N_tanh = 1368
-pub const N_floor = 1369
-pub const N_ceil = 1370
-pub const N_round = 1371
-pub const N_trunc = 1372
-pub const N_fmod = 1373
-pub const N_hypot = 1374
-pub const N_dup2 = 1375
-pub const N_open = 1376
-pub const N_close = 1377
-pub const N_read = 1378
-pub const N_pipe = 1379
-pub const N_fork = 1380
-pub const N_kill = 1381
-pub const N_usleep = 1382
-pub const N_time = 1383
-pub const N_clock = 1384
-pub const N_signal = 1385
-pub const N_raise = 1386
-pub const N_rename = 1387
-pub const N_unlink = 1388
-pub const N_link = 1389
-pub const N_stat = 1390
-pub const N_getenv = 1391
-pub const N_setenv = 1392
-pub const N_malloc = 1393
-pub const N_calloc = 1394
-pub const N_realloc = 1395
-pub const N_printf = 1396
-pub const N_sprintf = 1397
-pub const N_snprintf = 1398
-pub const N_fprintf = 1399
-pub const N_scanf = 1400
-pub const N_strlen = 1401
-pub const N_strcmp = 1402
-pub const N_strcpy = 1403
-pub const N_strdup = 1404
-pub const N_memcpy = 1405
-pub const N_memmove = 1406
-pub const N_memset = 1407
-pub const N_memcmp = 1408
-pub const N_qsort = 1409
-pub const N_bsearch = 1410
-pub const N_random = 1411
-pub const N_select = 1412
-pub const N_socket = 1413
-pub const N_listen = 1414
-pub const N_accept = 1415
-pub const N_connect = 1416
-pub const N_send = 1417
-pub const N_recv = 1418
-pub const N_id = 1419
-pub const N_SEL = 1420
-pub const N_IMP = 1421
-pub const N_BOOL = 1422
-pub const N_Nil = 1423
-pub const N_YES = 1424
-pub const N_NO = 1425
-pub const N_super = 1426
-pub const N_autoreleasepool = 1427
-pub const N_description = 1428
-pub const N_1429 = 1429
-pub const N_elements = 1430
-pub const N_header = 1431
-pub const N_1432 = 1432
-pub const N_macos = 1433
-pub const N_ios = 1434
-pub const N_1435 = 1435
-pub const N_1436 = 1436
-pub const N__ret_has = 1437
-pub const N_condition = 1438
-pub const N_body = 1439
-pub const N_true_statements = 1440
-pub const N_false_statements = 1441
-pub const N_else_statements = 1442
-pub const N_statements = 1443
-pub const N_update = 1444
-pub const N_item = 1445
-pub const N_args = 1446
-pub const N_left_value = 1447
-pub const N_right_value = 1448
-pub const N_target = 1449
-pub const N_if_branch = 1450
-pub const N_else_branch = 1451
-pub const N__return_val = 1452
-pub const N_eval = 1453
-pub const N_switch_match = 1454
-pub const N_wrap = 1455
-pub const N_leaf = 1456
-pub const N_binary = 1457
-pub const N_method_call = 1458
-pub const N_path = 1459
-pub const N_flow = 1460
-pub const N_other = 1461
-pub const N_1462 = 1462
-pub const N_1463 = 1463
+pub const N_range_array = 1312
+pub const N_1313 = 1313
+pub const N_String = 1314
+pub const N_Math = 1315
+pub const N_lower = 1316
+pub const N_lower_inclusive = 1317
+pub const N_upper = 1318
+pub const N_upper_inclusive = 1319
+pub const N_up = 1320
+pub const N_auto = 1321
+pub const N_default = 1322
+pub const N_do = 1323
+pub const N_double = 1324
+pub const N_goto = 1325
+pub const N_long = 1326
+pub const N_register = 1327
+pub const N_restrict = 1328
+pub const N_short = 1329
+pub const N_signed = 1330
+pub const N_sizeof = 1331
+pub const N_static = 1332
+pub const N_typedef = 1333
+pub const N_union = 1334
+pub const N_unsigned = 1335
+pub const N_volatile = 1336
+pub const N__Bool = 1337
+pub const N__Complex = 1338
+pub const N__Imaginary = 1339
+pub const N_exit = 1340
+pub const N_atexit = 1341
+pub const N_abort = 1342
+pub const N_atoi = 1343
+pub const N_atof = 1344
+pub const N_atol = 1345
+pub const N_getchar = 1346
+pub const N_putchar = 1347
+pub const N_puts = 1348
+pub const N_gets = 1349
+pub const N_system = 1350
+pub const N_rand = 1351
+pub const N_srand = 1352
+pub const N_log = 1353
+pub const N_log2 = 1354
+pub const N_log10 = 1355
+pub const N_exp = 1356
+pub const N_exp2 = 1357
+pub const N_pow = 1358
+pub const N_sqrt = 1359
+pub const N_cbrt = 1360
+pub const N_sin = 1361
+pub const N_cos = 1362
+pub const N_tan = 1363
+pub const N_asin = 1364
+pub const N_acos = 1365
+pub const N_atan = 1366
+pub const N_atan2 = 1367
+pub const N_sinh = 1368
+pub const N_cosh = 1369
+pub const N_tanh = 1370
+pub const N_floor = 1371
+pub const N_ceil = 1372
+pub const N_round = 1373
+pub const N_trunc = 1374
+pub const N_fmod = 1375
+pub const N_hypot = 1376
+pub const N_dup2 = 1377
+pub const N_open = 1378
+pub const N_close = 1379
+pub const N_read = 1380
+pub const N_pipe = 1381
+pub const N_fork = 1382
+pub const N_kill = 1383
+pub const N_usleep = 1384
+pub const N_time = 1385
+pub const N_clock = 1386
+pub const N_signal = 1387
+pub const N_raise = 1388
+pub const N_rename = 1389
+pub const N_unlink = 1390
+pub const N_link = 1391
+pub const N_stat = 1392
+pub const N_getenv = 1393
+pub const N_setenv = 1394
+pub const N_malloc = 1395
+pub const N_calloc = 1396
+pub const N_realloc = 1397
+pub const N_printf = 1398
+pub const N_sprintf = 1399
+pub const N_snprintf = 1400
+pub const N_fprintf = 1401
+pub const N_scanf = 1402
+pub const N_strlen = 1403
+pub const N_strcmp = 1404
+pub const N_strcpy = 1405
+pub const N_strdup = 1406
+pub const N_memcpy = 1407
+pub const N_memmove = 1408
+pub const N_memset = 1409
+pub const N_memcmp = 1410
+pub const N_qsort = 1411
+pub const N_bsearch = 1412
+pub const N_random = 1413
+pub const N_select = 1414
+pub const N_socket = 1415
+pub const N_listen = 1416
+pub const N_accept = 1417
+pub const N_connect = 1418
+pub const N_send = 1419
+pub const N_recv = 1420
+pub const N_id = 1421
+pub const N_SEL = 1422
+pub const N_IMP = 1423
+pub const N_BOOL = 1424
+pub const N_Nil = 1425
+pub const N_YES = 1426
+pub const N_NO = 1427
+pub const N_super = 1428
+pub const N_autoreleasepool = 1429
+pub const N_description = 1430
+pub const N_1431 = 1431
+pub const N_elements = 1432
+pub const N_header = 1433
+pub const N_1434 = 1434
+pub const N_macos = 1435
+pub const N_ios = 1436
+pub const N_1437 = 1437
+pub const N_1438 = 1438
+pub const N__ret_has = 1439
+pub const N_condition = 1440
+pub const N_body = 1441
+pub const N_true_statements = 1442
+pub const N_false_statements = 1443
+pub const N_else_statements = 1444
+pub const N_statements = 1445
+pub const N_update = 1446
+pub const N_item = 1447
+pub const N_args = 1448
+pub const N_left_value = 1449
+pub const N_right_value = 1450
+pub const N_target = 1451
+pub const N_if_branch = 1452
+pub const N_else_branch = 1453
+pub const N__return_val = 1454
+pub const N_eval = 1455
+pub const N_switch_match = 1456
+pub const N_wrap = 1457
+pub const N_leaf = 1458
+pub const N_binary = 1459
+pub const N_method_call = 1460
+pub const N_path = 1461
+pub const N_flow = 1462
+pub const N_other = 1463
 pub const N_1464 = 1464
 pub const N_1465 = 1465
-pub const N_32 = 1466
-pub const N_64 = 1467
-pub const N_word = 1468
-pub const N_adopting_local = 1469
-pub const N_1470 = 1470
-pub const N_1471 = 1471
+pub const N_1466 = 1466
+pub const N_1467 = 1467
+pub const N_32 = 1468
+pub const N_64 = 1469
+pub const N_word = 1470
+pub const N_adopting_local = 1471
 pub const N_1472 = 1472
 pub const N_1473 = 1473
 pub const N_1474 = 1474
 pub const N_1475 = 1475
 pub const N_1476 = 1476
-pub const N_L = 1477
-pub const N_UL = 1478
-pub const N_LL = 1479
-pub const N_ULL = 1480
-pub const N_1481 = 1481
-pub const N_1482 = 1482
-pub const N_store_take = 1483
-pub const N_store = 1484
-pub const N_replace = 1485
-pub const N_plain = 1486
-pub const N_borrowed = 1487
-pub const N_1488 = 1488
-pub const N_started = 1489
+pub const N_1477 = 1477
+pub const N_1478 = 1478
+pub const N_L = 1479
+pub const N_UL = 1480
+pub const N_LL = 1481
+pub const N_ULL = 1482
+pub const N_1483 = 1483
+pub const N_1484 = 1484
+pub const N_store_take = 1485
+pub const N_store = 1486
+pub const N_replace = 1487
+pub const N_plain = 1488
+pub const N_borrowed = 1489
 pub const N_1490 = 1490
-pub const N_1491 = 1491
+pub const N_started = 1491
 pub const N_1492 = 1492
-pub const N_modify = 1493
-pub const N_shift = 1494
-pub const N_alloc = 1495
-pub const N_destroy_at = 1496
-pub const N_Buffer_ = 1497
-pub const N_List_ = 1498
-pub const N_Map_ = 1499
-pub const N_Set_ = 1500
-pub const N_Array_ = 1501
-pub const N_Buffer_string = 1502
-pub const N_data = 1503
-pub const N_dispose = 1504
-pub const N_nested_func = 1505
-pub const N_opaque = 1506
-pub const N_inner = 1507
-pub const N_receiver = 1508
-pub const N_x2 = 1509
-pub const N_x3 = 1510
-pub const N_x4 = 1511
-pub const N_x5 = 1512
-pub const N_x6 = 1513
-pub const N_x7 = 1514
-pub const N_w1 = 1515
-pub const N_w0 = 1516
-pub const N_1517 = 1517
-pub const N_x9 = 1518
-pub const N_x10 = 1519
-pub const N_x11 = 1520
-pub const N_skip = 1521
-pub const N_x29 = 1522
-pub const N_fcmpe = 1523
-pub const N_x12 = 1524
-pub const N_x13 = 1525
-pub const N_x14 = 1526
-pub const N_x15 = 1527
-pub const N_cs = 1528
-pub const N_cc = 1529
-pub const N_vs = 1530
-pub const N_vc = 1531
-pub const N_1532 = 1532
-pub const N_1533 = 1533
+pub const N_1493 = 1493
+pub const N_1494 = 1494
+pub const N_modify = 1495
+pub const N_shift = 1496
+pub const N_alloc = 1497
+pub const N_destroy_at = 1498
+pub const N_Buffer_ = 1499
+pub const N_List_ = 1500
+pub const N_Map_ = 1501
+pub const N_Set_ = 1502
+pub const N_Array_ = 1503
+pub const N_Buffer_string = 1504
+pub const N_data = 1505
+pub const N_dispose = 1506
+pub const N_nested_func = 1507
+pub const N_opaque = 1508
+pub const N_inner = 1509
+pub const N_receiver = 1510
+pub const N_x2 = 1511
+pub const N_x3 = 1512
+pub const N_x4 = 1513
+pub const N_x5 = 1514
+pub const N_x6 = 1515
+pub const N_x7 = 1516
+pub const N_w1 = 1517
+pub const N_w0 = 1518
+pub const N_1519 = 1519
+pub const N_x9 = 1520
+pub const N_x10 = 1521
+pub const N_x11 = 1522
+pub const N_skip = 1523
+pub const N_x29 = 1524
+pub const N_fcmpe = 1525
+pub const N_x12 = 1526
+pub const N_x13 = 1527
+pub const N_x14 = 1528
+pub const N_x15 = 1529
+pub const N_cs = 1530
+pub const N_cc = 1531
+pub const N_vs = 1532
+pub const N_vc = 1533
 pub const N_1534 = 1534
-pub const N_x28 = 1535
-pub const N_x27 = 1536
-pub const N_x26 = 1537
-pub const N_x25 = 1538
-pub const N_x24 = 1539
-pub const N_x23 = 1540
-pub const N_x22 = 1541
-pub const N_x21 = 1542
-pub const N_x20 = 1543
-pub const N_x19 = 1544
-pub const N_wsp = 1545
-pub const N_w30 = 1546
-pub const N_x16 = 1547
-pub const N_x17 = 1548
-pub const N_x8 = 1549
-pub const N_1550 = 1550
-pub const N_1551 = 1551
+pub const N_1535 = 1535
+pub const N_1536 = 1536
+pub const N_x28 = 1537
+pub const N_x27 = 1538
+pub const N_x26 = 1539
+pub const N_x25 = 1540
+pub const N_x24 = 1541
+pub const N_x23 = 1542
+pub const N_x22 = 1543
+pub const N_x21 = 1544
+pub const N_x20 = 1545
+pub const N_x19 = 1546
+pub const N_wsp = 1547
+pub const N_w30 = 1548
+pub const N_x16 = 1549
+pub const N_x17 = 1550
+pub const N_x8 = 1551
 pub const N_1552 = 1552
-pub const N_w = 1553
-pub const N_zr = 1554
-pub const N_d = 1555
-pub const N_1556 = 1556
-pub const N_1557 = 1557
+pub const N_1553 = 1553
+pub const N_1554 = 1554
+pub const N_w = 1555
+pub const N_zr = 1556
+pub const N_d = 1557
 pub const N_1558 = 1558
 pub const N_1559 = 1559
-pub const N_stnp = 1560
-pub const N_blank = 1561
-pub const N_hard = 1562
-pub const N_fnmul = 1563
-pub const N_frintx = 1564
-pub const N_frinti = 1565
-pub const N_uzp2 = 1566
-pub const N_trn1 = 1567
-pub const N_trn2 = 1568
-pub const N_ldurb = 1569
-pub const N_ldurh = 1570
-pub const N_ldursb = 1571
-pub const N_ldursh = 1572
-pub const N_ldursw = 1573
-pub const N_ldnp = 1574
-pub const N_q = 1575
-pub const N_slot = 1576
-pub const N_1577 = 1577
-pub const N_1578 = 1578
+pub const N_1560 = 1560
+pub const N_1561 = 1561
+pub const N_stnp = 1562
+pub const N_blank = 1563
+pub const N_hard = 1564
+pub const N_fnmul = 1565
+pub const N_frintx = 1566
+pub const N_frinti = 1567
+pub const N_uzp2 = 1568
+pub const N_trn1 = 1569
+pub const N_trn2 = 1570
+pub const N_ldurb = 1571
+pub const N_ldurh = 1572
+pub const N_ldursb = 1573
+pub const N_ldursh = 1574
+pub const N_ldursw = 1575
+pub const N_ldnp = 1576
+pub const N_q = 1577
+pub const N_slot = 1578
 pub const N_1579 = 1579
 pub const N_1580 = 1580
-pub const N_scaled = 1581
-pub const N_element = 1582
-pub const N_ldpsw = 1583
-pub const N_ldarb = 1584
-pub const N_ldarh = 1585
-pub const N_ldapr = 1586
-pub const N_ldaprb = 1587
-pub const N_ldaprh = 1588
-pub const N_ld1 = 1589
-pub const N_ld2 = 1590
-pub const N_ld3 = 1591
-pub const N_ld4 = 1592
-pub const N_ld1r = 1593
-pub const N_prfm = 1594
-pub const N_sload = 1595
-pub const N_zload = 1596
-pub const N_1597 = 1597
-pub const N_mneg = 1598
-pub const N_NaN = 1599
-pub const N__main = 1600
-pub const N_text = 1601
-pub const N_2 = 1602
-pub const N_orn = 1603
-pub const N_eon = 1604
-pub const N_uxth = 1605
-pub const N_uxtb = 1606
-pub const N_sbfx = 1607
-pub const N_ubfiz = 1608
-pub const N_sbfiz = 1609
-pub const N_rev = 1610
-pub const N_9 = 1611
-pub const N_10 = 1612
-pub const N_11 = 1613
-pub const N_12 = 1614
-pub const N_13 = 1615
-pub const N_14 = 1616
-pub const N_15 = 1617
-pub const N_ld = 1618
-pub const N_st = 1619
-pub const N_1620 = 1620
-pub const N_1621 = 1621
-pub const N_stop = 1622
-pub const N_lane = 1623
-pub const N_base = 1624
-pub const N_1625 = 1625
-pub const N_address = 1626
+pub const N_1581 = 1581
+pub const N_1582 = 1582
+pub const N_scaled = 1583
+pub const N_element = 1584
+pub const N_ldpsw = 1585
+pub const N_ldarb = 1586
+pub const N_ldarh = 1587
+pub const N_ldapr = 1588
+pub const N_ldaprb = 1589
+pub const N_ldaprh = 1590
+pub const N_ld1 = 1591
+pub const N_ld2 = 1592
+pub const N_ld3 = 1593
+pub const N_ld4 = 1594
+pub const N_ld1r = 1595
+pub const N_prfm = 1596
+pub const N_sload = 1597
+pub const N_zload = 1598
+pub const N_1599 = 1599
+pub const N_mneg = 1600
+pub const N_NaN = 1601
+pub const N__main = 1602
+pub const N_text = 1603
+pub const N_2 = 1604
+pub const N_orn = 1605
+pub const N_eon = 1606
+pub const N_uxth = 1607
+pub const N_uxtb = 1608
+pub const N_sbfx = 1609
+pub const N_ubfiz = 1610
+pub const N_sbfiz = 1611
+pub const N_rev = 1612
+pub const N_9 = 1613
+pub const N_10 = 1614
+pub const N_11 = 1615
+pub const N_12 = 1616
+pub const N_13 = 1617
+pub const N_14 = 1618
+pub const N_15 = 1619
+pub const N_ld = 1620
+pub const N_st = 1621
+pub const N_1622 = 1622
+pub const N_1623 = 1623
+pub const N_stop = 1624
+pub const N_lane = 1625
+pub const N_base = 1626
 pub const N_1627 = 1627
-pub const N_sel = 1628
-pub const N_carry = 1629
-pub const N_fconst = 1630
-pub const N_16b = 1631
-pub const N_8h = 1632
-pub const N_4s = 1633
-pub const N_2d = 1634
-pub const N_splat = 1635
-pub const N_shr = 1636
-pub const N_1637 = 1637
-pub const N_1638 = 1638
+pub const N_address = 1628
+pub const N_1629 = 1629
+pub const N_sel = 1630
+pub const N_carry = 1631
+pub const N_fconst = 1632
+pub const N_16b = 1633
+pub const N_8h = 1634
+pub const N_4s = 1635
+pub const N_2d = 1636
+pub const N_splat = 1637
+pub const N_shr = 1638
 pub const N_1639 = 1639
 pub const N_1640 = 1640
 pub const N_1641 = 1641
 pub const N_1642 = 1642
-pub const N_windows = 1643
-pub const N_allocations = 1644
-pub const N_reduction = 1645
-pub const N_temp = 1646
-pub const N_temp_def = 1647
-pub const N_v0 = 1648
-pub const N_v1 = 1649
-pub const N_v2 = 1650
-pub const N_pair = 1651
-pub const N_scalar = 1652
-pub const N_fieldpair = 1653
-pub const N_1654 = 1654
-pub const N_1655 = 1655
+pub const N_1643 = 1643
+pub const N_1644 = 1644
+pub const N_windows = 1645
+pub const N_allocations = 1646
+pub const N_reduction = 1647
+pub const N_temp = 1648
+pub const N_temp_def = 1649
+pub const N_v0 = 1650
+pub const N_v1 = 1651
+pub const N_v2 = 1652
+pub const N_pair = 1653
+pub const N_scalar = 1654
+pub const N_fieldpair = 1655
 pub const N_1656 = 1656
 pub const N_1657 = 1657
 pub const N_1658 = 1658
@@ -1662,93 +1662,93 @@ pub const N_1659 = 1659
 pub const N_1660 = 1660
 pub const N_1661 = 1661
 pub const N_1662 = 1662
-pub const N_d8 = 1663
-pub const N_d9 = 1664
-pub const N_d10 = 1665
-pub const N_d11 = 1666
-pub const N_d12 = 1667
-pub const N_d13 = 1668
-pub const N_d14 = 1669
-pub const N_d15 = 1670
-pub const N_1671 = 1671
-pub const N_wd_off = 1672
-pub const N_move = 1673
-pub const N_box = 1674
-pub const N_load_int = 1675
-pub const N_load_float = 1676
-pub const N_store_int = 1677
-pub const N_store_float = 1678
-pub const N_store_or_int = 1679
-pub const N_get_at = 1680
-pub const N_set_at = 1681
-pub const N_data_ptr = 1682
-pub const N_BigInt = 1683
-pub const N_Array_string = 1684
-pub const N_loop_item = 1685
-pub const N_1686 = 1686
-pub const N_1687 = 1687
+pub const N_1663 = 1663
+pub const N_1664 = 1664
+pub const N_d8 = 1665
+pub const N_d9 = 1666
+pub const N_d10 = 1667
+pub const N_d11 = 1668
+pub const N_d12 = 1669
+pub const N_d13 = 1670
+pub const N_d14 = 1671
+pub const N_d15 = 1672
+pub const N_1673 = 1673
+pub const N_wd_off = 1674
+pub const N_move = 1675
+pub const N_box = 1676
+pub const N_load_int = 1677
+pub const N_load_float = 1678
+pub const N_store_int = 1679
+pub const N_store_float = 1680
+pub const N_store_or_int = 1681
+pub const N_get_at = 1682
+pub const N_set_at = 1683
+pub const N_data_ptr = 1684
+pub const N_BigInt = 1685
+pub const N_Array_string = 1686
+pub const N_loop_item = 1687
 pub const N_1688 = 1688
 pub const N_1689 = 1689
 pub const N_1690 = 1690
 pub const N_1691 = 1691
 pub const N_1692 = 1692
 pub const N_1693 = 1693
-pub const N_v3 = 1694
-pub const N_v4 = 1695
-pub const N_v5 = 1696
-pub const N_v6 = 1697
-pub const N_v7 = 1698
-pub const N_v16 = 1699
-pub const N_v17 = 1700
-pub const N_v18 = 1701
-pub const N_v19 = 1702
-pub const N_complete = 1703
-pub const N_lit = 1704
-pub const N_min = 1705
-pub const N_max = 1706
-pub const N_guard = 1707
-pub const N_match_value = 1708
-pub const N_d24 = 1709
-pub const N_d25 = 1710
-pub const N_d26 = 1711
-pub const N_d27 = 1712
-pub const N_d28 = 1713
-pub const N_d29 = 1714
-pub const N_d30 = 1715
-pub const N_d31 = 1716
-pub const N_v8 = 1717
-pub const N_expression = 1718
-pub const N_local = 1719
-pub const N_sret = 1720
-pub const N_nomen_string = 1721
-pub const N_nomen_view = 1722
-pub const N_1723 = 1723
-pub const N_1724 = 1724
+pub const N_1694 = 1694
+pub const N_1695 = 1695
+pub const N_v3 = 1696
+pub const N_v4 = 1697
+pub const N_v5 = 1698
+pub const N_v6 = 1699
+pub const N_v7 = 1700
+pub const N_v16 = 1701
+pub const N_v17 = 1702
+pub const N_v18 = 1703
+pub const N_v19 = 1704
+pub const N_complete = 1705
+pub const N_lit = 1706
+pub const N_min = 1707
+pub const N_max = 1708
+pub const N_guard = 1709
+pub const N_match_value = 1710
+pub const N_d24 = 1711
+pub const N_d25 = 1712
+pub const N_d26 = 1713
+pub const N_d27 = 1714
+pub const N_d28 = 1715
+pub const N_d29 = 1716
+pub const N_d30 = 1717
+pub const N_d31 = 1718
+pub const N_v8 = 1719
+pub const N_expression = 1720
+pub const N_local = 1721
+pub const N_sret = 1722
+pub const N_nomen_string = 1723
+pub const N_nomen_view = 1724
 pub const N_1725 = 1725
 pub const N_1726 = 1726
 pub const N_1727 = 1727
 pub const N_1728 = 1728
-pub const N__return_array = 1729
-pub const N_u = 1730
-pub const N_owned_local = 1731
-pub const N_owned_field = 1732
-pub const N_items = 1733
-pub const N_case_to_base = 1734
-pub const N_range_item = 1735
-pub const N_load_u32 = 1736
-pub const N_store_u32 = 1737
-pub const N_char_code_at = 1738
-pub const N_char_code_at_or_panic = 1739
-pub const N_grow_int = 1740
-pub const N_grow_u32 = 1741
-pub const N_grow = 1742
-pub const N_grow_float = 1743
-pub const N_alloc_int = 1744
-pub const N_alloc_u32 = 1745
-pub const N_alloc_unset = 1746
-pub const N_alloc_float = 1747
-pub const N_1748 = 1748
-pub const N_1749 = 1749
+pub const N_1729 = 1729
+pub const N_1730 = 1730
+pub const N__return_array = 1731
+pub const N_u = 1732
+pub const N_owned_local = 1733
+pub const N_owned_field = 1734
+pub const N_items = 1735
+pub const N_case_to_base = 1736
+pub const N_range_item = 1737
+pub const N_load_u32 = 1738
+pub const N_store_u32 = 1739
+pub const N_char_code_at = 1740
+pub const N_char_code_at_or_panic = 1741
+pub const N_grow_int = 1742
+pub const N_grow_u32 = 1743
+pub const N_grow = 1744
+pub const N_grow_float = 1745
+pub const N_alloc_int = 1746
+pub const N_alloc_u32 = 1747
+pub const N_alloc_unset = 1748
+pub const N_alloc_float = 1749
 pub const N_1750 = 1750
 pub const N_1751 = 1751
 pub const N_1752 = 1752
@@ -1774,84 +1774,84 @@ pub const N_1771 = 1771
 pub const N_1772 = 1772
 pub const N_1773 = 1773
 pub const N_1774 = 1774
-pub const N_w29 = 1775
-pub const N_pointer = 1776
-pub const N_u32 = 1777
-pub const N_u8 = 1778
-pub const N_declaration = 1779
-pub const N_arguments = 1780
-pub const N_await = 1781
-pub const N_debugger = 1782
-pub const N_delete = 1783
-pub const N_export = 1784
-pub const N_extends = 1785
-pub const N_finally = 1786
-pub const N_implements = 1787
-pub const N_in = 1788
-pub const N_instanceof = 1789
-pub const N_interface = 1790
-pub const N_new = 1791
-pub const N_package = 1792
-pub const N_protected = 1793
-pub const N_public = 1794
-pub const N_throw = 1795
-pub const N_typeof = 1796
-pub const N_yield = 1797
-pub const N_get_or = 1798
-pub const N_get_ptr = 1799
-pub const N_insert_ptr = 1800
-pub const N_StringBuilder = 1801
-pub const N_StableList = 1802
-pub const N_MutexHold = 1803
-pub const N_Set = 1804
-pub const N_1805 = 1805
-pub const N_1806 = 1806
+pub const N_1775 = 1775
+pub const N_1776 = 1776
+pub const N_w29 = 1777
+pub const N_pointer = 1778
+pub const N_u32 = 1779
+pub const N_u8 = 1780
+pub const N_declaration = 1781
+pub const N_arguments = 1782
+pub const N_await = 1783
+pub const N_debugger = 1784
+pub const N_delete = 1785
+pub const N_export = 1786
+pub const N_extends = 1787
+pub const N_finally = 1788
+pub const N_implements = 1789
+pub const N_in = 1790
+pub const N_instanceof = 1791
+pub const N_interface = 1792
+pub const N_new = 1793
+pub const N_package = 1794
+pub const N_protected = 1795
+pub const N_public = 1796
+pub const N_throw = 1797
+pub const N_typeof = 1798
+pub const N_yield = 1799
+pub const N_get_or = 1800
+pub const N_get_ptr = 1801
+pub const N_insert_ptr = 1802
+pub const N_StringBuilder = 1803
+pub const N_StableList = 1804
+pub const N_MutexHold = 1805
+pub const N_Set = 1806
 pub const N_1807 = 1807
 pub const N_1808 = 1808
-pub const N_ConsoleOs = 1809
-pub const N_CryptoOs = 1810
-pub const N_ProcessOs = 1811
-pub const N_TtyOs = 1812
-pub const N_SignalOs = 1813
-pub const N_TimeOs = 1814
-pub const N_HandleBuffer_ = 1815
-pub const N_foreign_direct_calls_lines = 1816
-pub const N_prune_unreachable = 1817
-pub const N_rename_macho_local_functions_lines = 1818
-pub const N_rewrite_large_frame_offsets_lines = 1819
-pub const N_expand_large_mov_immediates_lines = 1820
-pub const N_expand_far_adr_addresses_lines = 1821
-pub const N_call_clobbers_lines = 1822
-pub const N_all = 1823
-pub const N_1824 = 1824
-pub const N_1825 = 1825
+pub const N_1809 = 1809
+pub const N_1810 = 1810
+pub const N_ConsoleOs = 1811
+pub const N_CryptoOs = 1812
+pub const N_ProcessOs = 1813
+pub const N_TtyOs = 1814
+pub const N_SignalOs = 1815
+pub const N_TimeOs = 1816
+pub const N_HandleBuffer_ = 1817
+pub const N_foreign_direct_calls_lines = 1818
+pub const N_prune_unreachable = 1819
+pub const N_rename_macho_local_functions_lines = 1820
+pub const N_rewrite_large_frame_offsets_lines = 1821
+pub const N_expand_large_mov_immediates_lines = 1822
+pub const N_expand_far_adr_addresses_lines = 1823
+pub const N_call_clobbers_lines = 1824
+pub const N_all = 1825
 pub const N_1826 = 1826
-pub const N_comment = 1827
-pub const N_symbol = 1828
-pub const N_verbatim = 1829
-pub const N_code = 1830
-pub const N_config = 1831
-pub const N_filter = 1832
-pub const N_arch = 1833
-pub const N_a = 1834
-pub const N_platform = 1835
-pub const N_p = 1836
-pub const N_lib = 1837
-pub const N_1838 = 1838
-pub const N_audit_runtime = 1839
-pub const N_jobs = 1840
-pub const N_j = 1841
-pub const N_watch = 1842
-pub const N_audit = 1843
-pub const N_debug = 1844
-pub const N_g = 1845
-pub const N_1846 = 1846
-pub const N_fast_math = 1847
-pub const N_stdio = 1848
-pub const N_json = 1849
-pub const N_fix = 1850
-pub const N_1851 = 1851
-pub const N_1852 = 1852
+pub const N_1827 = 1827
+pub const N_1828 = 1828
+pub const N_comment = 1829
+pub const N_symbol = 1830
+pub const N_verbatim = 1831
+pub const N_code = 1832
+pub const N_config = 1833
+pub const N_filter = 1834
+pub const N_arch = 1835
+pub const N_a = 1836
+pub const N_platform = 1837
+pub const N_p = 1838
+pub const N_lib = 1839
+pub const N_1840 = 1840
+pub const N_audit_runtime = 1841
+pub const N_jobs = 1842
+pub const N_j = 1843
+pub const N_watch = 1844
+pub const N_audit = 1845
+pub const N_debug = 1846
+pub const N_g = 1847
+pub const N_1848 = 1848
+pub const N_fast_math = 1849
+pub const N_stdio = 1850
+pub const N_json = 1851
+pub const N_fix = 1852
 pub const N_1853 = 1853
 pub const N_1854 = 1854
 pub const N_1855 = 1855
@@ -1887,1162 +1887,1164 @@ pub const N_1884 = 1884
 pub const N_1885 = 1885
 pub const N_1886 = 1886
 pub const N_1887 = 1887
-pub const N_build = 1888
-pub const N_CoreGraphics = 1889
-pub const N_Foundation = 1890
-pub const N_AppKit = 1891
-pub const N_1892 = 1892
-pub const N_1893 = 1893
+pub const N_1888 = 1888
+pub const N_1889 = 1889
+pub const N_build = 1890
+pub const N_CoreGraphics = 1891
+pub const N_Foundation = 1892
+pub const N_AppKit = 1893
 pub const N_1894 = 1894
-pub const N_generated_file = 1895
+pub const N_1895 = 1895
 pub const N_1896 = 1896
-pub const N_dump = 1897
-pub const N_node_type = 1898
-pub const N_doc = 1899
-pub const N_is_moved = 1900
-pub const N_donor_reinit = 1901
-pub const N_spawn_of = 1902
-pub const N_source_binding = 1903
-pub const N_attrs = 1904
-pub const N_closure_owner = 1905
-pub const N_closure_borrower = 1906
-pub const N_closure_reinit = 1907
-pub const N_lambda_is_value = 1908
-pub const N_closure_init_owned = 1909
-pub const N_closure_owned_flag = 1910
-pub const N_is_lent_string = 1911
-pub const N_case_binding_of = 1912
-pub const N_visibility = 1913
-pub const N_keyword_start = 1914
-pub const N_keyword_text = 1915
-pub const N_is_readonly = 1916
-pub const N_is_view_keyword = 1917
-pub const N_is_ref_binding = 1918
-pub const N_is_trait_field = 1919
-pub const N_traits = 1920
-pub const N_trait_args = 1921
-pub const N_closure_rhs_owned = 1922
-pub const N_functions = 1923
-pub const N_values = 1924
-pub const N_early_exit_transfer = 1925
-pub const N_takes_temp = 1926
-pub const N_early_exit_copy = 1927
-pub const N_case_info = 1928
-pub const N_return_type = 1929
-pub const N_target_type = 1930
-pub const N_qualifier = 1931
-pub const N_moves_left = 1932
-pub const N_operator = 1933
-pub const N_granted_namespace = 1934
-pub const N_default_value = 1935
-pub const N_params = 1936
-pub const N_is_destructure = 1937
-pub const N_destructure_index = 1938
-pub const N_is_destructure_rename = 1939
-pub const N_destructure_move = 1940
-pub const N_swap_follows = 1941
-pub const N_generic_unwrap = 1942
-pub const N_borrows_elements = 1943
-pub const N_const_int = 1944
-pub const N_decl_key = 1945
-pub const N_constraint = 1946
-pub const N_type_start = 1947
-pub const N_type_is_inferred = 1948
-pub const N_name_start = 1949
-pub const N_default_value_start = 1950
-pub const N_is_self_param = 1951
-pub const N_is_ref = 1952
-pub const N_null_wrapper = 1953
-pub const N_takes_array_buffer = 1954
-pub const N_is_comptime_type = 1955
-pub const N_is_variadic = 1956
-pub const N_unsized_array_caller = 1957
-pub const N_field_set = 1958
-pub const N_field_set_span = 1959
-pub const N_field_set_derived = 1960
-pub const N_is_variadic_tuple = 1961
-pub const N_coalesce_ok_field = 1962
-pub const N_unchecked_ok = 1963
-pub const N_unchecked_from_call = 1964
-pub const N_early_exit_refusal = 1965
-pub const N_propagate_fail_field = 1966
-pub const N_propagate_into = 1967
-pub const N_propagate_set = 1968
-pub const N_in_flight_binding = 1969
-pub const N_null_array_compare = 1970
-pub const N_null_array_coalesce = 1971
-pub const N_null_array_fallback = 1972
-pub const N_wrap_safe = 1973
-pub const N_operator_func = 1974
-pub const N_is_array_target = 1975
-pub const N_async_yield = 1976
-pub const N_on_value = 1977
-pub const N_is_proved = 1978
-pub const N_scoped_call = 1979
-pub const N_is_inner_hop = 1980
-pub const N_message = 1981
-pub const N_message_expr = 1982
-pub const N_binding = 1983
-pub const N_iterable = 1984
-pub const N_outer_bindings = 1985
-pub const N_branches = 1986
-pub const N_is_array_value = 1987
-pub const N_is_c = 1988
-pub const N_from_inline = 1989
-pub const N_unit_discard = 1990
-pub const N_nrvo_elided = 1991
-pub const N_hands_over_matches = 1992
-pub const N_base_type = 1993
-pub const N_is_assign_lhs = 1994
-pub const N_partial_move = 1995
-pub const N_imports = 1996
-pub const N_is_early_exit = 1997
-pub const N_has_body = 1998
-pub const N_has_return = 1999
-pub const N_early_exit_binding = 2000
-pub const N_is_arrow_body = 2001
-pub const N_return_type_start = 2002
-pub const N_params_end = 2003
-pub const N_out_end = 2004
-pub const N_out_has_contract = 2005
-pub const N_is_static = 2006
-pub const N_consumes_self = 2007
-pub const N_is_final = 2008
-pub const N_enum_method_of = 2009
-pub const N_method_name = 2010
-pub const N_is_derived = 2011
-pub const N_is_main_body = 2012
-pub const N_is_generic = 2013
-pub const N_is_owning = 2014
-pub const N_is_specialization = 2015
-pub const N_method_specialization = 2016
-pub const N_is_extension = 2017
-pub const N_keeps_plain_label = 2018
-pub const N_specialization_of = 2019
-pub const N_is_inline = 2020
-pub const N_body_skipped = 2021
-pub const N_checked_on_demand = 2022
-pub const N_body_demanded = 2023
-pub const N_queue_place = 2024
-pub const N_folded_away_raws = 2025
-pub const N_copyable_types = 2026
-pub const N_is_foreign = 2027
-pub const N_is_unsafe = 2028
-pub const N_is_closure = 2029
-pub const N_is_handler = 2030
-pub const N_address_escaped = 2031
-pub const N_returns_move = 2032
-pub const N_returns_borrow = 2033
-pub const N_returns_type_param_zero = 2034
-pub const N_out_start = 2035
-pub const N_return_slot_start = 2036
-pub const N_foreign_copies_return = 2037
-pub const N_returns_string_borrow = 2038
-pub const N_is_trait_default_binding = 2039
-pub const N_is_synthesized_init = 2040
-pub const N_is_copy_shell_init = 2041
-pub const N_is_synthesized_copy = 2042
-pub const N_type_params = 2043
-pub const N_type_param_bounds = 2044
-pub const N_type_param_ends = 2045
-pub const N_bounds_checked = 2046
-pub const N_bounds_failed = 2047
-pub const N_method_template = 2048
-pub const N_is_error = 2049
-pub const N_is_class = 2050
-pub const N_source_name = 2051
-pub const N_emission_scope = 2052
-pub const N_member_pragmas = 2053
-pub const N_is_composed_error_set = 2054
-pub const N_template_name = 2055
-pub const N_template_args = 2056
-pub const N_comptime_name = 2057
-pub const N_comptime_type_template = 2058
-pub const N_in_place_push_slot = 2059
-pub const N_nrvo_sret = 2060
-pub const N_enum_case_conversion = 2061
-pub const N_func_params = 2062
-pub const N_func_return_type = 2063
-pub const N_is_case_mono = 2064
-pub const N_parent_enum = 2065
-pub const N_methods_hoisted = 2066
-pub const N_is_simple_type = 2067
-pub const N_is_box_wrapper = 2068
-pub const N_is_loop_iterator = 2069
-pub const N_writable_loop_borrow = 2070
-pub const N_has_live_borrow = 2071
-pub const N_last_use_move = 2072
-pub const N_is_heap_array_literal = 2073
-pub const N_is_static_array_literal = 2074
-pub const N_transferred_to_outer = 2075
-pub const N_copy_on_bind = 2076
-pub const N_moved_to_owner = 2077
-pub const N_global_runtime_init = 2078
-pub const N_is_module_init = 2079
-pub const N_is_heap_array_copy = 2080
-pub const N_stack_buffer = 2081
-pub const N_trait_class_trait = 2082
-pub const N_trait_slot_lvalue = 2083
-pub const N_trait_concrete_struct = 2084
-pub const N_force_owned_string = 2085
-pub const N_c_string_view_binding = 2086
-pub const N_string_fields_via_pointer = 2087
-pub const N_owned_heap_shell = 2088
-pub const N_moved_value_struct_param = 2089
-pub const N_skip_user_destroy = 2090
-pub const N_moved_variadic_param = 2091
-pub const N_displaced_is_alias = 2092
-pub const N_synthesized_copy_store = 2093
-pub const N_heap_array_local_store = 2094
-pub const N_label_name = 2095
-pub const N_prebuilt_label = 2096
-pub const N_return_constraint = 2097
-pub const N_length_effects = 2098
-pub const N_returns_result = 2099
-pub const N_unit_result = 2100
-pub const N_result_error_types = 2101
-pub const N_source_type_args = 2102
-pub const N_is_synthetic = 2103
-pub const N_is_headerless = 2104
-pub const N_generic_name = 2105
-pub const N_extended_traits = 2106
-pub const N_pristine_functions = 2107
-pub const N_is_comptime_generated = 2108
-pub const N_timeout = 2109
-pub const N_nursery_name = 2110
-pub const N_is_expression = 2111
-pub const N_item_is_ref = 2112
-pub const N_item_is_moved = 2113
-pub const N_pattern = 2114
-pub const N_iterated_container = 2115
-pub const N_bound_is_stable = 2116
-pub const N_item_key = 2117
-pub const N_takes_from = 2118
-pub const N_is_func_param = 2119
-pub const N_is_enum_shorthand = 2120
-pub const N_type_args = 2121
-pub const N_length_changes = 2122
-pub const N_is_func_field_call = 2123
-pub const N_deep_array_copy = 2124
-pub const N_unwrap_to_array = 2125
-pub const N_literal_last_use_move = 2126
-pub const N_is_struct_zero = 2127
-pub const N_is_owned_chain_temp = 2128
-pub const N_is_borrowed_coalesce = 2129
-pub const N_is_case_move = 2130
-pub const N_moves_payload = 2131
-pub const N_type_args_from_expected = 2132
-pub const N_param_names = 2133
-pub const N_written_order = 2134
-pub const N_ref_param_indices = 2135
-pub const N_ref_nullable_args = 2136
-pub const N_move_param_indices = 2137
-pub const N_move_owned_param_indices = 2138
-pub const N_region_borrowed_args = 2139
-pub const N_owned_value_param_indices = 2140
-pub const N_nullable_param_indices = 2141
-pub const N_view_param_indices = 2142
-pub const N_swap_params = 2143
-pub const N_variadic_param_name = 2144
-pub const N_variadic_param_index = 2145
-pub const N_field_overrides = 2146
-pub const N_from_early_exit = 2147
-pub const N_value_type = 2148
-pub const N_from_try = 2149
-pub const N_from_coalesce = 2150
-pub const N_coalesce_failed = 2151
-pub const N_in_place_push_index = 2152
-pub const N_in_place_store_kind = 2153
-pub const N_in_place_donor_name = 2154
-pub const N_in_place_push_bump_field = 2155
-pub const N_string_take_index = 2156
-pub const N_return_contract = 2157
-pub const N_return_bounds = 2158
-pub const N_inferred_array_length = 2159
-pub const N_in_place_payload_indices = 2160
-pub const N_box_in_place_call = 2161
-pub const N_format_specs = 2162
-pub const N_mangled_name = 2163
-pub const N_concat_chain = 2164
-pub const N_owned_return = 2165
-pub const N_borrow_return = 2166
-pub const N_synthesized_copy_ctor = 2167
-pub const N_is_thread_ctor = 2168
-pub const N_is_weak_ctor = 2169
-pub const N_is_fiber_ctor = 2170
-pub const N_is_awaitable_ctor = 2171
-pub const N_is_func_value_ctor = 2172
-pub const N_is_nursery_spawn = 2173
-pub const N_is_handler_registration = 2174
-pub const N_is_handler_enrollment = 2175
-pub const N_is_element_slot_load = 2176
-pub const N_synthesized_access = 2177
-pub const N_is_slot_walk = 2178
-pub const N_is_with_slot = 2179
-pub const N_is_thread_start = 2180
-pub const N_is_thread_detach = 2181
-pub const N_is_fiber_start = 2182
-pub const N_function_return_type = 2183
-pub const N_is_statement = 2184
-pub const N_in_statement_position = 2185
-pub const N_short_circuit = 2186
-pub const N_lazy_scope = 2187
-pub const N_payload_moved_out = 2188
-pub const N_handover_id = 2189
-pub const N_scrutinee_payload_moved = 2190
-pub const N_borrow_to_string = 2191
-pub const N_inline_nested_access = 2192
-pub const N_returns_row = 2193
-pub const N_nested_with = 2194
-pub const N_nested_slice = 2195
-pub const N_view_row_read = 2196
-pub const N_nested_op = 2197
-pub const N_skip_bounds_check = 2198
-pub const N_devirtualized_class = 2199
-pub const N_file_paths = 2200
-pub const N_file_namespaces = 2201
-pub const N_package_namespaces = 2202
-pub const N_ready_globals = 2203
-pub const N_checked_arch = 2204
-pub const N_trait_slot_names = 2205
-pub const N_pending_mono_methods = 2206
-pub const N_mono_structs = 2207
-pub const N_library_instance_errors = 2208
-pub const N_raw_names = 2209
-pub const N_source = 2210
-pub const N_named_types = 2211
-pub const N_named_type_uses = 2212
-pub const N_unbounded_orderings = 2213
-pub const N_types = 2214
-pub const N_tag_index = 2215
-pub const N_lent_params = 2216
-pub const N_param_starts = 2217
-pub const N_with_info = 2218
-pub const N_mv_type_checked = 2219
-pub const N_unnamed = 2220
-pub const N__ref_param_string_field_writes = 2221
-pub const N__ref_param_string_field_may_writes = 2222
-pub const N__ref_string_param_writes = 2223
-pub const N_displace_reclaimed = 2224
-pub const N_raw_field_store = 2225
-pub const N__fov_hoisted = 2226
-pub const N_closure_base_label = 2227
-pub const N_is = 2228
-pub const N_node = 2229
-pub const N_by = 2230
-pub const N_off = 2231
-pub const N_lines = 2232
-pub const N_displaced_is_null = 2233
-pub const N_borrow_accessor_carrier = 2234
-pub const N_enum_payload_binding = 2235
-pub const N_int_compound = 2236
-pub const N_storage_kind = 2237
-pub const N_is_pointer = 2238
-pub const N_is_const_ref = 2239
-pub const N_is_result_form = 2240
-pub const N_is_return_type = 2241
-pub const N_is_nullable = 2242
-pub const N_tuple_types = 2243
-pub const N_elem = 2244
-pub const N_view_of_elements = 2245
-pub const N_is_nullable_array = 2246
-pub const N_enum_cases = 2247
-pub const N_case_enum = 2248
-pub const N_case_name = 2249
-pub const N_kind = 2250
-pub const N_cls = 2251
-pub const N_width = 2252
-pub const N_offset = 2253
-pub const N_scale = 2254
-pub const N_writeback = 2255
-pub const N_postOffset = 2256
-pub const N_owner = 2257
-pub const N_via = 2258
-pub const N_is_element = 2259
-pub const N_depth = 2260
-pub const N_version = 2261
-pub const N_stack = 2262
-pub const N_scope_depth = 2263
-pub const N_nursery_depth = 2264
-pub const N_nursery_scope_depths = 2265
-pub const N_nursery_frozen_roots = 2266
-pub const N_iterated_containers = 2267
-pub const N_expected_type = 2268
-pub const N_function_value_base = 2269
-pub const N_loop_value_base = 2270
-pub const N_function_body_depth = 2271
-pub const N_access_target = 2272
-pub const N_access_chain = 2273
-pub const N_enclosing_closure = 2274
-pub const N_outer_closures = 2275
-pub const N_reported_capture_errors = 2276
-pub const N_structs = 2277
-pub const N_enums = 2278
-pub const N_bitsets = 2279
-pub const N_functions_are_borrowed = 2280
-pub const N_structs_are_borrowed = 2281
-pub const N_tuple_dst_from_array = 2282
-pub const N_var_name_counter = 2283
-pub const N_allow_null_value = 2284
-pub const N_is_assignment_target = 2285
-pub const N_moved_variables = 2286
-pub const N_move_donor_nodes = 2287
-pub const N_loop_exit_moves = 2288
-pub const N_loop_trial_depth = 2289
-pub const N_loop_borrows = 2290
-pub const N_loop_continues = 2291
-pub const N_loop_breaks = 2292
-pub const N_loop_stores = 2293
-pub const N_null_paths = 2294
-pub const N_devirt_rebound_names = 2295
-pub const N_static_array_candidates = 2296
-pub const N_static_array_borrows = 2297
-pub const N_errors = 2298
-pub const N_warnings = 2299
-pub const N_pending_return_bounds = 2300
-pub const N_mutated_local_names = 2301
-pub const N_in_unsafe = 2302
-pub const N_invalidated_view_structs = 2303
-pub const N_invalidated_view_fields = 2304
-pub const N_with_targets = 2305
-pub const N_locks_held_by_async = 2306
-pub const N_started_task = 2307
-pub const N_spawned_call = 2308
-pub const N_hoisted_element_borrows = 2309
-pub const N_hoisted_element_copies = 2310
-pub const N_function_emission_names = 2311
-pub const N_type_name_counts = 2312
-pub const N_root_type_namespaces = 2313
-pub const N_type_emission_names = 2314
-pub const N_allow_internal = 2315
-pub const N_library_boundary = 2316
-pub const N_owning_library_types = 2317
-pub const N_comptime_type_bindings = 2318
-pub const N_is_mono_body_recheck = 2319
-pub const N_is_library_instance = 2320
-pub const N_owner_constraints_in_doubt = 2321
-pub const N_checking_variadic_arg = 2322
-pub const N_current_function = 2323
-pub const N_in_null_chain_guard = 2324
-pub const N_current_scope_decl = 2325
-pub const N_ref_param_writes = 2326
-pub const N_mutated_names = 2327
-pub const N_namespace_imports = 2328
-pub const N_package_roots = 2329
-pub const N_reported_scope_errors = 2330
-pub const N_top_level_consts = 2331
-pub const N_headers = 2332
-pub const N_inlined_at = 2333
-pub const N_asm_code_state = 2334
-pub const N_emit_mode = 2335
-pub const N_system_defines_weak_runtime = 2336
-pub const N_system_struct_names = 2337
-pub const N_emitted_struct_names = 2338
-pub const N_file_scope_c = 2339
-pub const N_lambda_definitions = 2340
-pub const N_box_clone_definitions = 2341
-pub const N_emitted_box_clones = 2342
-pub const N_enum_case_take_definitions = 2343
-pub const N_emitted_enum_case_takes = 2344
-pub const N_closure_runtime_emitted = 2345
-pub const N_closure_definitions = 2346
-pub const N_closure_descriptors = 2347
-pub const N_closure_env = 2348
-pub const N_closure_env_slot = 2349
-pub const N_closure_env_offsets = 2350
-pub const N_closure_env_types = 2351
-pub const N_module_init_statements = 2352
-pub const N_local_functions = 2353
-pub const N_local_functions_used = 2354
-pub const N_c_companion_functions = 2355
-pub const N_build_errors = 2356
-pub const N_scoped_declarations = 2357
-pub const N_c_scope_stack = 2358
-pub const N_exit_reclaims = 2359
-pub const N_return_skip_matches = 2360
-pub const N_c_loop_frame_depth = 2361
-pub const N_c_switch_depth = 2362
-pub const N_c_loop_breaks = 2363
-pub const N_loop_writebacks = 2364
-pub const N_loop_updates = 2365
-pub const N_loop_ref_borrow_items = 2366
-pub const N_c_borrow_only_strings = 2367
-pub const N_deferred_frees = 2368
-pub const N_interpolate_string_counts = 2369
-pub const N_interpolate_mixed = 2370
-pub const N_return_assign = 2371
-pub const N_in_condition = 2372
-pub const N_local_data_labels = 2373
-pub const N_return_assign_size = 2374
-pub const N_return_assign_struct_size = 2375
-pub const N_return_assign_flag = 2376
-pub const N_return_assign_flag_offset = 2377
-pub const N_join_needs_owned_string = 2378
-pub const N_string_join_owned_vars = 2379
-pub const N_function_param_regs = 2380
-pub const N_function_param_vars = 2381
-pub const N_raw_param_reloads = 2382
-pub const N_function_param_types = 2383
-pub const N_function_local_types = 2384
-pub const N_function_ref_params = 2385
-pub const N_ref_string_entries = 2386
-pub const N_function_view_params = 2387
-pub const N_class_vars = 2388
-pub const N_class_vars_frames = 2389
-pub const N_array_vars_frames = 2390
-pub const N_trait_class_frames = 2391
-pub const N_trait_class_globals = 2392
-pub const N_string_globals = 2393
-pub const N_struct_globals = 2394
-pub const N_ref_class_params = 2395
-pub const N_ref_class_param_types = 2396
-pub const N_ref_trait_params = 2397
-pub const N_ref_trait_param_types = 2398
-pub const N_ref_local_vars = 2399
-pub const N_ref_slot_vars = 2400
-pub const N_suppress_dereference = 2401
-pub const N_self_is_local = 2402
-pub const N_self_is_ref = 2403
-pub const N_function_array_params = 2404
-pub const N_function_variadic_params = 2405
-pub const N_function_return_label = 2406
-pub const N_moved_class_params = 2407
-pub const N_heap_array_vars = 2408
-pub const N_stack_buffer_arrays = 2409
-pub const N_heap_nested_array_types = 2410
-pub const N_static_string_array_inits = 2411
-pub const N_stack_array_vars = 2412
-pub const N_stack_array_lengths = 2413
-pub const N_heap_class_arrays = 2414
-pub const N_heap_struct_arrays = 2415
-pub const N_inline_return_is_float = 2416
-pub const N_nullable_ret_has_param = 2417
-pub const N_current_nullable_call_flag = 2418
-pub const N_strings = 2419
-pub const N_static_literals = 2420
-pub const N_float_literals = 2421
-pub const N_loop_labels = 2422
-pub const N_heap_cleanup_stack = 2423
-pub const N_struct_return_buffer = 2424
-pub const N_struct_return_buffer_var = 2425
-pub const N_return_buffer_stack_offset = 2426
-pub const N_call_x8_preset = 2427
-pub const N_call_x8_slot_offset = 2428
-pub const N_method_result_slot = 2429
-pub const N_function_struct_param_slots = 2430
-pub const N_outer_scope_declarations = 2431
-pub const N_in_flight_declarations = 2432
-pub const N_stack_offsets_frames = 2433
-pub const N_ownership_frames = 2434
-pub const N_pending_string_releases = 2435
-pub const N_pending_mv_owns_sets = 2436
-pub const N_c_moved_heap_arrays = 2437
-pub const N_owned_array_params = 2438
-pub const N_c_stmt_ends_block = 2439
-pub const N_c_field_override_depth = 2440
-pub const N_heap_string_fields = 2441
-pub const N_partial_param_moves = 2442
-pub const N_init_assigned_fields = 2443
-pub const N_init_default_reclaimed_fields = 2444
-pub const N_function_data = 2445
-pub const N_nested_functions = 2446
-pub const N_stack_size = 2447
-pub const N_stack_offsets = 2448
-pub const N_string_literal_names = 2449
-pub const N_string_literal_labels = 2450
-pub const N_string_literal_lengths = 2451
-pub const N_trace = 2452
-pub const N_trace_functions = 2453
-pub const N_optimize = 2454
-pub const N_float_dest_hint = 2455
-pub const N_vector_scratch_loops = 2456
-pub const N_int_dest_hint = 2457
-pub const N_induction_const = 2458
-pub const N_moved = 2459
-pub const N_heap_returning_functions = 2460
-pub const N_normalized_struct_returners = 2461
-pub const N_func_address_taken = 2462
-pub const N_heap_strings = 2463
-pub const N_heap_string_tuple_fields = 2464
-pub const N_tuple_pending_field_strdups = 2465
-pub const N_force_heap_strings = 2466
-pub const N_fov_counter = 2467
-pub const N_ref_for_string_items = 2468
-pub const N_ref_item_flag_offsets = 2469
-pub const N_reassigned_vars = 2470
-pub const N_string_borrow_vars = 2471
-pub const N_c_owned_borrow_inits = 2472
-pub const N_moved_string_vars = 2473
-pub const N_owned_string_vars = 2474
-pub const N_heap_string_arrays = 2475
-pub const N_heap_owned_string_arrays = 2476
-pub const N_nullable_heap_array_vars = 2477
-pub const N_last_result_is_heap = 2478
-pub const N_current_struct = 2479
-pub const N_current_function_name = 2480
-pub const N_current_function_is_closure = 2481
-pub const N_variable_types = 2482
-pub const N_class_decl_frame = 2483
-pub const N_class_alias_vars = 2484
-pub const N_aliased_class_sources = 2485
-pub const N_class_alias_source_map = 2486
-pub const N_alias_owns_flag = 2487
-pub const N_c_alias_owns_flags = 2488
-pub const N_mv_owns_flag = 2489
-pub const N_c_mv_owns_flags = 2490
-pub const N_string_owns_flags = 2491
-pub const N_func_field_borrow_decls = 2492
-pub const N_alias_decl_frames = 2493
-pub const N_ref_class_slots = 2494
-pub const N_ref_trait_slots = 2495
-pub const N_ref_trait_param_traits = 2496
-pub const N_inline_functions = 2497
-pub const N_register_allocations = 2498
-pub const N_register_allocations_frames = 2499
-pub const N_nir_site_allocs = 2500
-pub const N_callee_saved_regs_used = 2501
-pub const N_callee_saved_reusable = 2502
-pub const N_nir_caller_saved_claimed = 2503
-pub const N_free_splice_depth = 2504
-pub const N_nir_alloc_shared = 2505
-pub const N_nir_loop_carry_regs = 2506
-pub const N_access_pins = 2507
-pub const N_nir_region_free = 2508
-pub const N_region_preseed = 2509
-pub const N_region_pinned = 2510
-pub const N_slp_pair_hints = 2511
-pub const N_slp_pair_vregs = 2512
-pub const N_forwarded_param_inits = 2513
-pub const N_vn_param_inits = 2514
-pub const N_buffer_fold_cache = 2515
-pub const N_float_result_in_d0 = 2516
-pub const N_buffer_data_cache = 2517
-pub const N_array_ptr_cache = 2518
-pub const N_at_addr_reg = 2519
-pub const N_nir_emit_ctx = 2520
-pub const N_label_counter = 2521
-pub const N_enum_payload_helpers = 2522
-pub const N_tuple_helpers = 2523
-pub const N_tuple_join_owned = 2524
-pub const N_spawn_counter = 2525
-pub const N_used_fibers = 2526
-pub const N_entry_main_body = 2527
-pub const N_pool_runtime_emitted = 2528
-pub const N_fiber_runtime_emitted = 2529
-pub const N_weak_runtime_emitted = 2530
-pub const N_skipped_labels = 2531
-pub const N_c_runtime_defs = 2532
-pub const N_nursery_stack = 2533
-pub const N_retjoin_counter = 2534
-pub const N_nursery_meta = 2535
-pub const N_function_nursery_depth = 2536
-pub const N_nursery_offsets = 2537
-pub const N_emitted_struct_bodies = 2538
-pub const N_emitted_struct_header_bodies = 2539
-pub const N_struct_body_to_header = 2540
-pub const N_struct_body_header_mark_code_emitted = 2541
-pub const N_emitted_enums = 2542
-pub const N_emitted_bitsets = 2543
-pub const N_emitted_allocations = 2544
-pub const N_in_place_temps = 2545
-pub const N_preallocated_decl_slots = 2546
-pub const N_emitted_file_scope_blocks = 2547
-pub const N_system_file_scope_code = 2548
-pub const N_vtable_data = 2549
-pub const N_emitted_trait_funcs = 2550
-pub const N_debug_map = 2551
-pub const N_pending_loc = 2552
-pub const N_indent = 2553
-pub const N_value_iife_depth = 2554
-pub const N_function_iife_base = 2555
-pub const N_nonlocal_return_used = 2556
-pub const N_loop_exits = 2557
-pub const N_unit_result_fn = 2558
-pub const N_library_structs = 2559
-pub const N_ref_params = 2560
-pub const N_slot_aliases = 2561
-pub const N_in_library_code = 2562
-pub const N_slot_address_of = 2563
-pub const N_hoisted = 2564
-pub const N_copy_allocations = 2565
-pub const N_inlining = 2566
-pub const N_nested_specializations = 2567
-pub const N_nested_struct_specializations = 2568
-pub const N_library_code = 2569
-pub const N_has_extended_library = 2570
-pub const N_library_tables = 2571
-pub const N_library_method_queue = 2572
-pub const N_library_init_queue = 2573
-pub const N_library_function_queue = 2574
-pub const N_emitted_library = 2575
-pub const N_sources = 2576
-pub const N_unattributed = 2577
-pub const N_is_set = 2578
-pub const N_late_payload_reads = 2579
-pub const N_is_null = 2580
-pub const N_const_value = 2581
-pub const N_literal_text = 2582
-pub const N_known_terms = 2583
-pub const N_range_lower = 2584
-pub const N_range_upper = 2585
-pub const N_known_limits = 2586
-pub const N_known_length = 2587
-pub const N_is_counter = 2588
-pub const N_upper_bound_exprs = 2589
-pub const N_lower_bound_exprs = 2590
-pub const N_upper_bound_inclusive_exprs = 2591
-pub const N_lower_bound_inclusive_exprs = 2592
-pub const N_nonzero_exprs = 2593
-pub const N_disjoint_with = 2594
-pub const N_upper_bound_expr = 2595
-pub const N_lower_bound_expr = 2596
-pub const N_alias_of = 2597
-pub const N_defined_as = 2598
-pub const N_class_alias_of = 2599
-pub const N_ref_source = 2600
-pub const N_is_slot_borrow = 2601
-pub const N_is_with_binding = 2602
-pub const N_lock_depth = 2603
-pub const N_read_only_borrow = 2604
-pub const N_is_loop_item = 2605
-pub const N_is_slot_walk_item = 2606
-pub const N_is_writable_loop_borrow = 2607
-pub const N_decl_depth = 2608
-pub const N_holds_async_scoped = 2609
-pub const N_is_global = 2610
-pub const N_borrow_depth = 2611
-pub const N_borrowed_from = 2612
-pub const N_borrowed_via = 2613
-pub const N_more_borrows = 2614
-pub const N_borrow_invalidated = 2615
-pub const N_invalidated_by = 2616
-pub const N_invalidated_in_wait = 2617
-pub const N_is_element_borrow = 2618
-pub const N_has_view_borrows = 2619
-pub const N_view_field_owners = 2620
-pub const N_view_field_paths = 2621
-pub const N_retaken_depth = 2622
-pub const N_retaken_fields = 2623
-pub const N_view_field_source_of = 2624
-pub const N_view_field_unattributed_owners = 2625
-pub const N_known_min_cap = 2626
-pub const N_path_bounds = 2627
-pub const N_is_param = 2628
-pub const N_owns_closure = 2629
-pub const N_concrete_struct = 2630
-pub const N_bits = 2631
-pub const N_is_known = 2632
-pub const N_tokens = 2633
-pub const N_saw_early_exit = 2634
-pub const N_qualified_paths = 2635
-pub const N_unsafe_boundary = 2636
-pub const N_allow_user_raw = 2637
-pub const N_embed_root = 2638
-pub const N_value_journal = 2639
-pub const N_pending_attributes = 2640
-pub const N_tuple_destructure_counter = 2641
-pub const N___tuple_destructure_counter = 2642
-pub const N_low = 2643
-pub const N_high = 2644
-pub const N_inclusive = 2645
-pub const N_case_node = 2646
-pub const N_alts = 2647
-pub const N_writes = 2648
-pub const N_later_writes = 2649
-pub const N_locks = 2650
-pub const N_view_reads = 2651
-pub const N_edges = 2652
-pub const N_tasks = 2653
-pub const N_calls_unknown = 2654
-pub const N_waits = 2655
-pub const N_later_waits = 2656
-pub const N_later_library = 2657
-pub const N_setup = 2658
-pub const N_global = 2659
-pub const N_enum_node = 2660
-pub const N_type_names = 2661
-pub const N_deferred = 2662
-pub const N_line = 2663
-pub const N_column = 2664
-pub const N_quick_fix = 2665
-pub const N_spawned_at = 2666
-pub const N_spawned_line = 2667
-pub const N_spawned_column = 2668
-pub const N_instantiated = 2669
-pub const N_EQ = 2670
-pub const N_ORDER = 2671
-pub const N_allocs = 2672
-pub const N_alloc_index = 2673
-pub const N_deref = 2674
-pub const N_param_reg = 2675
-pub const N_tail = 2676
-pub const N_decl = 2677
-pub const N_hoist_scope = 2678
-pub const N_rhs = 2679
-pub const N_expr = 2680
-pub const N_then_branch = 2681
-pub const N_item_name = 2682
-pub const N_scrutinee = 2683
-pub const N_arms = 2684
-pub const N_otherwise = 2685
-pub const N_before = 2686
-pub const N_f0 = 2687
-pub const N_f1 = 2688
-pub const N_home = 2689
-pub const N_needs = 2690
-pub const N_users = 2691
-pub const N_cost = 2692
-pub const N_fixed = 2693
-pub const N_times = 2694
-pub const N_regs = 2695
-pub const N_positive = 2696
-pub const N_below = 2697
-pub const N_even = 2698
-pub const N_free = 2699
-pub const N_callee = 2700
-pub const N_facts = 2701
-pub const N_steps = 2702
-pub const N_type_name = 2703
-pub const N_dead = 2704
-pub const N_buffer = 2705
-pub const N_buffer_node = 2706
-pub const N_operand = 2707
-pub const N_modifiers = 2708
-pub const N_encoding = 2709
-pub const N_size = 2710
-pub const N_members = 2711
-pub const N_to = 2712
-pub const N_names = 2713
-pub const N_mappings = 2714
-pub const N_print_width = 2715
-pub const N_sort_imports = 2716
-pub const N_use_tabs = 2717
-pub const N_trailing_comma = 2718
-pub const N_strip_redundant_types = 2719
-pub const N_tab_width = 2720
-pub const N_command = 2721
-pub const N_program_args = 2722
-pub const N_def_start = 2723
-pub const N_ref_start = 2724
-pub const N_end = 2725
-pub const N_receiver_field_path = 2726
-pub const N_direction = 2727
-pub const N_is_move = 2728
-pub const N_by_address = 2729
-pub const N_substitution = 2730
-pub const N_struct_name = 2731
-pub const N_func_name = 2732
-pub const N_invert = 2733
-pub const N_advice = 2734
-pub const N_mono = 2735
-pub const N_outer_mono = 2736
-pub const N_outer_field = 2737
-pub const N_into = 2738
-pub const N_k = 2739
-pub const N_under = 2740
-pub const N_kept = 2741
-pub const N_align = 2742
-pub const N_zero = 2743
-pub const N_precision = 2744
-pub const N_bindings = 2745
-pub const N_target_text = 2746
-pub const N_target_start = 2747
-pub const N_binding_start = 2748
-pub const N_lends = 2749
-pub const N_outer = 2750
-pub const N_closure = 2751
-pub const N_value_base = 2752
-pub const N_broke = 2753
-pub const N_continued = 2754
-pub const N_reads = 2755
-pub const N_field_reads = 2756
-pub const N_invalidations = 2757
-pub const N_stale_before = 2758
-pub const N_bounds = 2759
-pub const N_whole = 2760
-pub const N_wrote = 2761
-pub const N_map = 2762
-pub const N_files = 2763
-pub const N_statement_count = 2764
-pub const N_raw_code = 2765
-pub const N_bridge_c_abi = 2766
-pub const N_emit = 2767
-pub const N_loop_depth = 2768
-pub const N_switch_base = 2769
-pub const N_entry_marker = 2770
-pub const N_flag = 2771
-pub const N_cleanup_depth = 2772
-pub const N_frame_depth = 2773
-pub const N_heap_slots = 2774
-pub const N_struct_decls = 2775
-pub const N_used = 2776
-pub const N_sets = 2777
-pub const N_maps = 2778
-pub const N_adj = 2779
-pub const N_pinned = 2780
-pub const N_source_keys = 2781
-pub const N_entries = 2782
-pub const N_written = 2783
-pub const N_pins = 2784
-pub const N_vars = 2785
-pub const N_inds = 2786
-pub const N_receivers = 2787
-pub const N_scratch_ok = 2788
-pub const N_stmts = 2789
-pub const N_ast = 2790
-pub const N_write_only = 2791
-pub const N_use_sites = 2792
-pub const N_forward_defs = 2793
-pub const N_vn_temp_defs = 2794
-pub const N_has_deadline = 2795
-pub const N_futures_off = 2796
-pub const N_count_off = 2797
-pub const N_cap_off = 2798
-pub const N_deadline_off = 2799
-pub const N_line_starts = 2800
-pub const N_markers = 2801
-pub const N_source_length = 2802
-pub const N_entry_file = 2803
-pub const N_iife_base = 2804
-pub const N_limit = 2805
-pub const N_of_length = 2806
-pub const N_unterminated = 2807
-pub const N_segments = 2808
-pub const N_private_functions = 2809
-pub const N_namespaces = 2810
-pub const N_trait_names = 2811
-pub const N_dir = 2812
-pub const N_idx = 2813
-pub const N_may_null = 2814
-pub const N_grows = 2815
-pub const N_is_locked = 2816
-pub const N_callees = 2817
-pub const N_is_value = 2818
-pub const N_is_awaited = 2819
-pub const N_in_task = 2820
-pub const N_is_detached = 2821
-pub const N_made_at = 2822
-pub const N_waited_at = 2823
-pub const N_waited_in = 2824
-pub const N_uses = 2825
-pub const N_later_uses = 2826
-pub const N_makes = 2827
-pub const N_run = 2828
-pub const N_calls_held = 2829
-pub const N_calls_library = 2830
-pub const N_title = 2831
-pub const N_changes_signature = 2832
-pub const N_param_start = 2833
-pub const N_insert_offset = 2834
-pub const N_insert_text = 2835
-pub const N_replace_start = 2836
-pub const N_replace_end = 2837
-pub const N_replace_text = 2838
-pub const N_def = 2839
-pub const N_live_in = 2840
-pub const N_place = 2841
-pub const N_lent = 2842
-pub const N_lanes = 2843
-pub const N_sign = 2844
-pub const N_ref_arg_indices = 2845
-pub const N_swap_exprs = 2846
-pub const N_from = 2847
-pub const N_from_field = 2848
-pub const N_to_field = 2849
-pub const N_member = 2850
-pub const N_type_argument = 2851
-pub const N_type_value = 2852
-pub const N_declared_type = 2853
-pub const N_sibling_names = 2854
-pub const N_int_value = 2855
-pub const N_string_value = 2856
-pub const N_case_params = 2857
-pub const N_is_synchronised = 2858
-pub const N_task_label = 2859
-pub const N_exits = 2860
-pub const N_last_start = 2861
-pub const N_last_at = 2862
-pub const N_hits = 2863
-pub const N_samples = 2864
-pub const N_variables = 2865
-pub const N_scopes = 2866
-pub const N_scope_stack = 2867
-pub const N_extra_types = 2868
-pub const N_asm = 2869
-pub const N_var_name = 2870
-pub const N_destroy_type = 2871
-pub const N_destroy_type_args = 2872
-pub const N_snap = 2873
-pub const N_displaced = 2874
-pub const N_folds = 2875
-pub const N_host = 2876
-pub const N_splices = 2877
-pub const N_line_index = 2878
-pub const N_deps = 2879
-pub const N_is_trait = 2880
-pub const N_blocks = 2881
-pub const N_loop = 2882
-pub const N_locs = 2883
-pub const N_first_stmt = 2884
-pub const N_end_stmt = 2885
-pub const N_declared = 2886
-pub const N_2887 = 2887
-pub const N_2888 = 2888
+pub const N_generated_file = 1897
+pub const N_1898 = 1898
+pub const N_dump = 1899
+pub const N_node_type = 1900
+pub const N_doc = 1901
+pub const N_is_moved = 1902
+pub const N_donor_reinit = 1903
+pub const N_spawn_of = 1904
+pub const N_source_binding = 1905
+pub const N_attrs = 1906
+pub const N_closure_owner = 1907
+pub const N_closure_borrower = 1908
+pub const N_closure_reinit = 1909
+pub const N_lambda_is_value = 1910
+pub const N_closure_init_owned = 1911
+pub const N_closure_owned_flag = 1912
+pub const N_is_lent_string = 1913
+pub const N_case_binding_of = 1914
+pub const N_visibility = 1915
+pub const N_keyword_start = 1916
+pub const N_keyword_text = 1917
+pub const N_is_readonly = 1918
+pub const N_is_view_keyword = 1919
+pub const N_is_ref_binding = 1920
+pub const N_is_trait_field = 1921
+pub const N_traits = 1922
+pub const N_trait_args = 1923
+pub const N_closure_rhs_owned = 1924
+pub const N_functions = 1925
+pub const N_values = 1926
+pub const N_early_exit_transfer = 1927
+pub const N_takes_temp = 1928
+pub const N_early_exit_copy = 1929
+pub const N_case_info = 1930
+pub const N_return_type = 1931
+pub const N_target_type = 1932
+pub const N_qualifier = 1933
+pub const N_moves_left = 1934
+pub const N_operator = 1935
+pub const N_granted_namespace = 1936
+pub const N_default_value = 1937
+pub const N_params = 1938
+pub const N_is_destructure = 1939
+pub const N_destructure_index = 1940
+pub const N_is_destructure_rename = 1941
+pub const N_destructure_move = 1942
+pub const N_swap_follows = 1943
+pub const N_generic_unwrap = 1944
+pub const N_borrows_elements = 1945
+pub const N_const_int = 1946
+pub const N_decl_key = 1947
+pub const N_constraint = 1948
+pub const N_type_start = 1949
+pub const N_type_is_inferred = 1950
+pub const N_name_start = 1951
+pub const N_default_value_start = 1952
+pub const N_is_self_param = 1953
+pub const N_is_ref = 1954
+pub const N_null_wrapper = 1955
+pub const N_takes_array_buffer = 1956
+pub const N_is_comptime_type = 1957
+pub const N_is_variadic = 1958
+pub const N_unsized_array_caller = 1959
+pub const N_field_set = 1960
+pub const N_field_set_span = 1961
+pub const N_field_set_derived = 1962
+pub const N_is_variadic_tuple = 1963
+pub const N_coalesce_ok_field = 1964
+pub const N_unchecked_ok = 1965
+pub const N_unchecked_from_call = 1966
+pub const N_early_exit_refusal = 1967
+pub const N_propagate_fail_field = 1968
+pub const N_propagate_into = 1969
+pub const N_propagate_set = 1970
+pub const N_in_flight_binding = 1971
+pub const N_null_array_compare = 1972
+pub const N_null_array_coalesce = 1973
+pub const N_null_array_fallback = 1974
+pub const N_wrap_safe = 1975
+pub const N_operator_func = 1976
+pub const N_is_array_target = 1977
+pub const N_async_yield = 1978
+pub const N_on_value = 1979
+pub const N_is_proved = 1980
+pub const N_scoped_call = 1981
+pub const N_is_inner_hop = 1982
+pub const N_message = 1983
+pub const N_message_expr = 1984
+pub const N_binding = 1985
+pub const N_iterable = 1986
+pub const N_outer_bindings = 1987
+pub const N_branches = 1988
+pub const N_is_array_value = 1989
+pub const N_is_c = 1990
+pub const N_from_inline = 1991
+pub const N_unit_discard = 1992
+pub const N_nrvo_elided = 1993
+pub const N_hands_over_matches = 1994
+pub const N_base_type = 1995
+pub const N_is_assign_lhs = 1996
+pub const N_partial_move = 1997
+pub const N_imports = 1998
+pub const N_is_early_exit = 1999
+pub const N_has_body = 2000
+pub const N_has_return = 2001
+pub const N_early_exit_binding = 2002
+pub const N_is_arrow_body = 2003
+pub const N_return_type_start = 2004
+pub const N_params_end = 2005
+pub const N_out_end = 2006
+pub const N_out_has_contract = 2007
+pub const N_is_static = 2008
+pub const N_consumes_self = 2009
+pub const N_is_final = 2010
+pub const N_enum_method_of = 2011
+pub const N_method_name = 2012
+pub const N_is_derived = 2013
+pub const N_is_main_body = 2014
+pub const N_is_generic = 2015
+pub const N_is_owning = 2016
+pub const N_is_specialization = 2017
+pub const N_method_specialization = 2018
+pub const N_is_extension = 2019
+pub const N_keeps_plain_label = 2020
+pub const N_specialization_of = 2021
+pub const N_is_inline = 2022
+pub const N_body_skipped = 2023
+pub const N_checked_on_demand = 2024
+pub const N_body_demanded = 2025
+pub const N_queue_place = 2026
+pub const N_folded_away_raws = 2027
+pub const N_copyable_types = 2028
+pub const N_is_foreign = 2029
+pub const N_is_unsafe = 2030
+pub const N_is_closure = 2031
+pub const N_is_handler = 2032
+pub const N_address_escaped = 2033
+pub const N_returns_move = 2034
+pub const N_returns_borrow = 2035
+pub const N_returns_type_param_zero = 2036
+pub const N_out_start = 2037
+pub const N_return_slot_start = 2038
+pub const N_foreign_copies_return = 2039
+pub const N_returns_string_borrow = 2040
+pub const N_is_trait_default_binding = 2041
+pub const N_is_synthesized_init = 2042
+pub const N_is_copy_shell_init = 2043
+pub const N_is_synthesized_copy = 2044
+pub const N_type_params = 2045
+pub const N_type_param_bounds = 2046
+pub const N_type_param_ends = 2047
+pub const N_bounds_checked = 2048
+pub const N_bounds_failed = 2049
+pub const N_method_template = 2050
+pub const N_is_error = 2051
+pub const N_is_class = 2052
+pub const N_source_name = 2053
+pub const N_emission_scope = 2054
+pub const N_member_pragmas = 2055
+pub const N_is_composed_error_set = 2056
+pub const N_template_name = 2057
+pub const N_template_args = 2058
+pub const N_comptime_name = 2059
+pub const N_comptime_type_template = 2060
+pub const N_in_place_push_slot = 2061
+pub const N_nrvo_sret = 2062
+pub const N_enum_case_conversion = 2063
+pub const N_func_params = 2064
+pub const N_func_return_type = 2065
+pub const N_is_case_mono = 2066
+pub const N_parent_enum = 2067
+pub const N_methods_hoisted = 2068
+pub const N_is_simple_type = 2069
+pub const N_is_box_wrapper = 2070
+pub const N_is_loop_iterator = 2071
+pub const N_writable_loop_borrow = 2072
+pub const N_has_live_borrow = 2073
+pub const N_last_use_move = 2074
+pub const N_is_heap_array_literal = 2075
+pub const N_is_static_array_literal = 2076
+pub const N_transferred_to_outer = 2077
+pub const N_copy_on_bind = 2078
+pub const N_moved_to_owner = 2079
+pub const N_global_runtime_init = 2080
+pub const N_is_module_init = 2081
+pub const N_is_heap_array_copy = 2082
+pub const N_stack_buffer = 2083
+pub const N_trait_class_trait = 2084
+pub const N_trait_slot_lvalue = 2085
+pub const N_trait_concrete_struct = 2086
+pub const N_force_owned_string = 2087
+pub const N_c_string_view_binding = 2088
+pub const N_string_fields_via_pointer = 2089
+pub const N_owned_heap_shell = 2090
+pub const N_moved_value_struct_param = 2091
+pub const N_skip_user_destroy = 2092
+pub const N_moved_variadic_param = 2093
+pub const N_displaced_is_alias = 2094
+pub const N_synthesized_copy_store = 2095
+pub const N_heap_array_local_store = 2096
+pub const N_label_name = 2097
+pub const N_prebuilt_label = 2098
+pub const N_return_constraint = 2099
+pub const N_length_effects = 2100
+pub const N_returns_result = 2101
+pub const N_unit_result = 2102
+pub const N_result_error_types = 2103
+pub const N_source_type_args = 2104
+pub const N_is_synthetic = 2105
+pub const N_is_headerless = 2106
+pub const N_extended_traits = 2107
+pub const N_pristine_functions = 2108
+pub const N_is_comptime_generated = 2109
+pub const N_timeout = 2110
+pub const N_nursery_name = 2111
+pub const N_is_expression = 2112
+pub const N_item_is_ref = 2113
+pub const N_item_is_moved = 2114
+pub const N_pattern = 2115
+pub const N_iterated_container = 2116
+pub const N_bound_is_stable = 2117
+pub const N_item_key = 2118
+pub const N_takes_from = 2119
+pub const N_is_func_param = 2120
+pub const N_is_enum_shorthand = 2121
+pub const N_type_args = 2122
+pub const N_length_changes = 2123
+pub const N_is_func_field_call = 2124
+pub const N_deep_array_copy = 2125
+pub const N_unwrap_to_array = 2126
+pub const N_literal_last_use_move = 2127
+pub const N_is_struct_zero = 2128
+pub const N_is_owned_chain_temp = 2129
+pub const N_is_borrowed_coalesce = 2130
+pub const N_is_case_move = 2131
+pub const N_moves_payload = 2132
+pub const N_type_args_from_expected = 2133
+pub const N_param_names = 2134
+pub const N_written_order = 2135
+pub const N_ref_param_indices = 2136
+pub const N_ref_nullable_args = 2137
+pub const N_move_param_indices = 2138
+pub const N_move_owned_param_indices = 2139
+pub const N_region_borrowed_args = 2140
+pub const N_owned_value_param_indices = 2141
+pub const N_nullable_param_indices = 2142
+pub const N_view_param_indices = 2143
+pub const N_swap_params = 2144
+pub const N_variadic_param_name = 2145
+pub const N_variadic_param_index = 2146
+pub const N_field_overrides = 2147
+pub const N_from_early_exit = 2148
+pub const N_value_type = 2149
+pub const N_from_try = 2150
+pub const N_from_coalesce = 2151
+pub const N_coalesce_failed = 2152
+pub const N_in_place_push_index = 2153
+pub const N_in_place_store_kind = 2154
+pub const N_in_place_donor_name = 2155
+pub const N_in_place_push_bump_field = 2156
+pub const N_string_take_index = 2157
+pub const N_return_contract = 2158
+pub const N_return_bounds = 2159
+pub const N_inferred_array_length = 2160
+pub const N_in_place_payload_indices = 2161
+pub const N_box_in_place_call = 2162
+pub const N_format_specs = 2163
+pub const N_mangled_name = 2164
+pub const N_concat_chain = 2165
+pub const N_owned_return = 2166
+pub const N_borrow_return = 2167
+pub const N_synthesized_copy_ctor = 2168
+pub const N_is_thread_ctor = 2169
+pub const N_is_weak_ctor = 2170
+pub const N_is_fiber_ctor = 2171
+pub const N_is_awaitable_ctor = 2172
+pub const N_is_func_value_ctor = 2173
+pub const N_is_nursery_spawn = 2174
+pub const N_is_handler_registration = 2175
+pub const N_is_handler_enrollment = 2176
+pub const N_is_element_slot_load = 2177
+pub const N_synthesized_access = 2178
+pub const N_is_slot_walk = 2179
+pub const N_is_with_slot = 2180
+pub const N_is_thread_start = 2181
+pub const N_is_thread_detach = 2182
+pub const N_is_fiber_start = 2183
+pub const N_function_return_type = 2184
+pub const N_is_statement = 2185
+pub const N_in_statement_position = 2186
+pub const N_short_circuit = 2187
+pub const N_lazy_scope = 2188
+pub const N_payload_moved_out = 2189
+pub const N_handover_id = 2190
+pub const N_scrutinee_payload_moved = 2191
+pub const N_borrow_to_string = 2192
+pub const N_inline_nested_access = 2193
+pub const N_returns_row = 2194
+pub const N_nested_with = 2195
+pub const N_nested_slice = 2196
+pub const N_view_row_read = 2197
+pub const N_nested_op = 2198
+pub const N_skip_bounds_check = 2199
+pub const N_devirtualized_class = 2200
+pub const N_file_paths = 2201
+pub const N_file_namespaces = 2202
+pub const N_package_namespaces = 2203
+pub const N_ready_globals = 2204
+pub const N_checked_arch = 2205
+pub const N_trait_slot_names = 2206
+pub const N_pending_mono_methods = 2207
+pub const N_mono_structs = 2208
+pub const N_library_instance_errors = 2209
+pub const N_raw_names = 2210
+pub const N_source = 2211
+pub const N_named_types = 2212
+pub const N_named_type_uses = 2213
+pub const N_unbounded_orderings = 2214
+pub const N_types = 2215
+pub const N_tag_index = 2216
+pub const N_lent_params = 2217
+pub const N_param_starts = 2218
+pub const N_with_info = 2219
+pub const N_mv_type_checked = 2220
+pub const N_unnamed = 2221
+pub const N__ref_param_string_field_writes = 2222
+pub const N__ref_param_string_field_may_writes = 2223
+pub const N__ref_string_param_writes = 2224
+pub const N_displace_reclaimed = 2225
+pub const N_raw_field_store = 2226
+pub const N__fov_hoisted = 2227
+pub const N_closure_base_label = 2228
+pub const N_is = 2229
+pub const N_node = 2230
+pub const N_by = 2231
+pub const N_off = 2232
+pub const N_lines = 2233
+pub const N_displaced_is_null = 2234
+pub const N_borrow_accessor_carrier = 2235
+pub const N_enum_payload_binding = 2236
+pub const N_int_compound = 2237
+pub const N_storage_kind = 2238
+pub const N_is_pointer = 2239
+pub const N_is_const_ref = 2240
+pub const N_is_result_form = 2241
+pub const N_is_return_type = 2242
+pub const N_is_nullable = 2243
+pub const N_tuple_types = 2244
+pub const N_elem = 2245
+pub const N_view_of_elements = 2246
+pub const N_is_nullable_array = 2247
+pub const N_enum_cases = 2248
+pub const N_case_enum = 2249
+pub const N_case_name = 2250
+pub const N_kind = 2251
+pub const N_cls = 2252
+pub const N_width = 2253
+pub const N_offset = 2254
+pub const N_scale = 2255
+pub const N_writeback = 2256
+pub const N_postOffset = 2257
+pub const N_owner = 2258
+pub const N_via = 2259
+pub const N_is_element = 2260
+pub const N_depth = 2261
+pub const N_version = 2262
+pub const N_stack = 2263
+pub const N_scope_depth = 2264
+pub const N_nursery_depth = 2265
+pub const N_nursery_scope_depths = 2266
+pub const N_nursery_frozen_roots = 2267
+pub const N_iterated_containers = 2268
+pub const N_expected_type = 2269
+pub const N_function_value_base = 2270
+pub const N_loop_value_base = 2271
+pub const N_function_body_depth = 2272
+pub const N_access_target = 2273
+pub const N_access_chain = 2274
+pub const N_enclosing_closure = 2275
+pub const N_outer_closures = 2276
+pub const N_reported_capture_errors = 2277
+pub const N_structs = 2278
+pub const N_enums = 2279
+pub const N_bitsets = 2280
+pub const N_functions_are_borrowed = 2281
+pub const N_structs_are_borrowed = 2282
+pub const N_tuple_dst_from_array = 2283
+pub const N_var_name_counter = 2284
+pub const N_allow_null_value = 2285
+pub const N_is_assignment_target = 2286
+pub const N_moved_variables = 2287
+pub const N_move_donor_nodes = 2288
+pub const N_loop_exit_moves = 2289
+pub const N_loop_trial_depth = 2290
+pub const N_loop_borrows = 2291
+pub const N_loop_continues = 2292
+pub const N_loop_breaks = 2293
+pub const N_loop_stores = 2294
+pub const N_null_paths = 2295
+pub const N_devirt_rebound_names = 2296
+pub const N_static_array_candidates = 2297
+pub const N_static_array_borrows = 2298
+pub const N_errors = 2299
+pub const N_warnings = 2300
+pub const N_pending_return_bounds = 2301
+pub const N_mutated_local_names = 2302
+pub const N_in_unsafe = 2303
+pub const N_invalidated_view_structs = 2304
+pub const N_invalidated_view_fields = 2305
+pub const N_with_targets = 2306
+pub const N_locks_held_by_async = 2307
+pub const N_started_task = 2308
+pub const N_spawned_call = 2309
+pub const N_hoisted_element_borrows = 2310
+pub const N_hoisted_element_copies = 2311
+pub const N_function_emission_names = 2312
+pub const N_type_name_counts = 2313
+pub const N_root_type_namespaces = 2314
+pub const N_type_emission_names = 2315
+pub const N_allow_internal = 2316
+pub const N_library_boundary = 2317
+pub const N_owning_library_types = 2318
+pub const N_comptime_type_bindings = 2319
+pub const N_is_mono_body_recheck = 2320
+pub const N_is_library_instance = 2321
+pub const N_owner_constraints_in_doubt = 2322
+pub const N_checking_variadic_arg = 2323
+pub const N_current_function = 2324
+pub const N_in_null_chain_guard = 2325
+pub const N_current_scope_decl = 2326
+pub const N_ref_param_writes = 2327
+pub const N_mutated_names = 2328
+pub const N_namespace_imports = 2329
+pub const N_package_roots = 2330
+pub const N_reported_scope_errors = 2331
+pub const N_top_level_consts = 2332
+pub const N_headers = 2333
+pub const N_inlined_at = 2334
+pub const N_asm_code_state = 2335
+pub const N_emit_mode = 2336
+pub const N_system_defines_weak_runtime = 2337
+pub const N_system_struct_names = 2338
+pub const N_emitted_struct_names = 2339
+pub const N_file_scope_c = 2340
+pub const N_lambda_definitions = 2341
+pub const N_box_clone_definitions = 2342
+pub const N_emitted_box_clones = 2343
+pub const N_enum_case_take_definitions = 2344
+pub const N_emitted_enum_case_takes = 2345
+pub const N_closure_runtime_emitted = 2346
+pub const N_closure_definitions = 2347
+pub const N_closure_descriptors = 2348
+pub const N_closure_env = 2349
+pub const N_closure_env_slot = 2350
+pub const N_closure_env_offsets = 2351
+pub const N_closure_env_types = 2352
+pub const N_module_init_statements = 2353
+pub const N_local_functions = 2354
+pub const N_local_functions_used = 2355
+pub const N_c_companion_functions = 2356
+pub const N_build_errors = 2357
+pub const N_scoped_declarations = 2358
+pub const N_c_scope_stack = 2359
+pub const N_exit_reclaims = 2360
+pub const N_return_skip_matches = 2361
+pub const N_c_loop_frame_depth = 2362
+pub const N_c_switch_depth = 2363
+pub const N_c_loop_breaks = 2364
+pub const N_loop_writebacks = 2365
+pub const N_loop_updates = 2366
+pub const N_loop_ref_borrow_items = 2367
+pub const N_c_borrow_only_strings = 2368
+pub const N_deferred_frees = 2369
+pub const N_interpolate_string_counts = 2370
+pub const N_interpolate_mixed = 2371
+pub const N_return_assign = 2372
+pub const N_in_condition = 2373
+pub const N_local_data_labels = 2374
+pub const N_return_assign_size = 2375
+pub const N_return_assign_struct_size = 2376
+pub const N_return_assign_flag = 2377
+pub const N_return_assign_flag_offset = 2378
+pub const N_join_needs_owned_string = 2379
+pub const N_string_join_owned_vars = 2380
+pub const N_function_param_regs = 2381
+pub const N_function_param_vars = 2382
+pub const N_raw_param_reloads = 2383
+pub const N_function_param_types = 2384
+pub const N_function_local_types = 2385
+pub const N_function_ref_params = 2386
+pub const N_ref_string_entries = 2387
+pub const N_function_view_params = 2388
+pub const N_class_vars = 2389
+pub const N_class_vars_frames = 2390
+pub const N_array_vars_frames = 2391
+pub const N_trait_class_frames = 2392
+pub const N_trait_class_globals = 2393
+pub const N_string_globals = 2394
+pub const N_struct_globals = 2395
+pub const N_ref_class_params = 2396
+pub const N_ref_class_param_types = 2397
+pub const N_ref_trait_params = 2398
+pub const N_ref_trait_param_types = 2399
+pub const N_ref_local_vars = 2400
+pub const N_ref_slot_vars = 2401
+pub const N_suppress_dereference = 2402
+pub const N_self_is_local = 2403
+pub const N_self_is_ref = 2404
+pub const N_function_array_params = 2405
+pub const N_function_variadic_params = 2406
+pub const N_function_return_label = 2407
+pub const N_moved_class_params = 2408
+pub const N_heap_array_vars = 2409
+pub const N_stack_buffer_arrays = 2410
+pub const N_heap_nested_array_types = 2411
+pub const N_static_string_array_inits = 2412
+pub const N_stack_array_vars = 2413
+pub const N_stack_array_lengths = 2414
+pub const N_heap_class_arrays = 2415
+pub const N_heap_struct_arrays = 2416
+pub const N_inline_return_is_float = 2417
+pub const N_nullable_ret_has_param = 2418
+pub const N_current_nullable_call_flag = 2419
+pub const N_strings = 2420
+pub const N_static_literals = 2421
+pub const N_float_literals = 2422
+pub const N_loop_labels = 2423
+pub const N_heap_cleanup_stack = 2424
+pub const N_struct_return_buffer = 2425
+pub const N_struct_return_buffer_var = 2426
+pub const N_return_buffer_stack_offset = 2427
+pub const N_call_x8_preset = 2428
+pub const N_call_x8_slot_offset = 2429
+pub const N_method_result_slot = 2430
+pub const N_function_struct_param_slots = 2431
+pub const N_outer_scope_declarations = 2432
+pub const N_in_flight_declarations = 2433
+pub const N_stack_offsets_frames = 2434
+pub const N_ownership_frames = 2435
+pub const N_pending_string_releases = 2436
+pub const N_pending_mv_owns_sets = 2437
+pub const N_c_moved_heap_arrays = 2438
+pub const N_owned_array_params = 2439
+pub const N_c_stmt_ends_block = 2440
+pub const N_c_field_override_depth = 2441
+pub const N_heap_string_fields = 2442
+pub const N_partial_param_moves = 2443
+pub const N_init_assigned_fields = 2444
+pub const N_init_default_reclaimed_fields = 2445
+pub const N_function_data = 2446
+pub const N_nested_functions = 2447
+pub const N_stack_size = 2448
+pub const N_stack_offsets = 2449
+pub const N_string_literal_names = 2450
+pub const N_string_literal_labels = 2451
+pub const N_string_literal_lengths = 2452
+pub const N_trace = 2453
+pub const N_trace_functions = 2454
+pub const N_optimize = 2455
+pub const N_float_dest_hint = 2456
+pub const N_vector_scratch_loops = 2457
+pub const N_int_dest_hint = 2458
+pub const N_induction_const = 2459
+pub const N_moved = 2460
+pub const N_heap_returning_functions = 2461
+pub const N_normalized_struct_returners = 2462
+pub const N_func_address_taken = 2463
+pub const N_heap_strings = 2464
+pub const N_heap_string_tuple_fields = 2465
+pub const N_tuple_pending_field_strdups = 2466
+pub const N_force_heap_strings = 2467
+pub const N_fov_counter = 2468
+pub const N_ref_for_string_items = 2469
+pub const N_ref_item_flag_offsets = 2470
+pub const N_reassigned_vars = 2471
+pub const N_string_borrow_vars = 2472
+pub const N_c_owned_borrow_inits = 2473
+pub const N_moved_string_vars = 2474
+pub const N_owned_string_vars = 2475
+pub const N_heap_string_arrays = 2476
+pub const N_heap_owned_string_arrays = 2477
+pub const N_nullable_heap_array_vars = 2478
+pub const N_last_result_is_heap = 2479
+pub const N_current_struct = 2480
+pub const N_current_function_name = 2481
+pub const N_current_function_is_closure = 2482
+pub const N_variable_types = 2483
+pub const N_class_decl_frame = 2484
+pub const N_class_alias_vars = 2485
+pub const N_aliased_class_sources = 2486
+pub const N_class_alias_source_map = 2487
+pub const N_alias_owns_flag = 2488
+pub const N_c_alias_owns_flags = 2489
+pub const N_mv_owns_flag = 2490
+pub const N_c_mv_owns_flags = 2491
+pub const N_string_owns_flags = 2492
+pub const N_func_field_borrow_decls = 2493
+pub const N_alias_decl_frames = 2494
+pub const N_ref_class_slots = 2495
+pub const N_ref_trait_slots = 2496
+pub const N_ref_trait_param_traits = 2497
+pub const N_inline_functions = 2498
+pub const N_register_allocations = 2499
+pub const N_register_allocations_frames = 2500
+pub const N_nir_site_allocs = 2501
+pub const N_callee_saved_regs_used = 2502
+pub const N_callee_saved_reusable = 2503
+pub const N_nir_caller_saved_claimed = 2504
+pub const N_free_splice_depth = 2505
+pub const N_nir_alloc_shared = 2506
+pub const N_nir_loop_carry_regs = 2507
+pub const N_access_pins = 2508
+pub const N_nir_region_free = 2509
+pub const N_region_preseed = 2510
+pub const N_region_pinned = 2511
+pub const N_slp_pair_hints = 2512
+pub const N_slp_pair_vregs = 2513
+pub const N_forwarded_param_inits = 2514
+pub const N_vn_param_inits = 2515
+pub const N_buffer_fold_cache = 2516
+pub const N_float_result_in_d0 = 2517
+pub const N_buffer_data_cache = 2518
+pub const N_array_ptr_cache = 2519
+pub const N_at_addr_reg = 2520
+pub const N_nir_emit_ctx = 2521
+pub const N_label_counter = 2522
+pub const N_enum_payload_helpers = 2523
+pub const N_tuple_helpers = 2524
+pub const N_tuple_join_owned = 2525
+pub const N_spawn_counter = 2526
+pub const N_used_fibers = 2527
+pub const N_entry_main_body = 2528
+pub const N_pool_runtime_emitted = 2529
+pub const N_fiber_runtime_emitted = 2530
+pub const N_weak_runtime_emitted = 2531
+pub const N_skipped_labels = 2532
+pub const N_c_runtime_defs = 2533
+pub const N_nursery_stack = 2534
+pub const N_retjoin_counter = 2535
+pub const N_nursery_meta = 2536
+pub const N_function_nursery_depth = 2537
+pub const N_nursery_offsets = 2538
+pub const N_emitted_struct_bodies = 2539
+pub const N_emitted_struct_header_bodies = 2540
+pub const N_struct_body_to_header = 2541
+pub const N_struct_body_header_mark_code_emitted = 2542
+pub const N_emitted_enums = 2543
+pub const N_emitted_bitsets = 2544
+pub const N_emitted_allocations = 2545
+pub const N_in_place_temps = 2546
+pub const N_preallocated_decl_slots = 2547
+pub const N_emitted_file_scope_blocks = 2548
+pub const N_system_file_scope_code = 2549
+pub const N_vtable_data = 2550
+pub const N_emitted_trait_funcs = 2551
+pub const N_debug_map = 2552
+pub const N_pending_loc = 2553
+pub const N_indent = 2554
+pub const N_value_iife_depth = 2555
+pub const N_function_iife_base = 2556
+pub const N_nonlocal_return_used = 2557
+pub const N_loop_exits = 2558
+pub const N_unit_result_fn = 2559
+pub const N_library_structs = 2560
+pub const N_ref_params = 2561
+pub const N_slot_aliases = 2562
+pub const N_in_library_code = 2563
+pub const N_slot_address_of = 2564
+pub const N_hoisted = 2565
+pub const N_copy_allocations = 2566
+pub const N_inlining = 2567
+pub const N_nested_specializations = 2568
+pub const N_nested_struct_specializations = 2569
+pub const N_local_structs = 2570
+pub const N_library_code = 2571
+pub const N_has_extended_library = 2572
+pub const N_library_tables = 2573
+pub const N_library_method_queue = 2574
+pub const N_library_init_queue = 2575
+pub const N_library_function_queue = 2576
+pub const N_emitted_library = 2577
+pub const N_sources = 2578
+pub const N_unattributed = 2579
+pub const N_is_set = 2580
+pub const N_late_payload_reads = 2581
+pub const N_is_null = 2582
+pub const N_const_value = 2583
+pub const N_literal_text = 2584
+pub const N_known_terms = 2585
+pub const N_range_lower = 2586
+pub const N_range_upper = 2587
+pub const N_known_limits = 2588
+pub const N_known_length = 2589
+pub const N_is_counter = 2590
+pub const N_upper_bound_exprs = 2591
+pub const N_lower_bound_exprs = 2592
+pub const N_upper_bound_inclusive_exprs = 2593
+pub const N_lower_bound_inclusive_exprs = 2594
+pub const N_nonzero_exprs = 2595
+pub const N_disjoint_with = 2596
+pub const N_upper_bound_expr = 2597
+pub const N_lower_bound_expr = 2598
+pub const N_alias_of = 2599
+pub const N_defined_as = 2600
+pub const N_class_alias_of = 2601
+pub const N_ref_source = 2602
+pub const N_is_slot_borrow = 2603
+pub const N_is_with_binding = 2604
+pub const N_lock_depth = 2605
+pub const N_read_only_borrow = 2606
+pub const N_is_loop_item = 2607
+pub const N_is_slot_walk_item = 2608
+pub const N_is_writable_loop_borrow = 2609
+pub const N_decl_depth = 2610
+pub const N_holds_async_scoped = 2611
+pub const N_is_global = 2612
+pub const N_borrow_depth = 2613
+pub const N_borrowed_from = 2614
+pub const N_borrowed_via = 2615
+pub const N_more_borrows = 2616
+pub const N_borrow_invalidated = 2617
+pub const N_invalidated_by = 2618
+pub const N_invalidated_in_wait = 2619
+pub const N_is_element_borrow = 2620
+pub const N_has_view_borrows = 2621
+pub const N_view_field_owners = 2622
+pub const N_view_field_paths = 2623
+pub const N_retaken_depth = 2624
+pub const N_retaken_fields = 2625
+pub const N_view_field_source_of = 2626
+pub const N_view_field_unattributed_owners = 2627
+pub const N_known_min_cap = 2628
+pub const N_path_bounds = 2629
+pub const N_is_param = 2630
+pub const N_owns_closure = 2631
+pub const N_concrete_struct = 2632
+pub const N_bits = 2633
+pub const N_is_known = 2634
+pub const N_tokens = 2635
+pub const N_saw_early_exit = 2636
+pub const N_qualified_paths = 2637
+pub const N_unsafe_boundary = 2638
+pub const N_allow_user_raw = 2639
+pub const N_embed_root = 2640
+pub const N_value_journal = 2641
+pub const N_pending_attributes = 2642
+pub const N_tuple_destructure_counter = 2643
+pub const N___tuple_destructure_counter = 2644
+pub const N_low = 2645
+pub const N_high = 2646
+pub const N_inclusive = 2647
+pub const N_case_node = 2648
+pub const N_alts = 2649
+pub const N_writes = 2650
+pub const N_later_writes = 2651
+pub const N_locks = 2652
+pub const N_view_reads = 2653
+pub const N_edges = 2654
+pub const N_tasks = 2655
+pub const N_calls_unknown = 2656
+pub const N_waits = 2657
+pub const N_later_waits = 2658
+pub const N_later_library = 2659
+pub const N_setup = 2660
+pub const N_global = 2661
+pub const N_enum_node = 2662
+pub const N_type_names = 2663
+pub const N_deferred = 2664
+pub const N_line = 2665
+pub const N_column = 2666
+pub const N_quick_fix = 2667
+pub const N_spawned_at = 2668
+pub const N_spawned_line = 2669
+pub const N_spawned_column = 2670
+pub const N_instantiated = 2671
+pub const N_EQ = 2672
+pub const N_ORDER = 2673
+pub const N_allocs = 2674
+pub const N_alloc_index = 2675
+pub const N_deref = 2676
+pub const N_param_reg = 2677
+pub const N_tail = 2678
+pub const N_decl = 2679
+pub const N_hoist_scope = 2680
+pub const N_rhs = 2681
+pub const N_expr = 2682
+pub const N_then_branch = 2683
+pub const N_item_name = 2684
+pub const N_scrutinee = 2685
+pub const N_arms = 2686
+pub const N_otherwise = 2687
+pub const N_before = 2688
+pub const N_f0 = 2689
+pub const N_f1 = 2690
+pub const N_home = 2691
+pub const N_needs = 2692
+pub const N_users = 2693
+pub const N_cost = 2694
+pub const N_fixed = 2695
+pub const N_times = 2696
+pub const N_regs = 2697
+pub const N_positive = 2698
+pub const N_below = 2699
+pub const N_even = 2700
+pub const N_free = 2701
+pub const N_callee = 2702
+pub const N_facts = 2703
+pub const N_steps = 2704
+pub const N_type_name = 2705
+pub const N_dead = 2706
+pub const N_buffer = 2707
+pub const N_buffer_node = 2708
+pub const N_operand = 2709
+pub const N_modifiers = 2710
+pub const N_encoding = 2711
+pub const N_size = 2712
+pub const N_members = 2713
+pub const N_to = 2714
+pub const N_names = 2715
+pub const N_mappings = 2716
+pub const N_print_width = 2717
+pub const N_sort_imports = 2718
+pub const N_use_tabs = 2719
+pub const N_trailing_comma = 2720
+pub const N_strip_redundant_types = 2721
+pub const N_tab_width = 2722
+pub const N_command = 2723
+pub const N_program_args = 2724
+pub const N_def_start = 2725
+pub const N_ref_start = 2726
+pub const N_end = 2727
+pub const N_receiver_field_path = 2728
+pub const N_direction = 2729
+pub const N_is_move = 2730
+pub const N_by_address = 2731
+pub const N_substitution = 2732
+pub const N_struct_name = 2733
+pub const N_func_name = 2734
+pub const N_invert = 2735
+pub const N_advice = 2736
+pub const N_mono = 2737
+pub const N_outer_mono = 2738
+pub const N_outer_field = 2739
+pub const N_into = 2740
+pub const N_k = 2741
+pub const N_under = 2742
+pub const N_kept = 2743
+pub const N_align = 2744
+pub const N_zero = 2745
+pub const N_precision = 2746
+pub const N_bindings = 2747
+pub const N_target_text = 2748
+pub const N_target_start = 2749
+pub const N_binding_start = 2750
+pub const N_lends = 2751
+pub const N_outer = 2752
+pub const N_closure = 2753
+pub const N_value_base = 2754
+pub const N_broke = 2755
+pub const N_continued = 2756
+pub const N_reads = 2757
+pub const N_field_reads = 2758
+pub const N_invalidations = 2759
+pub const N_stale_before = 2760
+pub const N_bounds = 2761
+pub const N_whole = 2762
+pub const N_wrote = 2763
+pub const N_map = 2764
+pub const N_files = 2765
+pub const N_statement_count = 2766
+pub const N_raw_code = 2767
+pub const N_bridge_c_abi = 2768
+pub const N_emit = 2769
+pub const N_loop_depth = 2770
+pub const N_switch_base = 2771
+pub const N_entry_marker = 2772
+pub const N_flag = 2773
+pub const N_cleanup_depth = 2774
+pub const N_frame_depth = 2775
+pub const N_heap_slots = 2776
+pub const N_struct_decls = 2777
+pub const N_used = 2778
+pub const N_sets = 2779
+pub const N_maps = 2780
+pub const N_adj = 2781
+pub const N_pinned = 2782
+pub const N_source_keys = 2783
+pub const N_entries = 2784
+pub const N_written = 2785
+pub const N_pins = 2786
+pub const N_vars = 2787
+pub const N_inds = 2788
+pub const N_receivers = 2789
+pub const N_scratch_ok = 2790
+pub const N_stmts = 2791
+pub const N_ast = 2792
+pub const N_write_only = 2793
+pub const N_use_sites = 2794
+pub const N_forward_defs = 2795
+pub const N_vn_temp_defs = 2796
+pub const N_has_deadline = 2797
+pub const N_futures_off = 2798
+pub const N_count_off = 2799
+pub const N_cap_off = 2800
+pub const N_deadline_off = 2801
+pub const N_line_starts = 2802
+pub const N_markers = 2803
+pub const N_source_length = 2804
+pub const N_entry_file = 2805
+pub const N_iife_base = 2806
+pub const N_limit = 2807
+pub const N_of_length = 2808
+pub const N_unterminated = 2809
+pub const N_segments = 2810
+pub const N_private_functions = 2811
+pub const N_namespaces = 2812
+pub const N_trait_names = 2813
+pub const N_dir = 2814
+pub const N_idx = 2815
+pub const N_may_null = 2816
+pub const N_grows = 2817
+pub const N_is_locked = 2818
+pub const N_callees = 2819
+pub const N_is_value = 2820
+pub const N_is_awaited = 2821
+pub const N_in_task = 2822
+pub const N_is_detached = 2823
+pub const N_made_at = 2824
+pub const N_waited_at = 2825
+pub const N_waited_in = 2826
+pub const N_uses = 2827
+pub const N_later_uses = 2828
+pub const N_makes = 2829
+pub const N_run = 2830
+pub const N_calls_held = 2831
+pub const N_calls_library = 2832
+pub const N_title = 2833
+pub const N_changes_signature = 2834
+pub const N_param_start = 2835
+pub const N_insert_offset = 2836
+pub const N_insert_text = 2837
+pub const N_replace_start = 2838
+pub const N_replace_end = 2839
+pub const N_replace_text = 2840
+pub const N_def = 2841
+pub const N_live_in = 2842
+pub const N_place = 2843
+pub const N_lent = 2844
+pub const N_lanes = 2845
+pub const N_sign = 2846
+pub const N_ref_arg_indices = 2847
+pub const N_swap_exprs = 2848
+pub const N_from = 2849
+pub const N_from_field = 2850
+pub const N_to_field = 2851
+pub const N_member = 2852
+pub const N_type_argument = 2853
+pub const N_type_value = 2854
+pub const N_declared_type = 2855
+pub const N_sibling_names = 2856
+pub const N_int_value = 2857
+pub const N_string_value = 2858
+pub const N_case_params = 2859
+pub const N_is_synchronised = 2860
+pub const N_task_label = 2861
+pub const N_exits = 2862
+pub const N_last_start = 2863
+pub const N_last_at = 2864
+pub const N_hits = 2865
+pub const N_samples = 2866
+pub const N_variables = 2867
+pub const N_scopes = 2868
+pub const N_scope_stack = 2869
+pub const N_extra_types = 2870
+pub const N_asm = 2871
+pub const N_var_name = 2872
+pub const N_destroy_type = 2873
+pub const N_destroy_type_args = 2874
+pub const N_snap = 2875
+pub const N_displaced = 2876
+pub const N_folds = 2877
+pub const N_host = 2878
+pub const N_splices = 2879
+pub const N_line_index = 2880
+pub const N_deps = 2881
+pub const N_is_trait = 2882
+pub const N_blocks = 2883
+pub const N_loop = 2884
+pub const N_locs = 2885
+pub const N_first_stmt = 2886
+pub const N_end_stmt = 2887
+pub const N_declared = 2888
 pub const N_2889 = 2889
 pub const N_2890 = 2890
 pub const N_2891 = 2891
 pub const N_2892 = 2892
-pub const N_arg_count = 2893
-pub const N_param_count = 2894
-pub const N_is_constrained = 2895
-pub const N_next_slot = 2896
-pub const N_2897 = 2897
-pub const N_2898 = 2898
-pub const N_2899 = 2899
+pub const N_2893 = 2893
+pub const N_2894 = 2894
+pub const N_arg_count = 2895
+pub const N_param_count = 2896
+pub const N_is_constrained = 2897
+pub const N_array_depth = 2898
+pub const N_next_slot = 2899
 pub const N_2900 = 2900
 pub const N_2901 = 2901
 pub const N_2902 = 2902
 pub const N_2903 = 2903
 pub const N_2904 = 2904
-pub const N_base_to_case = 2905
-pub const N_val = 2906
-pub const N_31 = 2907
-pub const N_30 = 2908
-pub const N_29 = 2909
-pub const N_android = 2910
-pub const N_linux = 2911
-pub const N_private_extern = 2912
-pub const N_globl = 2913
-pub const N_fccmpe = 2914
-pub const N_iteration = 2915
-pub const N_h = 2916
-pub const N_2917 = 2917
-pub const N_d2 = 2918
-pub const N_endif = 2919
-pub const N_el = 2920
-pub const N_clear = 2921
-pub const N_to_array = 2922
-pub const N_set_or_panic = 2923
-pub const N_to_list = 2924
-pub const N_mul_wide_hi = 2925
-pub const N_div128 = 2926
-pub const N_copy_from = 2927
-pub const N_pow_to = 2928
-pub const N_div_to = 2929
-pub const N_mul_to = 2930
-pub const N_sub_to = 2931
-pub const N_add_to = 2932
-pub const N_truncate = 2933
-pub const N_fetch_add = 2934
-pub const N_hold = 2935
-pub const N_unlock = 2936
-pub const N_cancel = 2937
-pub const N_is_done = 2938
-pub const N_result_uint64 = 2939
-pub const N_shutdown_pool = 2940
-pub const N_set_pool_size = 2941
-pub const N_check_cancelled = 2942
-pub const N_ensure = 2943
-pub const N_take_since = 2944
-pub const N_ends_with = 2945
-pub const N_chomp = 2946
-pub const N_view_range = 2947
-pub const N_append_string = 2948
-pub const N_seed = 2949
-pub const N_to_bits = 2950
-pub const N_is_ascii_space = 2951
-pub const N_is_alphanumeric = 2952
-pub const N_is_alpha = 2953
-pub const N_is_digit = 2954
-pub const N_char_code_at_or = 2955
-pub const N_replace_first = 2956
-pub const N_last_index_of_from = 2957
-pub const N_last_index_of = 2958
-pub const N_repeat = 2959
-pub const N_split = 2960
-pub const N_index_of_from = 2961
-pub const N_starts_with = 2962
-pub const N_to_uppercase = 2963
-pub const N_to_lowercase = 2964
-pub const N_trim_end = 2965
-pub const N_trim_start = 2966
-pub const N_trim = 2967
-pub const N_substring = 2968
-pub const N_from_bits = 2969
-pub const N_parse_or_null = 2970
-pub const N_parse = 2971
-pub const N_now_unix = 2972
-pub const N_now_ns = 2973
-pub const N_now_ms = 2974
-pub const N_parse_int = 2975
-pub const N_browser = 2976
-pub const N_nomen_string_malloc = 2977
-pub const N_2978 = 2978
-pub const N_2979 = 2979
-pub const N_2980 = 2980
+pub const N_2905 = 2905
+pub const N_2906 = 2906
+pub const N_2907 = 2907
+pub const N_base_to_case = 2908
+pub const N_val = 2909
+pub const N_31 = 2910
+pub const N_30 = 2911
+pub const N_29 = 2912
+pub const N_android = 2913
+pub const N_linux = 2914
+pub const N_private_extern = 2915
+pub const N_globl = 2916
+pub const N_fccmpe = 2917
+pub const N_iteration = 2918
+pub const N_h = 2919
+pub const N_2920 = 2920
+pub const N_d2 = 2921
+pub const N_endif = 2922
+pub const N_el = 2923
+pub const N_truncate = 2924
+pub const N_clear = 2925
+pub const N_to_array = 2926
+pub const N_set_or_panic = 2927
+pub const N_to_list = 2928
+pub const N_mul_wide_hi = 2929
+pub const N_div128 = 2930
+pub const N_copy_from = 2931
+pub const N_pow_to = 2932
+pub const N_div_to = 2933
+pub const N_mul_to = 2934
+pub const N_sub_to = 2935
+pub const N_add_to = 2936
+pub const N_fetch_add = 2937
+pub const N_hold = 2938
+pub const N_unlock = 2939
+pub const N_cancel = 2940
+pub const N_is_done = 2941
+pub const N_result_uint64 = 2942
+pub const N_shutdown_pool = 2943
+pub const N_set_pool_size = 2944
+pub const N_check_cancelled = 2945
+pub const N_ensure = 2946
+pub const N_take_since = 2947
+pub const N_ends_with = 2948
+pub const N_chomp = 2949
+pub const N_view_range = 2950
+pub const N_append_string = 2951
+pub const N_seed = 2952
+pub const N_to_bits = 2953
+pub const N_is_ascii_space = 2954
+pub const N_is_alphanumeric = 2955
+pub const N_is_alpha = 2956
+pub const N_is_digit = 2957
+pub const N_char_code_at_or = 2958
+pub const N_replace_first = 2959
+pub const N_last_index_of_from = 2960
+pub const N_last_index_of = 2961
+pub const N_repeat = 2962
+pub const N_split = 2963
+pub const N_index_of_from = 2964
+pub const N_starts_with = 2965
+pub const N_to_uppercase = 2966
+pub const N_to_lowercase = 2967
+pub const N_trim_end = 2968
+pub const N_trim_start = 2969
+pub const N_trim = 2970
+pub const N_substring = 2971
+pub const N_from_bits = 2972
+pub const N_parse_or_null = 2973
+pub const N_parse = 2974
+pub const N_now_unix = 2975
+pub const N_now_ns = 2976
+pub const N_now_ms = 2977
+pub const N_parse_int = 2978
+pub const N_browser = 2979
+pub const N_nomen_string_malloc = 2980
 pub const N_2981 = 2981
 pub const N_2982 = 2982
 pub const N_2983 = 2983
 pub const N_2984 = 2984
-pub const N_lsp = 2985
-pub const N_docs = 2986
-pub const N_install = 2987
-pub const N_2988 = 2988
-pub const N_format = 2989
-pub const N_tree = 2990
-pub const N_last_use_move_param = 2991
-pub const N_last_use_move_original = 2992
-pub const N_is_view = 2993
-pub const N_is_array_heap = 2994
-pub const N_is_array = 2995
-pub const N_2996 = 2996
-pub const N_directive = 2997
+pub const N_2985 = 2985
+pub const N_2986 = 2986
+pub const N_2987 = 2987
+pub const N_lsp = 2988
+pub const N_docs = 2989
+pub const N_install = 2990
+pub const N_2991 = 2991
+pub const N_format = 2992
+pub const N_tree = 2993
+pub const N_last_use_move_param = 2994
+pub const N_last_use_move_original = 2995
+pub const N_is_view = 2996
+pub const N_is_array_heap = 2997
 pub const N_2998 = 2998
-pub const N__copied = 2999
-pub const N_down = 3000
-pub const N_3001 = 3001
-pub const N_3002 = 3002
+pub const N_directive = 2999
+pub const N_3000 = 3000
+pub const N__copied = 3001
+pub const N_down = 3002
 pub const N_3003 = 3003
 pub const N_3004 = 3004
-pub const N_unreachable = 3005
+pub const N_3005 = 3005
 pub const N_3006 = 3006
-pub const N_3007 = 3007
+pub const N_unreachable = 3007
 pub const N_3008 = 3008
 pub const N_3009 = 3009
 pub const N_3010 = 3010
 pub const N_3011 = 3011
-pub const N_discard = 3012
+pub const N_3012 = 3012
 pub const N_3013 = 3013
-pub const N_has_next = 3014
-pub const N_async_value = 3015
-pub const N_3016 = 3016
-pub const N_KeyBorrowable = 3017
-pub const N_SlotStorable = 3018
-pub const N_3019 = 3019
-pub const N_handle_events = 3020
-pub const N_win = 3021
-pub const N_3022 = 3022
-pub const N_3023 = 3023
+pub const N_discard = 3014
+pub const N_3015 = 3015
+pub const N_has_next = 3016
+pub const N_async_value = 3017
+pub const N_3018 = 3018
+pub const N_KeyBorrowable = 3019
+pub const N_SlotStorable = 3020
+pub const N_3021 = 3021
+pub const N_handle_events = 3022
+pub const N_win = 3023
 pub const N_3024 = 3024
 pub const N_3025 = 3025
 pub const N_3026 = 3026
-pub const N_exports = 3027
+pub const N_3027 = 3027
 pub const N_3028 = 3028
-pub const N_use = 3029
-pub const N_4h = 3030
-pub const N__nomen_malloc_wrap = 3031
-pub const N__nomen_calloc_wrap = 3032
-pub const N__nomen_realloc_wrap = 3033
-pub const N__nomen_strdup_wrap = 3034
-pub const N_load_u8 = 3035
-pub const N_store_u8 = 3036
-pub const N_assign_decl = 3037
-pub const N_3038 = 3038
-pub const N_w9 = 3039
-pub const N_ptr = 3040
-pub const N_0n = 3041
-pub const N_entry = 3042
-pub const N_dependencies = 3043
+pub const N_exports = 3029
+pub const N_3030 = 3030
+pub const N_use = 3031
+pub const N_4h = 3032
+pub const N__nomen_malloc_wrap = 3033
+pub const N__nomen_calloc_wrap = 3034
+pub const N__nomen_realloc_wrap = 3035
+pub const N__nomen_strdup_wrap = 3036
+pub const N_load_u8 = 3037
+pub const N_store_u8 = 3038
+pub const N_assign_decl = 3039
+pub const N_3040 = 3040
+pub const N_w9 = 3041
+pub const N_ptr = 3042
+pub const N_0n = 3043
+pub const N_entry = 3044
+pub const N_dependencies = 3045
 
 func at_place = (int place, string value) {
 	if strs.place(value) != place {
@@ -4268,6 +4270,8 @@ pub func init_names = () {
 	at_place(N_size_of, "size_of")
 	at_place(N_align_of, "align_of")
 	at_place(N_offset_of, "offset_of")
+	at_place(N_generic_name, "generic_name")
+	at_place(N_is_array, "is_array")
 	at_place(N_is_struct, "is_struct")
 	at_place(N_is_container, "is_container")
 	at_place(N_is_named_type, "is_named_type")
@@ -4275,12 +4279,12 @@ pub func init_names = () {
 	at_place(N_ChannelElement, "ChannelElement")
 	at_place(N_Comparable, "Comparable")
 	at_place(N_Buffer, "Buffer")
-	at_place(N_1169, "?.")
-	at_place(N_1170, "::")
-	at_place(N_1171, "...")
-	at_place(N_1172, "..=")
+	at_place(N_1171, "?.")
+	at_place(N_1172, "::")
+	at_place(N_1173, "...")
+	at_place(N_1174, "..=")
 	at_place(N_hash, "hash")
-	at_place(N_1174, "\t\t\t\tcase _ {\n\t\t\t\t\treturn false\n\t\t\t\t}")
+	at_place(N_1176, "\t\t\t\tcase _ {\n\t\t\t\t\treturn false\n\t\t\t\t}")
 	at_place(N_file_id, "file_id")
 	at_place(N_namespace, "namespace")
 	at_place(N_is_library, "is_library")
@@ -4326,27 +4330,27 @@ pub func init_names = () {
 	at_place(N_next, "next")
 	at_place(N_key_at, "key_at")
 	at_place(N_bigint, "bigint")
-	at_place(N_1220, "a loop header runs per iteration")
-	at_place(N_1221, "another call in the statement runs before it")
-	at_place(N_1222, "its value is discarded")
-	at_place(N_1223, "it is evaluated only conditionally")
+	at_place(N_1222, "a loop header runs per iteration")
+	at_place(N_1223, "another call in the statement runs before it")
+	at_place(N_1224, "its value is discarded")
+	at_place(N_1225, "it is evaluated only conditionally")
 	at_place(N_call, "call")
 	at_place(N_named, "named")
 	at_place(N_literal, "literal")
 	at_place(N_fresh, "fresh")
-	at_place(N_1228, "incomplete hex escape '\\x' — expected 1 or 2 hex digits")
+	at_place(N_1230, "incomplete hex escape '\\x' — expected 1 or 2 hex digits")
 	at_place(N_nil, "nil")
-	at_place(N_1230, "Nomen spells it 'null'")
+	at_place(N_1232, "Nomen spells it 'null'")
 	at_place(N_None, "None")
 	at_place(N_NULL, "NULL")
 	at_place(N_nullptr, "nullptr")
 	at_place(N_undefined, "undefined")
 	at_place(N_True, "True")
-	at_place(N_1236, "Nomen spells it 'true'")
+	at_place(N_1238, "Nomen spells it 'true'")
 	at_place(N_False, "False")
-	at_place(N_1238, "Nomen spells it 'false'")
+	at_place(N_1240, "Nomen spells it 'false'")
 	at_place(N_this, "this")
-	at_place(N_1240, "a method names its receiver 'self'")
+	at_place(N_1242, "a method names its receiver 'self'")
 	at_place(N_compile, "compile")
 	at_place(N_compile_ci, "compile_ci")
 	at_place(N_test, "test")
@@ -4359,14 +4363,14 @@ pub func init_names = () {
 	at_place(N_captures_ci, "captures_ci")
 	at_place(N_count_ci, "count_ci")
 	at_place(N_replace_all_ci, "replace_all_ci")
-	at_place(N_1253, "Task.result_uint64")
+	at_place(N_1255, "Task.result_uint64")
 	at_place(
-		N_1254,
+		N_1256,
 		"'result_uint64' is deprecated — use 'result()', which returns the task's own type",
 	)
 	at_place(N_s, "s")
 	at_place(N__return, "_return")
-	at_place(N_1257, "self.length")
+	at_place(N_1259, "self.length")
 	at_place(N_HandleBuffer, "HandleBuffer")
 	at_place(N_Regex, "Regex")
 	at_place(N_append_slot_ptr, "append_slot_ptr")
@@ -4415,12 +4419,12 @@ pub func init_names = () {
 	at_place(N_receive_for, "receive_for")
 	at_place(N_wait_for, "wait_for")
 	at_place(N_ChannelSet, "ChannelSet")
-	at_place(N_1306, "<type parameter>")
+	at_place(N_1308, "<type parameter>")
 	at_place(N_checked, "checked")
 	at_place(N_Console, "Console")
-	at_place(N_1309, "package.jsonc")
+	at_place(N_1311, "package.jsonc")
 	at_place(N_range_array, "range_array")
-	at_place(N_1311, ":")
+	at_place(N_1313, ":")
 	at_place(N_String, "String")
 	at_place(N_Math, "Math")
 	at_place(N_lower, "lower")
@@ -4538,14 +4542,14 @@ pub func init_names = () {
 	at_place(N_super, "super")
 	at_place(N_autoreleasepool, "autoreleasepool")
 	at_place(N_description, "description")
-	at_place(N_1429, "main.nm")
+	at_place(N_1431, "main.nm")
 	at_place(N_elements, "elements")
 	at_place(N_header, "header")
-	at_place(N_1432, "const char*")
+	at_place(N_1434, "const char*")
 	at_place(N_macos, "macos")
 	at_place(N_ios, "ios")
-	at_place(N_1435, "}\n")
-	at_place(N_1436, "unsigned char *_ret_has")
+	at_place(N_1437, "}\n")
+	at_place(N_1438, "unsigned char *_ret_has")
 	at_place(N__ret_has, "_ret_has")
 	at_place(N_condition, "condition")
 	at_place(N_body, "body")
@@ -4571,37 +4575,37 @@ pub func init_names = () {
 	at_place(N_path, "path")
 	at_place(N_flow, "flow")
 	at_place(N_other, "other")
-	at_place(N_1462, "signed char")
-	at_place(N_1463, "unsigned char")
-	at_place(N_1464, "unsigned short")
-	at_place(N_1465, "unsigned int")
+	at_place(N_1464, "signed char")
+	at_place(N_1465, "unsigned char")
+	at_place(N_1466, "unsigned short")
+	at_place(N_1467, "unsigned int")
 	at_place(N_32, "32")
 	at_place(N_64, "64")
 	at_place(N_word, "word")
 	at_place(N_adopting_local, "adopting_local")
-	at_place(N_1470, ".section __DATA,__data")
-	at_place(N_1471, ".private_extern _nomen_call_places")
-	at_place(N_1472, ".p2align 3")
-	at_place(N_1473, "_nomen_call_places:")
-	at_place(N_1474, ".quad 0")
-	at_place(N_1475, ".text")
-	at_place(N_1476, ".p2align 2")
+	at_place(N_1472, ".section __DATA,__data")
+	at_place(N_1473, ".private_extern _nomen_call_places")
+	at_place(N_1474, ".p2align 3")
+	at_place(N_1475, "_nomen_call_places:")
+	at_place(N_1476, ".quad 0")
+	at_place(N_1477, ".text")
+	at_place(N_1478, ".p2align 2")
 	at_place(N_L, "L")
 	at_place(N_UL, "UL")
 	at_place(N_LL, "LL")
 	at_place(N_ULL, "ULL")
-	at_place(N_1481, "long long")
-	at_place(N_1482, "void *")
+	at_place(N_1483, "long long")
+	at_place(N_1484, "void *")
 	at_place(N_store_take, "store_take")
 	at_place(N_store, "store")
 	at_place(N_replace, "replace")
 	at_place(N_plain, "plain")
 	at_place(N_borrowed, "borrowed")
-	at_place(N_1488, "string-transfer")
+	at_place(N_1490, "string-transfer")
 	at_place(N_started, "started")
-	at_place(N_1490, "if (!src) return 0;\n")
-	at_place(N_1491, "*_dst = *src;\n")
-	at_place(N_1492, "return _dst;\n")
+	at_place(N_1492, "if (!src) return 0;\n")
+	at_place(N_1493, "*_dst = *src;\n")
+	at_place(N_1494, "return _dst;\n")
 	at_place(N_modify, "modify")
 	at_place(N_shift, "shift")
 	at_place(N_alloc, "alloc")
@@ -4626,7 +4630,7 @@ pub func init_names = () {
 	at_place(N_x7, "x7")
 	at_place(N_w1, "w1")
 	at_place(N_w0, "w0")
-	at_place(N_1517, "-8")
+	at_place(N_1519, "-8")
 	at_place(N_x9, "x9")
 	at_place(N_x10, "x10")
 	at_place(N_x11, "x11")
@@ -4641,9 +4645,9 @@ pub func init_names = () {
 	at_place(N_cc, "cc")
 	at_place(N_vs, "vs")
 	at_place(N_vc, "vc")
-	at_place(N_1532, "#1")
-	at_place(N_1533, "#0")
-	at_place(N_1534, "mov x29, sp")
+	at_place(N_1534, "#1")
+	at_place(N_1535, "#0")
+	at_place(N_1536, "mov x29, sp")
 	at_place(N_x28, "x28")
 	at_place(N_x27, "x27")
 	at_place(N_x26, "x26")
@@ -4659,16 +4663,16 @@ pub func init_names = () {
 	at_place(N_x16, "x16")
 	at_place(N_x17, "x17")
 	at_place(N_x8, "x8")
-	at_place(N_1550, "mov x0, #2")
-	at_place(N_1551, "mov x16, #1")
-	at_place(N_1552, "svc #0x80")
+	at_place(N_1552, "mov x0, #2")
+	at_place(N_1553, "mov x16, #1")
+	at_place(N_1554, "svc #0x80")
 	at_place(N_w, "w")
 	at_place(N_zr, "zr")
 	at_place(N_d, "d")
-	at_place(N_1556, ".section nomen_lit,\"a\",@progbits")
-	at_place(N_1557, ".data")
-	at_place(N_1558, ".arch_extension lse")
-	at_place(N_1559, ".section .note.GNU-stack,\"\",@progbits")
+	at_place(N_1558, ".section nomen_lit,\"a\",@progbits")
+	at_place(N_1559, ".data")
+	at_place(N_1560, ".arch_extension lse")
+	at_place(N_1561, ".section .note.GNU-stack,\"\",@progbits")
 	at_place(N_stnp, "stnp")
 	at_place(N_blank, "blank")
 	at_place(N_hard, "hard")
@@ -4686,10 +4690,10 @@ pub func init_names = () {
 	at_place(N_ldnp, "ldnp")
 	at_place(N_q, "q")
 	at_place(N_slot, "slot")
-	at_place(N_1577, "movi v16.2d, #0")
-	at_place(N_1578, "bl _memcpy")
-	at_place(N_1579, "ldp x29, x30, [sp], #16")
-	at_place(N_1580, "stp x29, x30, [sp, #-16]!")
+	at_place(N_1579, "movi v16.2d, #0")
+	at_place(N_1580, "bl _memcpy")
+	at_place(N_1581, "ldp x29, x30, [sp], #16")
+	at_place(N_1582, "stp x29, x30, [sp, #-16]!")
 	at_place(N_scaled, "scaled")
 	at_place(N_element, "element")
 	at_place(N_ldpsw, "ldpsw")
@@ -4706,7 +4710,7 @@ pub func init_names = () {
 	at_place(N_prfm, "prfm")
 	at_place(N_sload, "sload")
 	at_place(N_zload, "zload")
-	at_place(N_1597, "b.hs")
+	at_place(N_1599, "b.hs")
 	at_place(N_mneg, "mneg")
 	at_place(N_NaN, "NaN")
 	at_place(N__main, "_main")
@@ -4729,14 +4733,14 @@ pub func init_names = () {
 	at_place(N_15, "15")
 	at_place(N_ld, "ld")
 	at_place(N_st, "st")
-	at_place(N_1620, "stp x0, x30, [sp, #-16]!")
-	at_place(N_1621, "ldp x0, x30, [sp], #16")
+	at_place(N_1622, "stp x0, x30, [sp, #-16]!")
+	at_place(N_1623, "ldp x0, x30, [sp], #16")
 	at_place(N_stop, "stop")
 	at_place(N_lane, "lane")
 	at_place(N_base, "base")
-	at_place(N_1625, "#8")
+	at_place(N_1627, "#8")
 	at_place(N_address, "address")
-	at_place(N_1627, "#0.0")
+	at_place(N_1629, "#0.0")
 	at_place(N_sel, "sel")
 	at_place(N_carry, "carry")
 	at_place(N_fconst, "fconst")
@@ -4746,12 +4750,12 @@ pub func init_names = () {
 	at_place(N_2d, "2d")
 	at_place(N_splat, "splat")
 	at_place(N_shr, "shr")
-	at_place(N_1637, "sxtw x0, w0")
-	at_place(N_1638, "sxth x0, w0")
-	at_place(N_1639, "sxtb x0, w0")
-	at_place(N_1640, "mov w0, w0")
-	at_place(N_1641, "and w0, w0, #0xffff")
-	at_place(N_1642, "and w0, w0, #0xff")
+	at_place(N_1639, "sxtw x0, w0")
+	at_place(N_1640, "sxth x0, w0")
+	at_place(N_1641, "sxtb x0, w0")
+	at_place(N_1642, "mov w0, w0")
+	at_place(N_1643, "and w0, w0, #0xffff")
+	at_place(N_1644, "and w0, w0, #0xff")
 	at_place(N_windows, "windows")
 	at_place(N_allocations, "allocations")
 	at_place(N_reduction, "reduction")
@@ -4763,15 +4767,15 @@ pub func init_names = () {
 	at_place(N_pair, "pair")
 	at_place(N_scalar, "scalar")
 	at_place(N_fieldpair, "fieldpair")
-	at_place(N_1654, "stp x0, x1, [sp, #-16]!")
-	at_place(N_1655, "add x0, x1, #1")
-	at_place(N_1656, "bl _nomen_malloc_wrap")
-	at_place(N_1657, "bl _nomen_string_malloc")
-	at_place(N_1658, "ldp x1, x2, [sp]")
-	at_place(N_1659, "bl _memcpy // str_copy")
-	at_place(N_1660, "ldr x1, [sp, #8]")
-	at_place(N_1661, "strb wzr, [x0, x1]")
-	at_place(N_1662, "add sp, sp, #16")
+	at_place(N_1656, "stp x0, x1, [sp, #-16]!")
+	at_place(N_1657, "add x0, x1, #1")
+	at_place(N_1658, "bl _nomen_malloc_wrap")
+	at_place(N_1659, "bl _nomen_string_malloc")
+	at_place(N_1660, "ldp x1, x2, [sp]")
+	at_place(N_1661, "bl _memcpy // str_copy")
+	at_place(N_1662, "ldr x1, [sp, #8]")
+	at_place(N_1663, "strb wzr, [x0, x1]")
+	at_place(N_1664, "add sp, sp, #16")
 	at_place(N_d8, "d8")
 	at_place(N_d9, "d9")
 	at_place(N_d10, "d10")
@@ -4780,7 +4784,7 @@ pub func init_names = () {
 	at_place(N_d13, "d13")
 	at_place(N_d14, "d14")
 	at_place(N_d15, "d15")
-	at_place(N_1671, "<path>")
+	at_place(N_1673, "<path>")
 	at_place(N_wd_off, "wd_off")
 	at_place(N_move, "move")
 	at_place(N_box, "box")
@@ -4795,14 +4799,14 @@ pub func init_names = () {
 	at_place(N_BigInt, "BigInt")
 	at_place(N_Array_string, "Array_string")
 	at_place(N_loop_item, "loop_item")
-	at_place(N_1686, "add x0, x19, #0")
-	at_place(N_1687, "adrp x9, ___nomen_weak_slots@PAGE")
-	at_place(N_1688, "add x9, x9, ___nomen_weak_slots@PAGEOFF")
-	at_place(N_1689, "ldr x9, [x9]")
-	at_place(N_1690, "str x0, [sp, #-16]!")
-	at_place(N_1691, "bl ___nomen_weak_invalidate")
-	at_place(N_1692, "ldr x0, [sp], #16")
-	at_place(N_1693, "mov x0, x19")
+	at_place(N_1688, "add x0, x19, #0")
+	at_place(N_1689, "adrp x9, ___nomen_weak_slots@PAGE")
+	at_place(N_1690, "add x9, x9, ___nomen_weak_slots@PAGEOFF")
+	at_place(N_1691, "ldr x9, [x9]")
+	at_place(N_1692, "str x0, [sp, #-16]!")
+	at_place(N_1693, "bl ___nomen_weak_invalidate")
+	at_place(N_1694, "ldr x0, [sp], #16")
+	at_place(N_1695, "mov x0, x19")
 	at_place(N_v3, "v3")
 	at_place(N_v4, "v4")
 	at_place(N_v5, "v5")
@@ -4832,12 +4836,12 @@ pub func init_names = () {
 	at_place(N_sret, "sret")
 	at_place(N_nomen_string, "nomen_string")
 	at_place(N_nomen_view, "nomen_view")
-	at_place(N_1723, "struct-borrow")
-	at_place(N_1724, "struct-copy")
-	at_place(N_1725, "unsigned long long")
-	at_place(N_1726, "\tself->nursery_futures = nursery_futures;\n")
-	at_place(N_1727, "\tself->nursery_count = nursery_count;\n")
-	at_place(N_1728, "\tself->nursery_cap = nursery_cap;\n")
+	at_place(N_1725, "struct-borrow")
+	at_place(N_1726, "struct-copy")
+	at_place(N_1727, "unsigned long long")
+	at_place(N_1728, "\tself->nursery_futures = nursery_futures;\n")
+	at_place(N_1729, "\tself->nursery_count = nursery_count;\n")
+	at_place(N_1730, "\tself->nursery_cap = nursery_cap;\n")
 	at_place(N__return_array, "_return_array")
 	at_place(N_u, "u")
 	at_place(N_owned_local, "owned_local")
@@ -4857,33 +4861,33 @@ pub func init_names = () {
 	at_place(N_alloc_u32, "alloc_u32")
 	at_place(N_alloc_unset, "alloc_unset")
 	at_place(N_alloc_float, "alloc_float")
-	at_place(N_1748, "%len")
-	at_place(N_1749, "%char")
-	at_place(N_1750, ".cfi_startproc")
-	at_place(N_1751, ".cfi_endproc")
-	at_place(N_1752, ".quad -1")
-	at_place(N_1753, ".byte 0")
-	at_place(N_1754, ".short 4")
-	at_place(N_1755, ".long 0")
-	at_place(N_1756, ".byte 8")
-	at_place(N_1757, ".byte 1")
-	at_place(N_1758, ".short 0x000c")
-	at_place(N_1759, ".byte 2")
-	at_place(N_1760, ".byte 3")
-	at_place(N_1761, ".byte 0x6d")
-	at_place(N_1762, ".byte 6")
-	at_place(N_1763, ".byte 9")
-	at_place(N_1764, ".byte 10")
-	at_place(N_1765, ".byte 11")
-	at_place(N_1766, ".byte 12")
-	at_place(N_1767, ".byte 13")
-	at_place(N_1768, ".byte 14")
-	at_place(N_1769, ".byte 7")
-	at_place(N_1770, ".byte 16")
-	at_place(N_1771, ".byte 17")
-	at_place(N_1772, ".byte 5")
-	at_place(N_1773, ".byte 4")
-	at_place(N_1774, ".byte 15")
+	at_place(N_1750, "%len")
+	at_place(N_1751, "%char")
+	at_place(N_1752, ".cfi_startproc")
+	at_place(N_1753, ".cfi_endproc")
+	at_place(N_1754, ".quad -1")
+	at_place(N_1755, ".byte 0")
+	at_place(N_1756, ".short 4")
+	at_place(N_1757, ".long 0")
+	at_place(N_1758, ".byte 8")
+	at_place(N_1759, ".byte 1")
+	at_place(N_1760, ".short 0x000c")
+	at_place(N_1761, ".byte 2")
+	at_place(N_1762, ".byte 3")
+	at_place(N_1763, ".byte 0x6d")
+	at_place(N_1764, ".byte 6")
+	at_place(N_1765, ".byte 9")
+	at_place(N_1766, ".byte 10")
+	at_place(N_1767, ".byte 11")
+	at_place(N_1768, ".byte 12")
+	at_place(N_1769, ".byte 13")
+	at_place(N_1770, ".byte 14")
+	at_place(N_1771, ".byte 7")
+	at_place(N_1772, ".byte 16")
+	at_place(N_1773, ".byte 17")
+	at_place(N_1774, ".byte 5")
+	at_place(N_1775, ".byte 4")
+	at_place(N_1776, ".byte 15")
 	at_place(N_w29, "w29")
 	at_place(N_pointer, "pointer")
 	at_place(N_u32, "u32")
@@ -4914,10 +4918,10 @@ pub func init_names = () {
 	at_place(N_StableList, "StableList")
 	at_place(N_MutexHold, "MutexHold")
 	at_place(N_Set, "Set")
-	at_place(N_1805, "[]")
-	at_place(N_1806, "new __VMap()")
-	at_place(N_1807, "new __VSet()")
-	at_place(N_1808, "$tag: 0")
+	at_place(N_1807, "[]")
+	at_place(N_1808, "new __VMap()")
+	at_place(N_1809, "new __VSet()")
+	at_place(N_1810, "$tag: 0")
 	at_place(N_ConsoleOs, "ConsoleOs")
 	at_place(N_CryptoOs, "CryptoOs")
 	at_place(N_ProcessOs, "ProcessOs")
@@ -4933,9 +4937,9 @@ pub func init_names = () {
 	at_place(N_expand_far_adr_addresses_lines, "expand_far_adr_addresses_lines")
 	at_place(N_call_clobbers_lines, "call_clobbers_lines")
 	at_place(N_all, "all")
-	at_place(N_1824, "-fwrapv")
-	at_place(N_1825, ";")
-	at_place(N_1826, "@")
+	at_place(N_1826, "-fwrapv")
+	at_place(N_1827, ";")
+	at_place(N_1828, "@")
 	at_place(N_comment, "comment")
 	at_place(N_symbol, "symbol")
 	at_place(N_verbatim, "verbatim")
@@ -4947,7 +4951,7 @@ pub func init_names = () {
 	at_place(N_platform, "platform")
 	at_place(N_p, "p")
 	at_place(N_lib, "lib")
-	at_place(N_1838, "audit-runtime")
+	at_place(N_1840, "audit-runtime")
 	at_place(N_audit_runtime, "audit_runtime")
 	at_place(N_jobs, "jobs")
 	at_place(N_j, "j")
@@ -4955,117 +4959,117 @@ pub func init_names = () {
 	at_place(N_audit, "audit")
 	at_place(N_debug, "debug")
 	at_place(N_g, "g")
-	at_place(N_1846, "fast-math")
+	at_place(N_1848, "fast-math")
 	at_place(N_fast_math, "fast_math")
 	at_place(N_stdio, "stdio")
 	at_place(N_json, "json")
 	at_place(N_fix, "fix")
-	at_place(N_1851, "Usage:")
-	at_place(N_1852, "  nomen run --in [file/folder]     Parse, check, build and run a program")
+	at_place(N_1853, "Usage:")
+	at_place(N_1854, "  nomen run --in [file/folder]     Parse, check, build and run a program")
 	at_place(
-		N_1853,
+		N_1855,
 		"                                    (args after a bare -- are forwarded to the program)",
 	)
-	at_place(N_1854, "  nomen build --in [file/folder]    Parse, check and build (no run)")
-	at_place(N_1855, "  nomen check --in [file/folder]    Parse and check only")
+	at_place(N_1856, "  nomen build --in [file/folder]    Parse, check and build (no run)")
+	at_place(N_1857, "  nomen check --in [file/folder]    Parse and check only")
 	at_place(
-		N_1856,
+		N_1858,
 		"  nomen debug --in [file/folder]    Build with debug info and launch lldb (node --inspect-brk for --arch js)",
 	)
-	at_place(N_1857, "  nomen format [--in folder]        Reformat every .nm file")
-	at_place(N_1858, "  nomen docs [--in file]            Generate markdown documentation")
-	at_place(
-		N_1859,
-		"  nomen test [--in folder]          Discover and run *.test.nm files (binary CWD = --in folder)",
-	)
-	at_place(N_1860, "  nomen init <name>                 Scaffold a new project in ./<name>")
+	at_place(N_1859, "  nomen format [--in folder]        Reformat every .nm file")
+	at_place(N_1860, "  nomen docs [--in file]            Generate markdown documentation")
 	at_place(
 		N_1861,
+		"  nomen test [--in folder]          Discover and run *.test.nm files (binary CWD = --in folder)",
+	)
+	at_place(N_1862, "  nomen init <name>                 Scaffold a new project in ./<name>")
+	at_place(
+		N_1863,
 		"  nomen install                     Fetch dependencies at their locked commits (writes package.lock.jsonc)",
 	)
 	at_place(
-		N_1862,
+		N_1864,
 		"  nomen update [name]               Move every (or the named) dependency to its branch's latest commit",
 	)
-	at_place(N_1863, "  nomen lib-path                    Print the bundled System library path")
+	at_place(N_1865, "  nomen lib-path                    Print the bundled System library path")
 	at_place(
-		N_1864,
+		N_1866,
 		"  nomen lsp                         Start the language server (LSP over stdio)",
 	)
-	at_place(N_1865, "Options:")
-	at_place(N_1866, "  --in, -i <path>         Input file or folder")
-	at_place(N_1867, "  --out, -o <path>        Output file")
-	at_place(N_1868, "  --config, -c <path>     Path to a config file")
-	at_place(N_1869, "  --watch, -w             Watch for file changes")
+	at_place(N_1867, "Options:")
+	at_place(N_1868, "  --in, -i <path>         Input file or folder")
+	at_place(N_1869, "  --out, -o <path>        Output file")
+	at_place(N_1870, "  --config, -c <path>     Path to a config file")
+	at_place(N_1871, "  --watch, -w             Watch for file changes")
 	at_place(
-		N_1870,
+		N_1872,
 		"  --filter, -f <regex>    Only run test files whose project-relative path matches",
 	)
 	at_place(
-		N_1871,
+		N_1873,
 		"  --arch, -a <arch>       Target architecture: aarch64 | c | js (default: aarch64)",
 	)
 	at_place(
-		N_1872,
+		N_1874,
 		"  --platform, -p <name>   Target platform: macos, ios, linux, android, windows, web",
 	)
 	at_place(
-		N_1873,
+		N_1875,
 		"  --lib, -l <path>        Path to System library directory (containing package.jsonc)",
 	)
-	at_place(N_1874, "  --audit                 Audit the generated program for memory issues")
+	at_place(N_1876, "  --audit                 Audit the generated program for memory issues")
 	at_place(
-		N_1875,
+		N_1877,
 		"  --audit-runtime <path>  Path to audit_runtime.c (default: auto-discovered — walk-up or the CLI-bundled copy)",
 	)
 	at_place(
-		N_1876,
+		N_1878,
 		"  --trace[=<report>]      Time each function and count its allocations (run, build)",
 	)
 	at_place(
-		N_1877,
+		N_1879,
 		"                          Reports: summary (default), time, alloc, <name>.json, <name>.folded",
 	)
 	at_place(
-		N_1878,
+		N_1880,
 		"  --jobs, -j <n>          For `nomen test`: max test files run in parallel (default: CPU count)",
 	)
 	at_place(
-		N_1879,
+		N_1881,
 		"  --release, -r           Build with optimizations (clang -O3; aarch64 asm cleanup passes)",
 	)
 	at_place(
-		N_1880,
+		N_1882,
 		"  --debug, -g             Emit source-level debug info (default: on unless --release; --no-debug turns it off;",
 	)
 	at_place(
-		N_1881,
+		N_1883,
 		"                          `nomen test` builds without it unless --debug is given)",
 	)
 	at_place(
-		N_1882,
+		N_1884,
 		"  --fast-math             Allow FP reassociation (float loop reductions vectorize on aarch64)",
 	)
-	at_place(N_1883, "  --check                 For `nomen format`: report files that would change")
-	at_place(N_1884, "  --json                  For `nomen check`: print the diagnostics as JSON")
+	at_place(N_1885, "  --check                 For `nomen format`: report files that would change")
+	at_place(N_1886, "  --json                  For `nomen check`: print the diagnostics as JSON")
 	at_place(
-		N_1885,
+		N_1887,
 		"                          For `nomen docs`: also write docs/api.json (the structured model)",
 	)
 	at_place(
-		N_1886,
+		N_1888,
 		"  --fix                   For `nomen check`: apply the fixes that are safe, then check again",
 	)
-	at_place(N_1887, "  -h, --help              Show this help")
+	at_place(N_1889, "  -h, --help              Show this help")
 	at_place(N_build, "build")
 	at_place(N_CoreGraphics, "CoreGraphics")
 	at_place(N_Foundation, "Foundation")
 	at_place(N_AppKit, "AppKit")
-	at_place(N_1892, "-Wl,-dead_strip_dylibs")
-	at_place(N_1893, "-lobjc")
-	at_place(N_1894, "-framework")
+	at_place(N_1894, "-Wl,-dead_strip_dylibs")
+	at_place(N_1895, "-lobjc")
+	at_place(N_1896, "-framework")
 	at_place(N_generated_file, "generated_file")
-	at_place(N_1896, "-l")
+	at_place(N_1898, "-l")
 	at_place(N_dump, "dump")
 	at_place(N_node_type, "node_type")
 	at_place(N_doc, "doc")
@@ -5274,7 +5278,6 @@ pub func init_names = () {
 	at_place(N_source_type_args, "source_type_args")
 	at_place(N_is_synthetic, "is_synthetic")
 	at_place(N_is_headerless, "is_headerless")
-	at_place(N_generic_name, "generic_name")
 	at_place(N_extended_traits, "extended_traits")
 	at_place(N_pristine_functions, "pristine_functions")
 	at_place(N_is_comptime_generated, "is_comptime_generated")
@@ -5738,6 +5741,7 @@ pub func init_names = () {
 	at_place(N_inlining, "inlining")
 	at_place(N_nested_specializations, "nested_specializations")
 	at_place(N_nested_struct_specializations, "nested_struct_specializations")
+	at_place(N_local_structs, "local_structs")
 	at_place(N_library_code, "library_code")
 	at_place(N_has_extended_library, "has_extended_library")
 	at_place(N_library_tables, "library_tables")
@@ -6056,24 +6060,25 @@ pub func init_names = () {
 	at_place(N_first_stmt, "first_stmt")
 	at_place(N_end_stmt, "end_stmt")
 	at_place(N_declared, "declared")
-	at_place(N_2887, "\"block\"")
-	at_place(N_2888, "\"file\"")
-	at_place(N_2889, "\"c\"")
-	at_place(N_2890, "<<=")
-	at_place(N_2891, ">>=")
-	at_place(N_2892, "a task")
+	at_place(N_2889, "\"block\"")
+	at_place(N_2890, "\"file\"")
+	at_place(N_2891, "\"c\"")
+	at_place(N_2892, "<<=")
+	at_place(N_2893, ">>=")
+	at_place(N_2894, "a task")
 	at_place(N_arg_count, "arg_count")
 	at_place(N_param_count, "param_count")
 	at_place(N_is_constrained, "is_constrained")
+	at_place(N_array_depth, "array_depth")
 	at_place(N_next_slot, "next_slot")
-	at_place(N_2897, ".fail")
-	at_place(N_2898, ".ok")
-	at_place(N_2899, "#elif")
-	at_place(N_2900, "#else")
-	at_place(N_2901, "#ifndef")
-	at_place(N_2902, "#ifdef")
-	at_place(N_2903, "#if")
-	at_place(N_2904, "#endif")
+	at_place(N_2900, ".fail")
+	at_place(N_2901, ".ok")
+	at_place(N_2902, "#elif")
+	at_place(N_2903, "#else")
+	at_place(N_2904, "#ifndef")
+	at_place(N_2905, "#ifdef")
+	at_place(N_2906, "#if")
+	at_place(N_2907, "#endif")
 	at_place(N_base_to_case, "base_to_case")
 	at_place(N_val, "val")
 	at_place(N_31, "31")
@@ -6086,10 +6091,11 @@ pub func init_names = () {
 	at_place(N_fccmpe, "fccmpe")
 	at_place(N_iteration, "iteration")
 	at_place(N_h, "h")
-	at_place(N_2917, " ")
+	at_place(N_2920, " ")
 	at_place(N_d2, "d2")
 	at_place(N_endif, "endif")
 	at_place(N_el, "el")
+	at_place(N_truncate, "truncate")
 	at_place(N_clear, "clear")
 	at_place(N_to_array, "to_array")
 	at_place(N_set_or_panic, "set_or_panic")
@@ -6102,7 +6108,6 @@ pub func init_names = () {
 	at_place(N_mul_to, "mul_to")
 	at_place(N_sub_to, "sub_to")
 	at_place(N_add_to, "add_to")
-	at_place(N_truncate, "truncate")
 	at_place(N_fetch_add, "fetch_add")
 	at_place(N_hold, "hold")
 	at_place(N_unlock, "unlock")
@@ -6147,63 +6152,62 @@ pub func init_names = () {
 	at_place(N_parse_int, "parse_int")
 	at_place(N_browser, "browser")
 	at_place(N_nomen_string_malloc, "nomen_string_malloc")
-	at_place(N_2978, "")
-	at_place(N_2979, "")
-	at_place(N_2980, "\r")
-	at_place(N_2981, "\t")
-	at_place(N_2982, "--help")
-	at_place(N_2983, "-h")
-	at_place(N_2984, "--")
+	at_place(N_2981, "")
+	at_place(N_2982, "")
+	at_place(N_2983, "\r")
+	at_place(N_2984, "\t")
+	at_place(N_2985, "--help")
+	at_place(N_2986, "-h")
+	at_place(N_2987, "--")
 	at_place(N_lsp, "lsp")
 	at_place(N_docs, "docs")
 	at_place(N_install, "install")
-	at_place(N_2988, "lib-path")
+	at_place(N_2991, "lib-path")
 	at_place(N_format, "format")
 	at_place(N_tree, "tree")
 	at_place(N_last_use_move_param, "last_use_move_param")
 	at_place(N_last_use_move_original, "last_use_move_original")
 	at_place(N_is_view, "is_view")
 	at_place(N_is_array_heap, "is_array_heap")
-	at_place(N_is_array, "is_array")
-	at_place(N_2996, "<file>")
+	at_place(N_2998, "<file>")
 	at_place(N_directive, "directive")
-	at_place(N_2998, "Use bare `self`")
+	at_place(N_3000, "Use bare `self`")
 	at_place(N__copied, "_copied")
 	at_place(N_down, "down")
-	at_place(N_3001, "nested block")
-	at_place(N_3002, "ref ")
-	at_place(N_3003, "Remove the field set")
+	at_place(N_3003, "nested block")
+	at_place(N_3004, "ref ")
+	at_place(N_3005, "Remove the field set")
 	at_place(
-		N_3004,
+		N_3006,
 		"use 'import System::IO' for File, FileLock and Directory, and 'import System::Net' for Tcp, Tls and Http",
 	)
 	at_place(N_unreachable, "unreachable")
-	at_place(N_3006, "empty format spec")
-	at_place(N_3007, "META.types_with takes an attribute name string — META.types_with(\"entity\")")
+	at_place(N_3008, "empty format spec")
+	at_place(N_3009, "META.types_with takes an attribute name string — META.types_with(\"entity\")")
 	at_place(
-		N_3008,
+		N_3010,
 		"#for iterates META.info(T).fields / META.info(E).cases — other iterables are not comptime values",
 	)
-	at_place(N_3009, "#for iterates META.info(T).fields — other iterables are not comptime values")
-	at_place(N_3010, "META.info takes a type name — META.info(T) where T is a struct type")
-	at_place(N_3011, "only '.args' can be indexed")
+	at_place(N_3011, "#for iterates META.info(T).fields — other iterables are not comptime values")
+	at_place(N_3012, "META.info takes a type name — META.info(T) where T is a struct type")
+	at_place(N_3013, "only '.args' can be indexed")
 	at_place(N_discard, "discard")
-	at_place(N_3013, "mv ")
+	at_place(N_3015, "mv ")
 	at_place(N_has_next, "has_next")
 	at_place(N_async_value, "async_value")
-	at_place(N_3016, "the matched value")
+	at_place(N_3018, "the matched value")
 	at_place(N_KeyBorrowable, "KeyBorrowable")
 	at_place(N_SlotStorable, "SlotStorable")
-	at_place(N_3019, "Use `var`")
+	at_place(N_3021, "Use `var`")
 	at_place(N_handle_events, "handle_events")
 	at_place(N_win, "win")
-	at_place(N_3022, "<return>")
-	at_place(N_3023, "Drop the needless '.copy()'")
-	at_place(N_3024, ": Comparable")
-	at_place(N_3025, "Use `const`")
-	at_place(N_3026, "Drop redundant type")
+	at_place(N_3024, "<return>")
+	at_place(N_3025, "Drop the needless '.copy()'")
+	at_place(N_3026, ": Comparable")
+	at_place(N_3027, "Use `const`")
+	at_place(N_3028, "Drop redundant type")
 	at_place(N_exports, "exports")
-	at_place(N_3028, "[array literal]")
+	at_place(N_3030, "[array literal]")
 	at_place(N_use, "use")
 	at_place(N_4h, "4h")
 	at_place(N__nomen_malloc_wrap, "_nomen_malloc_wrap")
@@ -6214,7 +6218,7 @@ pub func init_names = () {
 	at_place(N_store_u8, "store_u8")
 	at_place(N_assign_decl, "assign_decl")
 	at_place(
-		N_3038,
+		N_3040,
 		"unsigned long long nursery_futures, unsigned long long nursery_count, unsigned long long nursery_cap",
 	)
 	at_place(N_w9, "w9")

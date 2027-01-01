@@ -52,7 +52,7 @@ pub var BL_RE = 0
 pub func init_build_aarch64_asm_foreign_direct = () {
 	foreign_direct_on = true
 	passthrough = dicts.new()
-	BL_RE = regex(484, "^(\\s*)bl ([\\w.$]+)(\\s*(?://.*)?)$", "")
+	BL_RE = regex(486, "^(\\s*)bl ([\\w.$]+)(\\s*(?://.*)?)$", "")
 }
 
 pub func foreign_direct_calls_enabled = (out bool) {

@@ -768,7 +768,7 @@ pub func parse_function_parameter = (int parent, int func_, int status) {
 			"only a method's 'ref self' can declare a field set — remove it from '\{strs.text(node_pool.at(param).name)}' ('nomen format' does this), or make the function a method",
 			set_start,
 			(if node_shared_pool.at(param).name_start == NO_INT || set_end == NO_INT -> 0 else -> make_quick_fix_5(
-				title = N_3003,
+				title = N_3005,
 				replace_start = name_end,
 				replace_end = set_end,
 				replace_text = 1,

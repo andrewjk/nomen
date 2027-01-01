@@ -106,18 +106,18 @@ pub func reg_bytes__build_aarch64_asm_vector_forward = (string name, out int) {
 // Bytes an access moves, from its mnemonic and register operands.
 pub func access_bytes__build_aarch64_asm_vector_forward = (int ins, out int) {
 	if regexes.test(
-		regex(865, "^(ldrb|strb|ldrsb|ldurb|sturb|ldursb)$", ""),
+		regex(867, "^(ldrb|strb|ldrsb|ldurb|sturb|ldursb)$", ""),
 		strs.text(asm_label_pool.at(ins).op),
 	) {
 		return 1
 	}
 	if regexes.test(
-		regex(866, "^(ldrh|strh|ldrsh|ldurh|sturh|ldursh)$", ""),
+		regex(868, "^(ldrh|strh|ldrsh|ldurh|sturh|ldursh)$", ""),
 		strs.text(asm_label_pool.at(ins).op),
 	) {
 		return 2
 	}
-	if regexes.test(regex(328, "^(ldrsw|ldursw)$", ""), strs.text(asm_label_pool.at(ins).op)) {
+	if regexes.test(regex(330, "^(ldrsw|ldursw)$", ""), strs.text(asm_label_pool.at(ins).op)) {
 		return 4
 	}
 	const regs = access_bytes__build_aarch64_asm_vector_forward__filter(asm_label_pool.at(ins).operands)
@@ -129,7 +129,7 @@ pub func access_bytes__build_aarch64_asm_vector_forward = (int ins, out int) {
 		0,
 	)).name))
 	return (if regexes.test(
-		regex(325, "^(ldp|stp|ldnp|stnp|ldpsw)$", ""),
+		regex(327, "^(ldp|stp|ldnp|stnp|ldpsw)$", ""),
 		strs.text(asm_label_pool.at(ins).op),
 	) -> one * 2 else -> one)
 }
@@ -199,7 +199,7 @@ pub func spare_registers__build_aarch64_asm_vector_forward__flush = (
 		var i = start
 		while i < end; i += 1 {
 			const list = regexes.match_all(
-				regex(867, "\\b[vqdsbh](\\d+)\\b", "g"),
+				regex(869, "\\b[vqdsbh](\\d+)\\b", "g"),
 				strs.at(input, i).copy(),
 			)
 			const lent_list = LentInts(id = list)
@@ -224,7 +224,7 @@ pub func spare_registers__build_aarch64_asm_vector_forward__flush = (
 
 // The vector register number a def names (`v9.2d`, `q9`, `d9`, `s9`), or null.
 pub func vector_def = (string d, out int) {
-	const m = regexes.exec(regex(868, "^[bhsdqv](\\d+)", ""), d)
+	const m = regexes.exec(regex(870, "^[bhsdqv](\\d+)", ""), d)
 	const lent_m = LentStrs(id = m)
 	return (if m != 0 -> text_to_number(strs.at(m, 1)) else -> NO_INT)
 }
@@ -275,7 +275,7 @@ pub func vector_forward_lines = (int input, out int) {
 		if regexes.test(regex(2, "^[\\w.$]+:", ""), t) {
 			continue
 		}
-		const list = regexes.match_all(regex(285, "[A-Za-z_.$][\\w.$]*", "g"), t)
+		const list = regexes.match_all(regex(287, "[A-Za-z_.$][\\w.$]*", "g"), t)
 		const lent_list = LentInts(id = list)
 		var i2 = 0
 		while i2 < ints.length(list); i2 += 1 {
@@ -306,7 +306,7 @@ pub func vector_forward_lines = (int input, out int) {
 			if !has_text(t2) {
 				continue
 			}
-			const label = regexes.exec(regex(304, "^([\\w.$]+):", ""), t2)
+			const label = regexes.exec(regex(306, "^([\\w.$]+):", ""), t2)
 			const lent_label = LentStrs(id = label)
 			if label != 0 {
 				if named_.has_id(strs.place_at(label, 1)) || t2 != "\{strs.at(label, 1)}:" {
@@ -370,12 +370,12 @@ pub func vector_forward_lines = (int input, out int) {
 				continue
 			}
 			const q_load = regexes.exec(
-				regex(870, "^ldr q(\\d+), \\[x\\d+(?:, #-?\\d+)?\\]$", ""),
+				regex(872, "^ldr q(\\d+), \\[x\\d+(?:, #-?\\d+)?\\]$", ""),
 				t2,
 			)
 			const lent_q_load = LentStrs(id = q_load)
 			const q_store = regexes.exec(
-				regex(871, "^str q(\\d+), \\[x\\d+(?:, #-?\\d+)?\\]$", ""),
+				regex(873, "^str q(\\d+), \\[x\\d+(?:, #-?\\d+)?\\]$", ""),
 				t2,
 			)
 			const lent_q_store = LentStrs(id = q_store)
@@ -510,7 +510,7 @@ pub func vector_forward_lines = (int input, out int) {
 			// Register facts. A derived address is read before the defs below
 			// (`add x9, x9, #8` names the old x9).
 			var derived = 0
-			var m2 = regexes.exec(regex(358, "^(add|sub) (x\\d+), (x\\d+), #(\\d+)$", ""), t2)
+			var m2 = regexes.exec(regex(360, "^(add|sub) (x\\d+), (x\\d+), #(\\d+)$", ""), t2)
 			if m2 != 0 && strs.place_at(
 				m2,
 				2,
@@ -528,7 +528,7 @@ pub func vector_forward_lines = (int input, out int) {
 					),
 				)
 			}
-			m2 = strs.renew(m2, regexes.exec(regex(235, "^mov (x\\d+), (x\\d+)$", ""), t2))
+			m2 = strs.renew(m2, regexes.exec(regex(237, "^mov (x\\d+), (x\\d+)$", ""), t2))
 			if m2 != 0 && strs.place_at(m2, 1) != N_x29 {
 				derived = make_reg_at_from_rec_reg_at(
 					reg = strs.place_at(m2, 1),
@@ -537,7 +537,7 @@ pub func vector_forward_lines = (int input, out int) {
 			}
 			m2 = strs.renew(
 				m2,
-				regexes.exec(regex(872, "^ldr (x\\d+), \\[(x\\d+)(?:, #(-?\\d+))?\\]$", ""), t2),
+				regexes.exec(regex(874, "^ldr (x\\d+), \\[(x\\d+)(?:, #(-?\\d+))?\\]$", ""), t2),
 			)
 			if m2 != 0 && strs.place_at(
 				m2,
@@ -567,8 +567,8 @@ pub func vector_forward_lines = (int input, out int) {
 					vver.set_id(v, vector_forward_lines__vversion(vver, v) + 1)
 					continue
 				}
-				const x = regexes.replace(regex(418, "^w", ""), d, "x")
-				if !regexes.test(regex(215, "^x\\d+$", ""), x) || x == "x29" {
+				const x = regexes.replace(regex(420, "^w", ""), d, "x")
+				if !regexes.test(regex(217, "^x\\d+$", ""), x) || x == "x29" {
 					continue
 				}
 				xver.set_id(
@@ -652,7 +652,7 @@ pub func vector_forward_lines__some = (int list, out bool) {
 	var i = 0
 	while i < strs.length(list); i += 1 {
 		const l = strs.at(list, i).copy()
-		if regexes.test(regex(869, "^\\s*(str|ldr) q\\d+, ", ""), l) {
+		if regexes.test(regex(871, "^\\s*(str|ldr) q\\d+, ", ""), l) {
 			return true
 		}
 	}
@@ -736,7 +736,7 @@ pub func vector_forward_lines__access_of = (
 	var may_frame = true
 	if (key_off_rec_pool.at(at_).key as int) != N_fp && (parsed_mem_pool.at(mem).base as int) != N_sp {
 		const reg = regexes.exec(
-			regex(805, "^x(\\d+)$", ""),
+			regex(807, "^x(\\d+)$", ""),
 			strs.text(parsed_mem_pool.at(mem).base).copy(),
 		)
 		const lent_reg = LentStrs(id = reg)

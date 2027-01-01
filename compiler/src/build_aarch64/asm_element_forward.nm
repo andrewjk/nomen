@@ -51,35 +51,35 @@ pub var FP_OP_RE__build_aarch64_asm_element_forward = 0
 
 pub func init_build_aarch64_asm_element_forward = () {
 	element_forward_on = true
-	LABEL_RE__build_aarch64_asm_element_forward = regex(260, "^([A-Za-z_.$][\\w.$]*):$", "")
+	LABEL_RE__build_aarch64_asm_element_forward = regex(262, "^([A-Za-z_.$][\\w.$]*):$", "")
 	JUMP_RE__build_aarch64_asm_element_forward = regex(
-		424,
+		426,
 		"^(b|b\\.\\w+|b[a-z]{2}|cbn?z|tbn?z) .*?([A-Za-z_.$][\\w.$]*)$",
 		"",
 	)
 	ELEMENT_RE__build_aarch64_asm_element_forward = regex(
-		425,
+		427,
 		"^(ldr|str) ([xd])(\\d+|zr), \\[(x\\d+), (x\\d+), lsl #3\\]$",
 		"",
 	)
 	FRAME_STORE_RE__build_aarch64_asm_element_forward = regex(
-		426,
+		428,
 		"^(?:str|stur|stp|strb|strh) [^[]*\\[(?:sp|x29)[\\],]",
 		"",
 	)
 	STORE_RE__build_aarch64_asm_element_forward = regex(
-		427,
+		429,
 		"^(?:st\\w+|ld(?:add|clr|eor|set|[su]m(?:ax|in))\\w*|swp\\w*|cas\\w*|dc)\\b",
 		"",
 	)
-	CALL_RE__build_aarch64_asm_element_forward = regex(428, "^(?:bl|blr|br|svc)\\b", "")
+	CALL_RE__build_aarch64_asm_element_forward = regex(430, "^(?:bl|blr|br|svc)\\b", "")
 	FRAME_USE_RE = regex(
-		429,
+		431,
 		"^(?:(?:ld|st)\\w+ [^[]*\\[(?:sp|x29)(?:, #-?\\d+)?\\](?:!|, #\\d+)?|(?:add|sub) sp, sp, #\\d+|mov (?:x29, sp|sp, x29))$",
 		"",
 	)
 	FP_OP_RE__build_aarch64_asm_element_forward = regex(
-		430,
+		432,
 		"^(fadd|fsub|fmul|fdiv|fnmul|fneg|fabs|fmadd|fmsub|fnmadd|fnmsub) d(\\d+), ([d\\d, ]+)$",
 		"",
 	)
@@ -115,7 +115,7 @@ pub func written_in = (int t, int loop_, out int) {
 			var i2 = 0
 			while i2 < strs.length(list); i2 += 1 {
 				const d = strs.at(list, i2).copy()
-				const m = regexes.exec(regex(431, "^([a-z])(\\d+)", ""), d)
+				const m = regexes.exec(regex(433, "^([a-z])(\\d+)", ""), d)
 				const lent_m = LentStrs(id = m)
 				if m != 0 {
 					const unused = dicts.add_id(
@@ -144,7 +144,7 @@ pub func frame_is_private__every = (int list, out bool) {
 	while i < strs.length(list); i += 1 {
 		const l = strs.at(list, i).copy()
 		if !(!regexes.test(
-			regex(432, "\\b(?:x29|sp)\\b", ""),
+			regex(434, "\\b(?:x29|sp)\\b", ""),
 			l,
 		) || regexes.test(FRAME_USE_RE, l)) {
 			return false
@@ -190,7 +190,7 @@ pub func owned_bases = (int t, int loop_, int facts, int written, mv out Dict) {
 				break
 			}
 			const load = regexes.exec(
-				regex(433, "^ldr (x\\d+), \\[(x\\d+), #(\\d+)\\]$", ""),
+				regex(435, "^ldr (x\\d+), \\[(x\\d+), #(\\d+)\\]$", ""),
 				strs.at(t, i).copy(),
 			)
 			const lent_load = LentStrs(id = load)
@@ -212,7 +212,7 @@ pub func owned_bases = (int t, int loop_, int facts, int written, mv out Dict) {
 			var i2 = 0
 			while i2 < strs.length(list); i2 += 1 {
 				const d = strs.at(list, i2).copy()
-				seen.add_id(strs.place(regexes.replace(regex(418, "^w", ""), d, "x")))
+				seen.add_id(strs.place(regexes.replace(regex(420, "^w", ""), d, "x")))
 			}
 
 		}
@@ -360,7 +360,7 @@ pub func rewrite_loop = (int lines, int loop_, int facts, out int) {
 				}
 				continue
 			}
-			if regexes.test(regex(434, "^ret\\b", ""), line) {
+			if regexes.test(regex(436, "^ret\\b", ""), line) {
 				state = 0
 				continue
 			}
@@ -413,7 +413,7 @@ pub func rewrite_loop = (int lines, int loop_, int facts, out int) {
 			var i4 = 0
 			while i4 < strs.length(list4); i4 += 1 {
 				const d = strs.at(list4, i4).copy()
-				const x = regexes.replace(regex(418, "^w", ""), d, "x")
+				const x = regexes.replace(regex(420, "^w", ""), d, "x")
 				var entry3 = dicts.next(state, -1)
 				while entry3 >= 0; entry3 = dicts.next(state, entry3) {
 					const k2 = dicts.key_id(state, entry3)
@@ -466,7 +466,7 @@ pub func rewrite_loop = (int lines, int loop_, int facts, out int) {
 			const i6 = ints.number_at(at_, i5)
 			var brief2 = LentStrs(id = 0)
 			const reg = strs.at(
-				brief2.hold(regexes.exec(regex(435, "^ldr (\\w+),", ""), strs.at(t, i6).copy())),
+				brief2.hold(regexes.exec(regex(437, "^ldr (\\w+),", ""), strs.at(t, i6).copy())),
 				1,
 			).copy()
 			if value_pool.at(value2).fp && replace_reads(
@@ -495,7 +495,7 @@ pub func rewrite_loop = (int lines, int loop_, int facts, out int) {
 			var brief3 = LentInts(id = 0)
 			if rewrite_loop__some_2(
 				ints.to_list(brief3.hold(regexes.match_all(
-					regex(436, "d(\\d+)", "g"),
+					regex(438, "d(\\d+)", "g"),
 					strs.at(op, 3).copy(),
 				))),
 				written,
@@ -534,7 +534,7 @@ pub func rewrite_loop = (int lines, int loop_, int facts, out int) {
 				var brief5 = LentStrs(id = 0)
 				strs.push(
 					result,
-					"\{(if code_at(spare2, 0) == 100 -> "fmov" else -> "mov")} \{spare2}, \{strs.at(brief5.hold(regexes.split(regex(437, "[ ,]", ""), code(strs.at(out_, i8)))), 1)}",
+					"\{(if code_at(spare2, 0) == 100 -> "fmov" else -> "mov")} \{spare2}, \{strs.at(brief5.hold(regexes.split(regex(439, "[ ,]", ""), code(strs.at(out_, i8)))), 1)}",
 				)
 			}
 
@@ -591,7 +591,7 @@ pub func load_floats_directly = (int chunk, out int) {
 		var i = 0
 		while (i + 1) < strs.length(t); i += 1 {
 			const load = regexes.exec(
-				regex(438, "^ldr (x\\d+), \\[.*\\]$", ""),
+				regex(440, "^ldr (x\\d+), \\[.*\\]$", ""),
 				strs.at(t, i).copy(),
 			)
 			const lent_load = LentStrs(id = load)
@@ -619,7 +619,7 @@ pub func load_floats_directly = (int chunk, out int) {
 		const i3 = pairs.at_or(i2, NO_INT)
 		var brief1 = LentStrs(id = 0)
 		const x = strs.at(
-			brief1.hold(regexes.exec(regex(439, "^ldr (x\\d+)", ""), strs.at(t, i3).copy())),
+			brief1.hold(regexes.exec(regex(441, "^ldr (x\\d+)", ""), strs.at(t, i3).copy())),
 			1,
 		).copy()
 		const live = ints.at(after_, i3 + 1)
@@ -635,7 +635,7 @@ pub func load_floats_directly = (int chunk, out int) {
 				x,
 				strs.at(
 					brief2.hold(regexes.exec(
-						regex(440, "^fmov (d\\d+)", ""),
+						regex(442, "^fmov (d\\d+)", ""),
 						strs.at(t, i3 + 1).copy(),
 					)),
 					1,

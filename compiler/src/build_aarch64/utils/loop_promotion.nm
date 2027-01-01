@@ -951,7 +951,7 @@ pub func promote_loop_locals = (
 			// Caller-saved extension regs are NOT callee-saved — the prologue
 			// must not save them (call-free loop, storeback covers the exit).
 			if !strs.text(promoted_var_pool.at(p).reg).starts_with("d2") && !strs.text(promoted_var_pool.at(p).reg).starts_with("d3") && !regexes.test(
-				regex(963, "^x1[0-5]$", ""),
+				regex(965, "^x1[0-5]$", ""),
 				strs.text(promoted_var_pool.at(p).reg),
 			) {
 				const unused26 = dicts.add_id(
@@ -968,7 +968,7 @@ pub func promote_loop_locals = (
 			// bracketed value is live (mandelbrot: byte_val=x13 reclaimed
 			// by the inlined mbrot's `outer`).
 			if strs.text(promoted_var_pool.at(p).reg).starts_with("d2") || strs.text(promoted_var_pool.at(p).reg).starts_with("d3") || regexes.test(
-				regex(963, "^x1[0-5]$", ""),
+				regex(965, "^x1[0-5]$", ""),
 				strs.text(promoted_var_pool.at(p).reg),
 			) {
 				if status_pool.at(status).nir_caller_saved_claimed == 0 {

@@ -29,7 +29,7 @@ pub var STR_RE = 0
 
 pub func init_build_aarch64_asm_pair_stores = () {
 	pair_stores_on = true
-	STR_RE = regex(711, "^(\\s*)str (x\\d+|xzr), \\[(x\\d+)(?:, #(-?\\d+))?\\](\\s*(?://.*)?)$", "")
+	STR_RE = regex(713, "^(\\s*)str (x\\d+|xzr), \\[(x\\d+)(?:, #(-?\\d+))?\\](\\s*(?://.*)?)$", "")
 }
 
 pub func pair_stores_enabled = (out bool) {

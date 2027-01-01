@@ -271,7 +271,7 @@ pub func build_method_call = (int target, int access, int status, out string) {
 		// `Task.all(a, b)` (specialized as `all_<A>_<B>`): every task has already run (tasks run when
 		// started), so the result is the tuple of their results.
 		if library_base_name(target_type) == "Task" && regexes.test(
-			regex(1040, "^all(_|$)", ""),
+			regex(1042, "^all(_|$)", ""),
 			name,
 		) {
 			const tuple = task_all_tuple(node_pool.at(access).type_)
@@ -1106,28 +1106,18 @@ pub func list_element_name = (int list_type, int status, out string) {
 // A container receiver's type argument at `index`.
 pub func container_type_arg = (int type_, int index, int status, out int) {
 	var kept = 0
-	const mono = (if has_number(ints.length_or_none(type_pool.at(type_).type_args)) -> 0 else -> container_type_arg__find(
-		list_joined(
-			ints.to_list(status_pool.at(status).structs),
-			ints.to_list(status_pool.at(status).library_structs),
-		),
+	var brief1 = LentInts(id = 0)
+	const mono = (if has_number(ints.length_or_none(type_pool.at(type_).type_args)) -> 0 else -> is_plain_struct__find(
+		brief1.hold(ints.extend(
+			ints.duplicate(status_pool.at(status).structs),
+			status_pool.at(status).library_structs,
+		)),
 		type_,
 	))
 	return (if keep(
 		ref kept,
 		ints.at(type_pool.at(type_).type_args, index),
 	) != 0 -> kept else -> ints.at(struct_node_pool.at(mono).source_type_args, index))
-}
-
-pub func container_type_arg__find = (List<int> list, int type_, out int) {
-	var i = 0
-	while i < list.length; i += 1 {
-		const s = list.at_or(i, 0)
-		if (node_pool.at(s).name as int) == (type_pool.at(type_).name as int) {
-			return list.at_or(i, 0)
-		}
-	}
-	return 0
 }
 
 pub func list_element_struct = (int list_type, int status, out int) {
@@ -1390,7 +1380,7 @@ pub func number_parse_call = (string type_, int name, string text, out string) {
 	if type_ == "float32" {
 		return "__parse_float32\{suffix}(\{text})"
 	}
-	const integer_ = regexes.exec(regex(1041, "^(u?)int(\\d*)$", ""), type_)
+	const integer_ = regexes.exec(regex(1043, "^(u?)int(\\d*)$", ""), type_)
 	const lent_integer_ = LentStrs(id = integer_)
 	if integer_ == 0 {
 		return NO_STR.copy()

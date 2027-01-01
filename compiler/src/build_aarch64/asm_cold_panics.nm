@@ -65,16 +65,16 @@ pub func init_build_aarch64_asm_cold_panics = () {
 		N_hi,
 	)
 	BRANCH_RE__build_aarch64_asm_cold_panics = regex(
-		371,
+		373,
 		"^(?:b\\.\\w+|[ct]bn?z .+,) ([\\w.$]+)$",
 		"",
 	)
 	JUMP_RE__build_aarch64_asm_cold_panics = regex(
-		372,
+		374,
 		"^(?:b|b\\.\\w+|[ct]bn?z .+,) ([\\w.$]+)$",
 		"",
 	)
-	LABEL_RE__build_aarch64_asm_cold_panics = regex(373, "^[A-Za-z_.$][\\w.$]*:$", "")
+	LABEL_RE__build_aarch64_asm_cold_panics = regex(375, "^[A-Za-z_.$][\\w.$]*:$", "")
 }
 
 pub func set_cold_panics_enabled = (bool enabled_) {
@@ -83,7 +83,7 @@ pub func set_cold_panics_enabled = (bool enabled_) {
 
 // The line after the panic starting at `i`, or -1 when none does.
 pub func panic_end = (int t, int i, out int) {
-	if strs.place_at(t, i) != N_1550 {
+	if strs.place_at(t, i) != N_1552 {
 		return -1
 	}
 	var calls_ = 0
@@ -96,18 +96,18 @@ pub func panic_end = (int t, int i, out int) {
 				continue
 			}
 			seen += 1
-			if strs.place_at(t, k) == N_1551 {
+			if strs.place_at(t, k) == N_1553 {
 				exits = true
 			}
 			switch {
-				case strs.place_at(t, k) == N_1552 {
+				case strs.place_at(t, k) == N_1554 {
 					calls_ += 1
 					if calls_ == 2 {
 						return (if exits -> k + 1 else -> -1)
 					}
 				}
 				case !regexes.test(
-					regex(374, "^(?:mov x(?:0|2|16), #\\d+|adrp? x1, .+|add x1, x1, .+)$", ""),
+					regex(376, "^(?:mov x(?:0|2|16), #\\d+|adrp? x1, .+|add x1, x1, .+)$", ""),
 					strs.at(t, k),
 				) {
 					return -1
@@ -122,7 +122,7 @@ pub func panic_end = (int t, int i, out int) {
 // The same branch taken on the opposite outcome, to `to`; undefined for a
 //  line that isn't a conditional branch to `from`.
 pub func inverted = (string line, int from, string to, out string) {
-	const b = regexes.exec(regex(369, "^b\\.(\\w+) ([\\w.$]+)$", ""), line)
+	const b = regexes.exec(regex(371, "^b\\.(\\w+) ([\\w.$]+)$", ""), line)
 	const lent_b = LentStrs(id = b)
 	if b != 0 {
 		return (if from == strs.place_at(
@@ -130,7 +130,7 @@ pub func inverted = (string line, int from, string to, out string) {
 			2,
 		) && has_name(dicts.get_id(INVERSE__build_aarch64_asm_cold_panics, strs.place_at(b, 1))) -> "b.\{strs.text(dicts.get_id(INVERSE__build_aarch64_asm_cold_panics, strs.place_at(b, 1)))} \{to}" else -> NO_STR.copy())
 	}
-	const z = regexes.exec(regex(375, "^([ct]b)(n?)z (.+), ([\\w.$]+)$", ""), line)
+	const z = regexes.exec(regex(377, "^([ct]b)(n?)z (.+), ([\\w.$]+)$", ""), line)
 	const lent_z = LentStrs(id = z)
 	return (if z != 0 && from == strs.place_at(
 		z,
@@ -192,7 +192,7 @@ pub func cold_panics_restore = (int this, int input, out int) {
 
 pub func cold_panics_restore__flat_map_each = (int this, string l, out int) {
 	var kept = 0
-	const b = regexes.exec(regex(376, "^b ([\\w.$]+)$", ""), code(l))
+	const b = regexes.exec(regex(378, "^b ([\\w.$]+)$", ""), code(l))
 	const lent_b = LentStrs(id = b)
 	return (if keep(
 		ref kept,
@@ -217,14 +217,14 @@ pub func cold_panics_restore__flat_map = (int list, int this, out int) {
 
 // Whether a function's body (after its frame is set up) pushes a register.
 pub func pushes = (int t, out bool) {
-	return pushes__some(strs.slice_places(t, strs.index_of_place(t, N_1534) + 1))
+	return pushes__some(strs.slice_places(t, strs.index_of_place(t, N_1536) + 1))
 }
 
 pub func pushes__some = (List<int> list, out bool) {
 	var i = 0
 	while i < list.length; i += 1 {
 		const l = strs.text(list.at_or(i, 0)).copy()
-		if regexes.test(regex(377, "^st[rp] .*\\[sp, #-\\d+\\]!$", ""), l) {
+		if regexes.test(regex(379, "^st[rp] .*\\[sp, #-\\d+\\]!$", ""), l) {
 			return true
 		}
 	}
@@ -247,7 +247,7 @@ pub func park_panics = (int input, int parked, func(int, out bool) labelled, out
 		// Where nothing falls through: after the chunk's last such line.
 		var last = strs.length(t) - 1
 		while last >= 0 && !regexes.test(
-			regex(368, "^(?:ret|b [\\w.$]+|br x\\d+)$", ""),
+			regex(370, "^(?:ret|b [\\w.$]+|br x\\d+)$", ""),
 			strs.at(t, last),
 		) {
 			last -= 1

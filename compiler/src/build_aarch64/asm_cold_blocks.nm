@@ -44,15 +44,15 @@ pub var INVERSE__build_aarch64_asm_cold_blocks = 0
 
 pub func init_build_aarch64_asm_cold_blocks = () {
 	cold_blocks_on = true
-	LABEL_RE__build_aarch64_asm_cold_blocks = regex(260, "^([A-Za-z_.$][\\w.$]*):$", "")
+	LABEL_RE__build_aarch64_asm_cold_blocks = regex(262, "^([A-Za-z_.$][\\w.$]*):$", "")
 	JUMP_RE__build_aarch64_asm_cold_blocks = regex(
-		363,
+		365,
 		"^(?:b|b\\.\\w+|cbn?z|tbn?z)\\b.*?([A-Za-z_.$][\\w.$]*)$",
 		"",
 	)
-	LEAVES_RE = regex(364, "^(?:b|b\\.\\w+|b[a-z]{2}|cbn?z|tbn?z|br|ret|svc)\\b", "")
-	COMPARE_RE = regex(365, "^f?cmp ([xwd]\\d+), ([xwd]\\d+)$", "")
-	MOVABLE_RE = regex(366, "^[a-z][a-z0-9.]* [^A-Z_]*$", "")
+	LEAVES_RE = regex(366, "^(?:b|b\\.\\w+|b[a-z]{2}|cbn?z|tbn?z|br|ret|svc)\\b", "")
+	COMPARE_RE = regex(367, "^f?cmp ([xwd]\\d+), ([xwd]\\d+)$", "")
+	MOVABLE_RE = regex(368, "^[a-z][a-z0-9.]* [^A-Z_]*$", "")
 	INVERSE__build_aarch64_asm_cold_blocks = dicts.of_pairs(
 		N_lt,
 		N_ge,
@@ -144,14 +144,14 @@ pub func cold_blocks_lines = (int input, out int) {
 				// The function ended without a place for them (in a call that never
 				// returns): leave the program as it was.
 				if waiting.length != 0 && regexes.test(
-					regex(367, "^\\.(?:p2align|globl|data)\\b", ""),
+					regex(369, "^\\.(?:p2align|globl|data)\\b", ""),
 					strs.at(t, i4),
 				) {
 					return input
 				}
 				strs.push_place(out_, line)
 				if waiting.length != 0 && regexes.test(
-					regex(368, "^(?:ret|b [\\w.$]+|br x\\d+)$", ""),
+					regex(370, "^(?:ret|b [\\w.$]+|br x\\d+)$", ""),
 					strs.at(t, i4),
 				) {
 					var i5 = 0
@@ -163,7 +163,7 @@ pub func cold_blocks_lines = (int input, out int) {
 					continue
 				}
 				const branch = regexes.exec(
-					regex(369, "^b\\.(\\w+) ([\\w.$]+)$", ""),
+					regex(371, "^b\\.(\\w+) ([\\w.$]+)$", ""),
 					strs.at(t, i4).copy(),
 				)
 				const lent_branch = LentStrs(id = branch)

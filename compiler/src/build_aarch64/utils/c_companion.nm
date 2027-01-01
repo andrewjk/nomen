@@ -11,7 +11,7 @@ pub var COMPANION_OBJC_RE = 0
 
 pub func init_build_aarch64_c_companion = () {
 	COMPANION_OBJC_RE = regex(
-		210,
+		212,
 		"\\bobjc_msgSend\\b|\\bobjc_getClass\\b|\\bsel_registerName\\b",
 		"",
 	)

@@ -43,16 +43,16 @@ pub var STORE_OPS__build_aarch64_asm_unread_stores = 0
 pub func init_build_aarch64_asm_unread_stores = () {
 	unread_stores_on = true
 	ACCESS_RE__build_aarch64_asm_unread_stores = regex(
-		517,
+		519,
 		"^(\\w+) ([xwdsqbh])(?:\\d+|zr)\\b.*\\[x29(?:, #(\\d+))?\\]$",
 		"",
 	)
 	VARIADIC_RE = regex(
-		518,
+		520,
 		"^bl _(?:\\w*printf|\\w*scanf|open|openat|fcntl|ioctl|syslog|execlp?|execle|v?err\\w*|v?warn\\w*)\\b",
 		"",
 	)
-	FLOAT_LOAD_RE = regex(519, "^ldr d(\\d+), ", "")
+	FLOAT_LOAD_RE = regex(521, "^ldr d(\\d+), ", "")
 	STORE_OPS__build_aarch64_asm_unread_stores = dicts.of_keys(N_str, N_strb, N_strh, N_stp)
 }
 

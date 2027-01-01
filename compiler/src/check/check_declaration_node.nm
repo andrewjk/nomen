@@ -944,21 +944,51 @@ pub func check_declaration_node_inner = (int decl, int status, out int) {
 						declaration_node_pool.edit(decl).copy_on_bind = true
 					}
 				}
+				case declaration_node_pool.at(decl).is_loop_iterator && is_array_element_borrow(
+					node_pool.at(decl).value,
+					node_pool.at(decl).type_,
+					status,
+				) {
+					// A for-of iterator over an array of owning structs is freed at
+					// the end of each pass, so it takes its own copy: a plain read
+					// would share (and free) what the array owns.
+					if element_read_needs_copy(
+						node_pool.at(decl).value,
+						node_pool.at(decl).type_,
+						status,
+					) {
+						declaration_node_pool.edit(decl).copy_on_bind = true
+					} else {
+						const message = element_read_owner_error(
+							node_pool.at(decl).value,
+							node_pool.at(decl).type_,
+							status,
+						)
+						if has_text(message) {
+							add_error(
+								mixed.object(status, REC_STATUS),
+								"element_read_needs_copy",
+								message,
+								node_pool.at(decl).start,
+							)
+						}
+					}
+				}
 				case !declaration_node_pool.at(decl).is_loop_iterator {
 					// (A for-of iterator over a List keeps its owning per-iteration
 					// load when the body declares a nested function — the desugar's
 					// binding, not one the user wrote.)
-					const message = element_read_owner_error(
+					const message2 = element_read_owner_error(
 						node_pool.at(decl).value,
 						node_pool.at(decl).type_,
 						status,
 						true,
 					)
-					if has_text(message) {
+					if has_text(message2) {
 						add_error(
 							mixed.object(status, REC_STATUS),
 							"element_read_needs_copy",
-							message,
+							message2,
 							node_pool.at(node_pool.at(decl).value).start,
 						)
 					}
@@ -1019,7 +1049,7 @@ pub func check_declaration_node_inner = (int decl, int status, out int) {
 					text_length_or_none(strs.text(declaration_node_pool.at(decl).keyword_text)),
 				) != NO_INT -> kept3 else -> 0))
 				const fix_ = (if declaration_node_pool.at(decl).keyword_start != NO_INT && keyword_len > 0 -> make_quick_fix_6(
-					title = N_3019,
+					title = N_3021,
 					param_start = node_pool.at(decl).start,
 					replace_start = declaration_node_pool.at(decl).keyword_start,
 					replace_end = declaration_node_pool.at(decl).keyword_start + keyword_len,
@@ -1364,11 +1394,11 @@ pub func check_declaration_node_inner = (int decl, int status, out int) {
 								if error_rec_pool.at(partial).error_ != 0 {
 									const int parts_ = error_rec_pool.at(partial).error_
 									const code_ = code_message_rec_pool.at(parts_).code.copy()
-									const message2 = code_message_rec_pool.at(parts_).message.copy()
+									const message3 = code_message_rec_pool.at(parts_).message.copy()
 									add_error(
 										mixed.object(status, REC_STATUS),
 										code_,
-										message2,
+										message3,
 										node_pool.at(node_pool.at(decl).value).start,
 									)
 								}

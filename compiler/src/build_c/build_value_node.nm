@@ -29,7 +29,7 @@ pub func int_literal_suffix = (string digits, int type_name_, out string) {
 			(if type_name_ != 0 -> type_name_ else -> N_int),
 		)),
 	) -> kept.copy() else -> "")
-	if suffix.contains("U") || regexes.test(regex(205, "^[+-]?0[xXoObB]", ""), digits) {
+	if suffix.contains("U") || regexes.test(regex(207, "^[+-]?0[xXoObB]", ""), digits) {
 		return suffix.copy()
 	}
 	const n = parse_int_literal_bigint(digits)
@@ -236,9 +236,9 @@ pub func escape_c_string = (string s, out string) {
 	// `\x01A` as one byte and longer runs exceed the byte range (see
 	// build_common/string_escapes.ts).
 	return reencode_hex_escapes(regexes.replace(
-		regex(207, "\\t", "g"),
+		regex(209, "\\t", "g"),
 		regexes.replace(
-			regex(206, "\\r", "g"),
+			regex(208, "\\r", "g"),
 			regexes.replace(regex(143, "\\n", "g"), s, "\\n"),
 			"\\r",
 		),

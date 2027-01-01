@@ -397,7 +397,7 @@ pub func symbol_length = (string text, int i, out int) {
 }
 
 pub func is_space = (int c, out bool) {
-	return c == N_2917 || c == N_2981 || c == N_2980 || c == N_2979 || c == N_2978
+	return c == N_2920 || c == N_2984 || c == N_2983 || c == N_2982 || c == N_2981
 }
 
 pub func is_digit = (string c, out bool) {

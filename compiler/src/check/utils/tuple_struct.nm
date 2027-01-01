@@ -46,7 +46,7 @@ pub func sanitize_type_name = (int t, out string) {
 		const lent_sorted = LentInts(id = sorted)
 		return "Enum_" + strs.join_places(anon_enum_name__map(sorted), "__")
 	}
-	var n = regexes.replace(regex(178, "[^A-Za-z0-9]", "g"), strs.text(type_pool.at(t).name), "_")
+	var n = regexes.replace(regex(180, "[^A-Za-z0-9]", "g"), strs.text(type_pool.at(t).name), "_")
 	if has_number(ints.length_or_none(type_pool.at(t).type_args)) {
 		n += "_" + strs.join_places(anon_enum_name__map_2(type_pool.at(t).type_args), "_")
 	}

@@ -41,7 +41,7 @@ pub func emit_c_trace = (int status, int label, int name, bool is_library_) {
 // fiber runtime (either backend's build_spawn_node.ts) records it.
 pub func trace_fiber_switches = (string c_code, out string) {
 	return regexes.replace(
-		regex(180, "^(\\s*)__nomen_current_fiber = ([^;=]+);$", "gm"),
+		regex(182, "^(\\s*)__nomen_current_fiber = ([^;=]+);$", "gm"),
 		c_code,
 		"$&\n$1nomen_trace_switch($2);",
 	)

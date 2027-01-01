@@ -51,8 +51,8 @@ pub var ALIAS_RE = 0
 
 pub func init_build_aarch64_asm_call_clobbers = () {
 	call_clobbers_on = true
-	LABEL_RE__build_aarch64_asm_call_clobbers = regex(216, "^([\\w.$]+):$", "")
-	ALIAS_RE = regex(299, "^([\\w.$]+) = ([\\w.$]+)$", "")
+	LABEL_RE__build_aarch64_asm_call_clobbers = regex(218, "^([\\w.$]+):$", "")
+	ALIAS_RE = regex(301, "^([\\w.$]+) = ([\\w.$]+)$", "")
 }
 
 pub func call_clobbers_enabled = (out bool) {
@@ -254,7 +254,7 @@ pub func call_clobbers_lines__visit = (
 	{
 		var i = start + 1
 		while i < end; i += 1 {
-			const m = regexes.exec(regex(310, "^bl? ([\\w.$]+)$", ""), text_trim(strs.at(lines, i)))
+			const m = regexes.exec(regex(312, "^bl? ([\\w.$]+)$", ""), text_trim(strs.at(lines, i)))
 			const lent_m = LentStrs(id = m)
 			if m != 0 && name != strs.text(strs.place_at(
 				m,
@@ -388,7 +388,7 @@ pub func describe__build_aarch64_asm_call_clobbers = (
 			}
 			// Any other branch out of the function.
 			if regexes.test(
-				regex(311, "^(?:b\\.|cbn?z$|tbn?z$)", ""),
+				regex(313, "^(?:b\\.|cbn?z$|tbn?z$)", ""),
 				strs.text(asm_label_pool.at(p).op),
 			) && !own.has_id(strs.find_place(label)) {
 				return unknown_
@@ -450,7 +450,7 @@ pub func isolated_frame = (int chunk, out int) {
 	}
 	// The entry's own push, or one a label leads straight into.
 	if before < 0 || !regexes.test(
-		regex(312, "^(?:mov|add|sub|ldr|ldp) ", ""),
+		regex(314, "^(?:mov|add|sub|ldr|ldp) ", ""),
 		text_trim(strs.at(chunk, before)),
 	) {
 		return 0
@@ -458,7 +458,7 @@ pub func isolated_frame = (int chunk, out int) {
 	{
 		var i = 0
 		while i < push_; i += 1 {
-			if regexes.test(regex(313, "\\bsp\\b", ""), strs.at(chunk, i)) {
+			if regexes.test(regex(315, "\\bsp\\b", ""), strs.at(chunk, i)) {
 				return 0
 			}
 
@@ -476,12 +476,12 @@ pub func isolated_frame = (int chunk, out int) {
 				break
 			}
 			if t.ends_with(":") || regexes.test(
-				regex(314, "^(?:b|b\\..*|cbn?z|tbn?z|ret|br|blr|svc)\\b", ""),
+				regex(316, "^(?:b|b\\..*|cbn?z|tbn?z|ret|br|blr|svc)\\b", ""),
 				t,
 			) {
 				return 0
 			}
-			if regexes.test(regex(315, "\\b(?:sp|[xw]29)\\b", ""), t) {
+			if regexes.test(regex(317, "\\b(?:sp|[xw]29)\\b", ""), t) {
 				return 0
 			}
 
@@ -493,7 +493,7 @@ pub func isolated_frame = (int chunk, out int) {
 	{
 		var k = i2 + 1
 		while k < strs.length(chunk); k += 1 {
-			if regexes.test(regex(313, "\\bsp\\b", ""), strs.at(chunk, k)) {
+			if regexes.test(regex(315, "\\bsp\\b", ""), strs.at(chunk, k)) {
 				return 0
 			}
 
@@ -540,7 +540,7 @@ pub func protect = (int lines, int given, int regs) {
 		}
 	}
 	strs.set(lines, push_, "stp x29, x30, [sp, #-\{size}]!")
-	strs.set(lines, push_ + 1, strs.join_places(list_joined(list_of(N_1534), saves), "\n"))
+	strs.set(lines, push_ + 1, strs.join_places(list_joined(list_of(N_1536), saves), "\n"))
 	strs.set(
 		lines,
 		pop,

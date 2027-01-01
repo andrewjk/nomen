@@ -59,14 +59,14 @@ pub func init_build_aarch64_asm_dead_frame = () {
 		"^(?:ldr \{CALLEE}, \\[sp\\], #16|ldp \{CALLEE}, \{CALLEE}, \\[sp\\], #(?:16|32))$",
 		"",
 	)
-	SUB_RE = regex(307, "^sub sp, sp, #(\\d+)$", "")
-	ADD_RE__build_aarch64_asm_dead_frame = regex(336, "^add sp, sp, #(\\d+)$", "")
+	SUB_RE = regex(309, "^sub sp, sp, #(\\d+)$", "")
+	ADD_RE__build_aarch64_asm_dead_frame = regex(338, "^add sp, sp, #(\\d+)$", "")
 	SP_WRITEBACK_RE = regex(
-		397,
+		399,
 		"^(?:str|stp|ldr|ldp)[a-z]* [^[]*\\[sp(?:, #-\\d+\\]!|\\], #\\d+)$",
 		"",
 	)
-	SP_ADJUST_RE = regex(398, "^(?:add|sub) sp, sp, #\\d+$", "")
+	SP_ADJUST_RE = regex(400, "^(?:add|sub) sp, sp, #\\d+$", "")
 }
 
 pub func dead_frame_drop_enabled = (out bool) {
@@ -110,7 +110,7 @@ pub func drop_area = (int lines, int start, int end, out bool) {
 			if t2 == "" || regexes.test(
 				PUSH_RE__build_aarch64_asm_dead_frame,
 				t2,
-			) || regexes.test(regex(399, "^mov x\\d+, x\\d+$", ""), t2) {
+			) || regexes.test(regex(401, "^mov x\\d+, x\\d+$", ""), t2) {
 				continue
 			}
 			const m = regexes.exec(SUB_RE, t2)
@@ -197,11 +197,11 @@ pub func drop_area = (int lines, int start, int end, out bool) {
 			if i5 < fp && regexes.test(PUSH_RE__build_aarch64_asm_dead_frame, t3) {
 				continue
 			}
-			if regexes.test(regex(400, "\\b(x29|w29|fp)\\b", ""), t3) {
+			if regexes.test(regex(402, "\\b(x29|w29|fp)\\b", ""), t3) {
 				return false
 			}
 			if regexes.test(
-				regex(401, "\\b(sp|wsp)\\b", ""),
+				regex(403, "\\b(sp|wsp)\\b", ""),
 				t3,
 			) && !regexes.test(SP_WRITEBACK_RE, t3) && !regexes.test(SP_ADJUST_RE, t3) {
 				return false

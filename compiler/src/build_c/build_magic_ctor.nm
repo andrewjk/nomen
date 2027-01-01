@@ -408,7 +408,7 @@ pub func emit_spawn_task_body__map_each_ = (
 		const callee_mv_string = param_is_string_transfer(node_pool.at(call).resolved_function, cp)
 		return make_owned_arg_index_kind(
 			index = i,
-			kind = (if callee_mv_string -> N_1488 else -> N_string),
+			kind = (if callee_mv_string -> N_1490 else -> N_string),
 		)
 	}
 	if type_is_view(t) != TRI_TRUE && type_is_array(t) != TRI_TRUE && has_name(type_pool.at(t).name) {
@@ -473,7 +473,7 @@ pub func emit_spawn_task_body__some = (int list, out bool) {
 			N_borrowed,
 			N_array,
 			N_view,
-			N_1488,
+			N_1490,
 		).contains(owned_arg_pool.at(o).kind) {
 			return true
 		}
@@ -545,7 +545,7 @@ pub func build_magic_ctor_node = (int node, int status) {
 					c_view_string_arg(ints.at(node_shared_pool.at(call).params, i), status)
 					status_pool.edit(status).code += ";\n"
 				}
-				case (owned_arg_pool.at(owned).kind as int) == N_1488 {
+				case (owned_arg_pool.at(owned).kind as int) == N_1490 {
 					// D3 transfer: the env owns nothing — pack the pair raw and drop
 					// the donor's scope-exit free (the wrapped callee's param
 					// teardown frees the buffer at its exit). A donor the ownership

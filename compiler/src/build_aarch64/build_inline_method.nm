@@ -145,7 +145,7 @@ pub func count_x19_reads = (string asm_, out int) {
 		raw_only_asm__map(strs.take_places(text_split(asm_, "\n"))),
 		"\n",
 	)
-	const matches = regexes.match(regex(965, "\\bx19\\b", "g"), code_)
+	const matches = regexes.match(regex(967, "\\bx19\\b", "g"), code_)
 	const lent_matches = LentStrs(id = matches)
 	return (if matches != 0 -> strs.length(matches) else -> 0)
 }
@@ -164,7 +164,7 @@ pub func naked_inline_skips_self = (int func_, out bool) {
 		return false
 	}
 	const asm_ = extract_aarch64_asm(func_)
-	if regexes.test(regex(966, "\\bx19\\b", ""), asm_) {
+	if regexes.test(regex(968, "\\bx19\\b", ""), asm_) {
 		return false
 	}
 	const list = strs.take_places(text_split(asm_, "\n"))
@@ -178,19 +178,19 @@ pub func naked_inline_skips_self = (int func_, out bool) {
 		var brief1 = LentStrs(id = 0)
 		const count_ = strs.length((if keep(
 			ref kept,
-			strs.brief(regexes.match(regex(967, "\\bx0\\b", "g"), line)),
+			strs.brief(regexes.match(regex(969, "\\bx0\\b", "g"), line)),
 		) != 0 -> kept else -> brief1.hold(strs.new())))
 		if count_ == 0 {
 			continue
 		}
 		var brief2 = LentStrs(id = 0)
 		const mnemonic = strs.place_at(
-			brief2.hold(regexes.split(regex(968, "[\\s,]", ""), line)),
+			brief2.hold(regexes.split(regex(970, "[\\s,]", ""), line)),
 			0,
 		)
-		const first = regexes.replace(regex(969, "^\\w+\\s+", ""), line, "")
+		const first = regexes.replace(regex(971, "^\\w+\\s+", ""), line, "")
 		const dest_only = count_ == 1 && regexes.test(
-			regex(970, "^x0\\b", ""),
+			regex(972, "^x0\\b", ""),
 			first,
 		) && mnemonic != N_str && mnemonic != N_stur
 		if !dest_only {
@@ -225,7 +225,7 @@ pub func build_naked_inline_from_asm = (int struct_node, int func_, int status, 
 	var epilogue = ""
 	switch {
 		case x19_reads == 1 {
-			asm_2 = regexes.replace(regex(965, "\\bx19\\b", "g"), asm_2, "x0")
+			asm_2 = regexes.replace(regex(967, "\\bx19\\b", "g"), asm_2, "x0")
 		}
 		case x19_reads > 1 {
 			prologue = "str x19, [sp, #-16]!\nmov x19, x0\n"
@@ -243,7 +243,7 @@ pub func build_naked_inline_from_asm = (int struct_node, int func_, int status, 
 	// letter-led `__ni` token is compiler-reserved and can't be produced
 	// from a source label by the renamer.
 	const site = bump(ref inline_counter, 1)
-	asm_2 = regexes.replace(regex(971, "(\\.L[A-Za-z0-9_]+)", "g"), asm_2, "$1__ni\{site}")
+	asm_2 = regexes.replace(regex(973, "(\\.L[A-Za-z0-9_]+)", "g"), asm_2, "$1__ni\{site}")
 	emit_asm(status, prologue + asm_2 + "\n" + epilogue)
 }
 

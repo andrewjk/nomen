@@ -394,7 +394,7 @@ pub func resolve_meta_iterable = (int node, int status, out int) {
 		const text = (if (node_pool.at(arg).node_type as int) == N_value -> strs.text(node_pool.at(arg).value_text).copy() else -> "")
 		if ints.length(args) != 1 || !text.starts_with("\"") {
 			return make_struct_enum_node_type_names_rec_error__start(
-				error_ = N_3007,
+				error_ = N_3009,
 				start = node_pool.at(fields_access).start,
 			)
 		}
@@ -440,14 +440,14 @@ pub func resolve_meta_iterable = (int node, int status, out int) {
 		N_cases,
 	).contains(strs.find_place(member)) {
 		return make_struct_enum_node_type_names_rec_error__start(
-			error_ = N_3008,
+			error_ = N_3010,
 			start = node_pool.at(node).start,
 		)
 	}
 	const info_call = unwrap_grouped(node_pool.at(fields_access).target)
 	if (node_pool.at(info_call).node_type as int) != N_access || (node_pool.at((node_pool.at(info_call).target as int)).node_type as int) != N_value || (node_pool.at((node_pool.at(info_call).target as int)).value_text as int) != N_META || (node_pool.at((node_pool.at(info_call).access as int)).node_type as int) != N_access_func || (node_pool.at((node_pool.at(info_call).access as int)).name as int) != N_info {
 		return make_struct_enum_node_type_names_rec_error__start(
-			error_ = N_3009,
+			error_ = N_3011,
 			start = node_pool.at(node).start,
 		)
 	}
@@ -456,7 +456,7 @@ pub func resolve_meta_iterable = (int node, int status, out int) {
 	const type_arg = unwrap_grouped(ints.at(args2, 0))
 	if ints.length(args2) != 1 || (node_pool.at(type_arg).node_type as int) != N_value || strs.text(node_pool.at(type_arg).value_text).starts_with("\"") {
 		return make_struct_enum_node_type_names_rec_error__start(
-			error_ = N_3010,
+			error_ = N_3012,
 			start = node_pool.at(info_call).start,
 		)
 	}
@@ -1852,6 +1852,7 @@ pub func classify_type_name = (string name, int status, out int) {
 	// into the reflection-driven list encoder instead of the struct walker.
 	const int source_type_args = struct_node_pool.at(declared).source_type_args
 	var mono_container = false
+	var generic_name = ""
 	if declared != 0 && has_number(ints.length_or_none(source_type_args)) {
 		const suffix = strs.join_places(classify_type_name__map(source_type_args), "_")
 		if strs.text(node_pool.at(declared).name).ends_with(suffix) {
@@ -1865,18 +1866,22 @@ pub func classify_type_name = (string name, int status, out int) {
 				strs.find_place(canonical_name),
 			))
 			mono_container = (node_shared_pool.at(canonical).is_library as int) == TRI_TRUE
+			if canonical != 0 {
+				generic_name = canonical_name.copy()
+			}
 		} else {
 			// The name doesn't decompose into `<canonical>_<args>` (not
 			// expected); keep the conservative container reading.
 			mono_container = true
 		}
 	}
-	return make_is_struct_is_container_rec_is_struct_is_container(
+	return make_is_struct_is_container_generic_name_rec(
 		is_struct = declared != 0 && !is_builtin && !generic_spelling && !mono_container && !has_name(type_pool.at(dicts.get_id(
 			WRAPPED,
 			node_pool.at(declared).name,
-		)).named_type),
+		)).named_type) && type_is_array(dicts.get_id(WRAPPED, node_pool.at(declared).name)) != TRI_TRUE,
 		is_container = generic_spelling || mono_container,
+		generic_name = strs.place(generic_name),
 	)
 }
 
@@ -1942,7 +1947,7 @@ pub func resolve_type_member = (int node, int bindings, out int) {
 		if (kind_type_items_rec_pool.at(target).kind as int) != N_list {
 			return make_kind_type_items_rec(
 				kind = N_error,
-				error_ = N_3011,
+				error_ = N_3013,
 				error_start = node_pool.at(n).start,
 			)
 		}
@@ -2306,7 +2311,8 @@ pub func rewrite_binding_access = (
 		// (string/int/…) and container instantiations (StableList<float>,
 		// StableList_Feature — source_type_args marks the mono) are false,
 		// so scalar and struct branches never double-fire.
-		const is_struct = is_struct_is_container_rec_pool.at(classify_type_name(
+		// An array of structs is named by its element, but isn't one.
+		const is_struct = type_is_array(comptime_field_pool.at(field).declared_type) != TRI_TRUE && is_struct_is_container_generic_name_rec_pool.at(classify_type_name(
 			strs.text(comptime_field_pool.at(field).type_name).copy(),
 			status,
 		)).is_struct
@@ -2337,6 +2343,33 @@ pub func rewrite_binding_access = (
 		node_pool.edit(literal_6).type_ = new_type(N_bool, true) as int32
 		return literal_6
 	}
+	// comptime bool: the field is an `Array<T>` (not a fixed `T[N]`). Its
+	// `.type.name` is the element's name, so a dispatch on names has to ask
+	// this first.
+	if field_name_place == N_is_array {
+		const int type_2 = comptime_field_pool.at(field).declared_type
+		return comptime_bool(
+			node_pool.at(node).start,
+			type_is_array(type_2) == TRI_TRUE && !is_fixed_array(type_2),
+		)
+	}
+	// comptime int: how many arrays deep the field is (2 for `Array<Array<T>>`).
+	if field_name_place == N_array_depth {
+		var depth = 0
+		{
+			var int type_3 = comptime_field_pool.at(field).declared_type
+			while type_is_array(type_3) == TRI_TRUE; type_3 = (type_pool.at(type_3).elem as int) {
+				if is_fixed_array(type_3) {
+					break
+				}
+				depth += 1
+
+			}
+		}
+		const literal_7 = new_value_node(node_pool.at(node).start, "\{depth}")
+		node_pool.edit(literal_7).type_ = new_type(N_int, true) as int32
+		return literal_7
+	}
 	// comptime bool: the field has a constraint, so what changes it in place has
 	// to be checked (`field.accepts`) before it is stored.
 	if field_name_place == N_is_constrained {
@@ -2357,7 +2390,7 @@ pub func rewrite_binding_access = (
 	add_error(
 		mixed.object(status, REC_STATUS),
 		"unknown_for_binding_member",
-		"#for binding '\{binding}' supports .name, .type.name, .type.arg_count, .type.args[i], .is_struct, .is_scalar, .is_nullable, .is_constrained, .get(obj), .copy(obj), .set(obj, value) and .accepts(obj, value) — not '.\{field_name}'",
+		"#for binding '\{binding}' supports .name, .type.name, .type.arg_count, .type.args[i], .is_struct, .is_scalar, .is_array, .array_depth, .is_nullable, .is_constrained, .get(obj), .copy(obj), .set(obj, value) and .accepts(obj, value) — not '.\{field_name}'",
 		node_pool.at(node_pool.at(access).access).start,
 	)
 	return node
@@ -3110,7 +3143,7 @@ pub func rewrite_meta_name_chains__visit = (int status, int substitution, int no
 			)
 		}
 		const arg = unwrap_grouped(ints.at(args, 0))
-		if ints.length(args) == 1 && (node_pool.at(arg).node_type as int) == N_value && ((node_pool.at(predicate).name as int) == N_name || (node_pool.at(predicate).name as int) == N_is_struct || (node_pool.at(predicate).name as int) == N_is_container || (node_pool.at(predicate).name as int) == N_is_named_type || (node_pool.at(predicate).name as int) == N_is_scalar) {
+		if ints.length(args) == 1 && (node_pool.at(arg).node_type as int) == N_value && ((node_pool.at(predicate).name as int) == N_name || (node_pool.at(predicate).name as int) == N_generic_name || (node_pool.at(predicate).name as int) == N_is_array || (node_pool.at(predicate).name as int) == N_is_struct || (node_pool.at(predicate).name as int) == N_is_container || (node_pool.at(predicate).name as int) == N_is_named_type || (node_pool.at(predicate).name as int) == N_is_scalar) {
 			var type_name_ = strs.text(node_pool.at(arg).value_text).copy()
 			if dicts.has_id(substitution, strs.find_place(type_name_)) {
 				type_name_ = strs.text(dicts.get_id(
@@ -3154,8 +3187,23 @@ pub func rewrite_meta_name_chains__visit = (int status, int substitution, int no
 						)).named_type)),
 					)
 				}
+				if (node_pool.at(predicate).name as int) == N_is_array {
+					return comptime_bool(
+						node_pool.at(n).start,
+						type_is_array(dicts.get_id(
+							WRAPPED,
+							strs.find_place(type_name_),
+						)) == TRI_TRUE,
+					)
+				}
 				const kind = classify_type_name(type_name_, status)
-				const value = (if (node_pool.at(predicate).name as int) == N_is_struct -> is_struct_is_container_rec_pool.at(kind).is_struct else -> is_struct_is_container_rec_pool.at(kind).is_container)
+				if (node_pool.at(predicate).name as int) == N_generic_name {
+					return comptime_string(
+						node_pool.at(n).start,
+						strs.text(is_struct_is_container_generic_name_rec_pool.at(kind).generic_name).copy(),
+					)
+				}
+				const value = (if (node_pool.at(predicate).name as int) == N_is_struct -> is_struct_is_container_generic_name_rec_pool.at(kind).is_struct else -> is_struct_is_container_generic_name_rec_pool.at(kind).is_container)
 				const literal_2 = new_value_node(
 					node_pool.at(n).start,
 					(if value -> "true" else -> "false"),

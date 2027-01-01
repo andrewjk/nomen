@@ -39,18 +39,18 @@ pub const MAX_REGION = 200
 
 pub func init_build_aarch64_asm_slot_push = () {
 	slot_push_on = true
-	PUSH_RE__build_aarch64_asm_slot_push = regex(737, "^str (x\\d+), \\[sp, #-16\\]!$", "")
-	POP_RE__build_aarch64_asm_slot_push = regex(738, "^ldr (x\\d+), \\[sp\\], #16$", "")
-	FRAME_PAIR_LOAD_RE = regex(788, "^ldp (x\\d+), (x\\d+), \\[x29, #(\\d+)\\]$", "")
-	PAIR_PUSH_RE = regex(739, "^stp (x\\d+), (x\\d+), \\[sp, #-16\\]!$", "")
-	SLOT_LOAD_RE = regex(789, "^ldr (x\\d+), \\[x29, #(\\d+)\\]$", "")
+	PUSH_RE__build_aarch64_asm_slot_push = regex(739, "^str (x\\d+), \\[sp, #-16\\]!$", "")
+	POP_RE__build_aarch64_asm_slot_push = regex(740, "^ldr (x\\d+), \\[sp\\], #16$", "")
+	FRAME_PAIR_LOAD_RE = regex(790, "^ldp (x\\d+), (x\\d+), \\[x29, #(\\d+)\\]$", "")
+	PAIR_PUSH_RE = regex(741, "^stp (x\\d+), (x\\d+), \\[sp, #-16\\]!$", "")
+	SLOT_LOAD_RE = regex(791, "^ldr (x\\d+), \\[x29, #(\\d+)\\]$", "")
 	FRAME_STORE_RE__build_aarch64_asm_slot_push = regex(
-		790,
+		792,
 		"^(?:str|strb|strh|stur|stp)\\s.*\\[x29, #(\\d+)\\]",
 		"",
 	)
-	FRAME_ADDR_RE = regex(332, "^add x\\d+, x29, #(\\d+)$", "")
-	TOP_ACCESS_RE = regex(791, "^(?:ldr|str) x\\d+, \\[sp\\]$", "")
+	FRAME_ADDR_RE = regex(334, "^add x\\d+, x29, #(\\d+)$", "")
+	TOP_ACCESS_RE = regex(793, "^(?:ldr|str) x\\d+, \\[sp\\]$", "")
 }
 
 pub func set_slot_push_enabled = (bool enabled_) {
@@ -202,7 +202,7 @@ pub func rewrite_slot_pushes_lines = (int input, out int) {
 					// A plain `[sp]` access under a nested push reaches that push's
 					// slot, not ours; anything else naming sp ends the scan.
 					if regexes.test(
-						regex(313, "\\bsp\\b", ""),
+						regex(315, "\\bsp\\b", ""),
 						c,
 					) && !(depth >= 2 && regexes.test(TOP_ACCESS_RE, c)) {
 						break
@@ -300,7 +300,7 @@ pub func second_dead = (int codes, int from, string num, out bool) {
 				return !regexes.test(
 					name,
 					strs.at(d, 1),
-				) && !regexes.test(regex(792, "\\]!|\\], ", ""), strs.at(d, 1))
+				) && !regexes.test(regex(794, "\\]!|\\], ", ""), strs.at(d, 1))
 			}
 			if regexes.test(name, c) {
 				return false

@@ -610,6 +610,11 @@ pub func is_pure_borrow_element_load = (int decl, int table, out bool) {
 	if struct_type == 0 || node_extra_pool.at(struct_type).is_class || node_extra_pool.at(struct_type).is_generic {
 		return false
 	}
+	// An array read is a bitwise image of the slot (a list's copies): the temp
+	// that hands one to a call (`f(xs.at(i))`) owns none of it.
+	if (node_pool.at(decl).name != 0 && strs.text(node_pool.at(decl).name).starts_with("_param_")) && is_array_element_read_value(value) {
+		return true
+	}
 	return element_load_aliases_destroy_state(struct_type, table)
 }
 

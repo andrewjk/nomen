@@ -60,16 +60,16 @@ pub func init_build_aarch64_asm_opt_2 = () {
 }
 
 pub func sibling_reg__build_aarch64_asm_opt = (string name, out string) {
-	if regexes.test(regex(356, "^w\\d+$", ""), name) {
+	if regexes.test(regex(358, "^w\\d+$", ""), name) {
 		return "x\{text_slice(name, 1)}"
 	}
-	if regexes.test(regex(215, "^x\\d+$", ""), name) {
+	if regexes.test(regex(217, "^x\\d+$", ""), name) {
 		return "w\{text_slice(name, 1)}"
 	}
-	if regexes.test(regex(697, "^s\\d+$", ""), name) {
+	if regexes.test(regex(699, "^s\\d+$", ""), name) {
 		return "d\{text_slice(name, 1)}"
 	}
-	if regexes.test(regex(222, "^d\\d+$", ""), name) {
+	if regexes.test(regex(224, "^d\\d+$", ""), name) {
 		return "s\{text_slice(name, 1)}"
 	}
 	return NO_STR.copy()
@@ -172,14 +172,14 @@ pub func optimize_frame_slots_lines = (int input, out int) {
 	// Every single-register frame access, the sign-extending loads included:
 	// one it missed (`ldrsw`) let a store it read be dropped as dead.
 	const FRAME_ACCESS = regex(
-		698,
+		700,
 		"^(str|stur|strb|sturb|strh|sturh|ldr|ldur|ldrb|ldurb|ldrh|ldurh|ldrsw|ldursw|ldrsb|ldursb|ldrsh|ldursh)\\s+\\S+,\\s*\\[x29,\\s*#(\\d+)\\]$",
 		"",
 	)
 	// Whether any instruction in [from, to) READS slot `off` (or touches
 	//  it in a way the store-store reasoning cannot see through).
 	// Unanchored slot access (pair forms span registers before the address).
-	const X29_SLOT_ANY = regex(699, "\\[x29,\\s*#(\\d+)\\]", "")
+	const X29_SLOT_ANY = regex(701, "\\[x29,\\s*#(\\d+)\\]", "")
 	// Whether the next access to `off` in the current block (from
 	//  `from` to the next label/branch/call boundary) is a STORE. Loads,
 	//  block boundaries, escape-prone address builds, and anything
@@ -254,7 +254,7 @@ pub func optimize_frame_slots_lines = (int input, out int) {
 					)
 					strs.push_place(out_, text_place)
 					const new_text_ = regexes.replace(
-						regex(705, "\\[[^\\]]*\\]", ""),
+						regex(707, "\\[[^\\]]*\\]", ""),
 						asm_label_pool.at(next).text,
 						"[x29, #\{off}]",
 					)
@@ -434,7 +434,7 @@ pub func optimize_frame_slots_lines = (int input, out int) {
 			// [x0, x1]`), which never reach process_frame_access.
 			const load_dst = ints.at(asm_label_pool.at(instr).operands, 0)
 			if (op_place == N_ldrb || op_place == N_ldrh || op_place == N_ldr) && (parsed_mem_pool.at(load_dst).kind as int) == N_reg && regexes.test(
-				regex(356, "^w\\d+$", ""),
+				regex(358, "^w\\d+$", ""),
 				strs.text(parsed_mem_pool.at(load_dst).name),
 			) {
 				const unused5 = dicts.set_id(
@@ -522,21 +522,21 @@ pub func optimize_frame_slots_lines__no_slot_read_between = (
 				return false
 			}
 			if m == 0 && regexes.test(
-				regex(700, "^(ld|st)\\w*\\b.*\\[x29\\b", ""),
+				regex(702, "^(ld|st)\\w*\\b.*\\[x29\\b", ""),
 				t,
-			) && !regexes.test(regex(701, "^(ldp|stp)\\b", ""), t) {
+			) && !regexes.test(regex(703, "^(ldp|stp)\\b", ""), t) {
 				return false
 			}
-			if regexes.test(regex(701, "^(ldp|stp)\\b", ""), t) && t.contains("#\{off}") {
+			if regexes.test(regex(703, "^(ldp|stp)\\b", ""), t) && t.contains("#\{off}") {
 				return false
 			}
-			if regexes.test(regex(702, "^add\\b[^,]*,\\s*x29\\b", ""), t) {
+			if regexes.test(regex(704, "^add\\b[^,]*,\\s*x29\\b", ""), t) {
 				return false
 			}
-			if regexes.test(regex(703, "^(bl|blr|br|svc|ret)\\b", ""), t) {
+			if regexes.test(regex(705, "^(bl|blr|br|svc|ret)\\b", ""), t) {
 				return false
 			}
-			if regexes.test(regex(668, "^[A-Za-z_.$][\\w.$]*:", ""), t) {
+			if regexes.test(regex(670, "^[A-Za-z_.$][\\w.$]*:", ""), t) {
 				return false
 			}
 
@@ -565,7 +565,7 @@ pub func optimize_frame_slots_lines__next_slot_access_is_store = (
 			if !has_text(t) {
 				continue
 			}
-			if regexes.test(regex(668, "^[A-Za-z_.$][\\w.$]*:", ""), t) {
+			if regexes.test(regex(670, "^[A-Za-z_.$][\\w.$]*:", ""), t) {
 				return false
 			}
 			// Any `b`-mnemonic is a block boundary: the corpus emits BOTH the
@@ -576,13 +576,13 @@ pub func optimize_frame_slots_lines__next_slot_access_is_store = (
 			if t.starts_with("b") {
 				return false
 			}
-			if regexes.test(regex(704, "^(blr|br|svc|ret)\\b", ""), t) {
+			if regexes.test(regex(706, "^(blr|br|svc|ret)\\b", ""), t) {
 				return false
 			}
-			if regexes.test(regex(702, "^add\\b[^,]*,\\s*x29\\b", ""), t) {
+			if regexes.test(regex(704, "^add\\b[^,]*,\\s*x29\\b", ""), t) {
 				return false
 			}
-			if regexes.test(regex(701, "^(ldp|stp)\\b", ""), t) {
+			if regexes.test(regex(703, "^(ldp|stp)\\b", ""), t) {
 				// Pair accesses touch the slot (conservatively as a read).
 				const pm = regexes.match(X29_SLOT_ANY, t)
 				const lent_pm = LentStrs(id = pm)
@@ -599,7 +599,7 @@ pub func optimize_frame_slots_lines__next_slot_access_is_store = (
 					10,
 				) == off && (strs.place_at(m, 1) != 0 && strs.at(m, 1).starts_with("str"))
 			}
-			if regexes.test(regex(700, "^(ld|st)\\w*\\b.*\\[x29\\b", ""), t) {
+			if regexes.test(regex(702, "^(ld|st)\\w*\\b.*\\[x29\\b", ""), t) {
 				return false
 			}
 
@@ -791,7 +791,7 @@ pub func optimize_frame_slots_lines__process_frame_access = (
 		const indent_ = (if keep_some(
 			ref kept,
 			strs.at(
-				brief1.hold(regexes.match(regex(272, "^\\s*", ""), asm_label_pool.at(instr).text)),
+				brief1.hold(regexes.match(regex(274, "^\\s*", ""), asm_label_pool.at(instr).text)),
 				0,
 			),
 		) -> kept.copy() else -> "")
@@ -823,7 +823,7 @@ pub func optimize_frame_slots_lines__process_frame_access = (
 		const indent_2 = (if keep_some(
 			ref kept2,
 			strs.at(
-				brief2.hold(regexes.match(regex(272, "^\\s*", ""), asm_label_pool.at(instr).text)),
+				brief2.hold(regexes.match(regex(274, "^\\s*", ""), asm_label_pool.at(instr).text)),
 				0,
 			),
 		) -> kept2.copy() else -> "")
@@ -929,7 +929,7 @@ pub func optimize_float_forwarding_lines = (int input, out int) {
 						var brief1 = LentStrs(id = 0)
 						const indent_ = (if keep_some(
 							ref kept,
-							strs.at(brief1.hold(regexes.match(regex(272, "^\\s*", ""), text)), 0),
+							strs.at(brief1.hold(regexes.match(regex(274, "^\\s*", ""), text)), 0),
 						) -> kept.copy() else -> "")
 						strs.push(
 							out_,
@@ -950,12 +950,12 @@ pub func optimize_float_forwarding_lines = (int input, out int) {
 					const dreg2_place = held.get_id(parsed_mem_pool.at(src2).name)
 					const dreg2 = strs.text(dreg2_place).copy()
 					if has_name(dreg2_place) && regexes.test(
-						regex(215, "^x\\d+$", ""),
+						regex(217, "^x\\d+$", ""),
 						strs.text(parsed_mem_pool.at(src2).name),
 					) && (parsed_mem_pool.at(mem).base as int) != (parsed_mem_pool.at(src2).name as int) {
 						strs.push(
 							out_,
-							regexes.replace(regex(706, "\\bstr x\\d+,", ""), text, "str \{dreg2},"),
+							regexes.replace(regex(708, "\\bstr x\\d+,", ""), text, "str \{dreg2},"),
 						)
 						continue
 					}
@@ -1444,7 +1444,7 @@ pub func eliminate_dead_copy_moves_lines = (int input, out int) {
 			if op_place == N_mov && ints.length(asm_label_pool.at(instr).operands) == 2 && (parsed_mem_pool.at(ints.at(
 				asm_label_pool.at(instr).operands,
 				0,
-			)).kind as int) == N_reg && (parsed_mem_pool.at(ints.at(asm_label_pool.at(instr).operands, 1)).kind as int) == N_reg && regexes.test(regex(215, "^x\\d+$", ""), strs.text(parsed_mem_pool.at(ints.at(asm_label_pool.at(instr).operands, 0)).name)) && regexes.test(regex(215, "^x\\d+$", ""), strs.text(parsed_mem_pool.at(ints.at(asm_label_pool.at(instr).operands, 1)).name)) && (parsed_mem_pool.at(ints.at(asm_label_pool.at(instr).operands, 0)).name as int) != (parsed_mem_pool.at(ints.at(asm_label_pool.at(instr).operands, 1)).name as int) && !dicts.has_id(GPR_PRUNE_SKIP_DESTS, parsed_mem_pool.at(ints.at(asm_label_pool.at(instr).operands, 0)).name) && !live.has_id(parsed_mem_pool.at(ints.at(asm_label_pool.at(instr).operands, 0)).name) && !tainted.has_id(parsed_mem_pool.at(ints.at(asm_label_pool.at(instr).operands, 0)).name) {
+			)).kind as int) == N_reg && (parsed_mem_pool.at(ints.at(asm_label_pool.at(instr).operands, 1)).kind as int) == N_reg && regexes.test(regex(217, "^x\\d+$", ""), strs.text(parsed_mem_pool.at(ints.at(asm_label_pool.at(instr).operands, 0)).name)) && regexes.test(regex(217, "^x\\d+$", ""), strs.text(parsed_mem_pool.at(ints.at(asm_label_pool.at(instr).operands, 1)).name)) && (parsed_mem_pool.at(ints.at(asm_label_pool.at(instr).operands, 0)).name as int) != (parsed_mem_pool.at(ints.at(asm_label_pool.at(instr).operands, 1)).name as int) && !dicts.has_id(GPR_PRUNE_SKIP_DESTS, parsed_mem_pool.at(ints.at(asm_label_pool.at(instr).operands, 0)).name) && !live.has_id(parsed_mem_pool.at(ints.at(asm_label_pool.at(instr).operands, 0)).name) && !tainted.has_id(parsed_mem_pool.at(ints.at(asm_label_pool.at(instr).operands, 0)).name) {
 				// Drop: the copy has no side effects and its source read
 				// disappears with it.
 				list_set(ref out_, i, 1, 0)
@@ -1685,7 +1685,7 @@ pub func eliminate_redundant_widen_masks_lines = (int input, out int) {
 			if op_place == N_ldrb || op_place == N_ldrh || op_place == N_ldr {
 				const dst2 = ints.at(asm_label_pool.at(instr).operands, 0)
 				if (parsed_mem_pool.at(dst2).kind as int) == N_reg && regexes.test(
-					regex(356, "^w\\d+$", ""),
+					regex(358, "^w\\d+$", ""),
 					strs.text(parsed_mem_pool.at(dst2).name),
 				) {
 					eliminate_redundant_widen_masks_lines__set_zext(

@@ -32,11 +32,11 @@ pub var SYMBOL = 0
 pub var SECTIONS = 0
 
 pub func init_build_aarch64_asm_elf = () {
-	LABEL_DEF = regex(447, "^\\s*([A-Za-z_.$][\\w.$]*):", "")
-	ALIAS = regex(448, "^\\s*_([\\w.$]+)\\s*=\\s*([A-Za-z_.$][\\w.$]*)\\s*$", "")
-	C_SYMBOL = regex(449, "(?<![\\w.$#])_[\\w.$]+", "g")
-	SYMBOL = regex(450, "(?<![\\w.$#])[A-Za-z_][\\w.$]*", "g")
-	SECTIONS = dicts.of_pairs(strs.place(A64_LIT_SECTION), N_1556, N_1470, N_1557)
+	LABEL_DEF = regex(449, "^\\s*([A-Za-z_.$][\\w.$]*):", "")
+	ALIAS = regex(450, "^\\s*_([\\w.$]+)\\s*=\\s*([A-Za-z_.$][\\w.$]*)\\s*$", "")
+	C_SYMBOL = regex(451, "(?<![\\w.$#])_[\\w.$]+", "g")
+	SYMBOL = regex(452, "(?<![\\w.$#])[A-Za-z_][\\w.$]*", "g")
+	SECTIONS = dicts.of_pairs(strs.place(A64_LIT_SECTION), N_1558, N_1472, N_1559)
 }
 
 pub func is_elf_platform = (int platform, out bool) {
@@ -58,12 +58,12 @@ pub func elf_relocations = (string code_, out string) {
 		return code_.copy()
 	}
 	return regexes.replace(
-		regex(454, "([\\w.$]+)@PAGE\\b", "g"),
+		regex(456, "([\\w.$]+)@PAGE\\b", "g"),
 		regexes.replace(
-			regex(453, "([\\w.$]+)@PAGEOFF\\b", "g"),
+			regex(455, "([\\w.$]+)@PAGEOFF\\b", "g"),
 			regexes.replace(
-				regex(452, "([\\w.$]+)@GOTPAGE\\b", "g"),
-				regexes.replace(regex(451, "([\\w.$]+)@GOTPAGEOFF\\b", "g"), code_, ":got_lo12:$1"),
+				regex(454, "([\\w.$]+)@GOTPAGE\\b", "g"),
+				regexes.replace(regex(453, "([\\w.$]+)@GOTPAGEOFF\\b", "g"), code_, ":got_lo12:$1"),
 				":got:$1",
 			),
 			":lo12:$1",
@@ -118,7 +118,7 @@ pub func elf_spellings_lines = (int lines, out int) {
 	}
 	// Clang's Linux baseline is ARMv8.0; the runtime's atomics are 8.1's LSE
 	// ones (`swpal`, `ldaddal`), which every Apple arm64 target has.
-	const out_ = strs.with_place(strs.new(), N_1558)
+	const out_ = strs.with_place(strs.new(), N_1560)
 	var globals = Dict()
 	var i4 = 0
 	while i4 < strs.length(lines); i4 += 1 {
@@ -153,7 +153,7 @@ pub func elf_spellings_lines = (int lines, out int) {
 			)
 		}
 		const directive = regexes.exec(
-			regex(455, "^\\.(globl|private_extern|weak_definition)\\s+(\\S+)$", ""),
+			regex(457, "^\\.(globl|private_extern|weak_definition)\\s+(\\S+)$", ""),
 			t,
 		)
 		const lent_directive = LentStrs(id = directive)
@@ -235,7 +235,7 @@ pub func elf_spellings_lines = (int lines, out int) {
 	}
 	// Without this note the linker would make the stack executable.
 	var brief2 = LentStrs(id = 0)
-	const unused6 = strs.extend(out_, brief2.hold(strs.of_places(N_1559, 1)))
+	const unused6 = strs.extend(out_, brief2.hold(strs.of_places(N_1561, 1)))
 	return out_
 }
 

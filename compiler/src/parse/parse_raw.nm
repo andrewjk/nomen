@@ -53,13 +53,13 @@ pub func parse_raw = (int status) {
 			const arg_place = args.at_or(i, 0)
 			const arg = strs.text(arg_place).copy()
 			switch {
-				case arg_place == N_2889 {
+				case arg_place == N_2891 {
 					is_c = true
 				}
-				case arg_place == N_2888 {
+				case arg_place == N_2890 {
 					scope = "file"
 				}
-				case arg_place == N_2887 {
+				case arg_place == N_2889 {
 					scope = "block"
 				}
 				case _ {

@@ -70,12 +70,12 @@ pub var MEM_RE__build_aarch64_asm_element_promote = 0
 pub func init_build_aarch64_asm_element_promote = () {
 	element_promote_on = true
 	CONDITIONAL_BACK_RE = regex(
-		441,
+		443,
 		"^b\\.(?:eq|ne|hs|lo|cs|cc|mi|pl|vs|vc|hi|ls|ge|lt|gt|le) (\\S+)$",
 		"",
 	)
 	MEM_RE__build_aarch64_asm_element_promote = regex(
-		442,
+		444,
 		"^(ldr|ldrsw|str) ([xw](?:\\d+|zr)), \\[(x\\d+)(?:, (?:#(\\d+)|(x\\d+)(?:, lsl #(\\d))?))?\\]$",
 		"",
 	)
@@ -91,7 +91,7 @@ pub func set_element_promote_enabled = (bool enabled_) {
 
 pub func regs_named__build_aarch64_asm_element_promote = (string t, mv out Dict) {
 	var out_ = Dict()
-	const list = regexes.match_all(regex(308, "\\b[xw](\\d+)\\b", "g"), t)
+	const list = regexes.match_all(regex(310, "\\b[xw](\\d+)\\b", "g"), t)
 	const lent_list = LentInts(id = list)
 	var i = 0
 	while i < ints.length(list); i += 1 {
@@ -103,7 +103,7 @@ pub func regs_named__build_aarch64_asm_element_promote = (string t, mv out Dict)
 
 pub func x_of = (string r, out string) {
 	return (if regexes.test(
-		regex(356, "^w\\d+$", ""),
+		regex(358, "^w\\d+$", ""),
 		r,
 	) -> "x\{text_slice(r, 1)}" else -> r.copy())
 }
@@ -199,9 +199,9 @@ pub func plan_loop__build_aarch64_asm_element_promote = (int lines, int loop_, o
 				ints.push(accesses, make_access(line = k2, kind = op, reg = reg_place, addr = addr))
 			}
 			// The defs this instruction makes (after its own reads above).
-			const lsl_m = regexes.exec(regex(443, "^lsl (x\\d+), (x\\d+), #(\\d+)$", ""), t2)
+			const lsl_m = regexes.exec(regex(445, "^lsl (x\\d+), (x\\d+), #(\\d+)$", ""), t2)
 			const lent_lsl_m = LentStrs(id = lsl_m)
-			const mov_m = regexes.exec(regex(235, "^mov (x\\d+), (x\\d+)$", ""), t2)
+			const mov_m = regexes.exec(regex(237, "^mov (x\\d+), (x\\d+)$", ""), t2)
 			const lent_mov_m = LentStrs(id = mov_m)
 			var brief1 = LentStrs(id = 0)
 			const defs_ = plan_loop__build_aarch64_asm_element_promote__map(brief1.hold(exact_defs(instr2)))
@@ -427,8 +427,8 @@ pub func store_source = (int lines, int body, int n, string reg, int width, out 
 			var brief2 = LentStrs(id = 0)
 			const m = (if keep(
 				ref kept,
-				strs.renew(kept, regexes.exec(regex(444, "^mov x(\\d+), x(\\d+)$", ""), t)),
-			) != 0 -> kept else -> (if width == 4 -> brief2.hold(regexes.exec(regex(445, "^(?:sxtw x|mov w)(\\d+), w(\\d+)$", ""), t)) else -> 0))
+				strs.renew(kept, regexes.exec(regex(446, "^mov x(\\d+), x(\\d+)$", ""), t)),
+			) != 0 -> kept else -> (if width == 4 -> brief2.hold(regexes.exec(regex(447, "^(?:sxtw x|mov w)(\\d+), w(\\d+)$", ""), t)) else -> 0))
 			if m == 0 || "x\{strs.at(m, 1)}" != cur {
 				return cur.copy()
 			}
@@ -511,7 +511,7 @@ pub func drop_self_extensions = (int lines, string label, string carry, out int)
 		var d = 0
 		while d < body.length; d += 1 {
 			const m = regexes.exec(
-				regex(446, "^sxtw x(\\d+), w(\\d+)$", ""),
+				regex(448, "^sxtw x(\\d+), w(\\d+)$", ""),
 				code(strs.at(lines, body.at_or(d, NO_INT))),
 			)
 			const lent_m = LentStrs(id = m)
@@ -625,7 +625,7 @@ pub func element_promote_lines = (int input, out int) {
 			ref kept,
 			strs.at(
 				brief1.hold(regexes.match(
-					regex(272, "^\\s*", ""),
+					regex(274, "^\\s*", ""),
 					strs.at(
 						input,
 						access_pool.at(ints.at(plan2_pool.at(plan2).accesses, 0)).line,

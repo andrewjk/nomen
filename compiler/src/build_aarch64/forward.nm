@@ -134,7 +134,7 @@ pub func scan_pure_int_expr = (int node, int depth, out int) {
 				leaves = strs.with_place(strs.brief(strs.new()), val_place),
 			)
 		}
-		if regexes.test(regex(214, "^(\\+|-)?\\d+$", ""), val) {
+		if regexes.test(regex(216, "^(\\+|-)?\\d+$", ""), val) {
 			return make_pure_int_expr(ok = true, nodes = 1, leaves = strs.brief(strs.new()))
 		}
 		return fail_
@@ -173,7 +173,7 @@ pub func scan_pure_int_expr = (int node, int depth, out int) {
 
 pub func is_identifier_shape = (string val, out bool) {
 	return val.length > 0 && !regexes.test(
-		regex(189, "^(\\+|-)?\\d+(\\.\\d+)?$", ""),
+		regex(191, "^(\\+|-)?\\d+(\\.\\d+)?$", ""),
 		val,
 	) && !val.starts_with("\"") && !val.starts_with("'") && val != "true" && val != "false" && val != "null" && !val.contains(".")
 }

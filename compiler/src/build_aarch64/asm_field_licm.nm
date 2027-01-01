@@ -71,23 +71,23 @@ pub var FP_OP_RE = 0
 
 pub func init_build_aarch64_asm_field_licm = () {
 	field_licm_on = true
-	LABEL_RE__build_aarch64_asm_field_licm = regex(260, "^([A-Za-z_.$][\\w.$]*):$", "")
+	LABEL_RE__build_aarch64_asm_field_licm = regex(262, "^([A-Za-z_.$][\\w.$]*):$", "")
 	JUMP_RE__build_aarch64_asm_field_licm = regex(
-		363,
+		365,
 		"^(?:b|b\\.\\w+|cbn?z|tbn?z)\\b.*?([A-Za-z_.$][\\w.$]*)$",
 		"",
 	)
-	CALL_RE__build_aarch64_asm_field_licm = regex(404, "^(?:bl|blr|svc|br)\\b", "")
-	ENDS_RE = regex(405, "^(?:b|br|ret|brk)(?: |$)", "")
-	FIELD_LOAD_RE = regex(406, "^ldu?r (x\\d+), \\[(x\\d+)(?:, #(-?\\d+))?\\]$", "")
-	LITERAL_ADR_RE = regex(407, "^adr (x\\d+), (_float_(?:op|lit|const)_\\d+)$", "")
-	STORE_RE = regex(408, "^(st\\w+|ldaddal|swpal|cas\\w*)\\b", "")
-	SMALL_STORE_RE = regex(409, "^(?:strb|strh|sturb|sturh) |^(?:str|stur) [ws]\\w+, ", "")
-	FRAME_STORE_RE = regex(410, "^(?:str|stur|stp) [^[]*\\[(?:sp|x29)[\\],]", "")
-	INDEXED_STORE_RE = regex(411, "^str [xd]\\w+, \\[x\\d+, x\\d+, lsl #3\\]$", "")
-	PLAIN_STORE_RE = regex(412, "^str [xd]\\w+, \\[(x\\d+)\\]$", "")
-	WALKED_STORE_RE = regex(413, "^str [xd]\\w+, \\[(x\\d+)\\], #8$", "")
-	FP_NAME_RE = regex(414, "\\b[bhsdqv](\\d+)\\b", "g")
+	CALL_RE__build_aarch64_asm_field_licm = regex(406, "^(?:bl|blr|svc|br)\\b", "")
+	ENDS_RE = regex(407, "^(?:b|br|ret|brk)(?: |$)", "")
+	FIELD_LOAD_RE = regex(408, "^ldu?r (x\\d+), \\[(x\\d+)(?:, #(-?\\d+))?\\]$", "")
+	LITERAL_ADR_RE = regex(409, "^adr (x\\d+), (_float_(?:op|lit|const)_\\d+)$", "")
+	STORE_RE = regex(410, "^(st\\w+|ldaddal|swpal|cas\\w*)\\b", "")
+	SMALL_STORE_RE = regex(411, "^(?:strb|strh|sturb|sturh) |^(?:str|stur) [ws]\\w+, ", "")
+	FRAME_STORE_RE = regex(412, "^(?:str|stur|stp) [^[]*\\[(?:sp|x29)[\\],]", "")
+	INDEXED_STORE_RE = regex(413, "^str [xd]\\w+, \\[x\\d+, x\\d+, lsl #3\\]$", "")
+	PLAIN_STORE_RE = regex(414, "^str [xd]\\w+, \\[(x\\d+)\\]$", "")
+	WALKED_STORE_RE = regex(415, "^str [xd]\\w+, \\[(x\\d+)\\], #8$", "")
+	FP_NAME_RE = regex(416, "\\b[bhsdqv](\\d+)\\b", "g")
 	FP_SPARES = ints.with(
 		ints.with(
 			ints.with(
@@ -108,7 +108,7 @@ pub func init_build_aarch64_asm_field_licm = () {
 		2,
 	)
 	FP_OP_RE = regex(
-		422,
+		424,
 		"^(fadd|fsub|fmul|fdiv|fnmul|fmadd|fmsub|fnmadd|fnmsub|fmax|fmin) (d\\d+), (.*)$",
 		"",
 	)
@@ -192,7 +192,7 @@ pub func call_free_loops = (int t, int allow = 0, out int) {
 					)) == i2 && !call_free_loops__some((if keep(ref kept, refs.get_id(strs.place_at(l2, 1))) != 0 -> kept else -> brief1.hold(ints.new())), head, back)
 				} else {
 					ok = !regexes.test(
-						regex(415, "^[\\d.]", ""),
+						regex(417, "^[\\d.]", ""),
 						strs.at(t, i2),
 					) && (!regexes.test(CALL_RE__build_aarch64_asm_field_licm, strs.at(t, i2)) || !(!(if allow != 0 -> call_held_s_b(allow, strs.at(t, i2).copy()) else -> false)))
 				}
@@ -293,7 +293,7 @@ pub func field_bases = (int t, int facts, mv out Dict) {
 	while i < strs.length(t); i += 1 {
 		const line_place = strs.place_at(t, i)
 		const line = strs.text(line_place).copy()
-		if line_place == 1 || line.starts_with(".") || regexes.test(regex(416, " = ", ""), line) {
+		if line_place == 1 || line.starts_with(".") || regexes.test(regex(418, " = ", ""), line) {
 			if !regexes.test(LABEL_RE__build_aarch64_asm_field_licm, line) {
 				continue
 			}
@@ -313,7 +313,7 @@ pub func field_bases = (int t, int facts, mv out Dict) {
 		}
 		// `add xB, xA, #k` holds it too, k bytes on (an array's elements).
 		const mov = regexes.exec(
-			regex(417, "^(?:mov|add) (x\\d+), (x\\d+)(?:, #(\\d+))?$", ""),
+			regex(419, "^(?:mov|add) (x\\d+), (x\\d+)(?:, #(\\d+))?$", ""),
 			line,
 		)
 		const lent_mov = LentStrs(id = mov)
@@ -334,7 +334,7 @@ pub func field_bases = (int t, int facts, mv out Dict) {
 		var i2 = 0
 		while i2 < strs.length(list); i2 += 1 {
 			const d = strs.at(list, i2).copy()
-			const x = regexes.replace(regex(418, "^w", ""), d, "x")
+			const x = regexes.replace(regex(420, "^w", ""), d, "x")
 			at_entry.set_id(
 				strs.place(x),
 				(if keep(
@@ -368,20 +368,20 @@ pub func field_bases = (int t, int facts, mv out Dict) {
 		if line2_place == 1 || line2.starts_with(".") || regexes.test(
 			LABEL_RE__build_aarch64_asm_field_licm,
 			line2,
-		) || regexes.test(regex(416, " = ", ""), line2) {
+		) || regexes.test(regex(418, " = ", ""), line2) {
 			continue
 		}
 		const instr2 = parse_asm_instruction_shared(line2, 0)
 		if instr2 == 0 {
 			return Dict()
 		}
-		const pop = regexes.test(regex(419, "^ld[rp] [^[]*\\[sp", ""), line2)
+		const pop = regexes.test(regex(421, "^ld[rp] [^[]*\\[sp", ""), line2)
 		const list2 = exact_defs(instr2)
 		const lent_list2 = LentStrs(id = list2)
 		var i4 = 0
 		while i4 < strs.length(list2); i4 += 1 {
 			const d2 = strs.at(list2, i4).copy()
-			const x2 = regexes.replace(regex(418, "^w", ""), d2, "x")
+			const x2 = regexes.replace(regex(420, "^w", ""), d2, "x")
 			// A callee-saved register's reload puts back the caller's value; any
 			// use of the register in between shows as a second write.
 			if pop && text_to_number(text_slice(x2, 1)) >= 19 {
@@ -453,7 +453,7 @@ pub func is_element_address = (int t, int store, string address, out bool) {
 			const lent_defs_ = LentStrs(id = defs_)
 			switch {
 				case shifted != 0 {
-					const lsl = regexes.exec(regex(420, "^lsl (x\\d+), x\\d+, #3$", ""), line)
+					const lsl = regexes.exec(regex(422, "^lsl (x\\d+), x\\d+, #3$", ""), line)
 					const lent_lsl = LentStrs(id = lsl)
 					if lsl != 0 && strs.includes_place(shifted, strs.place_at(lsl, 1)) {
 						return true
@@ -495,7 +495,7 @@ pub func is_element_address__map = (int list, out int) {
 	var i = 0
 	while i < strs.length(list); i += 1 {
 		const d = strs.at(list, i).copy()
-		strs.push(made, regexes.replace(regex(418, "^w", ""), d, "x"))
+		strs.push(made, regexes.replace(regex(420, "^w", ""), d, "x"))
 	}
 	return made
 }
@@ -574,7 +574,7 @@ pub func spare_registers = (int a, int t, int loop_, out int) {
 		var i = range_pool.at(loop_).head
 		while i <= range_pool.at(loop_).back; i += 1 {
 			const list = regexes.match_all(
-				regex(308, "\\b[xw](\\d+)\\b", "g"),
+				regex(310, "\\b[xw](\\d+)\\b", "g"),
 				strs.at(t, i).copy(),
 			)
 			const lent_list = LentInts(id = list)
@@ -778,7 +778,7 @@ pub func hoist = (int lines, int loop_, int facts, out int) {
 			var brief3 = LentStrs(id = 0)
 			const d = strs.at(
 				brief3.hold(regexes.exec(
-					regex(421, "^ldr d(\\d+)", ""),
+					regex(423, "^ldr d(\\d+)", ""),
 					strs.at(t, i6 + 1).copy(),
 				)),
 				1,
@@ -906,7 +906,7 @@ pub func drop_dead_moves = (int chunk, List<int> labels, out int) {
 				var i2 = range_pool.at(l).head + 1
 				while i2 < range_pool.at(l).back; i2 += 1 {
 					const mov = regexes.exec(
-						regex(423, "^mov (x\\d+), (?:x\\d+|#-?\\d+)$", ""),
+						regex(425, "^mov (x\\d+), (?:x\\d+|#-?\\d+)$", ""),
 						code(strs.at(chunk2, i2)),
 					)
 					const lent_mov = LentStrs(id = mov)

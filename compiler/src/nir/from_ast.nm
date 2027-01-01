@@ -13,7 +13,7 @@ import runtime
 // Mirrors the identifier rules the historical scans used (func_flow.ts).
 pub func is_identifier_like = (int val, out bool) {
 	return mixed.kind_at(val) == N_string && mixed.length(val) > 0 && !regexes.test(
-		regex(189, "^(\\+|-)?\\d+(\\.\\d+)?$", ""),
+		regex(191, "^(\\+|-)?\\d+(\\.\\d+)?$", ""),
 		strs.text(mixed.text_place(val)),
 	) && !strs.text(mixed.text_place(val)).starts_with("\"") && !strs.text(mixed.text_place(val)).starts_with("'") && !mixed.says_at(val, N_true) && !mixed.says_at(val, N_false) && !mixed.says_at(val, N_null) && !mixed.says_at(val, N_self) && !mixed.says_at(val, N_as)
 }
@@ -476,7 +476,7 @@ pub func expr__nir_from_ast = (int ctx, int n, out int) {
 			return make_kind_node_name_rec_4(
 				kind = N_call,
 				node = n,
-				callee = N_3028,
+				callee = N_3030,
 				facts = make_nir_call_facts(
 					args = expr__nir_from_ast__map(
 						brief1.hold(mixed.items((if array_values_node_pool.at(n).values != 0 -> mixed.ints(

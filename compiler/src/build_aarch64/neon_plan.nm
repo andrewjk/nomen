@@ -173,8 +173,8 @@ pub func init_build_aarch64_neon_plan = () {
 			shift = 4,
 		),
 	)
-	FLOAT_LIT_RE = regex(941, "^(\\+|-)*\\d+\\.\\d+$", "")
-	INT_LIT_RE = regex(942, "^(\\+|-)*\\d+$", "")
+	FLOAT_LIT_RE = regex(943, "^(\\+|-)*\\d+\\.\\d+$", "")
+	INT_LIT_RE = regex(944, "^(\\+|-)*\\d+$", "")
 	INT_NAMES = add_strs(dicts.new(), ALL_INT_TYPES)
 }
 
@@ -1226,21 +1226,21 @@ pub func is_zero_leaf = (int e, out bool) {
 	if e == 0 || (kind_node_name_rec_pool.at(e).kind as int) != N_leaf || kind_node_name_rec_pool.at(e).name != 0 {
 		return false
 	}
-	return regexes.replace(regex(943, "^\\+", ""), node_value(e), "") == "0"
+	return regexes.replace(regex(945, "^\\+", ""), node_value(e), "") == "0"
 }
 
 // Literal-zero check on an AST value node (init-scan result).
 pub func is_zero_ast_node = (int node, out bool) {
 	const int v_place = node_pool.at(node).value_text
 	const v = strs.text(v_place).copy()
-	return v_place != 0 && regexes.replace(regex(943, "^\\+", ""), v, "") == "0"
+	return v_place != 0 && regexes.replace(regex(945, "^\\+", ""), v, "") == "0"
 }
 
 pub func is_one_leaf = (int e, out bool) {
 	if e == 0 || (kind_node_name_rec_pool.at(e).kind as int) != N_leaf || kind_node_name_rec_pool.at(e).name != 0 {
 		return false
 	}
-	return regexes.replace(regex(943, "^\\+", ""), node_value(e), "") == "1"
+	return regexes.replace(regex(945, "^\\+", ""), node_value(e), "") == "1"
 }
 
 // `i += 1` or `i = i + 1` — the one sanctioned induction increment.

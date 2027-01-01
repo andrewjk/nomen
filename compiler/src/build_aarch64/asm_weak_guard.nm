@@ -30,9 +30,9 @@ pub var JUMP_RE__build_aarch64_asm_weak_guard = 0
 pub var CALL_RE__build_aarch64_asm_weak_guard = 0
 
 pub func init_build_aarch64_asm_weak_guard = () {
-	SKIP_RE__build_aarch64_asm_weak_guard = regex(936, "^cbz x9, (\\.Lnoweak_([\\w.$]+))$", "")
-	JUMP_RE__build_aarch64_asm_weak_guard = regex(937, "^b ([A-Za-z_][\\w.$]*)$", "")
-	CALL_RE__build_aarch64_asm_weak_guard = regex(938, "^(\\s*)bl ([A-Za-z_][\\w.$]*)$", "")
+	SKIP_RE__build_aarch64_asm_weak_guard = regex(938, "^cbz x9, (\\.Lnoweak_([\\w.$]+))$", "")
+	JUMP_RE__build_aarch64_asm_weak_guard = regex(939, "^b ([A-Za-z_][\\w.$]*)$", "")
+	CALL_RE__build_aarch64_asm_weak_guard = regex(940, "^(\\s*)bl ([A-Za-z_][\\w.$]*)$", "")
 }
 
 pub func code__build_aarch64_asm_weak_guard = (string line, out string) {
@@ -43,7 +43,7 @@ pub func code__build_aarch64_asm_weak_guard = (string line, out string) {
 //  declarations, `__nomen_weak_register(void *obj)`, don't count).
 pub func registers_weak_handles = (string text, out bool) {
 	return regexes.test(
-		regex(939, "__nomen_weak_register\\((?!void \\*obj\\))|bl _*nomen_weak_register\\b", ""),
+		regex(941, "__nomen_weak_register\\((?!void \\*obj\\))|bl _*nomen_weak_register\\b", ""),
 		text,
 	)
 }
@@ -104,7 +104,7 @@ pub func drop_weak_guards_lines = (int input, out int) {
 			}
 			var above = strs.length(out_) - 1
 			while above >= 0 && regexes.test(
-				regex(940, "^$|^\\.globl | = ", ""),
+				regex(942, "^$|^\\.globl | = ", ""),
 				code__build_aarch64_asm_weak_guard(strs.at(out_, above)),
 			) {
 				above -= 1

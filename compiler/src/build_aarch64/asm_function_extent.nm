@@ -32,7 +32,7 @@ pub const FRAME_POP = "ldp x29, x30, [sp], #16"
 pub var NAME_RE__build_aarch64_asm_function_extent = 0
 
 pub func init_build_aarch64_asm_function_extent = () {
-	NAME_RE__build_aarch64_asm_function_extent = regex(285, "[A-Za-z_.$][\\w.$]*", "g")
+	NAME_RE__build_aarch64_asm_function_extent = regex(287, "[A-Za-z_.$][\\w.$]*", "g")
 }
 
 // The frame-record pushes that open a function: straight after its label,
@@ -48,7 +48,7 @@ pub func function_entries = (int lines, mv out List<int>) {
 				continue
 			}
 			if t == STP_FRAME && (prev.ends_with(":") || regexes.test(
-				regex(295, "^[\\w.$]+ = [\\w.$]+$", ""),
+				regex(297, "^[\\w.$]+ = [\\w.$]+$", ""),
 				prev,
 			) || prev.starts_with(".globl")) {
 				entries.push(i)
@@ -144,13 +144,13 @@ pub func function_names = (int lines, out int) {
 pub func add_names_of = (string t, int out_) {
 	var m = 0
 	if t.starts_with(".globl") {
-		m = strs.renew(m, regexes.exec(regex(296, "^\\.globl\\s+([\\w.$]+)", ""), t))
+		m = strs.renew(m, regexes.exec(regex(298, "^\\.globl\\s+([\\w.$]+)", ""), t))
 		if m != 0 {
 			const unused = dicts.add_id(out_, strs.place_at(m, 1))
 		}
 	}
 	if t.starts_with("bl") {
-		m = strs.renew(m, regexes.exec(regex(297, "^bl\\s+([\\w.$]+)$", ""), t))
+		m = strs.renew(m, regexes.exec(regex(299, "^bl\\s+([\\w.$]+)$", ""), t))
 		if m != 0 {
 			const unused2 = dicts.add_id(out_, strs.place_at(m, 1))
 		}
@@ -158,14 +158,14 @@ pub func add_names_of = (string t, int out_) {
 	if t.contains(".quad") {
 		m = strs.renew(
 			m,
-			regexes.exec(regex(298, "^(?:[\\w.$]+:\\s*)?\\.quad\\s+([A-Za-z_.$][\\w.$]*)$", ""), t),
+			regexes.exec(regex(300, "^(?:[\\w.$]+:\\s*)?\\.quad\\s+([A-Za-z_.$][\\w.$]*)$", ""), t),
 		)
 		if m != 0 {
 			const unused3 = dicts.add_id(out_, strs.place_at(m, 1))
 		}
 	}
 	if t.contains(" = ") {
-		const a = regexes.exec(regex(299, "^([\\w.$]+) = ([\\w.$]+)$", ""), t)
+		const a = regexes.exec(regex(301, "^([\\w.$]+) = ([\\w.$]+)$", ""), t)
 		const lent_a = LentStrs(id = a)
 		if a != 0 {
 			const unused4 = dicts.add_id(
@@ -188,12 +188,12 @@ pub func opens_framed_entry = (int lines, int at_, int seg_end, out bool) {
 				const part = strs.text(list.at_or(i2, 0)).copy()
 				const t = code_of(part)
 				if t == "" || t.starts_with(".globl") || regexes.test(
-					regex(295, "^[\\w.$]+ = [\\w.$]+$", ""),
+					regex(297, "^[\\w.$]+ = [\\w.$]+$", ""),
 					t,
 				) {
 					continue
 				}
-				if regexes.test(regex(217, "^[\\w.$]+:$", ""), t) {
+				if regexes.test(regex(219, "^[\\w.$]+:$", ""), t) {
 					continue
 				}
 				return t == STP_FRAME
@@ -217,12 +217,12 @@ pub func falls_into = (int lines, int start, int at_, out bool) {
 				while k >= 0; k -= 1 {
 					const t = code_of(strs.text(parts_.at_or(k, 0)))
 					if t == "" || t.starts_with(".") || regexes.test(
-						regex(300, "^[\\w.$]+:(\\s*\\..*)?$", ""),
+						regex(302, "^[\\w.$]+:(\\s*\\..*)?$", ""),
 						t,
 					) {
 						continue
 					}
-					return !regexes.test(regex(301, "^(ret|b|br)\\b(?!\\.)", ""), t)
+					return !regexes.test(regex(303, "^(ret|b|br)\\b(?!\\.)", ""), t)
 
 				}
 			}
@@ -261,8 +261,8 @@ pub func function_end = (int lines, int start, int names_, int hard_end = NO_INT
 					if t == "" {
 						continue
 					}
-					if !(prev == FRAME_POP && regexes.test(regex(302, "^b [\\w.$]+$", ""), t)) {
-						if regexes.test(regex(303, "^br\\b", ""), t) {
+					if !(prev == FRAME_POP && regexes.test(regex(304, "^b [\\w.$]+$", ""), t)) {
+						if regexes.test(regex(305, "^br\\b", ""), t) {
 							computed = true
 						}
 						const body = regexes.replace(regex(2, "^[\\w.$]+:", ""), t, "")
@@ -293,7 +293,7 @@ pub func function_end = (int lines, int start, int names_, int hard_end = NO_INT
 				var i5 = 0
 				while i5 < list3.length; i5 += 1 {
 					const part2 = strs.text(list3.at_or(i5, 0)).copy()
-					const m2 = regexes.exec(regex(304, "^([\\w.$]+):", ""), code_of(part2))
+					const m2 = regexes.exec(regex(306, "^([\\w.$]+):", ""), code_of(part2))
 					const lent_m2 = LentStrs(id = m2)
 					if m2 != 0 && named_.has_id(strs.place_at(m2, 1)) {
 						entered = true
@@ -313,14 +313,14 @@ pub func function_end = (int lines, int start, int names_, int hard_end = NO_INT
 // Is line `i` a function-entry label: a label whose previous non-blank
 //  line, past `.globl` lines and aliases, is a `.p2align`?
 pub func is_entry_label = (int lines, int i, out bool) {
-	if !regexes.test(regex(217, "^[\\w.$]+:$", ""), code_of(strs.at(lines, i))) {
+	if !regexes.test(regex(219, "^[\\w.$]+:$", ""), code_of(strs.at(lines, i))) {
 		return false
 	}
 	var q = i - 1
 	while q >= 0 {
 		const t = last_of(strs.at(lines, q).copy())
 		if t == "" || t.starts_with(".globl") || regexes.test(
-			regex(295, "^[\\w.$]+ = [\\w.$]+$", ""),
+			regex(297, "^[\\w.$]+ = [\\w.$]+$", ""),
 			t,
 		) {
 			q -= 1

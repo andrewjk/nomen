@@ -381,7 +381,7 @@ pub func deferred_field_base_reg = (int access, int status, out string) {
 		const paramReg_place = dicts.get_id(status_pool.at(status).function_param_regs, name)
 		const paramReg = strs.text(paramReg_place).copy()
 		if !has_name(paramReg_place) || !regexes.test(
-			regex(976, "^x(?:19|2[0-8])$", ""),
+			regex(978, "^x(?:19|2[0-8])$", ""),
 			paramReg,
 		) {
 			return NO_STR.copy()
@@ -4323,9 +4323,9 @@ pub func build_assignment_inner__build_aarch64_build_assignment_node = (
 						// ext pool only when the RHS itself contains no call (in a
 						// call-free loop nothing else can clobber x12-x15 either).
 						const hint_set = regexes.test(
-							regex(974, "^x2[3-8]$", ""),
+							regex(976, "^x2[3-8]$", ""),
 							alloc_reg_int,
-						) || (rhs_call_free && regexes.test(regex(949, "^x1[2-5]$", ""), alloc_reg_int))
+						) || (rhs_call_free && regexes.test(regex(951, "^x1[2-5]$", ""), alloc_reg_int))
 						if hint_set {
 							status_pool.edit(status).int_dest_hint = alloc_reg_int_place as int32
 						}

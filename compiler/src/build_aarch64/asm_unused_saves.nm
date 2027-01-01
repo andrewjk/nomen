@@ -36,18 +36,18 @@ pub var PROLOGUE_OK_RE = 0
 
 pub func init_build_aarch64_asm_unused_saves = () {
 	SAVE_RE__build_aarch64_asm_unused_saves = regex(
-		834,
+		836,
 		"^str (x2[3-8]|d\\d+), \\[sp, #-16\\]!$",
 		"",
 	)
 	RESTORE_RE__build_aarch64_asm_unused_saves = regex(
-		835,
+		837,
 		"^ldr (x2[3-8]|d\\d+), \\[sp\\], #16$",
 		"",
 	)
-	X29_OFF_RE = regex(836, "\\[x29, #(-?\\d+)\\]|add x\\d+, x29, #(\\d+)", "g")
+	X29_OFF_RE = regex(838, "\\[x29, #(-?\\d+)\\]|add x\\d+, x29, #(\\d+)", "g")
 	PROLOGUE_OK_RE = regex(
-		837,
+		839,
 		"^(str (x(19|2[0-8])|d\\d+), \\[sp, #-16\\]!|mov x(19|2[0-2]), x\\d+|sub sp, sp, #\\d+|//.*)?$",
 		"",
 	)
@@ -64,7 +64,7 @@ pub func prune_function = (int lines, int p, int end, out bool) {
 	}
 	const before = (if q >= 0 -> text_trim(strs.at(lines, q)) else -> "")
 	if !before.ends_with(":") && !regexes.test(
-		regex(295, "^[\\w.$]+ = [\\w.$]+$", ""),
+		regex(297, "^[\\w.$]+ = [\\w.$]+$", ""),
 		before,
 	) && !before.starts_with(".globl") {
 		return false
@@ -97,7 +97,7 @@ pub func prune_function = (int lines, int p, int end, out bool) {
 				saves.set_id(strs.place_at(sm, 1), i)
 				continue
 			}
-			const sub = regexes.exec(regex(307, "^sub sp, sp, #(\\d+)$", ""), t)
+			const sub = regexes.exec(regex(309, "^sub sp, sp, #(\\d+)$", ""), t)
 			const lent_sub = LentStrs(id = sub)
 			if sub != 0 {
 				frame += text_to_number(strs.at(sub, 1))

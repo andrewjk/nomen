@@ -32,12 +32,12 @@ pub var IF_LABEL_RE = 0
 pub func init_build_aarch64_asm_dead_labels = () {
 	dead_labels_on = true
 	LABEL_RE__build_aarch64_asm_dead_labels = regex(
-		402,
+		404,
 		"^(L[\\w.$]*|\\.inline_(?:fn_)?ret_\\d+):$",
 		"",
 	)
-	TOKEN_RE = regex(285, "[A-Za-z_.$][\\w.$]*", "g")
-	IF_LABEL_RE = regex(403, "^((?:else|end)_\\d+):$", "")
+	TOKEN_RE = regex(287, "[A-Za-z_.$][\\w.$]*", "g")
+	IF_LABEL_RE = regex(405, "^((?:else|end)_\\d+):$", "")
 }
 
 pub func dead_labels_enabled = (out bool) {

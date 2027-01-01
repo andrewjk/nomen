@@ -13,7 +13,7 @@ pub var VECTOR_SAVED_RE = 0
 
 pub func init_build_aarch64_build_function_node = () {
 	label_counter_ = 0
-	VECTOR_SAVED_RE = regex(954, "\\b[vqdsb](8|9|1[0-5])\\b", "g")
+	VECTOR_SAVED_RE = regex(956, "\\b[vqdsb](8|9|1[0-5])\\b", "g")
 }
 
 pub func reset_label_counter = () {
@@ -98,7 +98,7 @@ pub func peephole_optimize = (string code_, out string) {
 					continue
 				}
 				const cset_match = regexes.match(
-					regex(950, "^(\\s*)cset x0, (\\w+)\\s*$", ""),
+					regex(952, "^(\\s*)cset x0, (\\w+)\\s*$", ""),
 					strs.at(lines, i).copy(),
 				)
 				const lent_cset_match = LentStrs(id = cset_match)
@@ -109,7 +109,7 @@ pub func peephole_optimize = (string code_, out string) {
 					}
 					if j < strs.length(lines) {
 						const cmp_match = regexes.match(
-							regex(951, "^(\\s*)cmp x0, #0\\s*$", ""),
+							regex(953, "^(\\s*)cmp x0, #0\\s*$", ""),
 							strs.at(lines, j).copy(),
 						)
 						const lent_cmp_match = LentStrs(id = cmp_match)
@@ -120,7 +120,7 @@ pub func peephole_optimize = (string code_, out string) {
 							}
 							if k < strs.length(lines) {
 								const branch_match = regexes.match(
-									regex(952, "^(\\s*)b(eq|ne)\\s+(\\S+)\\s*$", ""),
+									regex(954, "^(\\s*)b(eq|ne)\\s+(\\S+)\\s*$", ""),
 									strs.at(lines, k).copy(),
 								)
 								const lent_branch_match = LentStrs(id = branch_match)
@@ -157,7 +157,7 @@ pub func peephole_optimize = (string code_, out string) {
 			var i2 = 0
 			while i2 < strs.length(lines); i2 += 1 {
 				const push_match = regexes.match(
-					regex(953, "^\\s*str (x\\d+|d\\d+), \\[sp, #-16\\]!\\s*$", ""),
+					regex(955, "^\\s*str (x\\d+|d\\d+), \\[sp, #-16\\]!\\s*$", ""),
 					strs.at(lines, i2).copy(),
 				)
 				const lent_push_match = LentStrs(id = push_match)
