@@ -958,7 +958,11 @@ pub func test_process = (ref Tester t) {
 		stop_sleeper()
 	}
 	main()
-	t.expect_output("system: Darwin arm64
+	const system = match Process.run("uname", ["-sm"]) {
+		case .ok(res) -> res.stdout.trim().to_string()
+		case .fail(e) -> ""
+	}
+	t.expect_output("system: \{system}
 		"arguments: it's safe; rm -rf /
 		"sorted: apple, cherry, fig, pear
 		"options: hello from /

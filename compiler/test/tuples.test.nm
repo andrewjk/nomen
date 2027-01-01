@@ -305,7 +305,7 @@ pub func test_returns_int_int_from_a_arch_raw_block_on_both_backends = (ref Test
 		"import System
 		"
 		"func dims = (int a, int b, out [int, int]) {
-		"	#if META.platform == \"macos\" {
+		"	#if META.platform != \"windows\" {
 		"		#raw(\"c\") {
 		"			struct _Tuple_int_int r;
 		"			r._0 = a * 2;
@@ -329,7 +329,7 @@ pub func test_tuple_result_is_destructured_and_each_field_used = (ref Tester t) 
 		"import System
 		"
 		"func dims = (int a, out [int, int]) {
-		"	#if META.platform == \"macos\" {
+		"	#if META.platform != \"windows\" {
 		"		#raw(\"c\") {
 		"			struct _Tuple_int_int r;
 		"			r._0 = a + 1;

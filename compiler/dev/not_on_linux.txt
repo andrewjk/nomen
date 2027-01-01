@@ -1,0 +1,26 @@
+# Tests that fail on Linux, where that isn't a fault of the compiler: linux_tests.sh leaves them out of what it reports.
+
+== System::Controls only works on macOS
+gui_*
+demos.test_async
+demos.test_button
+demos.test_controls
+demos.test_terminal
+demos.test_todo
+dead_library.test_a_gui_program_with_composite_controls_is_compiled_once
+trait_2.test_container_driven_through_the_control_trait_is_freed_no_leak
+traits.test_container_dispatches_measure_through_a_control_receiver
+traits.test_control_dispatch_agrees_with_the_system_object_when_more_traits
+
+== a program that crashes ends with another signal
+commands/run.test_crash
+commands/tests.test_crash_test
+commands/tests.test_audit
+
+== the virtual machine has no git, clang or dwarfdump
+commands/lines.test_lines
+commands/projects.test_packages
+commands/projects.test_cycle
+commands/made.test_trace_through_c
+commands/made.test_settings
+commands/made.test_fast_math

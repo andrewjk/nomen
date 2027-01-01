@@ -17,4 +17,6 @@ func program = () {
 pub func test_a_coroutine_daemon_is_held_to_the_same_rule = (ref Tester t) {
 	t.expect_output("1\n")
 	program()
+	// (Nothing waits for a daemon.)
+	_ = Task.sleep_ms(100)
 }

@@ -132,7 +132,9 @@ pub func test_foreign_funcs_no_known_header_declares = (ref Tester t) {
 	func main = () {
 		const base = basename("/tmp/a/b.txt")
 		const paths = Paths(1)
-		Console.write_line("\{base} \{base.length} \{flock(-1, 8)} \{paths.parent("/tmp/a/b.txt")}")
+		// (On Linux it writes into what it is given, which a constant doesn't allow.)
+		const path = "/tmp/a/\{base}"
+		Console.write_line("\{base} \{base.length} \{flock(-1, 8)} \{paths.parent(path)}")
 	}
 	main()
 	t.expect_output("b.txt 5 -1 /tmp/a\n")

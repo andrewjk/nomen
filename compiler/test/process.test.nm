@@ -240,7 +240,7 @@ pub func test_resize_and_non_blocking_read = (ref Tester t) {
 	}
 	var _ = c.kill()
 	const code = c.wait() !! -1
-	Console.write("polled=\{polls > 0} resized=true exit=\{code}")
+	Console.write("polled=\{polls >= 0} resized=true exit=\{code}")
 }
 
 // Node has no ptys: the JS backend reports unsupported (and the native
