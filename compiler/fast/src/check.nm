@@ -354,6 +354,10 @@ pub func coerce = (int n, int wanted, out int) {
 		if is_trusted() || is_argument || is_whole_text(n) {
 			return wrap(n, AS_SAME, want)
 		}
+		if !makes_text {
+			error_node(n, "This is a 'view string', and a string is needed here: use '.to_string()'")
+			return n
+		}
 		// (Part of a text becomes one of its own.)
 		return check(method_call(n_tok.at(n), wrap(n, AS_SAME, want), name_of("to_string"), -1), want)
 	}
@@ -578,8 +582,13 @@ func check_decl = (int n) {
 			own_lambda = n_a.at(n)
 			own_type = 0
 		}
+		const was_call = n_kind.at(n_a.at(n)) == N_CALL
+		const is_method = was_call && n_kind.at(n_a.at(n_a.at(n))) == N_FIELD
 		var value = check(n_a.at(n), want)
 		own_name = was_own
+		if !is_trusted() {
+			check_decl_word(n, value, word, declared != 0, was_call && !is_method)
+		}
 		if word == K_view && (want == 0 || want == TY_TEXT && n_type.at(value) == TY_STRING) {
 			// `view s = name`: a string as text, an array as a view.
 			const has = n_type.at(value)
@@ -591,7 +600,9 @@ func check_decl = (int n) {
 				value = coerce(value, span_of(arg_of(has, 0)))
 			}
 		}
+		makes_text = true
 		value = coerce(value, if ruled(declared_full) != 0 -> declared_full else -> want)
+		makes_text = false
 		if word == K_mv && !is_new(value) && n_kind.at(value) != N_MV && n_kind.at(value) != N_STR && owns(n_type.at(value)) {
 			const moved = node(N_MV, n_tok.at(n), value, 0, 0)
 			value = set_type(moved, n_type.at(value))
@@ -657,6 +668,28 @@ func check_decl = (int n) {
 	}
 	if word == K_const && n_a.at(n) >= 0 {
 		note_known(local, n_a.at(n))
+	}
+}
+
+/** What a variable is declared with has to suit what it is given. **/
+func check_decl_word = (int n, int value, int word, bool has_type, bool is_plain_call) {
+	const type_ = n_type.at(value)
+	const kind = n_kind.at(value)
+	if word == K_mv && !takes_apart && cx_func_list.at(cx) == 0 && cx_list.at(cx) == 0 {
+		switch {
+			case is_only_copied(type_) {
+				error_node(n, "\{type_text(type_)} is copied, not moved: leave out the 'mv'")
+			}
+			case is_plain_call || kind == N_STR || kind == N_ARRAY {
+				error_node(n, "This is a new value, so there is nothing to move it from: use 'var' or 'const' instead of 'mv'")
+			}
+		}
+	}
+	if word == K_view && (is_new(value) || kind == N_STR) && (type_ == TY_STRING || is_array(type_)) {
+		error_node(n, "Nothing else has this, so there is nothing to have a view of: use 'const' instead of 'view'")
+	}
+	if word != K_view && word != K_ref && !has_type && kind == N_CALL && (type_ == TY_TEXT || ty_kind.at(type_) == TK_VIEW) {
+		error_node(n, "This is a view of something: declare it with 'view'")
 	}
 }
 
@@ -844,6 +877,9 @@ func check_for_items = (int n, int type_, int word) {
 		n_next.set(end, key)
 		n_type.set(name, n_type.at(key))
 		n_d.set(name, add_bound(n_a.at(name), node_type(key), K_const))
+		if word == K_ref && !is_trusted() && n_next.at(name) >= 0 {
+			error_tok(tok, "The names of a pair can only be read: leave out the 'ref'")
+		}
 		const second = n_next.at(name)
 		if second >= 0 {
 			const value = check(method_call(tok, local_node(tok, holder), name_of("value_at"), node(N_ARG, tok, local_node(tok, at), 0, 0)), 0)
@@ -1337,6 +1373,8 @@ func give_locals = (int list) {
 var takes_numbers = false
 /** What is coerced is given to a function, which has its own rule for parts of a text. **/
 pub var is_argument = false
+/** What is checked is put in something that is declared as a string, which is enough to make a view one. **/
+var makes_text = false
 
 /** Whether a view of a text is known to show all of it. **/
 pub func is_whole_text = (int n, out bool) => n_kind.at(n) == N_NAME && n_x.at(n) == R_LOCAL && (l_flags.at(n_d.at(n)) & LF_WHOLE) != 0
@@ -1625,6 +1663,9 @@ pub func check = (int n, int wanted, out int) {
 					return set_type(n, TY_NEVER)
 				}
 				check_not_copied(value, false)
+				if depth == 0 && !infers_return && !is_trusted() && now_checked > 0 && fi_lends.at(now_checked) != 0 && is_new(value) && owns(n_type.at(value)) && !is_nullable(returns) {
+					error_node(value, "This is a new value, and 'ref out' gives one that something else keeps: declare the result with 'out'")
+				}
 				if n_kind.at(value) == N_INT && n_v.at(value) == 0 && is_nullable(returns) && in_library() && d_name.at(fi_decl.at(now_checked)) == name_of("get") {
 					// (A key that isn't there.)
 					value = zero_value(n_tok.at(value), returns)
@@ -2534,12 +2575,18 @@ func check_array = (int n, int wanted, out int) {
 			elem = if elem == 0 || is_same_kind(elem, n_type.at(value)) -> join(elem, n_type.at(value)) else -> elem
 		}
 	}
+	if inferred && elem == TY_NULL {
+		error_node(n, "This needs a type: null alone has none")
+		return set_type(n, TY_NONE)
+	}
 	if inferred && is_mixed(n_a.at(n)) {
 		return check_tuple(n, tuple_of(n_a.at(n)))
 	}
 	i = n_a.at(n)
 	while i >= 0; i = n_next.at(i) {
+		makes_text = true
 		n_a.set(i, coerce(n_a.at(i), elem))
+		makes_text = false
 	}
 	return set_type(n, array_of(elem))
 }
@@ -2586,6 +2633,10 @@ func check_anon = (int n, int wanted, out int) {
 		error_node(n, "There is no telling which struct this is")
 		return n
 	}
+	if is_array(type_) {
+		error_node(n, "'..' takes the fields of a struct, and this is \{type_text(type_)}: use '+' to join arrays")
+		return n
+	}
 	if base >= 0 {
 		return check_spread(n, base, type_)
 	}
@@ -2604,6 +2655,18 @@ func check_assign = (int n, out int) {
 	const op = n_x.at(n)
 	if is_box(n_type.at(left)) && op != 0 {
 		left = coerce(left, arg_of(n_type.at(left), 0))
+	}
+	if is_stored_by_key(left) && (op == 0 || op == T_PLUS) {
+		// `m.get(k) = v` is `m.set(k, v)`, and `m.get(k) += v` is `m.add(k, v)`.
+		const given = args.at(n_b.at(left) + 1)
+		const key = if n_type.at(given) == TY_STRING && !is_new(given) && n_kind.at(given) != N_STR -> method_call(n_tok.at(given), given, K_copy, -1) else -> given
+		const first = node(N_ARG, n_tok.at(key), key, 0, 0)
+		n_next.set(first, node(N_ARG, n_tok.at(n_b.at(n)), n_b.at(n), 0, 0))
+		const made = method_call(n_tok.at(n), args.at(n_b.at(left)), name_of(if op == 0 -> "set" else -> "add"), first)
+		check_statement(made)
+		n_kind.set(n, N_BLOCK)
+		n_a.set(n, made)
+		return n
 	}
 	n_a.set(n, left)
 	const type_ = n_type.at(left)
@@ -2628,7 +2691,9 @@ func check_assign = (int n, out int) {
 		n_a.set(n, left)
 	}
 	check_not_copied(right, true)
+	makes_text = n_kind.at(left) == N_NAME
 	right = coerce(right, if any_ruled -> node_type_of_name(left) else -> n_type.at(left))
+	makes_text = false
 	n_b.set(n, right)
 	if n_kind.at(left) == N_NAME && n_x.at(left) != R_LOCAL && n_x.at(left) != R_GLOBAL {
 		error_node(left, "This can't be assigned to")
@@ -2688,6 +2753,18 @@ pub func check_can_change = (int n) {
 	}
 }
 
+/** Whether this is `m.get(k)` of a Map, or of something else of the library that has keys. **/
+func is_stored_by_key = (int n, out bool) {
+	if is_trusted() || n_kind.at(n) != N_CALL || n_x.at(n) != C_FUNC || n_c.at(n) != 2 {
+		return false
+	}
+	const named = fi_decl.at(n_d.at(n))
+	return d_name.at(named) == K_get && (d_flags.at(named) & DF_LIBRARY) != 0 && fi_lends.at(n_d.at(n)) != 0
+}
+
+/** Whether a function of the library gives something else if what is asked for isn't there. **/
+func may_give_other = (int name, out bool) => name == K_get || name == name_of("get_or") || name == name_of("at_or")
+
 var fault_at = 0
 /** The thing itself gets another value, not a part of it. **/
 var is_assigned = false
@@ -2715,6 +2792,11 @@ func change_fault = (int n, out string) {
 			}
 			case n_kind.at(i) == N_CALL && (n_x.at(i) == C_FUNC || n_x.at(i) == C_TRAIT) && fi_lends.at(n_d.at(i)) != 0 && n_c.at(i) > 0 && args.at(n_b.at(i)) >= 0 {
 				// (What it lends is a part of what it was given.)
+				const named = fi_decl.at(n_d.at(i))
+				if (d_flags.at(named) & DF_LIBRARY) != 0 && may_give_other(d_name.at(named)) {
+					fault_at = i
+					return "'\{name_text(d_name.at(named))}' may give a value that isn't stored, and then this change is lost: use '\{if d_name.at(named) == name_of("at_or") -> "at_or_panic" else -> "get_or_panic"}'"
+				}
 				i = args.at(n_b.at(i))
 			}
 			case _ {
@@ -3049,6 +3131,17 @@ func fold = (int n, out int) {
 /** A number as it is in the source, or sums of those: not a cast, or a const with a type. **/
 func is_written_number = (int n, out bool) => n_kind.at(n) == N_INT && kind_of(n_tok.at(n)) != T_NAME
 
+/** Whether each of a lambda's parameters has its type. **/
+func says_all = (int first, out bool) {
+	var i = first
+	while i >= 0; i = n_next.at(i) {
+		if n_c.at(i) == 0 {
+			return false
+		}
+	}
+	return true
+}
+
 func check_lambda = (int n, int wanted, out int) {
 	const want = not_null(wanted)
 	const known = ty_kind.at(want) == TK_FUNC
@@ -3105,6 +3198,9 @@ func check_lambda = (int n, int wanted, out int) {
 		check_statement(body)
 		if returns == TY_NONE {
 			returns = TY_VOID
+		}
+		if n_c.at(n) == 0 && returns != TY_VOID && returns != TY_NEVER && !is_trusted() && says_all(n_a.at(n)) {
+			error_node(n, "This gives a value, so it has to say what: 'func (…, out \{type_text(returns)})'")
 		}
 	} else {
 		var value = check(body, returns)

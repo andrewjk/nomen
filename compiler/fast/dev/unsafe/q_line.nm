@@ -1,0 +1,9 @@
+import System
+struct Line { var view string text }
+enum Holder { case line(Line value) case empty }
+func make = (out Holder) {
+	var doc = "hel" + "lo"
+	if doc.length > 2 { return Holder.line(Line(doc.slice(0, 2))) }
+	return Holder.empty
+}
+pub func main = () { match make() { case .line(l) -> Console.write("\{l.text}") case .empty {} } }

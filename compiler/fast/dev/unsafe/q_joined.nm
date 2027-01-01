@@ -1,0 +1,12 @@
+import System
+mv struct Shelf {
+	mv titles = List<string>()
+	func joined = (self, ref out string) { return self.titles.at_or(0, "") + "!" }
+}
+pub func main = () {
+	var s = Shelf()
+	s.titles.push("ab" + "c")
+	const j = s.joined()
+	const k = s.joined()
+	Console.write(j + k)
+}

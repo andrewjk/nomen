@@ -1,7 +1,7 @@
 == slice_in_tuple: a
 pub func main = () { const s = "ab\{1}"
 	if s.length > 1 {
-		const [string, int] t = [s.slice(0, 1), 1]
+		const [string, int] t = [s.slice(0, 1).to_string(), 1]
 		Console.write(t._0)
 	}
 }
@@ -23,7 +23,7 @@ pub func main = () { const s = "abc"
 == slice_moved: a
 func g = (mv [string, int] t) { Console.write(t._0) }
 pub func main = () { const s = "ab".copy()
-	g([s.slice(0, 1), 1])
+	g([s.slice(0, 1).to_string(), 1])
 }
 == mixed_signs: true false false true
 func id = (int n, out int) => n
@@ -934,4 +934,16 @@ pub func main = () {
 	var q = 3
 	cap(ref q, 4)
 	if q >= 0 { Console.write_line("\{s.at(q)}") }
+}
+== q_keys: 7 4 3 2 ab
+pub func main = () {
+	var m = Map<string, int>()
+	const k = "a" + "b"
+	m.get(k) = 3
+	m.get(k) += 4
+	m.get("z") += 4
+	m.get("q") = 1
+	var l = Map<string, List<int>>()
+	var two = List<int>() two.push(1) two.push(2) l.get("x") = mv two
+	Console.write("\{m.get(k)} \{m.get("z")} \{m.length} \{l.get("x").length} \{k}")
 }

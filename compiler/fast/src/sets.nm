@@ -210,10 +210,23 @@ func lower_catch = (int n, int want, bool is_value) {
 	n_x.set(n, 0)
 	if is_unit {
 		check_match(n, 0, false)
+		check_no_values(n_b.at(errors))
 		n_type.set(n, TY_VOID)
 		return
 	}
 	check_match(n, want, is_value)
+}
+
+/** There is nothing that these arms could give a value to. **/
+func check_no_values = (int first) {
+	var i = first
+	while i >= 0; i = n_next.at(i) {
+		const body = n_b.at(i)
+		const kind = n_kind.at(body)
+		if kind != N_BLOCK && kind != N_RETURN && kind != N_ASSIGN && n_type.at(body) > 0 && n_type.at(body) != TY_VOID && n_type.at(body) != TY_NEVER {
+			error_node(body, "This result has no value, so an arm can't have one: use '{ … }'")
+		}
+	}
 }
 
 /** `a!` where the function's errors are of another type. **/

@@ -329,6 +329,10 @@ func put_splice = (int from, int end) {
 			}
 		}
 		case B_PARAM {
+			const before = toks.length - 1
+			if kind_of(before) == T_TYPE || (kind_of(before) == T_NAME && value_of(before) != K_mv) {
+				error_tok(from, "This puts a type and a name here, where only a name fits: use '.name'")
+			}
 			put_token(T_TYPE, f_type.at(r_b), from)
 			put_token(T_NAME, f_name.at(r_b), from)
 		}

@@ -32,7 +32,7 @@ changed back on its own; the ones that need a decision come first.
      (a Channel) moves in too; `.copy()` of the closure then has it together with the first, and the last one ends it.
 5. **The library is proven too, when it changes.** `library.sh` checks every function of the library with stand-in types
    (0.15 s), and a compile then relies on that. What it can't show is listed with a reason in `library/unproven.txt`: 524
-   places in 143 functions, 226 of them in `Regex` and 27 in `BigInt`, where the checks would need to know what a list
+   places in 143 functions, 385 of them in `Regex`, 29 in `SortedMap` and 27 in `BigInt`, where the checks would need to know what a list
    holds. Anything new has to be shown or added to that list. `library/shown.txt` has the constraints that the current
    compiler can't read yet.
 

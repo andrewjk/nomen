@@ -551,6 +551,9 @@ func scan_members = (int from, int end, int decl, int file, bool is_extend) {
 				if i == at && kind_of(i + 1) == T_SET {
 					error_tok(i, "This isn't a field: one starts with 'var', 'const' or 'mv'")
 				}
+				if i == at && value_of(i) != K_func && (kind_of(i + 1) == T_DOT || kind_of(i + 1) == T_LPAREN) {
+					error_tok(i, "Expected a member of the type")
+				}
 				i = scan_slot(i, flags)
 				d_count.set(decl, d_count.at(decl) + 1)
 			}

@@ -1,0 +1,7 @@
+import System
+mv struct R { mv string s = "" }
+pub func main = () {
+	var m = Map<string, R>()
+	m.get("zz").s = "a" + "bc"
+	Console.write("\{m.get("zz").s} \{m.get("y").s}")
+}

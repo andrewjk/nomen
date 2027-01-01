@@ -1,0 +1,11 @@
+import System
+mv struct S {
+	mv string t = ""
+}
+func take = (mv string s) { Console.write(s) }
+func look = (string s) { Console.write(s) }
+func f = (string w: w.length > 2, out string) {
+	view v = w.slice(0, 2)
+	return v
+}
+pub func main = () { Console.write(f("abcd")) }

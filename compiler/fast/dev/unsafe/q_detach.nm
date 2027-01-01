@@ -1,0 +1,7 @@
+import System
+mv struct U { mv string s }
+func leak = (U u) { Time.sleep_ms(5) Console.write_line(u.s) }
+pub func main = () {
+	var U u = U("a" + "b")
+	Thread(leak(u)).detach()
+}

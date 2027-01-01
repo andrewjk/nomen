@@ -576,7 +576,7 @@ pub func is_single = (int type_, out bool) {
 	return switch {
 		case kind == TK_NULLABLE -> is_single(ty_a.at(type_))
 		case kind == TK_FUNC || is_array(type_) -> false
-		case kind == TK_ENUM -> (d_flags.at(ty_a.at(type_)) & DF_CHECKED) == 0 && ty_case.at(type_) == 0
+		case kind == TK_ENUM -> ty_case.at(type_) == 0
 		case kind == TK_NAMED -> false
 		case kind == TK_TUPLE -> single_part(ty_b.at(type_))
 		case _ -> true
@@ -1108,6 +1108,9 @@ func parse_type_name = (out int) {
 	if name == K_func && kind_of(p) == T_LPAREN {
 		return parse_func_type()
 	}
+	if name == K_void && !in_library() {
+		error_tok(at, "There are no values of 'void': leave out the 'out' of a function that gives nothing")
+	}
 	if name >= K_void && name <= K_string {
 		return plain_type(name)
 	}
@@ -1173,7 +1176,12 @@ pub func parse_type = (out int) {
 			const item = parse_type()
 			return if is_nullable(item) -> nullable(span_of(ty_a.at(item))) else -> span_of(item)
 		}
+		array_size = -1
 		const inner = parse_type()
+		if array_size >= 0 && !in_library() {
+			error_tok(array_size, "A view has no length of its own: leave it out")
+		}
+		array_size = -1
 		if is_nullable(inner) {
 			return nullable(shown_as(ty_a.at(inner)))
 		}

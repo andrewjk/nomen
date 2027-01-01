@@ -1,0 +1,10 @@
+import System
+mv error ParseError { case syntax(string message) }
+mv struct Holder { var ParseError err }
+func make = (out Result<int, ParseError>) {
+	var h = Holder(ParseError.syntax("x" + "y"))
+	return .fail(h.err)
+}
+pub func main = () {
+	match make() { case .ok(v) -> Console.write("\{v}") case .fail(e) { match e { case .syntax(m) -> Console.write(m) } } }
+}

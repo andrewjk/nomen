@@ -139,8 +139,10 @@ pub func must_say_copy = (int n, int type_, out bool) {
 	const whole = not_null(type_)
 	const from = innermost(n)
 	return switch {
-		case whole == TY_STRING -> n_kind.at(from) != N_CALL && !is_allowed(n) && !is_allowed(from) && !is_ref_name(from) && !is_generic_here()
-		case is_array(whole) -> n_kind.at(from) != N_CALL && !is_arm(n) && !is_arm(from) && !is_sized(from) && !is_generic_here()
+		case whole == TY_STRING -> n_kind.at(from) != N_CALL && !is_allowed(n) && !is_allowed(from) && !is_ref_name(from) && !(is_generic_here() && n_kind.at(from) == N_NAME)
+		case is_array(whole) -> n_kind.at(from) != N_CALL && !is_arm(n) && !is_arm(from) && !is_sized(from)
+		// (An error that has a name is passed on as it is.)
+		case ty_kind.at(whole) == TK_ENUM && (d_flags.at(ty_a.at(whole)) & DF_CHECKED) != 0 -> n_kind.at(from) == N_FIELD
 		case _ -> is_single(type_) && !is_plain_struct(type_)
 	}
 }

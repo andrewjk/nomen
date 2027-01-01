@@ -1010,7 +1010,7 @@ func parse_declaration = (out int) {
 	var word = value_of(p)
 	p += 1
 	if (at_word(K_mv) || at_word(K_ref)) && word == K_var && kind_of(p + 1) == T_NAME {
-		word = if at_word(K_ref) -> K_ref else -> K_var
+		word = value_of(p)
 		p += 1
 	}
 	if (at_word(K_view) || at_word(K_ref)) && kind_of(p + 1) == T_NAME && kind_of(p + 2) == T_SET {
@@ -1075,6 +1075,9 @@ func parse_declaration = (out int) {
 		}
 	}
 	var value = -1
+	if at_kind(T_LBRACE) && ty_kind.at(type_) == TK_FUNC {
+		error_tok(p, "Expected '= func (…)' before the body")
+	}
 	if at_kind(T_SET) {
 		p += 1
 		if at_kind(T_NAME) && word == K_ref {

@@ -103,6 +103,9 @@ func parts_of = (int n, out int) {
 }
 
 /** `var [a, b] = x` for an array or a struct: a variable for each, from one for what they are in. **/
+/** The declaration that is checked is of one of the parts of something. **/
+pub var takes_apart = false
+
 func unpack_by_parts = (int n, int value) {
 	const tok = n_tok.at(n)
 	const type_ = n_type.at(value)
@@ -127,6 +130,12 @@ func unpack_by_parts = (int n, int value) {
 		var part = 0
 		if is_array(type_) || ty_kind.at(type_) == TK_VIEW {
 			part = method_call(tok, local_node(tok, holder), K_at, arg_node(known_int(tok, at)))
+			if n_b.at(name) > 0 {
+				error_node(name, "The parts of an array have no names: leave out the '\{name_text(n_b.at(name))} ='")
+			}
+			if n_x.at(name) == 1 {
+				error_node(name, "What an array holds can't be moved out of it: leave out the 'mv', or use '.copy()'")
+			}
 		} else {
 			part = node(N_FIELD, n_tok.at(name), local_node(tok, holder), if n_b.at(name) > 0 -> n_b.at(name) else -> n_a.at(name), 0)
 			if n_x.at(name) == 1 || (first >= 0 && is_new(value)) {
@@ -137,7 +146,9 @@ func unpack_by_parts = (int n, int value) {
 		if n_a.at(name) != K_underscore {
 			const made = node(N_DECL, n_tok.at(name), part, n_a.at(name), 0)
 			n_x.set(made, if n_x.at(name) == 1 -> K_mv else -> K_var)
+			takes_apart = true
 			check_statement(made)
+			takes_apart = false
 			if last < 0 {
 				first = made
 			} else {

@@ -115,7 +115,20 @@ pub func check_covers = (int n, int type_, bool is_value) {
 pub func is_plain_struct = (int type_, out bool) => ty_kind.at(type_) == TK_STRUCT && !is_array(type_) && !is_trait(type_) && (d_flags.at(ty_a.at(type_)) & (DF_MV | DF_LIBRARY)) == 0 && lists.at(ty_b.at(type_)) == 0
 
 /** Whether a field of this type has to say `mv`. **/
-func needs_mv = (int type_, out bool) => ty_kind.at(type_) == TK_STRUCT && !is_array(type_) && owns(type_)
+func needs_mv = (int type_, out bool) => not_null(type_) == TY_STRING || (ty_kind.at(type_) == TK_STRUCT && !is_array(type_) && (owns(type_) || is_moved_struct(type_)))
+
+/** Whether it is a struct of the program that is only moved, whatever it has. **/
+func is_moved_struct = (int type_, out bool) => ty_kind.at(type_) == TK_STRUCT && !is_trait(type_) && is_moved_only(type_)
+
+/** Whether copying a value of this type is all there is to giving it away: a number, or a struct or enum without 'mv'. **/
+pub func is_only_copied = (int type_, out bool) => type_ > 0 && type_ != TY_NEVER && type_ != TY_NULL && type_ != TY_EMPTY && type_ != TY_VOID && !owns(type_) && !has_mv_word(type_) && !is_array(not_null(type_)) && ty_kind.at(not_null(type_)) != TK_FUNC
+
+/** Whether a declaration was written by a `#for`: what comes after the end of its file. **/
+func is_made = (int decl, out bool) {
+	var i = file_first.at(d_file.at(decl))
+	while i < d_tok.at(decl) && kind_of(i) != T_EOF; i += 1 {}
+	return i < d_tok.at(decl)
+}
 
 /** Check a type that the program declares. **/
 pub func check_type_decl = (int decl) {
@@ -138,10 +151,18 @@ pub func check_type_decl = (int decl) {
 				error_tok(d_tok.at(decl), "'\{name_text(d_name.at(decl))}' can't be copied, as its field '\{name_text(fd_name.at(from + i))}' owns memory: declare it as a 'mv struct'")
 				break
 			}
-			if (flags & DF_MV) == 0 && needs_mv(field) && !is_plain_struct(field) {
+			if !says_mv && is_moved_struct(field) && !owns(field) {
+				error_tok(d_tok.at(decl), "'\{name_text(d_name.at(decl))}' can't be copied, as its field '\{name_text(fd_name.at(from + i))}' is only moved: declare it as a 'mv struct'")
+				break
+			}
+			if (flags & DF_MV) != 0 && !is_library_ns(file_ns.at(d_file.at(decl))) && is_only_copied(field) {
+				error_tok(d_tok.at(decl), "The field '\{name_text(fd_name.at(from + i))}' of '\{name_text(d_name.at(decl))}' is a \{type_text(field)}, which is copied: leave out the 'mv'")
+			}
+			if (flags & DF_MV) == 0 && d_name.at(decl) != K_struct && needs_mv(field) && !is_plain_struct(field) && !is_made(decl) {
 				error_tok(d_tok.at(decl), "The field '\{name_text(fd_name.at(from + i))}' of '\{name_text(d_name.at(decl))}' owns memory: declare it with 'mv'")
 			}
 		}
+		check_says_copyable(decl, type_, says_mv)
 		if !says_mv && find_in(TYPE_SCOPE + decl, K_destroy) != 0 {
 			error_tok(d_tok.at(decl), "'\{name_text(d_name.at(decl))}' has a #destroy, so it can't be copied: declare it as a 'mv struct'")
 		}
@@ -154,6 +175,18 @@ pub func check_type_decl = (int decl) {
 		check_held_fields(d_tok.at(decl), type_)
 		check_defaults(type_)
 		check_field_defaults(type_)
+	}
+}
+
+/** A `mv struct` with a `copy` of its own says so: what copies an array or a List of them goes by that. **/
+func check_says_copyable = (int decl, int type_, bool says_mv) {
+	const own = find_in(TYPE_SCOPE + decl, K_copy)
+	if !says_mv || own == 0 || has_trait(type_, "Copyable") || d_param_count.at(own) > 0 || is_library_ns(file_ns.at(d_file.at(decl))) {
+		return
+	}
+	const inst = inst_of(own, type_, 0)
+	if fi_count.at(inst) == 1 {
+		error_tok(d_tok.at(own), "'\{name_text(d_name.at(decl))}' has a 'copy()' of its own, so it has to say so: 'mv struct \{name_text(d_name.at(decl))}: Copyable'")
 	}
 }
 
