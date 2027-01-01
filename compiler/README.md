@@ -54,28 +54,28 @@ threads, sockets, TLS or a small stack).
 
 In `dev/`:
 
-| Script                                | What it does                                                                   |
-| ------------------------------------- | ------------------------------------------------------------------------------ |
-| `test.sh`                             | Every test, with those of the tree-sitter grammar and the site (`npm test`)    |
-| `all.sh`, `quick.sh`                  | Build and format the sources; build only the compiler                          |
-| `self.sh`                             | Does it make itself again? `MODE=--c` or `MODE=` for the other ways            |
-| `fuzz.sh`                             | Made-up guarded reads, looking for a wrong proof                               |
-| `halves.py --seconds N --seed N`      | Programs with parts missing, looking for crashes and hangs                     |
-| `guard.py LIST`                       | Programs under guard malloc, looking for freed memory that is used             |
-| `gui.mjs [--c] [--release] [--audit]` | The programs in `gui`, without showing windows in the Dock                     |
-| `bench.sh [filter]`                   | Do the programs in `bench/` print the same however they are compiled?          |
-| `fences.mjs [-v] [file…]`             | Does every example in the documents do what the text says?                     |
-| `codes.py`                            | Does every error have a code of those in `codes.txt`?                          |
-| `catalog.py [OUT.json]`               | Every error with its texts, for the site's errors page                         |
-| `library.py`                          | What of the library can't be shown to be right, against `library/unproven.txt` |
-| `kernels.mjs [edit]`                  | Are the instructions in `BigInt.nm` those of `library/kernels.s`?              |
-| `linux_tests.sh [x64]`                | The tests on Linux, in a Lima machine named `nomen-linux` (start and stop it)  |
-| `linux_self.sh`                       | The compiler makes itself on Linux                                             |
-| `release.sh`, `package.sh`            | The compiler for macOS and Linux, on arm64 and x64; those as an npm package    |
-| `installed.sh FILE [linux]`           | Install that package in an empty folder and use it                             |
-| `web.sh [TO]`, `web_test.mjs`         | The compiler for a page; try that in Node                                      |
-| `dis.sh`, `where.sh`, `where.py`      | A function's instructions; in which function a program crashed                 |
-| `reach.py FUNCTION GLOBAL`            | How a function of the compiler comes to change a global                        |
+| Script                                | What it does                                                                                                                |
+| ------------------------------------- | --------------------------------------------------------------------------------------------------------------------------- |
+| `test.sh`                             | Every test, with those of the tree-sitter grammar and the site (`npm test`)                                                 |
+| `all.sh`, `quick.sh`                  | Build and format the sources; build only the compiler                                                                       |
+| `self.sh`                             | Does it make itself again? `MODE=--c` or `MODE=` for the other ways                                                         |
+| `fuzz.sh`                             | Made-up guarded reads, looking for a wrong proof                                                                            |
+| `halves.py --seconds N --seed N`      | Programs with parts missing, looking for crashes and hangs                                                                  |
+| `guard.py LIST`                       | Programs under guard malloc, looking for freed memory that is used                                                          |
+| `gui.mjs [--c] [--release] [--audit]` | The programs in `gui`, without showing windows in the Dock                                                                  |
+| `bench.sh [filter]`                   | Do the programs in `bench/` print the same however they are compiled?                                                       |
+| `fences.mjs [-v] [file…]`             | Does every example in the documents do what the text says?                                                                  |
+| `codes.py`                            | Does every error have a code of those in `codes.txt`?                                                                       |
+| `catalog.py [OUT.json]`               | Every error with its texts, for the site's errors page                                                                      |
+| `library.py`                          | What of the library can't be shown to be right, against `library/unproven.txt`                                              |
+| `kernels.mjs [edit]`                  | Are the instructions in `BigInt.nm` those of `library/kernels.s`?                                                           |
+| `linux_tests.sh [x64]`                | The tests on Linux, in a Lima machine named `nomen-linux` (start and stop it); `not_on_linux.txt` has those that can't pass |
+| `linux_self.sh`                       | The compiler makes itself on Linux                                                                                          |
+| `release.sh`, `package.sh`            | The compiler for macOS and Linux, on arm64 and x64; those as an npm package                                                 |
+| `installed.sh FILE [linux]`           | Install that package in an empty folder and use it                                                                          |
+| `web.sh [TO]`, `web_test.mjs`         | The compiler for a page; try that in Node                                                                                   |
+| `dis.sh`, `where.sh`, `where.py`      | A function's instructions; in which function a program crashed                                                              |
+| `reach.py FUNCTION GLOBAL`            | How a function of the compiler comes to change a global                                                                     |
 
 ## How it works
 

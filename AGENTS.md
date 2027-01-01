@@ -51,8 +51,6 @@ each commit, and the ones for what you change (`-f`) as you go. There is no lock
 - A failing test is either a bug in the compiler or a rule that changed on purpose. If it is the rule, add it to
   [`compiler/RULE_CHANGES.md`](./compiler/RULE_CHANGES.md), and to `SPEC.md` if it describes it.
 - Don't build the compiler or edit `core/` while a test run uses it.
-- Known to fail now and then on a busy machine: `test_a_coroutine_daemon_is_held_to_the_same_rule`. Run it alone before you look
-  for a cause.
 
 `compiler/dev/` has more checks, which aren't part of `npm test`. Run the one for what you changed:
 

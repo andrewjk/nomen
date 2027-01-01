@@ -10,7 +10,10 @@ Before a release:
 
 - `npm test`, `dev/gui.mjs`, `dev/bench.sh`, `dev/fences.mjs` and `dev/self.sh`, which take about two minutes together
 - `dev/fuzz.sh --minutes 5`, and `dev/halves.py --seconds 120`
-- `dev/linux_tests.sh` and `dev/linux_tests.sh x64`, and `build/release/nomen-macos-x64 test --in test`
+- `dev/linux_tests.sh`. Also with `x64`, if the Lima machine has a C compiler and a C library for that (`NOMEN_CC`): what is made for
+  x64 Linux has only been built, not run
+- `build/release/nomen-macos-x64 test --in test`, next to a copy of `build/target`. Five files don't pass under Rosetta: three of
+  `commands` and `lines` (signals, tools), and `raw_syntax`, which has another `#if` arm through C
 - `dev/installed.sh build/npm/nomen-lang-….tgz`, and the same with `linux`
 - The README's benchmark figures (`bench/benchmark.sh`)
 
