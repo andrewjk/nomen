@@ -300,7 +300,7 @@ pub mv struct Process {
 	 * for `Process(program, args).output()`.
 	 **/
 	pub func run = (string program, Array<string> args, out ProcessOutput ! ProcessError) {
-		return Process(mv program, args).output()
+		return Process(program.copy(), args).output()
 	}
 
 	/**

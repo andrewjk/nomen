@@ -192,7 +192,7 @@ pub struct Directory {
 		if err != 0 {
 			return Result.fail(Directory.error_of(err))
 		}
-		return Result.ok(names)
+		return Result.ok(mv names)
 	}
 
 	/**
@@ -238,7 +238,7 @@ pub struct Directory {
 		if err != 0 {
 			return Result.fail(Directory.error_of(err))
 		}
-		return Result.ok(paths)
+		return Result.ok(mv paths)
 	}
 
 	/**

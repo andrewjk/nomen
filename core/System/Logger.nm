@@ -119,9 +119,9 @@ pub mv struct Logger: Copyable {
 	pub func with = (self, ...[string, string] pairs, out Logger) {
 		var log = self.copy()
 		for i of 0..pairs.length {
-			var [mv name, mv value] = pairs.at(i)
-			log.names.push(mv name)
-			log.values.push(mv value)
+			const pair = pairs.at(i)
+			log.names.push(pair._0.copy())
+			log.values.push(pair._1.copy())
 		}
 		return log
 	}
