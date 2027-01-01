@@ -1,8 +1,8 @@
 # Things that tripped me up writing Nomen
 
-Kept while porting the compiler, as candidates for `NOMEN_AGENTS.md`, SPEC.md
+Kept while the compiler was being written in Nomen, as candidates for `NOMEN_AGENTS.md`, SPEC.md
 or a better diagnostic. Add to it whenever something costs a compile cycle.
-Bugs go in `FOLLOWUP.md`; ideas for the port itself go in `IMPROVEMENTS.md`.
+Bugs go in `FOLLOWUP.md`, ideas for the language in `IMPROVEMENTS.md`.
 
 ## Worth adding to NOMEN_AGENTS.md
 
@@ -80,13 +80,10 @@ Memory:
   long, make the right side first.
 - A parameter can't have the name of a global, in any module of the program.
 - A global can't be given a new value in a file joined before the one that
-  declares it. Call a function in the declaring file (`FOLLOWUP.md`).
+  declares it. Call a function in the declaring file.
 - A field default that names a global string moves it, and every later use of
   the global is then an error. Write the literal, or `.copy()`.
 - A struct with an owned field (`mv name = ""`) has to be `mv struct`.
-- `Regex` recurses for each round of a repeated group: `(?:[^"]|\\.)*` over a
-  few thousand characters overflows the stack. Let a round take many:
-  `[^"\\]*(?:\\.[^"\\]*)*`.
 - A function that returns `ref out T` from a `StableList<T>` hands back a copy,
   so its fields can't be set. From a `List<Box<T>>`, `ref out Box<T>` can.
 - An `mv struct` with a `#destroy` is the way to say "free these when I return",
@@ -103,64 +100,13 @@ Memory:
 - `for i of at + 2..end` is an error: `..` binds tighter than `+`, so this adds a
   range to a number. Give the start a name first.
 
-- A program that recurses deeply (a parser, a tree walk) can overflow the stack
-  when built without `-O2`, though it is fine with it.
-
-- When a program has errors, the compiler checks it a second time with the whole
-  library, so a failing check takes about twice as long as a passing one.
-
-## From writing the port
-
-- **Small samples don't reach size limits.** Reusing part of a larger spare array passed all 52 samples on three
-  backends, and failed on the first array of over 2^20 items. Only the self-build has those: run it after any change to
-  how the runtime stores things.
-- **A function value moves the lists it captures.** A list used both inside a function value and after it
-  can't be a plain `List`, so the translator leaves those in the pool.
-- **An empty list isn't `undefined`.** A function that returned `undefined` for "no parameters" came to return an empty
-  list, which its caller stored as "has parameters". Before giving up `undefined`, look at what the result is stored in.
-- **State kept across a phase that frees its memory.** The aarch64 backend frees every list its assembly passes made,
-  apart from those it is told to keep. When `main` began to hold panics back across those passes, their lines were freed
-  and reused, and one sample of 52 had other code in their place. Anything held across the passes has to be saved in
-  `start_scratch`.
-- **A number that stands for something else.** `Infinity` and `NaN` are large integers in the port, so `isFinite` has to
-  reject a range of values rather than one: when it didn't, two false constraint errors came out of 9 samples.
-- **Two record types in one parameter become one type.** The translator gives them one table, with the fields of both.
-  Pass the few values that are needed instead.
-- **A number kept as an `int` loses its fraction without a word.** The port read `0.5` and `1.0` as "not a number", so
-  `share > 0.5 = 1.0` was rejected and `>= 0.9 = 0.75` could have been accepted. No sample had a decimal limit. Where
-  the original says `number`, look for what can be a fraction before choosing `int`.
-- **Splitting one folder into several changes what each file can see.** A folder is a namespace: names need `pub` and
-  an import to be used in another, and a function of your own with the name of one in `System` becomes ambiguous.
-- **Files are joined in the order they are imported**, not by name, so a program that passes by luck of the order in one
-  folder can fail in several. That turned up three compiler bugs, all fixed.
-- **`undefined` in a sum is `NaN`, and `NaN` is never less than anything.** A large negative stand-in for "no number" is
-  less than everything, so an unproved constraint came out as broken. Stand-ins need their own functions for `<`, `+`
-  and the rest.
-- **The order of an object's fields is part of its behaviour.** Walks take a node's children in the order its class
-  declares them. One table for all the node classes had another order, and a cancellation warning went missing.
-- **A flag for an exception is cleared by whoever looks first.** A `catch { continue }` that goes on with an outer loop
-  has to leave the flag set in the inner one, or the outer loop carries on with half a result.
-- **Compare on programs that are wrong, too.** The samples all compile. The tests' programs with errors found
-  differences that 1,426 good files didn't, and a crash in the TypeScript version.
+## More that cost time
 
 - **`case x -> value` in a `match` that is a statement drops the value**, without a word, also as the last thing in a
   function that gives something back. Write `case x { return value }`, or `return match …`.
 - **Tests that write a program to the temp folder also read the `.nm` files one folder up.** A scratch file left in `$TMPDIR`
   made two of the language server's tests fail. Keep scratch files in a folder of their own.
-- **The port's C target makes a `foreign func` inside a file-scope `#if` call itself forever**, when the program is a
-  folder. The TypeScript compiler doesn't. Declare C functions outside the `#if`, and only call them from inside it.
 
 ## Better fixed in the compiler
 
-- A `{` in a string inside an interpolation (`"\{f("a {")}"`) is "Unterminated
-  string": the braces are counted without skipping strings.
-
-- `switch value {` could say "use `match` to compare a value" and stop there.
-- The redundant-annotation warning on globals used before their declaration.
-- C errors reach the user when a name is a C keyword or macro (`asm`,
-  `signed`, `INT64_MIN`).
-- A function and a global with the same name aren't reported: the C compiler
-  finds them.
-- In a multiline string, a continuation line with nothing after its `"` followed by another continuation line closes the
-  string: the scan skips white space (line breaks too) after the `"`, and takes the next line's `"` for the end. Write
-  the blank line as `\n` at the end of the line before.
+- `switch value {` gives four errors. It could say "use `match` to compare a value" and stop there.

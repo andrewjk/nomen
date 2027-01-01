@@ -1,7 +1,7 @@
 # Nomen Benchmark Suite
 
-Nomen's two native backends (aarch64, and C through `clang -O3`) against Blood,
-Go, Zig and Rust: compile time, run time and peak memory.
+Nomen (Nomen/A makes the arm64 program itself, Nomen/C goes through C and
+`clang -O3`) against Blood, Go, Zig and Rust: compile time, run time and peak memory.
 
 ```bash
 bench/benchmark.sh                        # every benchmark, 5 timed runs each
@@ -12,7 +12,7 @@ bench/benchmark.sh --check                # build and compare outputs, no timing
 bench/benchmark.sh --list                 # the names
 ```
 
-It needs `go` 1.27, `zig` 0.17, `cargo`, `clang`, `hyperfine` and `node`, and
+It needs the compiler (`npm run build`), `go` 1.27, `zig` 0.17, `cargo`, `clang`, `hyperfine` and `node`, and
 [Blood](https://github.com/anomalyco/blood) 0.0.27 at
 `~/.cache/nomen_bench/blood-0.0.27/blood` or `$BLOOD`. To install Blood there on
 an Apple silicon Mac (a 145 MB download, 248 MB unpacked) without changing
@@ -35,8 +35,8 @@ timed gets a `FAIL` cell and a reason on stderr; the rest still run, and the
 exit status is 1.
 
 The other scripts here: `ab.sh` times Nomen alone, for comparing compiler
-changes; `leakcheck.sh` looks for leaks; `verify_matrix.ts`
-(`npm run bench:matrix`) checks that both backends print the same bytes.
+changes, and `leakcheck.sh` looks for leaks. `compiler/dev/bench.sh` checks
+that the programs print the same however they are compiled.
 
 ## The benchmarks
 
@@ -74,10 +74,10 @@ Most are adapted from
 Its **fasta**, **coro-prime-sieve**, **secp256k1** and **http-server** have no
 Nomen version.
 
-> **Note (public APIs):** `compile_nomen.ts` compiles the benchmarks as user
-> code, so they can't call System's `internal` members (such as Buffer's
-> typed `load_float`/`store_int`). They use `Array` or Buffer's public
-> `alloc`/`load`/`set`, which compile to the same inline code on aarch64.
+> **Note (public APIs):** the benchmarks are ordinary programs, so they can't
+> call System's `internal` members (such as Buffer's typed
+> `load_float`/`store_int`). They use `Array` or Buffer's public
+> `alloc`/`load`/`set`.
 
 > **Note (json-serde):** the benchmark runs in two rows over the same
 > `bench/sample.json` — the **untyped/DOM** row (Nomen `Json.parse` into a
@@ -240,13 +240,12 @@ hyperfine 2. With an older hyperfine, which doesn't report it, each program
 runs once more under `/usr/bin/time`.
 
 **Compile time.** One build of each benchmark, from source to linked binary.
-What the benchmarks share is prepared first, untimed: the Nomen compiler is
-bundled into one file run with `node` (the other compilers are prebuilt too),
-Rust's dependencies are compiled, and Go's standard library is cached. Zig
+What the benchmarks share is prepared first, untimed: every compiler is
+already built, Rust's dependencies are compiled, and Go's standard library is cached. Zig
 uses a build cache private to the run, and Blood a new store with its object
 cache off.
 
-**Compare** is the slower Nomen backend's figure divided by each other
+**Compare** is the slower Nomen figure divided by each other
 language's, slowest language first: above 1.0 Nomen is behind it, below 1.0
 ahead of it.
 
@@ -298,6 +297,8 @@ program takes about 316 ms; with 0.4.8 or 0.5.1, which divide differently, it
 takes about 1100 ms. The table uses the latest, 0.5.1.
 
 ## Results
+
+These are for 0.19, and have to be measured again for 0.20, whose compiler is another one.
 
 Apple M2 (16 GB), macOS 27.2, 2026-12-31, 5 runs after 2 warmups. Toolchains:
 Blood 0.0.27, go 1.27.5, rustc 1.101.0, zig 0.17.1, Apple clang 21.0.0,

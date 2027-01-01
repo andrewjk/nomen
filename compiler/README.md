@@ -65,7 +65,7 @@ In `dev/`:
 | `gui.mjs [--c] [--release] [--audit]` | The programs in `gui`, without showing windows in the Dock                     |
 | `bench.sh [filter]`                   | Do the programs in `bench/` print the same however they are compiled?          |
 | `fences.mjs [-v] [file…]`             | Does every example in the documents do what the text says?                     |
-| `codes.py [-v]`                       | Does every error have a code of those in `codes.txt`?                          |
+| `codes.py`                            | Does every error have a code of those in `codes.txt`?                          |
 | `catalog.py [OUT.json]`               | Every error with its texts, for the site's errors page                         |
 | `library.py`                          | What of the library can't be shown to be right, against `library/unproven.txt` |
 | `kernels.mjs [edit]`                  | Are the instructions in `BigInt.nm` those of `library/kernels.s`?              |

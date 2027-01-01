@@ -19,7 +19,7 @@ It also accepts (and ignores) `--stdio`, which some editors add.
 | Find references              | `textDocument/references`                             |
 | Member completion after `.`  | `textDocument/completion`                             |
 | Formatting                   | `textDocument/formatting`                             |
-| Quick fixes (field effects)  | `textDocument/codeAction`                             |
+| Quick fixes                  | `textDocument/codeAction`                             |
 | Run / Audit lenses on `main` | `textDocument/codeLens` (opt-in, see below)           |
 | Force format                 | `workspace/executeCommand` `nomen.server.forceFormat` |
 

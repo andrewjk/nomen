@@ -59,7 +59,7 @@ async function start_client(): Promise<void> {
 	const dummy_uri = vscode.window.activeTextEditor?.document.uri ?? vscode.Uri.file("/");
 	const executable = resolve_executable(dummy_uri);
 
-	// `executable` may itself carry arguments (`node '/path/index.mjs'`), so
+	// `executable` may itself carry arguments (`node '/path/nomen.mjs'`), so
 	// launch through the shell.
 	const server: ServerOptions = {
 		command: `${executable} lsp`,
@@ -189,9 +189,9 @@ function resolve_executable(uri: vscode.Uri): string {
 	}
 
 	if (workspace_folder) {
-		const candidate = path.join(workspace_folder, "bin", "dist", "index.mjs");
+		const candidate = path.join(workspace_folder, "compiler", "build", "nomen");
 		if (fs.existsSync(candidate)) {
-			return `node ${shell_quote(candidate)}`;
+			return shell_quote(candidate);
 		}
 	}
 

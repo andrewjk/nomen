@@ -107,7 +107,7 @@
 				"nomen.executable": {
 					"type": "string",
 					"default": "nomen",
-					"markdownDescription": "The command used to invoke the Nomen CLI. Supports `${workspaceFolder}`. Defaults to auto-detecting `bin/dist/index.mjs` in the workspace, falling back to `nomen` on your PATH."
+					"markdownDescription": "The command used to invoke the Nomen CLI. Supports `${workspaceFolder}`. Defaults to auto-detecting `compiler/build/nomen` in the workspace, falling back to `nomen` on your PATH."
 				},
 				"nomen.arch": {
 					"type": "string",
