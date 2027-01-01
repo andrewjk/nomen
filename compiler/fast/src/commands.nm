@@ -119,8 +119,9 @@ func read_arguments = (Init init) {
 				cmd_jobs = int.parse(value)
 			}
 			case "--arch", "-a" {
-				if value != "aarch64" {
-					stop_with("This compiler doesn't make programs for '\{value}' yet, only for aarch64")
+				for_c = value == "c"
+				if value != "aarch64" && !for_c {
+					stop_with("This compiler doesn't make programs for '\{value}' yet, only for aarch64 and c")
 				}
 			}
 			case "--platform", "-p" {

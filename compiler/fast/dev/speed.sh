@@ -1,5 +1,5 @@
 #!/bin/bash
-# speed.sh [filter]: run time of the benches, made by nomenf and by the current compiler through clang -O2 (best of 3)
+# speed.sh [filter]: run time of the benches, made by nomenf (MODE="--release --c": through C) and by the current compiler through clang -O2 (best of 3)
 cd "$(dirname "$0")/../build"; ulimit -s 65520; B=../../../bench
 args() { case $1 in
  pidigits) echo 4000;; edigits) echo 100000;; fannkuch-redux) echo 10;; binarytrees) echo 16;; merkletrees) echo 15;; nsieve) echo 11;; lru) echo 1000 2000000;;

@@ -290,6 +290,11 @@ pub func add_int = (int to, int from, int value) {
 		return
 	}
 	const size = if value < 0 -> 0 - value else -> value
+	if for_c && size >= 4096 {
+		two(C_ADD, to, from)
+		i_more.set(i_more.length - 1, value)
+		return
+	}
 	const op = if value < 0 -> 0xD1000000 else -> 0x91000000
 	if size < 4096 {
 		two(op | (size << 10), to, from)

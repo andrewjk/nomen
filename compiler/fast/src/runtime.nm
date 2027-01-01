@@ -78,6 +78,14 @@ func bind_runtime = (int inst, string name, out bool) {
 	return true
 }
 
+/** Whether it has a function, for a program that is made through C. **/
+func has_runtime = (string name, out bool) {
+	if !rt_was_read {
+		read_runtime(if for_audit -> "audit.bin" else -> "native.bin")
+	}
+	return runtime_place(name) >= 0
+}
+
 /** Where a function is in the runtime's code, or -1. **/
 func runtime_place = (string name, out int) {
 	if rt_file.length < RT_HEAD {
@@ -103,7 +111,7 @@ func runtime_place = (string name, out int) {
 	return -1
 }
 
-pub func uses_runtime = (out bool) => rt_calls.length > 0
+pub func uses_runtime = (out bool) => rt_calls.length > 0 || cw_uses_runtime
 
 /** Add the runtime's code to the program's, if it is used. **/
 func add_runtime = () {

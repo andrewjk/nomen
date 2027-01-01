@@ -129,6 +129,14 @@ func method_for = (int type_, int decl, out int) {
 
 /** A word that says where something is, from the start of the table. **/
 func put_entry = (int start, int inst) {
+	if for_c {
+		if inst != 0 {
+			use_what.push(inst)
+			use_calls.push(lambda_uses)
+		}
+		put_c_entry(inst)
+		return
+	}
 	if inst == 0 {
 		emit_data(0)
 		return
@@ -141,6 +149,24 @@ func put_entry = (int start, int inst) {
 	emit_data((code.length - start) * 4)
 }
 
+/** A number of a table. **/
+func put_count = (int value) {
+	if for_c {
+		put_c_number(value)
+	} else {
+		emit_data(value)
+	}
+}
+
+/** Load entry `slot` of a table. **/
+func load_entry = (int reg, int table, int slot) {
+	if for_c {
+		load_word(reg, table, slot * 8)
+	} else {
+		two(0xB9800000 | (slot << 10), reg, table)
+	}
+}
+
 /** The address of a trait's field, with where the trait's value is on top. **/
 pub func point_at_field = (int type_, int field) {
 	list_methods(ty_a.at(type_))
@@ -150,11 +176,7 @@ pub func point_at_field = (int type_, int field) {
 	const at = take_temp()
 	load_word(X16, from, off + 8)
 	load_word(at, from, off)
-	two(
-		0xB9800000 | ((TABLE_METHODS + tm_count.at(ty_a.at(type_)) + f_offset.at(field)) << 10),
-		X17,
-		X16,
-	)
+	load_entry(X17, X16, TABLE_METHODS + tm_count.at(ty_a.at(type_)) + f_offset.at(field))
 	const place = take_temp()
 	three(ADD, place, at, X17)
 	pop_value()
@@ -167,9 +189,12 @@ pub func write_table = (int inst) {
 	list_methods(trait_)
 	const start = code.length
 	fi_code.set(inst, start)
+	if for_c {
+		start_c_table(inst)
+	}
 	put_entry(start, if owns(type_) -> glue_of(G_DROP, type_) else -> 0)
 	put_entry(start, if owns(type_) && can_copy(type_) -> glue_of(G_COPY, type_) else -> 0)
-	emit_data(size_of(type_))
+	put_count(size_of(type_))
 	const first = tm_first.at(trait_) - 1
 	var i = 0
 	while i < tm_count.at(trait_); i += 1 {
@@ -179,7 +204,7 @@ pub func write_table = (int inst) {
 			check_stricter(made, inst_of(trait_methods.at(first + i), type_, 0), trait_)
 		}
 		if made == 0 {
-			emit_data(0)
+			put_count(0)
 			continue
 		}
 		need(made)
@@ -197,7 +222,10 @@ pub func write_table = (int inst) {
 	i = 0
 	while i < ty_count.at(want); i += 1 {
 		const field = find_field(type_, f_name.at(ty_first.at(want) + i))
-		emit_data(if field == 0 -> 0 else -> f_offset.at(field))
+		put_count(if field == 0 -> 0 else -> f_offset.at(field))
+	}
+	if for_c {
+		end_c_table()
 	}
 }
 
@@ -213,6 +241,7 @@ pub func write_thunk = (int inst) {
 	address_of(X16, REF_CODE, G_THUNK - fi_list.at(inst))
 	put_ins(0xD61F0000, 0, -1, X16, -1)
 	meet(fn_exit)
+	written_inst = inst
 	fi_code.set(inst, finish_code(fn_exit, 0, false))
 }
 
@@ -221,11 +250,15 @@ func call_entry = (int slot, int none) {
 	if slot == TABLE_DROP || slot == TABLE_COPY {
 		note_dispatch(if slot == TABLE_DROP -> K_destroy else -> K_copy)
 	}
-	two(0xB9800000 | (slot << 10), X17, X16)
+	load_entry(X17, X16, slot)
 	if none >= 0 {
 		jump_if_zero(X17, none)
 	}
-	three(ADD, X16, X16, X17)
+	if for_c {
+		move_reg(X16, X17)
+	} else {
+		three(ADD, X16, X16, X17)
+	}
 	put_ins(0xD63F0000, IS_CALL, -1, X16, -1)
 	fn_calls = true
 }
@@ -248,7 +281,7 @@ pub func copy_trait = (int a, int b) {
 	jump_if_zero(X16, fn_exit)
 	const table = take_home()
 	move_reg(table, X16)
-	two(0xB9800000 | (TABLE_SIZE << 10), 0, X16)
+	load_entry(0, X16, TABLE_SIZE)
 	write_call(rt_malloc)
 	store_word(0, a, 0)
 	load_word(1, b, 0)
@@ -259,7 +292,7 @@ pub func copy_trait = (int a, int b) {
 	meet(plain)
 	load_word(0, a, 0)
 	load_word(1, b, 0)
-	two(0xB9800000 | (TABLE_SIZE << 10), 2, table)
+	load_entry(2, table, TABLE_SIZE)
 	write_call(rt_memcpy)
 }
 

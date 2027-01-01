@@ -8,6 +8,7 @@ typedef unsigned long long u64;
 
 // ---- Values for each thread (what clang calls for `__thread` with -femulated-tls)
 
+#ifndef FAST_C
 struct fast_tls { size_t size, align; void *at; void *start; };
 static pthread_key_t fast_tls_key;
 static pthread_once_t fast_tls_once = PTHREAD_ONCE_INIT;
@@ -33,6 +34,7 @@ void *__emutls_get_address(struct fast_tls *c) {
 	}
 	return at;
 }
+#endif
 
 // ---- Tasks
 
@@ -49,6 +51,15 @@ struct fast_call {
 	u64 words[8];         // (at least)
 };
 
+#ifdef FAST_C
+// (For a program made through C: everything as the arguments of a function of C, in the order of `Any` in src/cwrite.nm.)
+struct fast_two { u64 a, b; };
+static u64 fast_enter(struct fast_call *c) {
+	u64 *w = c->words;
+	return ((struct fast_two (*)(u64, u64, u64, u64, u64, u64, u64, u64, u64, u64, u64))c->code)(
+		w[0], w[1], w[2], w[3], w[4], w[5], w[6], w[7], (u64)c->slot, (u64)(w + 8), (u64)c->env).a;
+}
+#else
 __attribute__((naked, noinline)) static u64 fast_enter(struct fast_call *c) {
 	__asm__ volatile(
 		"stp x29, x30, [sp, #-32]!\n\t"
@@ -66,6 +77,7 @@ __attribute__((naked, noinline)) static u64 fast_enter(struct fast_call *c) {
 		"ldp x29, x30, [sp], #32\n\t"
 		"ret\n\t");
 }
+#endif
 
 static void fast_run(struct nomen_closure *closure) {
 	struct fast_call *c = closure->env;

@@ -101,7 +101,9 @@ const kernels = {};
 	const file = path.join(to, "System/Text/Json.nm");
 	let text = fs.readFileSync(file, "utf8");
 	for (const what of ["decode", "encode"]) {
-		const own = new RegExp(`^func json_${what}_items(_into)?<C> = [\\s\\S]*?\n\\}\n`, "m").exec(text);
+		const own = new RegExp(`^func json_${what}_items(_into)?<C> = [\\s\\S]*?\n\\}\n`, "m").exec(
+			text,
+		);
 		text = text.replace(own[0], "");
 		for (const [name, type] of [
 			["list", "List"],

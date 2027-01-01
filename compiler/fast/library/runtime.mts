@@ -1,5 +1,5 @@
 // runtime.mts: compile the task runtime and library/runtime.c into one file that the fast compiler links programs
-// with. Usage: tsx runtime.mts <to> [--native] [--audit]. With --native it has the library's functions that are written in
+// with. Usage: tsx runtime.mts <to> [--native] [--audit] [--c]. With --native it has the library's functions that are written in
 // C too, and with --audit it counts what is allocated, for it and for the program (src/audit_runtime.c).
 //
 // The file: "NRT1", then 32-bit numbers: the sizes of code, data, zeros, imports (count), exports (count),
@@ -15,6 +15,8 @@ import natives from "./native.mjs";
 const to = process.argv[2];
 const with_native = process.argv.includes("--native");
 const with_audit = process.argv.includes("--audit");
+// For programs made through C (src/cwrite.nm): only an object for them to be linked with.
+const for_c = process.argv.includes("--c");
 const here = path.dirname(new URL(import.meta.url).pathname);
 const base = (POOL_HEADER + FIBER_HEADER + WEAK_HEADER)
 	.replace(/^static (?!inline)/gm, "")
@@ -32,6 +34,7 @@ ${fs.readFileSync(path.join(here, "../../../src/audit_runtime.c"), "utf8").repla
 `
 	: "";
 const source = `#define _DARWIN_C_SOURCE 1
+${for_c ? "#define FAST_C 1" : ""}
 #include <errno.h>
 #include <stdatomic.h>
 #include <stdlib.h>
@@ -43,6 +46,10 @@ ${base}
 ${fs.readFileSync(path.join(here, "runtime.c"), "utf8")}
 ${with_native ? natives(path.join(here, "../../../core")).c : ""}`;
 fs.writeFileSync(`${to}.c`, source);
+if (for_c) {
+	execFileSync("clang", ["-O2", "-c", "-w", `${to}.c`, "-o", to], { stdio: "inherit" });
+	process.exit(0);
+}
 execFileSync(
 	"clang",
 	"-O2 -arch arm64 -c -w -femulated-tls -fno-stack-protector -fno-common -fno-unwind-tables -fno-asynchronous-unwind-tables -mmacosx-version-min=13.0"

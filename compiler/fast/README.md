@@ -1,7 +1,8 @@
 # The fast compiler
 
 A second compiler for Nomen, written in Nomen. It goes from source to a signed macOS arm64 program by itself:
-no C, no assembler, no linker. What it does differently is in [RULE_CHANGES.md](./RULE_CHANGES.md).
+no C, no assembler, no linker. With `--arch c` it goes through C and `clang` instead. What it does differently is in
+[RULE_CHANGES.md](./RULE_CHANGES.md).
 
 Every constraint is proven while compiling, as in the current compiler. One that can't be proven is an error; nothing
 is left to a check at run time.
@@ -29,23 +30,34 @@ Built by itself (`--release`) instead of through `clang -O2`, the fast compiler 
 ### Speed of the programs it makes
 
 Time against the current compiler's C through `clang -O2` (best of 3; more than 1 is slower). The mean is 1.09 with
-`--release`, and 1.59 by default (`mandelbrot` 6.7, `particles` 7.2, `loops` 3.9, `nbody` 2.7, the others up to 1.9).
+`--release`, 1.17 with `--release --arch c`, and 1.59 by default (`mandelbrot` 6.7, `particles` 7.2, `loops` 3.9, `nbody` 2.7, the others up to 1.9).
 
-| Program       | `--release` | `--no-debug` | Program          | `--release` | `--no-debug` |
-| ------------- | ----------- | ------------ | ---------------- | ----------- | ------------ |
-| pidigits      | 0.85        | 0.82         | lru              | 1.10        | 1.31         |
-| edigits       | 0.89        | 0.90         | binarytrees      | 1.14        | 1.15         |
-| orders        | 0.91        | 0.96         | merkletrees      | 1.14        | 1.18         |
-| wordcount     | 0.96        | 1.00         | json-serde       | 1.17        | 1.33         |
-| knucleotide   | 0.97        | 1.09         | components       | 1.18        | 1.21         |
-| spectral-norm | 1.00        | 1.01         | mandelbrot       | 1.23        | 1.26         |
-| fannkuch      | 1.01        | 1.01         | fibonacci        | 1.26        | 1.27         |
-| loops         | 1.01        | 1.02         | json-serde-typed | 1.28        | 1.45         |
-| regex-redux   | 1.03        | 1.03         | carts            | 1.34        | 1.46         |
-| nsieve        | 1.08        | 1.06         | nbody            | 1.38        | 1.52         |
-| particles     | 1.08        | 1.19         |                  |             |              |
+| Program          | `--release` | `--no-debug` | `--release --arch c` |
+| ---------------- | ----------- | ------------ | -------------------- |
+| pidigits         | 0.85        | 0.82         | 1.58                 |
+| edigits          | 0.89        | 0.90         | 1.36                 |
+| orders           | 0.91        | 0.96         | 0.80                 |
+| wordcount        | 0.96        | 1.00         | 0.97                 |
+| knucleotide      | 0.97        | 1.09         | 1.54                 |
+| spectral-norm    | 1.00        | 1.01         | 0.99                 |
+| fannkuch         | 1.01        | 1.01         | 1.04                 |
+| loops            | 1.01        | 1.02         | 1.03                 |
+| regex-redux      | 1.03        | 1.03         | 0.98                 |
+| nsieve           | 1.08        | 1.06         | 1.17                 |
+| particles        | 1.08        | 1.19         | 2.05                 |
+| lru              | 1.10        | 1.31         | 1.26                 |
+| binarytrees      | 1.14        | 1.15         | 1.00                 |
+| merkletrees      | 1.14        | 1.18         | 1.20                 |
+| json-serde       | 1.17        | 1.33         | 0.99                 |
+| components       | 1.18        | 1.21         | 1.28                 |
+| mandelbrot       | 1.23        | 1.26         | 1.06                 |
+| fibonacci        | 1.26        | 1.27         | 1.26                 |
+| json-serde-typed | 1.28        | 1.45         | 1.00                 |
+| carts            | 1.34        | 1.46         | 1.07                 |
+| nbody            | 1.38        | 1.52         | 1.53                 |
 
-`nbody` is behind because `clang` puts unrelated sums in one vector instruction, and this doesn't.
+`nbody` is behind because `clang` puts unrelated sums in one vector instruction, and this doesn't. Through C, `particles` is: numbers that
+are written could be a list's length as far as `clang` can tell, so it reads that again each time.
 
 ### What it was checked against
 
@@ -90,6 +102,8 @@ Time against the current compiler's C through `clang -O2` (best of 3; more than 
   the same for 1,040 and another for 361.
 - The 4,394 test programs that run, made with `--audit` (`MODE=--audit dev/suite.sh`): none leaks, and none frees
   something twice.
+- Through C (`MODE=--c dev/suite.sh`): the same results for all but 5 of the 7,073 test programs. In 4 of them tasks race, and one
+  waits for a loop that never ends, which `clang` ends. The compiler built that way writes the same programs, byte for byte.
 - `dev/fuzz.sh`: a minute at a time, about 37,000 functions with guarded reads each: no wrong proof.
 
 ## How it works
@@ -98,6 +112,10 @@ Time against the current compiler's C through `clang -O2` (best of 3; more than 
 2. Start at `main`. For each function: parse, check, prove and generate it, then empty the buffers. A call puts the
    function it needs in a queue. A generic function is parsed again for each set of types.
 3. Place the functions, patch the calls, write the file.
+
+For `--arch c` (`src/cwrite.nm`) the second step stops before registers are given out. The same instructions are written as
+C, one statement each, so what is checked, copied and freed is the same for both targets. The passes that make a
+function faster are left out, and `clang` does that. The library's runtime is an object that `library.sh` makes.
 
 The language server starts a process for each version of a file that is asked about. It checks the program, keeps what every
 name is, and answers until the file changes. `check --fix` checks in processes of their own too.
@@ -114,7 +132,7 @@ It needs the port first (`compiler/tools/dev/build.sh`).
 - `dev/library.py`: what of the library can't be shown to be right, against `library/unproven.txt` (`library.sh` runs it);
   `dev/shown.py edit`, change `build/shown`, then `dev/shown.py save`: give the library constraints of its own
 - `build/nomenf target x.nm -o x`: compile a program. `--release` takes about 4 times as long and makes faster
-  programs, without debug information. `--no-debug` only leaves that out. `--times` shows where the time goes, and `--names` keeps names for crash reports.
+  programs, without debug information. `--c` goes through C (and with `--names` leaves it there, in `x.c`). `--no-debug` only leaves that out. `--times` shows where the time goes, and `--names` keeps names for crash reports.
 
 In `dev/`:
 
@@ -122,6 +140,7 @@ In `dev/`:
 - `port.sh`: compile the port. `pcmp.sh LIST [aarch64]`: does that port write the same code?
 - `suite.sh [filter]`: the test programs. `truth.sh` first writes what the current compiler makes of them.
   `compiler/tools/dev/test_programs.mjs` makes the programs. `worse.sh` lists what broke since `suite.keep`.
+  `MODE=--c` goes through C, with the results in `build/c.txt`, and `PART=0/8` takes every eighth program.
   `MODE=--audit` makes it list what leaks in `build/audit.txt`, and `leaks.py` says where that was allocated.
 - `all.sh`: make the library and the compiler, and format its sources. `codes.py [-v]`: the error codes
 - `bench.sh try`, `speed.sh`: output and speed of the programs in `bench/`

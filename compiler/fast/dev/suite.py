@@ -1,13 +1,14 @@
 #!/usr/bin/env python3
 # suite.py [filter]: the test programs with nomenf, against truth/. Results in suite.txt: ok, output, crash, refused (it should run), accepted (it shouldn't)
-# J=6 is how many at once; MODE=--release how to compile. MODE=--audit also finds the programs that leak, or free twice: in audit.txt
+# J=6 is how many at once; MODE=--release how to compile. MODE=--c compiles through C, into c.txt. PART=0/8 is only every eighth program, from the first. MODE=--audit also finds the programs that leak, or free twice: in audit.txt
 import os, re, shutil, subprocess, sys
 from concurrent.futures import ThreadPoolExecutor
 os.chdir(os.path.join(os.path.dirname(os.path.abspath(__file__)), '../build'))
 here = os.getcwd()
 mode = os.environ.get('MODE', '').split()
 audits = '--audit' in mode
-folder = 'sx-audit' if audits else 'sx'
+through_c = '--c' in mode
+folder = 'sx-audit' if audits else 'sx-c' if through_c else 'sx'
 os.makedirs(folder, exist_ok=True)
 
 def run(command, limit, **more):
@@ -28,6 +29,8 @@ def one(path):
             os.remove(f'{x}.{end}')
     with open(x + '.log', 'wb') as log:
         c = run(['./nomenf', 'target', f'tests/{n}/src/main.nm', *mode, '-o', x + '.bin', '--names'], 20, stdout=log, stderr=log)
+    if os.path.exists(x + '.bin.c'):
+        os.remove(x + '.bin.c')
     if want.split(b'\n')[0] == b'ERRORS':
         if os.path.exists(x + '.bin'):
             os.remove(x + '.bin')
@@ -62,9 +65,12 @@ def one(path):
 
 only = sys.argv[1] if len(sys.argv) > 1 else ''
 paths = [l.strip() for l in open('tests/run.txt') if re.search(only, l)]
+if part := os.environ.get('PART'):
+    k, of = map(int, part.split('/'))
+    paths = paths[k::of]
 with ThreadPoolExecutor(int(os.environ.get('J', 6))) as pool:
     got = [r for r in pool.map(one, paths) if r]
-open('audit.txt' if audits else 'suite.txt', 'w').write('\n'.join(got) + '\n')
+open('audit.txt' if audits else 'c.txt' if through_c else 'suite.txt', 'w').write('\n'.join(got) + '\n')
 counts = {}
 for r in got:
     counts[r.split()[0]] = counts.get(r.split()[0], 0) + 1

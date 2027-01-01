@@ -1500,7 +1500,7 @@ func pass_foreign = (int inst, int base, int count, int dest, int off) {
 	const name = d_name.at(fi_decl.at(inst))
 	const fixed = fixed_args(name)
 	var loose = 0
-	if fixed >= 0 && count > fixed {
+	if fixed >= 0 && count > fixed && !for_c {
 		loose = round_up((count - fixed) * 8, 16)
 	}
 	var whole = 0
@@ -1508,6 +1508,15 @@ func pass_foreign = (int inst, int base, int count, int dest, int off) {
 	var i = 0
 	while i < count; i += 1 {
 		const type_ = p_type.at(params + i)
+		if for_c {
+			// (In order, and it is for C to put them in place.)
+			move_to(base + i, whole)
+			if !is_scalar(type_) {
+				load_word(whole, whole, 0)
+			}
+			whole += 1
+			continue
+		}
 		if fixed >= 0 && i >= fixed {
 			move_to(base + i, X17)
 			store_word(X17, SP, 0 - loose + (i - fixed) * 8)
@@ -1552,7 +1561,9 @@ func pass_foreign = (int inst, int base, int count, int dest, int off) {
 		return
 	}
 	if is_float(result) {
-		move_reg(0, F0)
+		if !for_c {
+			move_reg(0, F0)
+		}
 		return
 	}
 	if result == TY_INT && !is_wide_foreign(name) {
@@ -1806,7 +1817,7 @@ func operate = (int op, int type_) {
 		push_temp(reg)
 		return
 	}
-	if is_fixed_ && value > 0 && (op == T_SLASH || op == T_PERCENT) && (signed || (value & (value - 1)) == 0) {
+	if is_fixed_ && !for_c && value > 0 && (op == T_SLASH || op == T_PERCENT) && (signed || (value & (value - 1)) == 0) {
 		pop_value()
 		pop_value()
 		const reg = divide_by(left, value, signed, op == T_PERCENT)
@@ -1826,6 +1837,16 @@ func operate = (int op, int type_) {
 	pop_value()
 	pop_value()
 	const reg = take_temp()
+	if for_c && (op == T_SLASH || op == T_PERCENT) {
+		three(C_DIVIDE, reg, at_a, other)
+		i_more.set(
+			i_more.length - 1,
+			(if signed -> 1 else -> 0) | (if op == T_PERCENT -> 2 else -> 0) | (if size_of(type_) < 8 -> 4 else -> 0),
+		)
+		fit_reg(reg, reg, type_)
+		push_temp(reg)
+		return
+	}
 	match op {
 		case T_PLUS -> three(ADD, reg, at_a, other)
 		case T_MINUS -> three(SUB, reg, at_a, other)
@@ -2345,6 +2366,11 @@ func gen_asm = (int n) {
 	const first = n_b.at(n)
 	if n_d.at(n) == K_asm_words {
 		// A whole function: what it takes is where the caller put it, and it leaves its result in x0.
+		if for_c {
+			put_ins(C_KERNEL, IS_RAW, -1, -1, -1)
+			var _ = push_value(S_REG, 0, 0)
+			return
+		}
 		var i = 0
 		while i < n_c.at(n); i += 1 {
 			gen(args.at(first + i))
@@ -2381,6 +2407,12 @@ func gen_asm = (int n) {
 		const from = reg_of(top() - 1)
 		pop_value()
 		pop_value()
+		if for_c {
+			const found = take_temp()
+			put_ins(C_MATCH, D_DEF, found, from, if is_zero -> ZR else -> value)
+			push_temp(found)
+			return
+		}
 		// dup v0.4s, value; ldp q1, q2, [from]
 		if !is_zero {
 			two(0x4E040C00, F0, value)
@@ -2422,6 +2454,11 @@ func gen_asm = (int n) {
 	match name {
 		case K_asm_clz -> two(0xDAC01000, reg, had)
 		case K_asm_ctz {
+			if for_c {
+				two(C_CTZ, reg, had)
+				push_temp(reg)
+				return
+			}
 			const turned = take_temp()
 			two(0xDAC00000, turned, had)
 			two(0xDAC01000, reg, turned)
@@ -2648,8 +2685,10 @@ func put_spawn = (int n, int dest, int off) {
 				load_word(X17, table, 0)
 				store_word(X17, reg_of(to), word)
 				load_word(table, table, 8)
-				two(0xB9800000 | ((TABLE_METHODS + n_a.at(inner)) << 10), code_at, table)
-				three(ADD, code_at, table, code_at)
+				load_entry(code_at, table, TABLE_METHODS + n_a.at(inner))
+				if !for_c {
+					three(ADD, code_at, table, code_at)
+				}
 				store_word(code_at, reg_of(to), 0)
 			}
 			continue
@@ -4711,11 +4750,21 @@ func write_env = (int n, int inst) {
 			write_env_part(list, copies, true)
 		}
 	}
+	if for_c && is_rehearsal {
+		// (The functions in it weren't kept.)
+		return
+	}
 	const start = code.length
 	fi_code.set(inst, start)
+	if for_c {
+		start_c_table(inst)
+	}
 	put_entry(start, drops)
 	put_entry(start, copies)
-	emit_data(size)
+	put_count(size)
+	if for_c {
+		end_c_table()
+	}
 }
 
 func write_env_part = (int list, int inst, bool is_copy) {
@@ -4748,7 +4797,7 @@ func drop_env = (int a) {
 	load_word(0, a, 8)
 	jump_if_zero(0, fn_exit)
 	load_word(X16, 0, 0)
-	two(0xB9800000 | (TABLE_SIZE << 10), X17, X16)
+	load_entry(X17, X16, TABLE_SIZE)
 	const alone = new_label()
 	compare_int(X17, 0)
 	jump_if(GE, alone)
@@ -4772,7 +4821,7 @@ func copy_env = (int a, int b) {
 	jump_if_zero(X16, fn_exit)
 	load_word(X16, X16, 0)
 	const size = take_home()
-	two(0xB9800000 | (TABLE_SIZE << 10), size, X16)
+	load_entry(size, X16, TABLE_SIZE)
 	const alone = new_label()
 	compare_int(size, 0)
 	jump_if(GE, alone)

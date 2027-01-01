@@ -53,11 +53,11 @@ pub func main = () { var a = A(0)
 	f(ref a)
 	Console.write("\{a.n} \{g(a)}")
 }
-== switch_arrows: arm
+== switch_arrows: native
 pub func main = () {
 	#switch {
-		case META.arch == "c" -> Console.write("c")
-		case META.arch == "aarch64" -> Console.write("arm")
+		case META.arch == "c" -> Console.write("native")
+		case META.arch == "aarch64" -> Console.write("native")
 		case _ -> Console.write("other")
 	}
 }

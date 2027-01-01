@@ -580,7 +580,10 @@ func compile = (string path) {
 	const start = push_inst(0, 0, G_START)
 	write_start(start, main_, init, in_order, g_inst)
 	const checked = now()
-	if error_count == 0 {
+	if error_count == 0 && for_c {
+		compile_c(path, start)
+	}
+	if error_count == 0 && !for_c {
 		write_program(path, fi_code.at(start))
 	}
 	link_time = now() - checked
@@ -603,6 +606,11 @@ func counted_name = (string name, out string) {
 
 func bind_foreign = (int inst) {
 	const name = counted_name(name_text(d_name.at(fi_decl.at(inst))))
+	if for_c {
+		write_c_foreign(inst, name)
+		fi_code.set(inst, 0)
+		return
+	}
 	if name.starts_with("nomen_") || name.starts_with("__nomen_") || name.starts_with("fast_") {
 		if !bind_runtime(inst, name) {
 			error_plain("internal_backend_error", "not here: \{name}")
@@ -692,6 +700,9 @@ pub func main = (Init init) {
 			}
 			case "--audit" {
 				for_audit = true
+			}
+			case "--c" {
+				for_c = true
 			}
 			case "--names" {
 				shows_names = true

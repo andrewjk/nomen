@@ -68,7 +68,7 @@ changed back on its own; the ones that need a decision come first.
   about; then that is what is known after a call.
 - A `switch`, `match` or `while` at the top of a file, outside any function, is an error, and so is calling `main()` there.
   (29 test programs do that. The current compiler runs the first kind and crashes on the second.)
-- Conditions on `META` have to be ones that hold for this compiler. `META.arch == "c"` is never true here, and what is
+- Conditions on `META` have to be ones that hold for this compiler. `META.arch == "c"` only is with `--arch c`, and what is
   behind a size or an offset that differs is checked where the current compiler skips it.
 - A `#for` inside a function can't declare types, and `META.info(Holder2_int)` is written `META.info(Holder2<int>)`.
 - `func (string)` can't be used as a `func ()`. The current compiler calls it with nothing.
@@ -139,8 +139,10 @@ changed back on its own; the ones that need a decision come first.
 ## Different
 
 - `Box<T>?` is one pointer, so `META.size_of` and `META.offset_of` give other numbers.
-- `META.arch` is `"fast"`: `#raw` bodies in the library have a version in Nomen instead
-  (`library/bodies.nm`). Programs can't use `#raw`.
+- `META.arch` is `"aarch64"`, or `"c"` with `--arch c`. `#raw` bodies in the library have a version in Nomen instead
+  (`library/bodies.nm`), for both. Programs can't use `#raw`.
+- `--arch` is `aarch64` if it isn't given. Through C, dividing by 0 and -1 and making a whole number of a float that is too
+  big give what an arm64 processor gives.
 - Type names in messages and `META` are written `List<int>`, not `List_int`.
 - `a += b` reads `a` after `b` has run.
 - Variables that a `for mv` with a `break` leaves behind are freed in another order.

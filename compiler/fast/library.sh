@@ -14,6 +14,12 @@ A=build/audit.bin
 if [ ! -s $A ] || [ $N -nt $A ] || [ ../../src/audit_runtime.c -nt $A ]; then
 	npx tsx library/runtime.mts "$PWD/$A" --native --audit || exit 1
 fi
-node library.mjs ../../core build/target && cp $R $N $A build/target/ || exit 1
+for K in native audit; do
+	C=build/${K}_c.o
+	if [ ! -s $C ] || [ build/$K.bin -nt $C ]; then
+		npx tsx library/runtime.mts "$PWD/$C" --native --c $([[ $K = audit* ]] && echo --audit) || exit 1
+	fi
+done
+node library.mjs ../../core build/target && cp $R $N $A build/native_c.o build/audit_c.o build/target/ || exit 1
 # What is different from last time has to be shown to be right (or be in library/unproven.txt).
 [ ! -x build/nomenf ] || dev/library.py > build/library.log || { cat build/library.log; exit 1; }

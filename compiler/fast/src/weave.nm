@@ -92,7 +92,7 @@ func is_small_decl = (int decl, out bool) {
 /** Call a function whose arguments are in place, from instruction `from` on: maybe as a copy of it. **/
 pub func call_spot = (int inst, int from) {
 	const state = state_of(inst)
-	if state == IR_STARTED || state == IR_DONE || fi_decl.at(inst) == 0 || fi_count.at(inst) > 8 || !is_small_decl(fi_decl.at(inst)) {
+	if for_c || state == IR_STARTED || state == IR_DONE || fi_decl.at(inst) == 0 || fi_count.at(inst) > 8 || !is_small_decl(fi_decl.at(inst)) {
 		write_call(inst)
 		return
 	}
@@ -633,7 +633,7 @@ func is_worth = (
 
 /** The function in hand has all of its instructions, and nothing that it waits for. **/
 func close_function = (int inst) {
-	if state_of(inst) != 0 && can_keep(inst) {
+	if !for_c && state_of(inst) != 0 && can_keep(inst) {
 		keep(inst)
 		return
 	}
