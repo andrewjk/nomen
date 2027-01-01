@@ -3448,7 +3448,7 @@ func change_fault = (int n, out string) {
 	if l_word.at(local) == K_const && (flags & LF_CONST) != 0 {
 		return fault_of(
 			if i == n -> "update_const" else -> "cannot_mutate_field",
-			"'\{name}' is a const: it can't be \{if i == n -> "assigned to" else -> "changed"}",
+			"'\{name}' is a const: it can't be \{if i == n && is_assigned -> "assigned to" else -> "changed"}",
 		)
 	}
 	if (flags & LF_REST) != 0 && is_array(l_type.at(local)) && is_trait(arg_of(
