@@ -827,6 +827,11 @@ pub func start_program = (string source) {
 }
 
 pub func finish_program = (string to) {
+	check_and_compile(to)
+	find_foreign()
+}
+
+func check_and_compile = (string to) {
 	find_known()
 	init_known()
 	empty_name = name_of("")

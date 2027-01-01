@@ -1,0 +1,484 @@
+import System
+import System::Test
+
+pub func test_mov_ownership_0 = (ref Tester t) {
+	t.expect_error(
+		"import System
+		"
+		"pub func main = () {
+		"
+		"mv struct Box {
+		"  var int value
+		"}
+		"struct Holder {
+		"  mv Box content
+		"}
+		"
+		"}",
+		"copyable_owns_memory",
+		8,
+	)
+}
+
+pub func test_mov_ownership_1 = (ref Tester t) {
+	func run = () {
+
+		struct Point {
+			var int x
+			var int y
+		}
+
+	}
+	run()
+	t.expect_output("")
+}
+
+pub func test_mov_ownership_2 = (ref Tester t) {
+	t.expect_error(
+		"import System
+		"
+		"pub func main = () {
+		"
+		"mv struct Box {
+		"  var int value
+		"}
+		"struct Holder {
+		"  var Box content
+		"}
+		"
+		"}",
+		"copyable_owns_memory",
+		8,
+	)
+}
+
+pub func test_mov_ownership_3 = (ref Tester t) {
+	t.expect_error(
+		"import System
+		"
+		"pub func main = () {
+		"
+		"mv struct Box {
+		"  var int value
+		"}
+		"mv struct Holder {
+		"  var Box content
+		"}
+		"
+		"}",
+		"owning_field_needs_mv",
+		9,
+	)
+}
+
+pub func test_mov_ownership_4 = (ref Tester t) {
+	t.expect_error(
+		"import System
+		"
+		"pub func main = () {
+		"
+		"trait Speaker {
+		"  func say = (self, out string)
+		"}
+		"struct Holder {
+		"  mv Speaker s
+		"}
+		"
+		"}",
+		"copyable_owns_memory",
+		8,
+	)
+}
+
+pub func test_mov_ownership_5 = (ref Tester t) {
+	func run = () {
+
+		mv struct Box {
+			var int value
+		}
+		mv struct Holder {
+			mv Box content
+		}
+
+	}
+	run()
+	t.expect_output("")
+}
+
+pub func test_mov_ownership_6 = (ref Tester t) {
+	func run = () {
+
+		mv struct Box {
+			var int value
+		}
+		trait HasBox {
+			mv Box content
+		}
+
+	}
+	run()
+	t.expect_output("")
+}
+
+pub func test_mov_ownership_7 = (ref Tester t) {
+	func run = () {
+
+		mv struct Counter {
+			var count = 0
+		}
+
+	}
+	run()
+	t.expect_output("")
+}
+
+pub func test_mov_ownership_8 = (ref Tester t) {
+	t.expect_error(
+		"import System
+		"
+		"pub func main = () {
+		"
+		"func identity = (mv int x, out int) {
+		"  return x
+		"}
+		"
+		"}",
+		"mv_not_allowed_for_type",
+		5,
+	)
+}
+
+pub func test_mov_ownership_9 = (ref Tester t) {
+	t.expect_error(
+		"import System
+		"
+		"pub func main = () {
+		"
+		"struct Point {
+		"  var int x
+		"  var int y
+		"}
+		"func identity = (mv Point p, out Point) {
+		"  return p
+		"}
+		"
+		"}",
+		"mv_not_allowed_for_type",
+		9,
+	)
+}
+
+pub func test_mov_ownership_10 = (ref Tester t) {
+	func run = () {
+
+		mv struct Box {
+			var int value
+		}
+		func identity = (mv Box b, out Box) {
+			return b
+		}
+
+	}
+	run()
+	t.expect_output("")
+}
+
+pub func test_mov_ownership_11 = (ref Tester t) {
+	func run = () {
+
+		func identity = (mv string s, out string) {
+			return s
+		}
+
+	}
+	run()
+	t.expect_output("")
+}
+
+pub func test_mov_ownership_12 = (ref Tester t) {
+	func run = () {
+
+		struct Container<T> {
+			var int dummy
+			func add = (ref self, mv T value) {
+				return
+			}
+		}
+
+	}
+	run()
+	t.expect_output("")
+}
+
+pub func test_mov_ownership_13 = (ref Tester t) {
+	t.expect_error(
+		"import System
+		"
+		"pub func main = () {
+		"
+		"func identity = (int x, out int) {
+		"  return x
+		"}
+		"var int x = 5
+		"identity(mv x)
+		"
+		"}",
+		"unexpected_mv_keyword",
+		9,
+	)
+}
+
+pub func test_mov_ownership_14 = (ref Tester t) {
+	t.expect_error(
+		"import System
+		"
+		"pub func main = () {
+		"
+		"var int y = 6
+		"mv x = y
+		"
+		"}",
+		"mv_not_allowed_for_type",
+		6,
+	)
+}
+
+pub func test_mov_ownership_15 = (ref Tester t) {
+	t.expect_error(
+		"import System
+		"
+		"pub func main = () {
+		"
+		"struct Counter {
+		"  mv int count = 0
+		"}
+		"
+		"}",
+		"mv_not_allowed_for_type",
+		6,
+	)
+}
+
+pub func test_mov_ownership_16 = (ref Tester t) {
+	t.expect_error(
+		"import System
+		"
+		"pub func main = () {
+		"
+		"var int y = 6
+		"var int x = 0
+		"x = mv y
+		"
+		"}",
+		"mv_not_allowed_for_type",
+		7,
+	)
+}
+
+pub func test_mov_ownership_17 = (ref Tester t) {
+	t.expect_error(
+		"import System
+		"
+		"pub func main = () {
+		"
+		"struct Point {
+		"  var int x
+		"  var int y
+		"}
+		"var a = Point(1, 2)
+		"var b = Point(0, 0)
+		"b = mv a
+		"
+		"}",
+		"mv_not_allowed_for_type",
+		11,
+	)
+}
+
+pub func test_mov_ownership_18 = (ref Tester t) {
+	func run = () {
+
+		mv struct Config {
+			mv string name
+		}
+		var c = Config("x")
+		mv c2 = c
+
+	}
+	run()
+	t.expect_output("")
+}
+
+pub func test_mov_ownership_19 = (ref Tester t) {
+	func run = () {
+
+		mv struct Inner {
+			mv string tag
+		}
+		mv struct Holder {
+			mv Inner inner
+		}
+
+	}
+	run()
+	t.expect_output("")
+}
+
+pub func test_mov_ownership_20 = (ref Tester t) {
+	t.expect_error(
+		"import System
+		"
+		"pub func main = () {
+		"
+		"mv struct Holder {
+		"  var string name
+		"}
+		"
+		"}",
+		"owning_field_needs_mv",
+		6,
+	)
+}
+
+pub func test_mov_ownership_21 = (ref Tester t) {
+	t.expect_error(
+		"import System
+		"
+		"pub func main = () {
+		"
+		"mv struct Inner {
+		"  mv string tag
+		"}
+		"mv struct Holder {
+		"  var Inner inner
+		"}
+		"
+		"}",
+		"owning_field_needs_mv",
+		9,
+	)
+}
+
+pub func test_mov_ownership_22 = (ref Tester t) {
+	func run = () {
+
+		struct Counter {
+			var int count
+		}
+
+	}
+	run()
+	t.expect_output("")
+}
+
+pub func test_mov_ownership_23 = (ref Tester t) {
+	func run = () {
+
+		mv struct Box<T> {
+			var T value
+		}
+
+	}
+	run()
+	t.expect_output("")
+}
+
+pub func test_mov_ownership_24 = (ref Tester t) {
+	t.expect_error(
+		"import System
+		"
+		"pub func main = () {
+		"
+		"mv struct Inner {
+		"  mv string tag = \"t\"
+		"}
+		"mv struct Holder {
+		"  mv Inner inner
+		"}
+		"var h = Holder(Inner())
+		"var i = Inner()
+		"h.inner = i
+		"
+		"}",
+		"cannot_copy_owning_value",
+		13,
+	)
+}
+
+pub func test_mov_ownership_25 = (ref Tester t) {
+	t.expect_error(
+		"import System
+		"
+		"pub func main = () {
+		"
+		"mv struct Holder {
+		"  mv string name
+		"}
+		"var h = Holder(\"x\")
+		"var n = \"alice\"
+		"h.name = mv n
+		"var copy = n
+		"
+		"}",
+		"use_after_mv",
+		11,
+	)
+}
+
+pub func test_mov_ownership_26 = (ref Tester t) {
+	func run = () {
+
+		mv struct Holder {
+			mv string name
+		}
+		var h = Holder("x")
+		h.name = "alice"
+
+	}
+	run()
+	t.expect_output("")
+}
+
+pub func test_mov_ownership_27 = (ref Tester t) {
+	t.expect_error(
+		"import System
+		"
+		"pub func main = () {
+		"
+		"mv struct Holder {
+		"  mv string name
+		"}
+		"var h = Holder(\"x\")
+		"mv h2 = Holder(\"y\")
+		"
+		"}",
+		"mv_transfers_nothing",
+		9,
+	)
+}
+
+pub func test_mov_ownership_28 = (ref Tester t) {
+	func run = () {
+
+		mv struct Node {
+			mv string? text = null
+		}
+
+	}
+	run()
+	t.expect_output("")
+}
+
+pub func test_mov_ownership_29 = (ref Tester t) {
+	func run = () {
+
+		mv struct Config {
+			mv string name
+		}
+		var c = Config("x")
+		mv other = c
+
+	}
+	run()
+	t.expect_output("")
+}

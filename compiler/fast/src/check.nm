@@ -2525,7 +2525,7 @@ func check_name = (int n, int want, out int) {
 		error_node(
 			n,
 			if kind_of(n_tok.at(n) + 1) == T_LPAREN -> "function_not_found" else -> "unknown_value",
-			"Unknown name: \{name_text(name)}",
+			"Unknown name: \{name_text(name)}\{if name_text(name) == "nil" -> " — Nomen spells it 'null'" else -> ""}",
 		)
 		return n
 	}

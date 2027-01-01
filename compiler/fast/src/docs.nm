@@ -403,9 +403,9 @@ func without_hidden = (string header, List<string> hidden, out string) {
 				depth -= 1
 			}
 			const is_last = c == ' ' && (header.index_of_from(
-				" && ",
-				end,
-			) == end || header.index_of_from(" = ", end) == end)
+					" && ",
+					end,
+				) == end || header.index_of_from(" = ", end) == end)
 			if depth < 0 || c == ',' && depth == 0 || is_last {
 				break
 			}

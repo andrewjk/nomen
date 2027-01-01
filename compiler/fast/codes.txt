@@ -2,6 +2,8 @@
 # is never given another name, or used for something else. Those that start with `-` were in 0.19 and before, and aren't given
 # any more. `dev/codes.py` says which are missing here, and `dev/catalog.py` makes the page's data.
 array_length_unproven               an array isn't known to have the length that its type says
+arrow_does_not_yield_block
+arrow_introduces_lambda
 assign_to_const
 async_block_value_needs_let
 attribute_arguments_comptime
@@ -14,6 +16,7 @@ borrowed_until_async
 borrows_payload_still
 bracket_index_needs_at
 break_outside_loop
+c_style_for_is_not_nomen
 cannot_access_field
 cannot_access_function
 cannot_access_type
@@ -54,6 +57,7 @@ closure_argument_lent               a closure is called with a value that is onl
 closure_change_lost                 a closure changes its own copy of a variable
 closure_gives_away_capture          a closure that can run twice gives away what it has
 coalesce_not_nullable
+colon_equals_is_not_nomen
 comptime_binding_has_no_value
 comptime_resolve_failed
 constraint_lost_in_conversion
@@ -102,6 +106,7 @@ field_not_found
 field_set_needs_ref_parameter
 field_set_needs_self
 field_set_violated
+fn_is_not_nomen
 for_cannot_defer_body_scope
 for_cannot_iterate                  a `#for` over what it can't go over
 for_not_iterable
@@ -121,6 +126,8 @@ generic_type_needs_arguments
 global_argument_changed
 global_used_before_set
 if_expression_needs_else
+in_is_not_nomen
+increment_is_not_nomen
 inline_containment_cycle
 instance_field_on_type
 instantiates_owning_type
@@ -135,6 +142,9 @@ lambda_needs_parameter_types
 lambda_needs_return_type            a lambda that gives a value, and doesn't say of what type
 length_effect_not_met
 lent_value_moved                    a `ref` parameter is left without its value
+let_mut_is_not_nomen
+let_yields_block
+let_yields_branch
 library_incomplete                  the library that was found lacks something the compiler uses
 lock_already_held
 locked_needs_binding
@@ -228,6 +238,7 @@ task_race
 task_result_discarded
 task_result_lent                    a task calls a function that only lends its result
 task_returned_from_async
+ternary_is_not_nomen
 test_function_signature
 too_many_arguments
 trait_already_declared
@@ -308,8 +319,6 @@ with_needs_variable
 - array_parameter_length_mismatch
 - array_parameter_unknown_length
 - array_store_shares_buffer
-- arrow_does_not_yield_block
-- arrow_introduces_lambda
 - arrow_needs_expression
 - attributes_not_supported_destructuring
 - attributes_not_supported_local
@@ -324,7 +333,6 @@ with_needs_variable
 - box_trait_not_generic
 - boxing_owns_instance
 - c_raw_block_in_nomen_body
-- c_style_for_is_not_nomen
 - cannot_assign_field
 - cannot_assign_lambda
 - cannot_assign_mv
@@ -387,7 +395,6 @@ with_needs_variable
 - class_field_needs_mv
 - class_retired
 - coalesce_fallback_nullable
-- colon_equals_is_not_nomen
 - comptime_value_has_no_members
 - comptime_value_in_name
 - const_not_fully_set
@@ -444,7 +451,6 @@ with_needs_variable
 - final_needs_struct_method
 - final_takes_ref_self
 - flat_error_arms_with_fail
-- fn_is_not_nomen
 - for_attr_needs_name
 - for_binding_used_bare
 - for_field_no_attribute
@@ -480,17 +486,12 @@ with_needs_variable
 - if_condition_not_bool
 - import_cannot_appear
 - import_not_namespace
-- in_is_not_nomen
-- increment_is_not_nomen
 - instance_method_on_type
 - invalid_comptime_path
 - invalid_enum_case
 - invalid_for_type_member
 - invalid_out_effect
 - length_effect_needs_integer
-- let_mut_is_not_nomen
-- let_yields_block
-- let_yields_branch
 - let_yields_value
 - lock_borrow_escapes
 - loop_item_modifier
@@ -571,7 +572,6 @@ with_needs_variable
 - switch_value_discarded
 - takes_no_type_arguments
 - task_shares_temporary
-- ternary_is_not_nomen
 - to_array_not_available
 - trait_requires_declaration
 - trait_typed_field

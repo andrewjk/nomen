@@ -1,0 +1,402 @@
+import System
+import System::Test
+
+// Spellings from other languages get one error that names the Nomen form, and nothing that only follows from it.
+
+pub func test_fn_for_a_function = (ref Tester t) {
+	t.expect_error(
+		"import System
+		"
+		"fn add(x: int) -> int {
+		"  return x
+		"}
+		"const y = 1
+		"pub func main = () { Console.write(\"\\{y}\") }",
+		"fn_is_not_nomen",
+		3,
+	)
+}
+
+pub func test_function_in_a_function = (ref Tester t) {
+	t.expect_error(
+		"import System
+		"
+		"pub func main = () {
+		"	function go(x) { return 1 }
+		"	Console.write(\"a\")
+		"}",
+		"fn_is_not_nomen",
+		4,
+	)
+}
+
+pub func test_let_for_const = (ref Tester t) {
+	t.expect_error(
+		"import System
+		"
+		"pub func main = () {
+		"	let y = 5
+		"	var z = y + 1
+		"	Console.write(\"\\{z}\")
+		"}",
+		"let_yields_branch",
+		4,
+	)
+}
+
+pub func test_let_mut_for_var = (ref Tester t) {
+	t.expect_error(
+		"import System
+		"
+		"pub func main = () {
+		"	let mut y = 5
+		"	y += 1
+		"	Console.write(\"\\{y}\")
+		"}",
+		"let_mut_is_not_nomen",
+		4,
+	)
+}
+
+pub func test_let_outside_of_a_function = (ref Tester t) {
+	t.expect_error(
+		"import System
+		"
+		"let y = 5
+		"pub func main = () {
+		"	Console.write(\"\\{y}\")
+		"}",
+		"let_yields_branch",
+		3,
+	)
+}
+
+pub func test_ternary = (ref Tester t) {
+	t.expect_error(
+		"import System
+		"
+		"pub func main = () {
+		"	const ok = true
+		"	const n = ok ? 1 : 2
+		"	Console.write(\"\\{n}\")
+		"}",
+		"ternary_is_not_nomen",
+		5,
+	)
+}
+
+pub func test_ternary_as_a_statement = (ref Tester t) {
+	t.expect_error(
+		"import System
+		"
+		"func f = (bool ok) {
+		"	ok ? f(true) : f(false)
+		"}
+		"pub func main = () {
+		"	f(true)
+		"}",
+		"ternary_is_not_nomen",
+		4,
+	)
+}
+
+pub func test_ternary_returned = (ref Tester t) {
+	t.expect_error(
+		"import System
+		"
+		"func f = (bool ok, out int) {
+		"	return ok ? 1 : 2
+		"}
+		"pub func main = () {
+		"	var _ = f((true ? true : false))
+		"}",
+		"ternary_is_not_nomen",
+		4,
+	)
+	t.expect_error(
+		"import System
+		"
+		"func f = (bool ok, out int) {
+		"	return ok ? 1 : 2
+		"}
+		"pub func main = () {
+		"	var _ = f((true ? true : false))
+		"}",
+		"ternary_is_not_nomen",
+		7,
+	)
+}
+
+pub func test_increments = (ref Tester t) {
+	t.expect_error(
+		"import System
+		"
+		"pub func main = () {
+		"	var i = 0
+		"	i++
+		"	i--
+		"	Console.write(\"\\{i}\")
+		"}",
+		"increment_is_not_nomen",
+		5,
+	)
+	t.expect_error(
+		"import System
+		"
+		"pub func main = () {
+		"	var i = 0
+		"	i++
+		"	i--
+		"	Console.write(\"\\{i}\")
+		"}",
+		"increment_is_not_nomen",
+		6,
+	)
+}
+
+pub func test_colon_equals = (ref Tester t) {
+	t.expect_error(
+		"import System
+		"
+		"pub func main = () {
+		"	x := 5
+		"	Console.write(\"\\{x}\")
+		"}",
+		"colon_equals_is_not_nomen",
+		4,
+	)
+}
+
+pub func test_for_as_in_c = (ref Tester t) {
+	t.expect_error(
+		"import System
+		"
+		"pub func main = () {
+		"	for (var i = 0; i < 3; i += 1) {
+		"		Console.write(\"a\")
+		"	}
+		"	const y = 1
+		"	Console.write(\"\\{y}\")
+		"}",
+		"c_style_for_is_not_nomen",
+		4,
+	)
+}
+
+pub func test_for_in = (ref Tester t) {
+	t.expect_error(
+		"import System
+		"
+		"pub func main = () {
+		"	for i in 0..3 {
+		"		Console.write(\"\\{i}\")
+		"	}
+		"}",
+		"in_is_not_nomen",
+		4,
+	)
+}
+
+pub func test_nil = (ref Tester t) {
+	t.expect_error(
+		"import System
+		"
+		"pub func main = () {
+		"	var int? x = nil
+		"	Console.write(if x == null -> \"a\" else -> \"b\")
+		"}",
+		"unknown_value",
+		4,
+	)
+}
+
+pub func test_fat_arrow_after_if = (ref Tester t) {
+	t.expect_error(
+		"import System
+		"
+		"pub func main = () {
+		"	const x = 1
+		"	const r = if x > 0 => \"yes\" else => \"no\"
+		"	Console.write(r)
+		"}",
+		"arrow_introduces_lambda",
+		5,
+	)
+	t.expect_error(
+		"import System
+		"
+		"pub func main = () {
+		"	const x = 1
+		"	const r = if x > 0 => \"yes\" else => \"no\"
+		"	Console.write(r)
+		"}",
+		"arrow_introduces_lambda",
+		5,
+	)
+}
+
+pub func test_fat_arrow_in_match = (ref Tester t) {
+	t.expect_error(
+		"import System
+		"
+		"pub func main = () {
+		"	const x = 1
+		"	const r = match x {
+		"		case 1 => \"one\"
+		"		case _ => \"other\"
+		"	}
+		"	Console.write(r)
+		"}",
+		"arrow_introduces_lambda",
+		6,
+	)
+	t.expect_error(
+		"import System
+		"
+		"pub func main = () {
+		"	const x = 1
+		"	const r = match x {
+		"		case 1 => \"one\"
+		"		case _ => \"other\"
+		"	}
+		"	Console.write(r)
+		"}",
+		"arrow_introduces_lambda",
+		7,
+	)
+}
+
+pub func test_fat_arrow_in_switch = (ref Tester t) {
+	t.expect_error(
+		"import System
+		"
+		"pub func main = () {
+		"	const x = 1
+		"	const r = switch {
+		"		case x > 0 => \"one\"
+		"		case _ => \"other\"
+		"	}
+		"	Console.write(r)
+		"}",
+		"arrow_introduces_lambda",
+		6,
+	)
+	t.expect_error(
+		"import System
+		"
+		"pub func main = () {
+		"	const x = 1
+		"	const r = switch {
+		"		case x > 0 => \"one\"
+		"		case _ => \"other\"
+		"	}
+		"	Console.write(r)
+		"}",
+		"arrow_introduces_lambda",
+		7,
+	)
+}
+
+pub func test_fat_arrow_as_a_statement = (ref Tester t) {
+	t.expect_error(
+		"import System
+		"
+		"func f = (out int) {
+		"	=> 5
+		"}
+		"pub func main = () {
+		"	var _ = f()
+		"}",
+		"arrow_introduces_lambda",
+		4,
+	)
+}
+
+pub func test_fat_arrow_after_return = (ref Tester t) {
+	t.expect_error(
+		"import System
+		"
+		"func f = (out int) {
+		"	return => 5
+		"}
+		"pub func main = () {
+		"	var _ = f()
+		"}",
+		"arrow_introduces_lambda",
+		4,
+	)
+}
+
+pub func test_arrow_in_a_block = (ref Tester t) {
+	t.expect_error(
+		"import System
+		"
+		"pub func main = () {
+		"	const x = 1
+		"	const r = if x > 0 {
+		"		-> \"yes\"
+		"	} else {
+		"		-> \"no\"
+		"	}
+		"	Console.write(r)
+		"}",
+		"arrow_does_not_yield_block",
+		6,
+	)
+	t.expect_error(
+		"import System
+		"
+		"pub func main = () {
+		"	const x = 1
+		"	const r = if x > 0 {
+		"		-> \"yes\"
+		"	} else {
+		"		-> \"no\"
+		"	}
+		"	Console.write(r)
+		"}",
+		"arrow_does_not_yield_block",
+		8,
+	)
+}
+
+pub func test_let_in_an_arm = (ref Tester t) {
+	t.expect_error(
+		"import System
+		"
+		"pub func main = () {
+		"	const x = 1
+		"	const r = if x > 0 let \"yes\" else let \"no\"
+		"	Console.write(r)
+		"}",
+		"let_yields_block",
+		5,
+	)
+	t.expect_error(
+		"import System
+		"
+		"pub func main = () {
+		"	const x = 1
+		"	const r = if x > 0 let \"yes\" else let \"no\"
+		"	Console.write(r)
+		"}",
+		"let_yields_block",
+		5,
+	)
+}
+
+pub func test_names_that_look_foreign = (ref Tester t) {
+	t.expect_compiles(
+		"import System
+		"
+		"pub func main = () {
+		"	const fn = 1
+		"	const y = if fn > 0 {
+		"		let fn
+		"	} else {
+		"		let 2
+		"	}
+		"	Console.write(\"\\{y}\")
+		"}",
+	)
+}

@@ -1078,7 +1078,7 @@ pub func test_let_in_a_one_line_branch_names_the_fix = (ref Tester t) {
 		"var x = 1
 		"const b = if x > 0 let \"yes\"
 		"          else let \"no\"",
-		"expected_token",
+		"let_yields_block",
 		2,
 	)
 }
@@ -1091,7 +1091,7 @@ pub func test_in_a_block_branch_names_the_let_fix = (ref Tester t) {
 		"} else {
 		"    -> \"no\"
 		"}",
-		"expected_token",
+		"arrow_does_not_yield_block",
 		3,
 	)
 }

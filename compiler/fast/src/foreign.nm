@@ -1,0 +1,235 @@
+import System
+
+// What people write who are used to another language: `fn add(…)`, `let x = 5`, `ok ? 1 : 2`. The parser only notices later that
+// something is missing, in several places. So when a file has errors, its tokens are looked through for these, and if there are any,
+// they are what is told.
+
+/** Whether a token follows the one before it without a space. **/
+func touches = (int i, out bool) {
+	const before = byte_at(start_of(i) - 1)
+	return before != 32 && before != 9 && before != 10
+}
+
+/** Where the part of an `if` or a `case` before its arm ends: at `->`, `=>`, `let` or `{`. **/
+func end_of_header = (int from, out int) {
+	var i = from
+	while true {
+		const kind = kind_of(i)
+		if kind == T_ARROW || kind == T_FAT || kind == T_LBRACE || kind == T_RBRACE || kind == T_RPAREN || kind == T_RBRACK || kind == T_EOF {
+			return i
+		}
+		if kind == T_NAME && (value_of(i) == K_let || value_of(i) == K_case || value_of(i) == K_else) {
+			return i
+		}
+		i = skip_one(i)
+	}
+	return i
+}
+
+func has_semicolon = (int open, out bool) {
+	const end = value_of(open)
+	var i = open + 1
+	while i < end; i = skip_one(i) {
+		if kind_of(i) == T_SEMI {
+			return true
+		}
+	}
+	return false
+}
+
+/** Whether there is a ':' for the '?' at `from`, on its line. **/
+func has_colon = (int from, out bool) {
+	var i = from + 1
+	while kind_of(i) != T_EOF && kind_of(i) != T_COMMA && kind_of(i) != T_RPAREN && kind_of(i) != T_RBRACE; i = skip_one(i) {
+		if kind_of(i) == T_COLON {
+			return true
+		}
+		if begins(i + 1) && kind_of(i + 1) != T_COLON && kind_of(i + 1) != T_QUEST {
+			return false
+		}
+	}
+	return false
+}
+
+var found_foreign = List<Report>()
+
+func tell_foreign = (int tok, string code, string message) {
+	found_foreign.push(Report(message.copy(), code.copy(), start_of(tok), true, 0))
+}
+
+/** An arm that starts with the wrong sign. **/
+func look_at_arm = (int i) {
+	if kind_of(i) == T_FAT {
+		tell_foreign(
+			i,
+			"arrow_introduces_lambda",
+			"'=>' introduces a lambda — use '->' for a one-line branch value, or 'return' for a function return",
+		)
+	}
+	if kind_of(i) == T_NAME && value_of(i) == K_let {
+		tell_foreign(
+			i,
+			"let_yields_block",
+			"'let' yields a block branch — use '->' for a one-line branch value",
+		)
+	}
+}
+
+/** Look at a word. Gives where to go on. **/
+func look_at_word = (int i, int in_word, int mut_word, out int) {
+	const word = value_of(i)
+	const next = kind_of(i + 1)
+	const is_named = next == T_NAME
+	match word {
+		case K_if, K_case {
+			look_at_arm(end_of_header(i + 1))
+		}
+		case K_else {
+			if kind_of(i - 1) != T_DOT {
+				look_at_arm(i + 1)
+			}
+		}
+		case K_return {
+			if next == T_FAT {
+				tell_foreign(
+					i + 1,
+					"arrow_introduces_lambda",
+					"'=>' introduces a lambda — write 'return expr'",
+				)
+			}
+		}
+		case K_let {
+			if is_named && value_of(i + 1) == mut_word && kind_of(i + 2) == T_NAME && kind_of(i + 3) == T_SET {
+				tell_foreign(
+					i,
+					"let_mut_is_not_nomen",
+					"'let mut' isn't Nomen — declare a binding that changes with 'var'",
+				)
+			}
+			if is_named && kind_of(i + 2) == T_SET {
+				tell_foreign(
+					i,
+					"let_yields_branch",
+					"'let' yields a branch value — declare a binding with 'const' (or 'var' if it changes)",
+				)
+			}
+		}
+		case K_for {
+			if next == T_LPAREN && has_semicolon(i + 1) {
+				tell_foreign(
+					i + 1,
+					"c_style_for_is_not_nomen",
+					"C-style 'for (…; …; …)' isn't Nomen — write 'for i of 0..n' (or a 'while' loop)",
+				)
+				return value_of(i + 1) + 1
+			}
+			const after = skip_one(i + 1)
+			if (is_named || next == T_LBRACK) && kind_of(after) == T_NAME && value_of(after) == in_word {
+				tell_foreign(after, "in_is_not_nomen", "'in' isn't Nomen — write 'for x of list'")
+			}
+		}
+		case _ {
+			const name = if is_named -> name_text(word).copy() else -> ""
+			if name == "fn" || name == "function" || name == "fun" {
+				if kind_of(i + 2) == T_LPAREN || kind_of(i + 2) == T_LT {
+					tell_foreign(
+						i,
+						"fn_is_not_nomen",
+						"'\{name}' isn't Nomen — declare a function as 'func \{name_text(value_of(i + 1))} = (int x, out int) { ... }'",
+					)
+					// (What is in it belongs to that language too.)
+					var end = i + 2
+					while kind_of(end) != T_LBRACE && kind_of(end) != T_RBRACE && kind_of(end) != T_EOF; end += 1 {}
+					return skip_one(end)
+				}
+			}
+		}
+	}
+	return i + 1
+}
+
+func look_at_sign = (int i) {
+	const kind = kind_of(i)
+	switch {
+		case (kind == T_PLUS || kind == T_MINUS) && kind_of(i + 1) == kind && touches(i) && touches(i + 1) {
+			const next = kind_of(i + 2)
+			if begins(i + 2) || next == T_SEMI || next == T_RPAREN || next == T_RBRACE || next == T_LBRACE || next == T_EOF {
+				const sign = if kind == T_PLUS -> "+" else -> "-"
+				tell_foreign(
+					i,
+					"increment_is_not_nomen",
+					"'\{sign}\{sign}' isn't Nomen — write 'x \{sign}= 1'",
+				)
+			}
+		}
+		case kind == T_COLON && kind_of(i + 1) == T_SET && touches(i + 1) {
+			tell_foreign(
+				i,
+				"colon_equals_is_not_nomen",
+				"':=' isn't Nomen — declare with 'const x = …' (or 'var' if it changes)",
+			)
+		}
+		case kind == T_QUEST && !touches(i) && has_colon(i) {
+			tell_foreign(
+				i,
+				"ternary_is_not_nomen",
+				"'? :' isn't Nomen — write 'if cond -> a else -> b'",
+			)
+		}
+		case kind == T_FAT && (begins(i) || kind_of(i - 1) == T_LBRACE) && kind_of(i - 1) != T_RPAREN {
+			tell_foreign(
+				i,
+				"arrow_introduces_lambda",
+				"'=>' introduces a lambda — use 'return' to return a value",
+			)
+		}
+		case kind == T_ARROW && kind_of(i - 1) == T_LBRACE {
+			tell_foreign(
+				i,
+				"arrow_does_not_yield_block",
+				"'->' doesn't yield a block — use 'let' for a branch value, or 'return' in a function body",
+			)
+		}
+		case _ {}
+	}
+}
+
+/** When there are errors: tell what is from another language, in place of what follows from it. **/
+pub func find_foreign = () {
+	if !keeps_reports || error_count == 0 {
+		return
+	}
+	var files = Vec()
+	const all = reports.copy()
+	for it of all {
+		if it.is_error && it.at >= 0 && !files.has(file_of(it.at)) && !is_library_ns(file_ns.at(file_of(it.at))) {
+			files.push(file_of(it.at))
+		}
+	}
+	found_foreign.clear()
+	const in_word = name_of("in")
+	const mut_word = name_of("mut")
+	var i = 1
+	while i < toks.length - 3 {
+		const kind = kind_of(i)
+		const is_looked_at = kind == T_NAME || kind == T_PLUS || kind == T_MINUS || kind == T_COLON || kind == T_QUEST || kind == T_FAT || kind == T_ARROW
+		if !is_looked_at || !files.has(file_of(start_of(i))) {
+			i += 1
+			continue
+		}
+		if kind == T_NAME {
+			i = look_at_word(i, in_word, mut_word)
+			continue
+		}
+		look_at_sign(i)
+		i += 1
+	}
+	if found_foreign.length == 0 {
+		return
+	}
+	reports.clear()
+	const found = found_foreign.copy()
+	for it of found {
+		reports.push(it.copy())
+	}
+}

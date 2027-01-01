@@ -1,0 +1,198 @@
+import System
+import System::Test
+
+pub func test_visibility_0 = (ref Tester t) {
+	t.expect_error(
+		"import System
+		"
+		"pub func main = () {
+		"
+		"struct Counter {
+		"  private var int count = 0
+		"}
+		"
+		"}",
+		"expected_type_default",
+		6,
+	)
+}
+
+pub func test_visibility_1 = (ref Tester t) {
+	t.expect_error(
+		"import System
+		"
+		"pub func main = () {
+		"
+		"struct Foo {
+		"  private func secret = (out int) {
+		"    return 42
+		"  }
+		"}
+		"
+		"}",
+		"expected_type_default",
+		6,
+	)
+}
+
+pub func test_visibility_2 = (ref Tester t) {
+	t.expect_error(
+		"import System
+		"
+		"pub func main = () {
+		"
+		"private struct Point {
+		"  var int x = 0
+		"}
+		"private enum Color {
+		"  case Red
+		"}
+		"private bitset Flags {
+		"  case Read
+		"}
+		"private trait Named {
+		"  func name = (self, out string)
+		"}
+		"
+		"}",
+		"unknown_value",
+		5,
+	)
+}
+
+pub func test_visibility_3 = (ref Tester t) {
+	t.expect_error(
+		"import System
+		"
+		"pub func main = () {
+		"
+		"mv private struct Point {
+		"  var int x = 0
+		"}
+		"var Point p = Point()
+		"
+		"}",
+		"unknown_type",
+		5,
+	)
+}
+
+pub func test_visibility_4 = (ref Tester t) {
+	t.expect_error(
+		"import System
+		"
+		"pub func main = () {
+		"
+		"private struct Point {
+		"  var int x = 0
+		"  var int y = 0
+		"}
+		"var Point p = Point()
+		"p.x = 10
+		"p.y = 20
+		"
+		"}",
+		"unknown_value",
+		5,
+	)
+}
+
+pub func test_visibility_5 = (ref Tester t) {
+	t.expect_error(
+		"import System
+		"
+		"pub func main = () {
+		"
+		"trait Person {
+		"  internal var string name
+		"  internal func greet = () {}
+		"}
+		"
+		"}",
+		"trait_field_modifier",
+		6,
+	)
+}
+
+pub func test_visibility_6 = (ref Tester t) {
+	func run = () {
+
+		trait Person {
+			mv name = "anon"
+			func greet = (self, out string) {
+				return self.name
+			}
+		}
+		mv struct Alice: Person {
+		}
+		var a = Alice()
+		a.name = mv "alice"
+
+	}
+	run()
+	t.expect_output("")
+}
+
+pub func test_visibility_7 = (ref Tester t) {
+	func run = () {
+
+		struct Point {
+			var x = 0
+			var y = 0
+		}
+		var p = Point()
+		p.x = 10
+		p.y = 20
+
+	}
+	run()
+	t.expect_output("")
+}
+
+pub func test_visibility_8 = (ref Tester t) {
+	func run = () {
+
+		struct Helper {
+			var value = 0
+		}
+		func useHelper = () {
+			var h = Helper()
+		}
+
+	}
+	run()
+	t.expect_output("")
+}
+
+pub func test_visibility_9 = (ref Tester t) {
+	func run = () {
+
+		internal struct Cache {
+			var slots = 0
+		}
+		var c = Cache()
+		c.slots = 4
+
+	}
+	run()
+	t.expect_output("")
+}
+
+pub func test_visibility_10 = (ref Tester t) {
+	func run = () {
+
+		mv struct User {
+			pub mv string name
+			var age = 0
+			pub func getName = (self, out string) {
+				return self.name
+			}
+		}
+		var u = User("Alice")
+		u.getName()
+		u.age
+
+	}
+	run()
+	t.expect_output("")
+}
