@@ -649,10 +649,7 @@ pub struct Format {
 	// unsigned integer part; `frac_raw` the rendered fraction digits at the
 	// section's full precision ("" for integers — zeros fill up to the
 	// section's minimum). Emits prefix literals, the grouped integer part,
-	// the trimmed fraction, and the suffix. Every helper call result lands
-	// in a single-binding local: no owned string is ever reassigned (the
-	// displaced-free pass does not cover every conditional reassignment
-	// shape — FOLLOWUP.md).
+	// the trimmed fraction, and the suffix.
 	internal func pat_render = (
 		string section,
 		string int_digits,

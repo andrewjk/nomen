@@ -364,10 +364,6 @@ pub mv struct Http {
 
 		// Connect, send and receive until the peer closes (how Connection:
 		// close HTTP works) — each step parks a coroutine while it waits.
-		// (Named `wire`, not `response`: the aarch64 build-global moved-set is
-		// name-keyed, and a bare `return response` here would suppress the
-		// return-path free of get/post's own `response` local — see the
-		// FOLLOWUP.md entry.)
 		var wire = ""
 		if secure {
 			var conn = Tls.connect(host, port, self.timeout_ms)

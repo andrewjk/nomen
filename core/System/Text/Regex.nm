@@ -3245,7 +3245,7 @@ const RX_SA_ALT0 = 263
 // The heaviest scan set the prefilter takes (rx_byte_weight summed): any
 // set without a lowercase letter or space, up to a few rarer bytes. A set
 // holding a byte as common as a DNA base made regex-redux slower, as the
-// matcher switched between scanning and stepping (FOLLOWUP.md).
+// matcher switched between scanning and stepping.
 const RX_SA_PF_MAX_WEIGHT = 7
 
 // Fill `t` (256 byte masks, the start and final masks, the prefilter, then

@@ -374,8 +374,7 @@ pub mv struct StableList<T>: Enumerable<T>, Indexable<T>, StableIndexable, Appen
 	// is what nested-container teardown calls per slot: a
 	// `StableList<StableList<float>>`'s destroy walks each row through
 	// `StableList_float_destroy`, which must reclaim the ROW's own slabs —
-	// the outer scope exit cannot see inside another container's slots (the
-	// tails-only shape leaked every inner slab; the FOLLOWUP entry).
+	// the outer scope exit cannot see inside another container's slots.
 	func #destroy = (ref self { chunks, items }) {
 		self.destroy_tails()
 		self.items.destroy()

@@ -525,8 +525,7 @@ pub func json_encode<T> = (ref T value, out string) {
 // -- decode -----------------------------------------------------------------
 
 // Decode a JSON OBJECT into `target`. Scalar/string stores go through
-// `field.set` (an owned value assigned through a `ref` parameter LEAKS —
-// see FOLLOWUP); struct and container fields recurse by `ref`. Reached
+// `field.set`; struct and container fields recurse by `ref`. Reached
 // with plain-struct T only.
 func json_decode_object_into<T> = (
 	string s,
