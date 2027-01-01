@@ -1445,9 +1445,15 @@ pub func fit = (int sum, int from, out int) {
 				high - ROOM,
 				upper,
 			)) || high == MOST && is_within(
-				sum,
-				1,
-			)) && (holds(add_fixed(under, 0 - low)) || low == 0 - MOST && holds(add_fixed(under, MOST - ROOM)) || low == 0 - MOST && (more > 0 && only_unknown(sum) != 0 || is_within(sum, -1)))
+			sum,
+			1,
+		)) && (holds(add_fixed(
+				under,
+				0 - low,
+			)) || low == 0 - MOST && holds(add_fixed(
+				under,
+				MOST - ROOM,
+			)) || low == 0 - MOST && (more > 0 && only_unknown(sum) != 0 || is_within(sum, -1)))
 	return if is_fine -> sum else -> number_of(type_)
 }
 

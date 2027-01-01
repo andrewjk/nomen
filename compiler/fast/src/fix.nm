@@ -114,10 +114,10 @@ pub func fix_program = (string input, bool as_json) {
 			}
 			// (An error about a name says which it was. For others, they are tried a few at a time.)
 			if batch.length == 1 || (next != "" && json_text(
-				tree,
-				batch.at(blamed),
-				"name",
-			) != "") {
+					tree,
+					batch.at(blamed),
+					"name",
+				) != "") {
 				refused.push(change_key(tree, batch.at(blamed)))
 				undone.push("Undid \{change_line(tree, batch.at(blamed))} (it led to another error)")
 				most = MOST_CHECKS * 1000

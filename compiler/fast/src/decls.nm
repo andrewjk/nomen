@@ -701,9 +701,9 @@ func load_wanted = () {
 		wanted_done += 1
 		const path = files_wanted.at_or(i, "").copy()
 		if !file_paths.contains(path) && !(path.starts_with("./") && file_paths.contains(path.substring(
-			2,
-			path.length,
-		))) {
+					2,
+					path.length,
+				))) {
 			drops_main = true
 			load_file(path, files_wanted_ns.at(i), false)
 			drops_main = false

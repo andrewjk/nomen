@@ -143,6 +143,11 @@ Memory:
 - **Compare on programs that are wrong, too.** The samples all compile. The tests' programs with errors found
   differences that 1,426 good files didn't, and a crash in the TypeScript version.
 
+- **`case x -> value` in a `match` that is a statement drops the value**, without a word, also as the last thing in a
+  function that gives something back. Write `case x { return value }`, or `return match …`.
+- **Tests that write a program to the temp folder also read the `.nm` files one folder up.** A scratch file left in `$TMPDIR`
+  made two of the language server's tests fail. Keep scratch files in a folder of their own.
+
 ## Better fixed in the compiler
 
 - A `{` in a string inside an interpolation (`"\{f("a {")}"`) is "Unterminated

@@ -1384,3 +1384,25 @@ Decided (2027-01-01): `get` lends what it gives, so replacing `child` ends it. T
 A type of the program's own can have the trait and keep its elements in a `List`, which moves them as it grows. What
 was borrowed with `at(i)` is then still accepted after `add`, and points to freed memory. Only `StableList` should count,
 or the trait should be refused on a type whose `at` borrows from something that isn't stable.
+
+## `nomen format` needs several runs to settle
+
+A call split over lines inside a longer condition (`… (a || f(\n\tx,\n)) && …`) is indented or split once more by the next
+run. Formatting `compiler/fast/src` took four runs before nothing changed. Both formatters do it.
+
+## Warnings on fields of a struct declared inside a function
+
+`var n = 0` in a struct inside a function is reported as "never changed, consider using const", and as "never used". It is a
+field, not a variable. `nomen check --fix` then makes it a `const`, which changes the type.
+
+## `nomen docs` gives a handle type the next struct's text
+
+The `…Handle` types made for `#handle` are listed with the header and comment of the struct after them.
+
+## The language server mixes up names of programs side by side
+
+With two programs in one folder that each declare `Point`, hover and go to definition in one can answer with the other's.
+
+## The site doesn't type check
+
+`site/src/lib/core.ts` doesn't give `private_functions`, and the generated modules are missing until the site is built.

@@ -162,6 +162,24 @@ source, so:
 - A parameter that is `ref` and not used at all is "never used" rather than "only read".
 - A function that gives back a `string` from a list isn't told to lend it.
 
+### Commands
+
+- The library is the one given with `--lib`, or the project's own if it was built for this compiler, or else `target` beside the
+  program.
+- "Processing" and "Created" aren't printed, and warnings go to stderr.
+- `check --in FOLDER` checks the one program in it, rather than each file as if it were one.
+- `test` doesn't count leaks.
+- `format` doesn't rewrite older spellings of `mv` and `ref`.
+- `docs --in` a path that isn't there is an error. The handle types made for `#handle` aren't listed.
+- `check --fix` makes the changes that move something last. One is undone if it leads to an error about the name it moves.
+  "Insert 'mv'" and "Leave out the 'mv'" are offered for calls too.
+- `--audit`, `--trace`, `--fast-math`, other targets and other platforms are refused.
+
+### In an editor
+
+- "Run" is the only lens, as there is no audit build.
+- Files of the library show no errors, and a definition in it opens the copy in `build/target`, where some bodies differ.
+
 ### Debug information
 
 - A program has it unless `--release` or `--no-debug` is given. `--debug` gives it too.
@@ -173,6 +191,7 @@ source, so:
 
 - C code in a program, and anything but macOS on arm64. The C and JavaScript targets stay with the current
   compiler.
+- Codes and links for errors. Only warnings have them.
 - The audit build. Debug information for what's made with `--release`.
 - In a debugger, an array in a struct shows its length and where its items are, not the items.
 - `#handle` and the UI library. A `const` lambda that calls itself has to say what it gives (`out int`).

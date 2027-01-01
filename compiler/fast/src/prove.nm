@@ -210,7 +210,10 @@ pub func check_field_rules = (int type_, int trait_type) {
 		) && rule_of(mine) == rule_of(theirs) || full_at(
 			f_full,
 			found,
-		) == full_at(f_full, ty_first.at(trait_type) + i) && (rule_of(mine) != 0 && rule_of(theirs) != 0 && rule_source(rule_of(mine)) == rule_source(rule_of(theirs))) {
+		) == full_at(
+			f_full,
+			ty_first.at(trait_type) + i,
+		) && (rule_of(mine) != 0 && rule_of(theirs) != 0 && rule_source(rule_of(mine)) == rule_source(rule_of(theirs))) {
 			continue
 		}
 		const trait_name = name_text(d_name.at(ty_a.at(trait_type)))

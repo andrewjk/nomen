@@ -77,6 +77,15 @@ Time against the current compiler's C through `clang -O2` (best of 3; more than 
   6,920 values of variables are the same and 964 aren't. Those looked at were right here: the current compiler
   also shows variables before they are declared, and this stops at a loop's first line on every turn. `dwarfdump --verify`
   finds nothing wrong.
+- The commands (`dev/commands.py`), next to the current ones: of 93, 60 do and print the same, 31 word something
+  differently, and 2 end differently (`docs --in` a path that isn't there is an error here, and a stack overflow ends
+  with another signal).
+- `format` (`dev/formatted.py`): of 3,758 sources, 3,579 come out the same and both skip 130. It formats 49 that the
+  current one skips, which are damaged on purpose.
+- The language server: 17 of the current server's 20 tests pass (`NOMEN_LSP=build/nomenf`). Two expect other words for a
+  missing bracket, and one the "Audit" lens. Over the demos and benchmarks (`dev/editor.py`) its answers took 2.3 s where
+  the current one's took 88 s.
+- 25,200 programs broken or half typed in some way (`dev/halves.py`): no crash and no hang.
 - `dev/fuzz.sh`: a minute at a time, about 37,000 functions with guarded reads each: no wrong proof.
 
 ## How it works
@@ -86,6 +95,9 @@ Time against the current compiler's C through `clang -O2` (best of 3; more than 
    function it needs in a queue. A generic function is parsed again for each set of types.
 3. Place the functions, patch the calls, write the file.
 
+The language server starts a process for each version of a file that is asked about. It checks the program, keeps what every
+name is, and answers until the file changes. `check --fix` checks in processes of their own too.
+
 Only signatures are kept. One pass over the tokens finds which functions change which globals.
 
 ## Use
@@ -93,6 +105,8 @@ Only signatures are kept. One pass over the tokens finds which functions change 
 It needs the port first (`compiler/tools/dev/build.sh`).
 
 - `library.sh`, then `build.sh`: build it, to `build/nomenf`
+- `build/nomenf COMMAND`: `run`, `build`, `check`, `debug`, `test`, `format`, `docs`, `init`, `install`, `update` and `lsp`, as
+  `nomen` has them. `nomenf help` lists the options
 - `dev/library.py`: what of the library can't be shown to be right, against `library/unproven.txt` (`library.sh` runs it);
   `dev/shown.py edit`, change `build/shown`, then `dev/shown.py save`: give the library constraints of its own
 - `build/nomenf target x.nm -o x`: compile a program. `--release` takes about 4 times as long and makes faster
@@ -108,5 +122,9 @@ In `dev/`:
 - `unsafe.sh`: the unsafe programs. `guard.py LIST`: programs under guard malloc. `fuzz.sh`: made-up guarded reads
 - `warned.py truth|cmp`: the warnings, against the current compiler's. `advice.py`: follow every warning in every program, and see
   that it still compiles
+- `commands.py [-v] [filter]`, `formatted.py [-v]`: the commands and the formatter, next to the current ones
+- `editor.py [-v] [--each N] [files]`: ask both language servers the same things, and show what differs
+- `halves.py --seconds N --seed N`: programs with parts missing, looking for crashes and hangs
+- `NOMEN_LSP=…/nomenf` and `NOMEN_CLI=…/nomenf` make `lsp/test/server.test.ts` and `cli/test/check_fix.test.ts` test this one
 - `stops.py -n COUNT -v [filter]`: step through the test programs in lldb, and compare the lines and variables
 - `unproven.sh`: what it can't prove in programs that have to compile
