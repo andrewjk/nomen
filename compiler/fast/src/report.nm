@@ -1,0 +1,141 @@
+import System
+import System::IO
+import System::Text
+
+// What the commands tell about a program: its errors and warnings, as text or as JSON
+
+/** Where the program is run from, with a `/` after it: paths are shown from there. **/
+var shown_from = ""
+
+pub func shown_path = (string path, out string) {
+	if shown_from == "" {
+		shown_from = "\{full_path(".")}/"
+	}
+	if path.starts_with(shown_from) {
+		return path.substring(shown_from.length, path.length)
+	}
+	return if path.starts_with("./") -> path.substring(2, path.length) else -> path.copy()
+}
+
+/** A path from the top, without links in it, or "" if there is nothing there. **/
+pub func full_path = (string path, out string) {
+	const at = Memory.block(4096)
+	var name = StringBuilder()
+	if realpath(path, at) != 0 {
+		var i = 0
+		while i < 4096 && Memory.load8(at, i) != 0; i += 1 {
+			name.append_char(Memory.load8(at, i) as char)
+		}
+	}
+	return name.to_string()
+}
+
+/** A place in the text, as people count: the line, the column, and where the line starts and ends. **/
+pub struct Place {
+	pub var int line
+	pub var int column
+	pub var int from
+	pub var int to
+}
+
+pub func line_place = (int at, out Place) {
+	var from = at
+	const first = file_starts.at(file_of(at))
+	while from > first && byte_at(from - 1) != 10; from -= 1 {}
+	var to = at
+	while byte_at(to) != 10 && byte_at(to) != 0; to += 1 {}
+	// (Columns are counted as editors do.)
+	var column = 1
+	var i = from
+	while i < at; i += 1 {
+		const c = byte_at(i)
+		if c < 128 || c >= 192 {
+			column += if c >= 240 -> 2 else -> 1
+		}
+	}
+	return Place(line_of(at), column, from, to)
+}
+
+func is_word_byte = (int c, out bool) => (c >= 48 && c <= 57) || (c >= 65 && c <= 90) || (c >= 97 && c <= 122) || c == 95
+
+pub func report_text = (Report it, out string) {
+	var said = StringBuilder()
+	said.append(if it.is_error -> "Error: " else -> "Warning: ")
+	said.append(it.message)
+	said.append("\n")
+	if it.at >= 0 {
+		const place = line_place(it.at)
+		const number = "\{place.line}"
+		const gap = " ".repeat(number.length)
+		const line = text_between(place.from, place.to)
+		said.append(" File: \{shown_path(file_paths.at_or(file_of(it.at), ""))}:\{number}:\{place.column}\n")
+		said.append("\{gap} |\n\{number} | \{line.replace_all("\t", "    ")}\n\{gap} | ")
+		var i = place.from
+		while i < it.at; i += 1 {
+			const c = byte_at(i)
+			said.append(if c == 9 -> "    " else -> (if c >= 240 -> "  " else -> (if c < 128 || c >= 192 -> " " else -> "")))
+		}
+		var width = 0
+		while is_word_byte(byte_at(it.at + width)); width += 1 {}
+		said.append("~".repeat(if width > 1 -> width else -> 1))
+		said.append("\n")
+	}
+	if it.code.length > 0 {
+		said.append(" See: https://nomenlang.dev/errors#\{it.code}\n")
+	}
+	return said.to_string()
+}
+
+/** Print the warnings, and then the errors. **/
+pub func print_reports = () {
+	print_kind(false, "warning")
+	print_kind(true, "error")
+}
+
+func print_kind = (bool is_error, string word) {
+	var count = 0
+	const all_reports_1 = reports.copy()
+	for it of all_reports_1 {
+		if it.is_error == is_error {
+			count += 1
+			Console.write_error("\n\{report_text(it)}")
+		}
+	}
+	if count > 0 {
+		Console.write_error_line("\n\{count} \{word}\{if count == 1 -> "" else -> "s"} found.\n")
+	}
+}
+
+/** All of it as JSON, as `check --json` gives it. **/
+pub func reports_json = (int files, out string) {
+	var said = StringBuilder()
+	var errors = 0
+	const all_reports_2 = reports.copy()
+	for it of all_reports_2 {
+		if it.is_error {
+			errors += 1
+		}
+	}
+	said.append("{\n  \"version\": 1,\n  \"ok\": \{errors == 0 && files > 0},\n  \"files_checked\": \{files},\n")
+	said.append("  \"errors\": \{errors},\n  \"warnings\": \{reports.length - errors},\n  \"diagnostics\": [")
+	var is_first = true
+	const all_reports_3 = reports.copy()
+	for it of all_reports_3 {
+		said.append(if is_first -> "\n" else -> ",\n")
+		is_first = false
+		said.append("    {\n      \"severity\": \{if it.is_error -> "\"error\"" else -> "\"warning\""},\n")
+		if it.code.length > 0 {
+			said.append("      \"code\": \{Json.serialize(it.code)},\n")
+			said.append("      \"url\": \{Json.serialize("https://nomenlang.dev/errors#\{it.code}")},\n")
+		}
+		if it.at >= 0 {
+			const place = line_place(it.at)
+			said.append("      \"file\": \{Json.serialize(shown_path(file_paths.at_or(file_of(it.at), "")))},\n")
+			said.append("      \"line\": \{place.line},\n      \"column\": \{place.column},\n")
+		}
+		said.append("      \"message\": \{Json.serialize(it.message)}\n    }")
+	}
+	said.append(if is_first -> "],\n" else -> "\n  ],\n")
+	said.append("  \"fixed\": []\n}")
+	return said.to_string()
+}

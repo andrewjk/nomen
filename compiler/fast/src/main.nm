@@ -1,6 +1,6 @@
 import System
 
-// nomenf <core folder> <main.nm> [-o <program>] [--times] [--names] [--copies]
+// nomenf <command> ..., or: nomenf <core folder> <main.nm> [-o <program>] [--times] [--names] [--copies]
 
 /** Where each function's uses start and end in `use_what`. **/
 var uses_from = Vec()
@@ -308,6 +308,10 @@ func check_unused = (int done) {
 	var decl = 1
 	while decl < d_kind.length; decl += 1 {
 		const parent = d_parent.at(decl)
+		if d_kind.at(decl) == D_FUNC && d_name.at(decl) == K_underscore && parent == 0 {
+			// The `main` of another program.
+			continue
+		}
 		if (d_flags.at(decl) & (DF_LIBRARY | DF_FOREIGN)) == 0 {
 			check_declared(decl)
 		}
@@ -457,10 +461,13 @@ func compile = (string path) {
 	glue_slots.fill_to(1 << 16)
 	g_inst.fill_to(d_kind.length)
 	g_seen.fill_to(d_kind.length)
-	const main_ = inst_of(main_decl, 0, 0)
-	const takes = fi_count.at(main_)
-	if takes > 1 || (takes == 1 && p_type.at(fi_params.at(main_)) != system_type(K_Init, 0)) {
-		error_tok(d_tok.at(main_decl), "'main' takes nothing, or one Init")
+	// (What is only checked can be without one.)
+	const main_ = if main_decl != 0 -> inst_of(main_decl, 0, 0) else -> init
+	if main_decl != 0 {
+		const takes = fi_count.at(main_)
+		if takes > 1 || (takes == 1 && p_type.at(fi_params.at(main_)) != system_type(K_Init, 0)) {
+			error_tok(d_tok.at(main_decl), "'main' takes nothing, or one Init")
+		}
 	}
 	need(main_)
 	need(init)
@@ -532,6 +539,9 @@ func compile = (string path) {
 		bind_foreign(rt_main_done)
 	}
 	give_warnings()
+	if only_checks {
+		return
+	}
 	const start = push_inst(0, 0, G_START)
 	write_start(start, main_, init, in_order, g_inst)
 	const checked = now()
@@ -564,7 +574,50 @@ func bind_foreign = (int inst) {
 
 func now = (out int) => Time.now_ns() as int
 
+/** Whether no program is made. **/
+pub var only_checks = false
+
+/** Make the program that starts in the file at `source`. **/
+pub func compile_program = (string source, string to) {
+	start_program(source)
+	finish_program(to)
+}
+
+/** Read it. **/
+pub func start_program = (string source) {
+	init_names()
+	init_decls()
+	init_types()
+	init_funcs()
+	load_program(source)
+}
+
+pub func finish_program = (string to) {
+	find_known()
+	init_known()
+	empty_name = name_of("")
+	init_check()
+	finish_decls()
+	find_weak()
+	for name of "next_slot key_at value_at add_lent take_at".split(" ") {
+		own_names.push(name_of(name.to_string()))
+	}
+	init_check()
+	loaded = now()
+	if main_decl == 0 && !only_checks {
+		error_plain("There is no main")
+		return
+	}
+	compile(to)
+}
+
+var loaded = 0
+
 pub func main = (Init init) {
+	if init.argc < 3 || is_command(init.argv.at_or_panic(1)) {
+		run_command(init)
+		return
+	}
 	const from = now()
 	library_folder = init.argv.at_or_panic(1).copy()
 	const source = init.argv.at_or_panic(2).copy()
@@ -615,27 +668,7 @@ pub func main = (Init init) {
 			case _ {}
 		}
 	}
-	init_names()
-	init_decls()
-	init_types()
-	init_funcs()
-	load_program(source)
-	find_known()
-	init_known()
-	empty_name = name_of("")
-	init_check()
-	finish_decls()
-	find_weak()
-	for name of "next_slot key_at value_at add_lent take_at".split(" ") {
-		own_names.push(name_of(name.to_string()))
-	}
-	init_check()
-	const loaded = now()
-	if main_decl == 0 {
-		error_plain("There is no main")
-	} else {
-		compile(path)
-	}
+	compile_program(source, path)
 	const done = now()
 	if times {
 		Console.write_line("\{toks.length} tokens, \{d_kind.length} declarations, \{queue.length} functions, \{ty_kind.length} types, \{code.length * 4} bytes of code")

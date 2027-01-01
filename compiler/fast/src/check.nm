@@ -2782,6 +2782,7 @@ func check_assign = (int n, out int) {
 		n_a.set(n, left)
 	}
 	check_not_copied(right, true)
+	check_settable(left)
 	makes_text = n_kind.at(left) == N_NAME
 	right = coerce(right, if any_ruled -> node_type_of_name(left) else -> n_type.at(left))
 	makes_text = false
@@ -2789,7 +2790,6 @@ func check_assign = (int n, out int) {
 	if n_kind.at(left) == N_NAME && n_x.at(left) != R_LOCAL && n_x.at(left) != R_GLOBAL {
 		error_node(left, "This can't be assigned to")
 	}
-	check_settable(left)
 	return n
 }
 

@@ -339,9 +339,15 @@ func scan_func = (int at, int scope, int file, int flags, int parent, out int) {
 	if parent != 0 && !has_self(i + 2) {
 		d_flags.set(decl, d_flags.at(decl) | DF_STATIC)
 	}
-	add_symbol(scope, name, decl)
-	if name == K_main && scope == NS_ROOT {
-		main_decl = decl
+	if name == K_main && parent == 0 && (scope == NS_ROOT || import_root(file) != NS_ROOT) {
+		if drops_main || scope != NS_ROOT {
+			d_name.set(decl, K_underscore)
+		} else {
+			add_symbol(scope, name, decl)
+			main_decl = decl
+		}
+	} else {
+		add_symbol(scope, name, decl)
 	}
 	i = value_of(i + 1) + 1
 	switch {
@@ -617,14 +623,17 @@ func scan_type = (int kind, int at, int scope, int file, int flags, out int) {
 	return value_of(i) + 1
 }
 
-func scan_import = (int at, out int) {
+func scan_import = (int at, int file, out int) {
 	var i = at
 	var ns = NS_ROOT
 	if value_of(i) == K_System {
 		ns = NS_SYSTEM
 		i += 1
 	} else {
-		ns = open_ns(NS_ROOT, i)
+		// (A package's own folders come first, for its files.)
+		const root = import_root(file)
+		const own = "\{ns_folder.at_or_panic(root)}/\{name_text(value_of(i))}"
+		ns = open_ns(if root != NS_ROOT && Directory.exists(own) -> root else -> NS_ROOT, i)
 		i += 1
 	}
 	while kind_of(i) == T_PATH {
@@ -635,6 +644,23 @@ func scan_import = (int at, out int) {
 	return i
 }
 
+/** The packages that the program can import, by name, and the folder of each. **/
+pub var package_names = List<string>()
+pub var package_folders = List<string>()
+/** Those that are declared but aren't there. **/
+pub var packages_missing = List<string>()
+/** The namespaces that are a package's. **/
+var package_ns = Vec()
+
+/** Where a file's imports start: at the program's folder, or at the package's it is in. **/
+func import_root = (int file, out int) {
+	var ns = if file < file_ns.length -> file_ns.at(file) else -> NS_ROOT
+	while ns > NS_SYSTEM && !package_ns.has(ns) {
+		ns = ns_parent.at(ns)
+	}
+	return if ns > NS_SYSTEM -> ns else -> NS_ROOT
+}
+
 /** The namespace a folder in `parent` makes, noted for loading. **/
 func open_ns = (int parent, int tok, out int) {
 	const name = value_of(tok)
@@ -642,7 +668,25 @@ func open_ns = (int parent, int tok, out int) {
 	if had >= 0 {
 		return had
 	}
-	const folder = "\{ns_folder.at_or_panic(parent)}/\{name_text(name)}"
+	const word = name_text(name).copy()
+	if parent == NS_ROOT {
+		var i = 0
+		while i < package_names.length; i += 1 {
+			if package_names.at_or(i, "") == word {
+				const ns = add_ns(parent, name, package_folders.at_or(i, ""))
+				package_ns.push(ns)
+				return ns
+			}
+		}
+		if packages_missing.contains(word) {
+			error_tok(tok, "The package '\{word}' isn't installed: run 'nomen install'")
+			return add_ns(parent, name, "")
+		}
+	}
+	var folder = "\{ns_folder.at_or_panic(parent)}/\{word}"
+	if parent == NS_ROOT && tests_folder != "" && !Directory.exists(folder) {
+		folder = "\{tests_folder}/\{word}"
+	}
 	if !Directory.exists(folder) {
 		error_tok(tok, "There is no folder to import here")
 	}
@@ -889,7 +933,7 @@ func scan_file = (int from, int to, int scope, int file, bool is_one = false, ou
 				i = value_of(i) + 1
 			}
 			case word == K_import {
-				i = scan_import(i + 1)
+				i = scan_import(i + 1, file)
 				file_import_count.set(file, file_import_count.at(file) + 1)
 			}
 			case word == K_type && !is_slot && kind_of(i + 1) == T_NAME {
@@ -940,11 +984,29 @@ func has_main = (int from, out bool) {
 	return false
 }
 
+/** For a file of tests: the folder of the program that it tests. **/
+pub var tests_folder = ""
+/** Whether a `main` that is read isn't the one to run. **/
+var drops_main = false
+/** Whether files in the folder above are seen too. **/
+pub var looks_above = false
+
+/** Add a file of the program that isn't on disk. **/
+pub func load_text = (string path, string source) {
+	const file = file_ns.length
+	const first = add_file_text(path, source)
+	file_ns.push(NS_ROOT)
+	file_first.push(first)
+	file_imports.push(imports.length)
+	file_import_count.push(0)
+	var _ = scan_file(first, toks.length, NS_ROOT, file)
+}
+
 func load_file = (string path, int ns, bool is_entry) {
 	const had = toks.length
 	const file = file_ns.length
 	const first = add_file(path)
-	if ns == NS_ROOT && !is_entry && has_main(first) {
+	if ns == NS_ROOT && !is_entry && !drops_main && main_decl != 0 && has_main(first) {
 		// Another program, beside this one.
 		toks.cut(had)
 		tok_pos.cut(had)
@@ -960,12 +1022,15 @@ func load_file = (string path, int ns, bool is_entry) {
 }
 
 func load_folder = (int ns, string entry) {
-	const folder = ns_folder.at_or_panic(ns).copy()
+	load_from(ns_folder.at_or_panic(ns).copy(), ns, entry)
+}
+
+func load_from = (string folder, int ns, string entry) {
 	match Directory.list(folder) {
 		case .ok(names) {
 			for name of names {
 				const path = "\{folder}/\{name}"
-				if name.ends_with(".nm") && !name.ends_with(".test.nm") && path != entry {
+				if name.ends_with(".nm") && !name.ends_with(".test.nm") && path != entry && path != "./\{entry}" {
 					load_file(path, ns, false)
 				}
 			}
@@ -980,7 +1045,19 @@ pub func load_program = (string path) {
 	ns_folder.set_or_panic(NS_ROOT, if at < 0 -> "." else -> path.substring(0, at))
 	ns_loaded.set(NS_ROOT, 1)
 	load_file(path, NS_ROOT, true)
-	load_folder(NS_ROOT, path)
+	if tests_folder != "" {
+		// (Each file of tests is a program of its own, with the one it tests.)
+		drops_main = true
+		load_from(tests_folder, NS_ROOT, path)
+		drops_main = false
+	}
+	if !path.ends_with(".test.nm") {
+		load_folder(NS_ROOT, path)
+		const folder = ns_folder.at_or_panic(NS_ROOT).copy()
+		if looks_above && !File.exists("\{folder}/package.jsonc") {
+			load_from(Path.normalize("\{folder}/.."), NS_ROOT, path)
+		}
+	}
 	ns_loaded.set(NS_SYSTEM, 1)
 	load_folder(NS_SYSTEM, "")
 	var ns = 2

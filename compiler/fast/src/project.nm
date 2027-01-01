@@ -1,0 +1,202 @@
+import System
+import System::IO
+import System::Text
+
+// A project: what its package.jsonc says, and where its files are
+
+/** The text of a file of JSON with comments, without the comments and the commas before an end. **/
+pub func plain_json = (string source, out string) {
+	var made = StringBuilder()
+	// A comma that hasn't been written yet, with the space after it.
+	var held = StringBuilder()
+	var i = 0
+	while i < source.length {
+		const c = source.at(i)
+		const next = if i + 1 < source.length -> source.at(i + 1) else -> ' '
+		switch {
+			case c == '"' {
+				made.append(held.to_string())
+				held.truncate(0)
+				made.append_char(c)
+				i += 1
+				while i < source.length && source.at(i) != '"' {
+					made.append_char(source.at(i))
+					if source.at(i) == '\\' && i + 1 < source.length {
+						made.append_char(source.at(i + 1))
+						i += 1
+					}
+					i += 1
+				}
+				made.append_char('"')
+				i += 1
+			}
+			case c == '/' && next == '/' {
+				while i < source.length && source.at(i) != '\n'; i += 1 {}
+			}
+			case c == '/' && next == '*' {
+				i += 2
+				while i < source.length && !(source.at(i) == '/' && source.at(i - 1) == '*'); i += 1 {}
+				i += 1
+			}
+			case c == ',' {
+				made.append(held.to_string())
+				held.truncate(0)
+				held.append_char(c)
+				i += 1
+			}
+			case c == ' ' || c == '\t' || c == '\n' || c == '\r' {
+				if held.length() > 0 {
+					held.append_char(c)
+				} else {
+					made.append_char(c)
+				}
+				i += 1
+			}
+			case _ {
+				if c != '}' && c != ']' {
+					made.append(held.to_string())
+				}
+				held.truncate(0)
+				made.append_char(c)
+				i += 1
+			}
+		}
+	}
+	return made.to_string()
+}
+
+/** Read a file of JSON into a tree. Gives its root, or -1. **/
+pub func read_json = (string path, ref JsonTree tree, out int) {
+	match File.read_all(path) {
+		case .ok(source) {
+			return Json.parse(plain_json(source), ref tree)
+		}
+		case .fail(_) -> -1
+	}
+	return -1
+}
+
+pub func json_member = (JsonTree tree, int from, string name, out int) => if from >= 0 && tree.get_kind(from) == 5 -> tree.get_member(from, name) else -> -1
+
+/** A text that is a member, or "". **/
+pub func json_text = (JsonTree tree, int from, string name, out string) {
+	const at = json_member(tree, from, name)
+	return if at >= 0 && tree.get_kind(at) == 3 -> tree.get_text(at) else -> ""
+}
+
+/** A folder without the `/` at its end. **/
+func bare_folder = (string folder, out string) => if folder.length > 1 && folder.ends_with("/") -> folder.substring(0, folder.length - 1) else -> folder.copy()
+
+/** The folder at or above a path that has a package.jsonc, or "". **/
+pub func project_of = (string path, out string) {
+	const whole = full_path(path)
+	var folder = if Directory.exists(whole) -> "\{whole}/" else -> folder_of(whole)
+	while folder != "" {
+		if File.exists("\{folder}package.jsonc") {
+			return bare_folder(folder)
+		}
+		folder = folder_above(folder)
+	}
+	return ""
+}
+
+/** The folder that what is made of a file goes in. **/
+pub func build_folder = (string path, out string) {
+	const root = project_of(path)
+	const whole = full_path(path)
+	return "\{if root != "" -> root else -> bare_folder(folder_of(whole))}/build\{if path.ends_with(".test.nm") -> "/test" else -> ""}"
+}
+
+/** The file to work on when none is given: the project's, or the only one that there is. Says why there is none. **/
+pub func default_input = (out string) {
+	if File.exists("package.jsonc") {
+		var tree = JsonTree()
+		const entry = json_text(tree, read_json("package.jsonc", ref tree), "entry")
+		if entry != "" {
+			return if entry.starts_with("./") -> entry.substring(2, entry.length) else -> entry
+		}
+	}
+	const found = files_in(".")
+	if found.length == 1 {
+		return found.at_or(0, "")
+	}
+	if found.length > 1 {
+		Console.write_error_line("Found \{found.length} .nm files here. Specify which to use with --in:")
+		for name of found {
+			Console.write_error_line("  \{name}")
+		}
+		return ""
+	}
+	Console.write_error_line("Nothing to compile. Pass --in <file/folder>, or run inside a folder with a package.jsonc or a .nm file.")
+	return ""
+}
+
+/** The .nm files right in a folder, in order. **/
+pub func files_in = (string folder, mv out List<string>) {
+	var found = List<string>()
+	match Directory.list(folder) {
+		case .ok(names) {
+			for name of names {
+				if name.ends_with(".nm") {
+					found.push(if folder == "." -> name.copy() else -> "\{bare_folder(folder)}/\{name}")
+				}
+			}
+		}
+		case .fail(_) {}
+	}
+	found.sort()
+	return found
+}
+
+/** All the files in a folder, and in those in it, that end so. Folders with what is made or fetched are left out. **/
+pub func files_under = (string folder, string ending, mv out List<string>) {
+	var found = List<string>()
+	var folders = List<string>()
+	folders.push(bare_folder(folder))
+	while folders.length > 0 {
+		const at = folders.pop()
+		match Directory.list(at) {
+			case .ok(names) {
+				for name of names {
+					const path = if at == "." -> name.copy() else -> "\{at}/\{name}"
+					if name.ends_with(ending) {
+						found.push(mv path)
+						continue
+					}
+					if !name.starts_with(".") && name != "node_modules" && name != "build" && Directory.exists(path) {
+						folders.push(mv path)
+					}
+				}
+			}
+			case .fail(_) {}
+		}
+	}
+	found.sort()
+	return found
+}
+
+/** A name for a shell to take as it is. **/
+pub func shell_word = (string word, out string) => "'\{word.replace_all("'", "'\\''")}'"
+
+pub func signal_name = (int signal, out string) => match signal {
+	case 2 -> "SIGINT"
+	case 4 -> "SIGILL"
+	case 5 -> "SIGTRAP"
+	case 6 -> "SIGABRT"
+	case 8 -> "SIGFPE"
+	case 9 -> "SIGKILL"
+	case 10 -> "SIGBUS"
+	case 11 -> "SIGSEGV"
+	case 13 -> "SIGPIPE"
+	case 14 -> "SIGALRM"
+	case 15 -> "SIGTERM"
+	case _ -> "signal \{signal}"
+}
+
+foreign func system = (string command, out int32)
+
+/** Run a command here, in this terminal. Gives how it ended: a status, or 128 and more for a signal. **/
+pub func run_here = (string command, out int) {
+	const ended = system(command) as int
+	return if (ended & 127) != 0 -> 128 + (ended & 127) else -> (ended >> 8) & 255
+}

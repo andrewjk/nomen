@@ -1,0 +1,550 @@
+import System
+import System::IO
+import System::Text
+
+// `nomen test`: each file of tests is made into a program of its own, with a `main` that calls them, and run
+
+/** A function with tests, or with something to time. **/
+struct TestFunc {
+	var int decl
+	var int name
+	/** Whether it says that it panics: that ends the program. **/
+	var bool panics
+	/** The function that it wants timed, and how often, or 0. **/
+	var int target
+	var int samples
+}
+
+/** Code in a test that has to have an error. **/
+mv struct WantedError {
+	mv string test
+	mv string source
+	mv string message
+}
+
+mv struct TestRun {
+	/** What was printed that isn't about a test. **/
+	mv other = List<string>()
+	/** The tests that started, and those that ended. **/
+	mv started = List<string>()
+	mv ended = List<string>()
+	mv failures = List<string>()
+	/** The tests with a failure, one for each of those. **/
+	mv failed_in = List<string>()
+	mv benches = List<string>()
+	/** The test that says it panics, and what with. **/
+	mv panics_in = ""
+	mv panics_with = ""
+	/** The code that had to have an error, each with its test before it. **/
+	mv asked = List<string>()
+}
+
+const RECORD = "\\nomen|"
+const TEST_SECONDS = 30
+
+foreign func sysconf = (int32 what, out int)
+
+func green = (string it, out string) => "\x1b[32m\{it}\x1b[0m"
+func red = (string it, out string) => "\x1b[31m\{it}\x1b[0m"
+func dim = (string it, out string) => "\x1b[2m\{it}\x1b[0m"
+func cyan = (string it, out string) => "\x1b[36m\{it}\x1b[0m"
+
+/** How long something took, in few letters. **/
+func short_time = (int ns, out string) => switch {
+	case ns < 1000 -> "\{ns}ns"
+	case ns < 1000000 -> "\{tenths(ns, 1000)}µs"
+	case ns < 1000000000 -> "\{tenths(ns, 1000000)}ms"
+	case _ -> "\{ns / 1000000000}.\{two_digits(ns / 10000000 % 100)}s"
+}
+
+func tenths = (int of_, int unit: unit != 0, out string) => "\{of_ / unit}.\{of_ * 10 / unit % 10}"
+pub func two_digits = (int n, out string) => if n < 10 -> "0\{n}" else -> "\{n}"
+
+// ---- All of them
+
+/** Make and run files of tests until there are no more. **/
+func test_worker = (Channel<int> waiting, Channel<string> done, List<string> files, string command) {
+	while true {
+		const i = waiting.receive() !! -1
+		if i < 0 {
+			return
+		}
+		match Process.shell("\{command} --in \{shell_word(files.at_or_panic(i))}") {
+			case .ok(made) -> done.send("\{made.stdout}\{made.stderr}")
+			case .fail(_) -> done.send("")
+		}
+	}
+}
+
+pub func run_tests = () {
+	const from = Time.now_ns() as int
+	const root = if cmd_in == "" -> "." else -> cmd_in.copy()
+	const is_one = !Directory.exists(root)
+	if is_one && !File.exists(root) {
+		stop_with("Path not found: \{root}")
+	}
+	if is_one && !root.ends_with(".test.nm") {
+		stop_with("Not a test file (*.test.nm): \{root}")
+	}
+	var files = List<string>()
+	if is_one {
+		files.push(root.copy())
+	} else {
+		const start = if root == "." -> "" else -> "\{bare_folder(root)}/"
+		const filter = Regex.compile(cmd_filter)
+		for file of files_under(root, ".test.nm") {
+			if cmd_filter == "" || filter.test(file.substring(start.length, file.length)) {
+				files.push(file.copy())
+			}
+		}
+	}
+	// (Only once, before they start at the same time.)
+	var _ = ready_packages(project_of(root))
+	Console.write_line("Found \{files.length} test file(s)")
+	for file of files {
+		Console.write_line(" \{dim(file)}")
+	}
+	Console.write_line("")
+	var command = "\{shell_word(own_path)} test-one --out \{shell_word(full_path(if is_one -> "\{folder_of(root)}." else -> root))}"
+	if cmd_lib != "" {
+		command += " --lib \{shell_word(cmd_lib)}"
+	}
+	if for_release {
+		command += " --release"
+	}
+	if cmd_debug ?? false {
+		command += " --debug"
+	}
+	const jobs = if cmd_jobs > 0 -> cmd_jobs else -> (if sysconf(58) > 0 -> sysconf(58) else -> 4)
+	var waiting = Channel<int>()
+	var done = Channel<string>()
+	var passed = 0
+	var failed = 0
+	var good_files = 0
+	async {
+		for _ of 0..(if jobs < files.length -> jobs else -> files.length) {
+			Thread(test_worker(waiting, done, files, command)).start()
+		}
+		for i of 0..files.length {
+			waiting.send(i)
+		}
+		waiting.close()
+		for i of 0..files.length {
+			const said = done.receive() !! ""
+			// (What is at its end counts.)
+			const at = said.last_index_of(RECORD)
+			var is_good = false
+			if at >= 0 {
+				var which = 0
+				for part of said.substring(at + RECORD.length, said.length).trim().split("|") {
+					match which {
+						case 0 {
+							is_good = part == "good"
+						}
+						case 1 {
+							passed += int.parse(part)
+						}
+						case _ {
+							failed += int.parse(part)
+						}
+					}
+					which += 1
+				}
+			}
+			if is_good {
+				good_files += 1
+			}
+			const text_ = if at >= 0 -> said.substring(0, at) else -> " \{red("✗")} \{said}"
+			Console.write(text_.replace_first("@COUNT@", "[\{i + 1}/\{files.length}]"))
+		}
+	}
+	const bad_files = files.length - good_files
+	Console.write_line("")
+	Console.write_line(" \{dim("Files ")} \{counts_text(good_files, bad_files)}")
+	Console.write_line(" \{dim("Tests ")} \{counts_text(passed, failed)}")
+	Console.write_line(" \{dim(" Time ")} \{short_time(Time.now_ns() as int - from)}\n")
+	if bad_files > 0 {
+		Process.exit(1)
+	}
+}
+
+func counts_text = (int good, int bad, out string) => "\{green("\{good} passed")}\{if bad > 0 -> " \{dim("|")} \{red("\{bad} failed")}" else -> ""}\{dim(" (\{good + bad})")}"
+
+// ---- One file
+
+var test_funcs = List<TestFunc>()
+var wanted_errors = List<WantedError>()
+
+/** The name of a function's Tester, if it is a test, or else 0. **/
+func tester_name = (int decl, out int) {
+	if d_kind.at(decl) != D_FUNC || d_file.at(decl) != 0 || d_parent.at(decl) != 0 || (d_flags.at(decl) & DF_PUB) == 0 {
+		return 0
+	}
+	const open = d_tok.at(decl)
+	if kind_of(open) != T_LPAREN {
+		return 0
+	}
+	var i = open + 1
+	if value_of(i) == K_var && kind_of(i) == T_NAME {
+		i += 1
+	}
+	if kind_of(i) != T_NAME || value_of(i) != K_ref {
+		return 0
+	}
+	i += 1
+	while kind_of(i + 1) == T_PATH; i += 2 {}
+	if kind_of(i) != T_NAME || name_text(value_of(i)) != "Tester" || kind_of(i + 1) != T_NAME {
+		return 0
+	}
+	const name = value_of(i + 1)
+	i += 2
+	if kind_of(i) == T_LBRACE {
+		i = skip_one(i)
+	}
+	if kind_of(i) == T_COMMA {
+		i += 1
+	}
+	return if i == value_of(open) -> name else -> 0
+}
+
+/** Find the tests in the file, and what each of them needs. **/
+func find_tests = () {
+	var decl = 1
+	while decl < d_kind.length; decl += 1 {
+		const tester = tester_name(decl)
+		if tester == 0 {
+			continue
+		}
+		var it = TestFunc(decl, d_name.at(decl), false, 0, 1000)
+		const from = value_of(d_tok.at(decl)) + 1
+		const end = if kind_of(from) == T_LBRACE -> value_of(from) else -> skip_to_decl(from + 1)
+		var i = from
+		while i < end; i += 1 {
+			if kind_of(i) != T_NAME || value_of(i) != tester || kind_of(i - 1) == T_DOT || kind_of(i + 1) != T_DOT || kind_of(i + 3) != T_LPAREN {
+				continue
+			}
+			const close = value_of(i + 3)
+			const second = second_argument(i + 4, close)
+			match name_text(value_of(i + 2)) {
+				case "expect_panic" {
+					it.panics = true
+				}
+				case "bench", "bench_n" {
+					if it.target == 0 && kind_of(second) == T_NAME && (second + 1 == close || kind_of(second + 1) == T_COMMA) {
+						it.target = value_of(second)
+						if kind_of(second + 1) == T_COMMA {
+							const count = int.parse(text_between(start_of(second + 2), start_of(close)).replace_all("_", "").trim())
+							it.samples = if count <= 0 -> 1000 else -> (if count > 4096 -> 4096 else -> count)
+						}
+					}
+				}
+				case "expect_error" {
+					if second == i + 6 && kind_of(i + 4) == T_STR && kind_of(second) == T_STR {
+						wanted_errors.push(WantedError(name_text(it.name).copy(), string_text(i + 4), string_text(second)))
+					}
+				}
+				case _ {}
+			}
+		}
+		test_funcs.push(it)
+	}
+}
+
+/** Where the second argument of a call starts, or its end. **/
+func second_argument = (int from, int close, out int) {
+	var i = from
+	while i < close; i = skip_one(i) {
+		if kind_of(i) == T_COMMA {
+			return i + 1
+		}
+	}
+	return close
+}
+
+/** The `main` that runs the tests, and what times the others. **/
+func harness = (out string) {
+	var made = StringBuilder()
+	made.append("\nimport System\nimport System::Test\n")
+	const all_test_funcs_1 = test_funcs.copy()
+	for it of all_test_funcs_1 {
+		if it.target != 0 {
+			const loop = bench_loop(name_text(it.name), name_text(it.target), it.samples)
+			made.append(loop)
+		}
+	}
+	// (A test that doesn't end is ended.)
+	made.append("foreign func alarm = (int32 seconds, out int32)\n")
+	made.append("pub func main = (Init init) {\n\tConsole.unbuffered()\n\tvar _ = alarm(\{TEST_SECONDS})\n\tvar t = Tester()\n\tvar skipped = init.argv.length - 1\n")
+	// (A test that panics takes a program of its own: those come first, and each start leaves out the ones before.)
+	for first of [true, false] {
+		const all_test_funcs_2 = test_funcs.copy()
+		for it of all_test_funcs_2 {
+			if it.target != 0 || it.panics != first {
+				continue
+			}
+			const name = name_text(it.name)
+			made.append("\tif skipped > 0 {\n\t\tskipped -= 1\n\t} else {\n\t\tt.begin_test(\"\{name}\")\n\t\t\{name}(ref t)\n\t\tt.end_test()\n\t}\n")
+		}
+	}
+	const all_test_funcs_3 = test_funcs.copy()
+	for it of all_test_funcs_3 {
+		if it.target != 0 {
+			const name = name_text(it.name)
+			made.append("\tt.has_failed = false\n\tt.bench_pending = false\n\t\{name}(ref t)\n\tif t.bench_pending {\n\t\tbench_loop_\{name}(ref t)\n\t}\n")
+		}
+	}
+	made.append("\tif skipped > 0 {\n\t\tskipped = 0\n\t}\n}\n")
+	return made.to_string()
+}
+
+func bench_loop = (string name, string target, int samples, out string) {
+	var made = StringBuilder()
+	made.append("func bench_loop_\{name} = (ref Tester t) {\n")
+	made.append("\tfor _ of 0..8 {\n")
+	made.append("\t\t\{target}()\n")
+	made.append("\t}\n")
+	made.append("\tvar samples = List<int>()\n")
+	made.append("\tvar sum = 0\n")
+	made.append("\tvar squares = 0.0\n")
+	made.append("\tfor _ of 0..\{samples} {\n")
+	made.append("\t\tconst from = Instant.now()\n")
+	made.append("\t\t\{target}()\n")
+	made.append("\t\tconst took = from.elapsed().to_nanoseconds()\n")
+	made.append("\t\tsamples.push(took)\n")
+	made.append("\t\tsum += took\n")
+	made.append("\t\tsquares += (took as float) * (took as float)\n")
+	made.append("\t}\n")
+	made.append("\tsamples.sort()\n")
+	made.append("\tconst mean = (sum as float) / \{samples}.0\n")
+	made.append("\tconst spread = squares / \{samples}.0 - mean * mean\n")
+	made.append("\tconst median = (samples.at_or(\{(samples - 1) / 2}, 0) + samples.at_or(\{samples / 2}, 0)) / 2\n")
+	made.append("\tt.record_bench(t.bench_label, \{samples}, samples.at_or(0, 0), median, samples.at_or(\{samples - 1}, 0), mean, Math.sqrt(if spread > 0.0 -> spread else -> 0.0))\n")
+	made.append("}\n")
+	return made.to_string()
+}
+
+/** A text as the records have it, on one line. **/
+func one_line = (string it, out string) => it.replace_all("\n", "\\n").replace_all("\r", "\\r").replace_all("\t", "\\t")
+
+/** The parts of a record: the word, a name, and the rest. **/
+func read_records = (string said, ref TestRun run) {
+	for line_ of said.split("\n") {
+		const line = line_.to_string()
+		if !line.starts_with(RECORD) {
+			if line.length > 0 {
+				run.other.push(mv line)
+			}
+			continue
+		}
+		const from = RECORD.length
+		const first = line.index_of_from("|", from)
+		const end = line.length
+		const word_end = if first < 0 -> end else -> first
+		const word = line.substring(from, word_end)
+		const second = if first < 0 -> -1 else -> line.index_of_from("|", first + 1)
+		const name_end = if second < 0 -> end else -> second
+		const name = if first < 0 -> "" else -> line.substring(first + 1, name_end)
+		const rest = if second < 0 -> "" else -> line.substring(second + 1, line.length)
+		match word {
+			case "start" -> run.started.push(name.copy())
+			case "done" -> run.ended.push(name.copy())
+			case "fail" {
+				run.failed_in.push(name.copy())
+				run.failures.push("\{name} \{dim(">")} \{rest}")
+			}
+			case "expect_panic" {
+				run.panics_in = name.copy()
+				run.panics_with = rest.copy()
+			}
+			case "expect_error" -> run.asked.push("\{name}|\{rest}")
+			case "bench" -> run.benches.push(bench_text(name, rest))
+			case _ {}
+		}
+	}
+}
+
+func bench_text = (string label, string rest, out string) {
+	var parts = List<string>()
+	for part of rest.split("|") {
+		parts.push(part.to_string())
+	}
+	const n = parts.at_or(0, "")
+	return "\{label} \{dim("(n=\{n})")} \{dim("min")} \{short_time(int.parse(parts.at_or(1, "0")))} \{dim("median")} \{short_time(int.parse(parts.at_or(2, "0")))} \{dim("mean")} \{short_time(float.parse(parts.at_or(4, "0")) as int)} \{dim("max")} \{short_time(int.parse(parts.at_or(3, "0")))} \{dim("±")} \{short_time(float.parse(parts.at_or(5, "0")) as int)}"
+}
+
+func file_text = (string path, out string) {
+	match File.read_all(path) {
+		case .ok(all) {
+			return all
+		}
+		case .fail(_) -> ""
+	}
+	return ""
+}
+
+/** Run the tests until each had its turn. Gives what went wrong, if it didn't end well. **/
+func run_all = (string made, string folder, ref TestRun run, out string) {
+	var turns = 0
+	while true {
+		var line = "cd \{shell_word(folder)} && exec \{shell_word(made)}"
+		for _ of 0..turns {
+			line += " done"
+		}
+		const ended = run_here("\{line} < /dev/null > \{shell_word("\{made}.out")} 2> \{shell_word("\{made}.err")}")
+		const had = run.failures.length
+		const started = run.started.length
+		run.panics_in = ""
+		read_records(file_text("\{made}.out"), ref run)
+		if ended == 0 {
+			return ""
+		}
+		const said = file_text("\{made}.err").trim()
+		const wrong = switch {
+			case ended == 128 + 14 -> "test binary timed out after \{TEST_SECONDS}s"
+			case ended > 128 -> "test binary exited abnormally (signal \{signal_name(ended - 128)})"
+			case _ -> "test binary exited abnormally (status \{ended})"
+		}
+		const last = run.started.at_or(run.started.length - 1, "").copy()
+		// (A panic ends with a status. A signal is something else.)
+		if run.panics_in == "" || run.panics_in != last || run.started.length == run.ended.length || ended > 128 || said == "" || run.started.length == started {
+			return if said == "" -> wrong else -> "\{wrong}\n\{said}"
+		}
+		if !one_line(said).contains(run.panics_with) {
+			run.failed_in.push(last.copy())
+			run.failures.push("\{last} \{dim(">")} expected a panic with \"\{run.panics_with}\", got \"\{one_line(said).replace_all("\\n  at ", " at ")}\"")
+		}
+		run.ended.push(mv last)
+		turns += run.started.length - started
+		if had > run.failures.length {
+			return wrong
+		}
+	}
+	return ""
+}
+
+/** Say how it went, for the one that runs them all. **/
+func end_file = (bool is_good, int passed, int failed) {
+	Console.write("\{RECORD}\{if is_good -> "good" else -> "bad"}|\{passed}|\{failed}\n")
+	Process.exit(0)
+}
+
+/** The code that has to have an error, as a function at the end of the file. **/
+func error_body = (string source, out string) => "func _expected_error = () {\n\{source}\n}\n"
+
+/** See that code that has to have an error has it. Gives what is wrong. **/
+func check_wanted = (WantedError it, int which, string file, out string) {
+	var said = ""
+	match Process.shell("\{shell_word(own_path)} test-one --filter \{which} --in \{shell_word(file)} --lib \{shell_word(library_folder)}") {
+		case .ok(made) {
+			said = made.stdout.copy()
+		}
+		case .fail(_) {}
+	}
+	var first = ""
+	for line of said.split("\n") {
+		if line.contains(it.message) {
+			return ""
+		}
+		if first == "" {
+			first = line.to_string()
+		}
+	}
+	const code_ = it.source.trim()
+	const end = code_.index_of("\n")
+	return "'\{if end < 0 -> code_ else -> code_.substring(0, end)}': expected the error \"\{it.message}\", \{if first == "" -> "but it compiled" else -> "got \"\{first}\""}"
+}
+
+pub func run_test_file = (string file) {
+	const from = Time.now_ns() as int
+	const name = shown_path(file)
+	for_debug = cmd_debug ?? false
+	open_project(file)
+	const folder = folder_of(file)
+	for place of ["\{folder}src", "\{folder}../src"] {
+		if tests_folder == "" && Directory.exists(place) {
+			tests_folder = Path.normalize(place)
+		}
+	}
+	start_program(file)
+	find_tests()
+	load_text(file, harness())
+	if cmd_filter != "" {
+		// Only to see what is wrong with code that should be.
+		load_text(file, error_body(wanted_errors.at_or_panic(int.parse(cmd_filter)).source))
+		only_checks = true
+		finish_program("")
+		const all_reports_4 = reports.copy()
+		for it of all_reports_4 {
+			if it.is_error {
+				Console.write_line(one_line(it.message))
+			}
+		}
+		return
+	}
+	const into = build_folder(file)
+	var _ = Directory.create_all(into)
+	const made = "\{into}/\{Path.stem(file)}"
+	finish_program(made)
+	if error_count > 0 {
+		Console.write_line(" \{red("✗")} \{name} \{red("(failed to build)")} \{dim("@COUNT@")}")
+		const all_reports_5 = reports.copy()
+		for it of all_reports_5 {
+			if it.is_error {
+				Console.write_line(report_text(it))
+			}
+		}
+		end_file(false, 0, 0)
+	}
+	var run = TestRun()
+	const crashed = run_all(made, if cmd_out == "" -> "." else -> cmd_out, ref run)
+	var which = 0
+	while which < wanted_errors.length; which += 1 {
+		const it = wanted_errors.at(which).copy()
+		const asked = run.asked.index_of("\{it.test}|\{one_line(it.source)}")
+		if asked >= 0 && asked < run.asked.length {
+			var _ = run.asked.remove_at_or_panic(asked)
+			const wrong = check_wanted(it, which, file)
+			if wrong != "" {
+				run.failed_in.push(it.test.copy())
+				run.failures.push("\{it.test} \{dim(">")} \{wrong}")
+			}
+		}
+	}
+	for it of run.asked {
+		const gap = it.index_of("|")
+		const test = it.substring(0, gap)
+		run.failed_in.push(test.copy())
+		run.failures.push("\{test} \{dim(">")} '\{it.substring(gap + 1, it.length)}' was never compiled: 't.expect_error' needs two string literals, in the test itself")
+	}
+	const is_good = crashed == "" && run.failures.length == 0
+	if crashed != "" && run.ended.length == 0 && run.failures.length == 0 {
+		Console.write_line(" \{red("✗")} \{name} \{red("(crashed before records)")} \{dim("@COUNT@")}\n\{red(crashed)}")
+		end_file(false, 0, 0)
+	}
+	Console.write_line(" \{if is_good -> green("✓") else -> red("✗")} \{name} \{dim("(\{run.ended.length} tests)")} \{dim(short_time(Time.now_ns() as int - from))} \{dim("@COUNT@")}")
+	if crashed != "" {
+		Console.write_line("   \{red(crashed)}")
+	}
+	for it of run.failures {
+		Console.write_line("   \{red("✗")} \{it}")
+	}
+	if !is_good && for_debug {
+		Console.write_line(dim("   debug: lldb \{shown_path(made)}"))
+	}
+	for it of run.benches {
+		Console.write_line("   \{cyan("⏱")} \{it}")
+	}
+	if run.other.length > 0 {
+		Console.write_line(dim("   --- test stdout ---"))
+		for it of run.other {
+			Console.write_line(dim("   \{it}"))
+		}
+	}
+	var bad = 0
+	for it of run.ended {
+		if run.failed_in.contains(it) {
+			bad += 1
+		}
+	}
+	end_file(is_good, run.ended.length - bad, bad)
+}

@@ -154,3 +154,6 @@ Memory:
   `signed`, `INT64_MIN`).
 - A function and a global with the same name aren't reported: the C compiler
   finds them.
+- In a multiline string, a continuation line with nothing after its `"` followed by another continuation line closes the
+  string: the scan skips white space (line breaks too) after the `"`, and takes the next line's `"` for the end. Write
+  the blank line as `\n` at the end of the line before.

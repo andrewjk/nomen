@@ -904,13 +904,21 @@ pub func lex = (int from) {
 
 /** Read a file and add its text and tokens. Gives its first token. **/
 pub func add_file = (string path, out int) {
+	match File.read_all(path) {
+		case .ok(source) {
+			return add_file_text(path, source)
+		}
+		case .fail(_) -> error_plain("Can't read \{path}")
+	}
+	return add_file_text(path, "")
+}
+
+/** Add what is in a file, or would be. Gives its first token. **/
+pub func add_file_text = (string path, string source, out int) {
 	const from = text.length
 	file_paths.push(path.copy())
 	file_starts.push(from)
-	match File.read_all(path) {
-		case .ok(source) -> text.push_text(source)
-		case .fail(_) -> error_plain("Can't read \{path}")
-	}
+	text.push_text(source)
 	text.push(10)
 	text.push(0)
 	const first = toks.length
@@ -969,13 +977,13 @@ pub func embed_file = (int tok, string path, out int) {
 func hex_digit = (int n, out string) => if n < 10 -> "\{n}" else -> "\{(n + 87) as char}"
 
 /** The folder that a folder is in: `a/` of `a/b/`. **/
-func folder_above = (string folder, out string) {
+pub func folder_above = (string folder, out string) {
 	const end = folder.length - 1
 	return if end > 0 -> folder_of(folder.slice(0, end).to_string()) else -> ""
 }
 
 /** The folder a path is in, with the `/` after it. **/
-func folder_of = (string path, out string) {
+pub func folder_of = (string path, out string) {
 	var end = path.length
 	while end > 0 && end <= path.length {
 		if path.at(end - 1) as int == 47 {

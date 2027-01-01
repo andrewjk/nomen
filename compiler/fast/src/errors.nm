@@ -8,11 +8,27 @@ pub var is_trial = false
 /** Something is only being read, to find out where it ends. **/
 pub var is_quiet = false
 
+/** Something to tell, at a place in the text, or at -1 for none. **/
+pub mv struct Report {
+	pub mv string message
+	pub mv string code
+	pub var int at
+	pub var bool is_error
+}
+
+/** Whether what there is to tell is kept for the command, rather than printed. **/
+pub var keeps_reports = false
+pub var reports = List<Report>()
+
 pub func error_plain = (string message) {
 	if is_quiet {
 		return
 	}
 	error_count += 1
+	if keeps_reports {
+		reports.push(Report(message.copy(), "", -1, true))
+		return
+	}
 	Console.write_line("Error: \{message}")
 }
 
@@ -60,6 +76,10 @@ pub func error_at = (int at, string message) {
 	if error_count > MOST_ERRORS && trusts_library {
 		return
 	}
+	if keeps_reports {
+		reports.push(Report(message.copy(), "", at, true))
+		return
+	}
 	const file = file_of(at)
 	const from = file_starts.at(file)
 	var line = 1
@@ -104,6 +124,10 @@ pub func position_text = (int tok, out string) {
 
 /** Say what probably isn't what was meant. **/
 pub func say_warning = (int at, string code, string message) {
+	if keeps_reports {
+		reports.push(Report(message.copy(), code.copy(), at, false))
+		return
+	}
 	const file = file_of(at)
 	const from = file_starts.at(file)
 	var line_start = at

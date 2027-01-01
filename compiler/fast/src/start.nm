@@ -1,0 +1,55 @@
+import System
+import System::IO
+import System::Text
+
+// `nomen init`: a new project
+
+func is_project_name = (string name, out bool) {
+	for i of 0..name.length {
+		const c = name.at(i)
+		const is_letter = (c >= 'a' && c <= 'z') || (c >= 'A' && c <= 'Z')
+		if !is_letter && (i == 0 || !((c >= '0' && c <= '9') || c == '-' || c == '_')) {
+			return false
+		}
+	}
+	return name.length > 0
+}
+
+func put_file = (string path, string source) {
+	match File.write_all(path, source) {
+		case .ok(_) {}
+		case .fail(_) -> stop_with("Can't write \{path}")
+	}
+}
+
+pub func make_project = (string name) {
+	if name == "" {
+		stop_with("Usage: nomen init <name>")
+	}
+	if !is_project_name(name) {
+		stop_with("Invalid project name \"\{name}\". Use letters, digits, '-' or '_' (must start with a letter).")
+	}
+	if Directory.exists(name) || File.exists(name) {
+		stop_with("Already exists: \{full_path(name)}")
+	}
+	const agents = bundled("NOMEN_AGENTS.md")
+	if agents == "" {
+		stop_with("Could not find the NOMEN_AGENTS.md that comes with this program.")
+	}
+	var _ = Directory.create_all("\{name}/src")
+	var _ = Directory.create_all("\{name}/test")
+	put_file("\{name}/.gitignore", "build/\n.nomen/\n")
+	put_file("\{name}/package.jsonc", "{\n\t\"name\": \"\{name}\",\n\t\"entry\": \"src/main.nm\"\n\t// The System library is resolved automatically from your nomen-lang\n\t// install. To pin a local checkout instead, uncomment:\n\t// \"imports\": { \"System\": \"~/Source/nomen/core\" }\n}\n")
+	put_file("\{name}/src/main.nm", "import System\n\npub func add = (int a, int b) => a + b\n\npub func main = (Init init) {\n\tConsole.write(\"Hello world, 2 + 2 is \\{add(2, 2)}!\\n\")\n}\n")
+	put_file("\{name}/test/main.test.nm", "import System\nimport System::Test\n\npub func test_add = (ref Tester t) {\n\tt.expect(add(2, 2) == 4, \"2 + 2 should equal 4\")\n}\n")
+	put_file("\{name}/README.md", "# \{name}\n\nA [Nomen](https://github.com/andrewjk/nomen) project.\n\n## Build\n\n```bash\nnomen build\n```\n\n## Run\n\n```bash\nnomen run\n```\n\n## Test\n\n```bash\nnomen test\n```\n")
+	match File.copy(agents, "\{name}/AGENTS.md") {
+		case .ok(_) {}
+		case .fail(_) -> stop_with("Can't write \{name}/AGENTS.md")
+	}
+	Console.write_line("Created \{name}/")
+	for file of ".gitignore package.jsonc src/main.nm test/main.test.nm README.md AGENTS.md".split(" ") {
+		Console.write_line("  \{name}/\{file}")
+	}
+	Console.write_line("\nNext: cd \{name} && nomen run")
+}

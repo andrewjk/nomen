@@ -1,0 +1,581 @@
+import System
+import System::IO
+import System::Text
+
+// Dependencies: what package.jsonc asks for, what package.lock.jsonc settled on, and the copies in .nomen/packages
+
+/** Something a project needs, and where it comes from. **/
+pub mv struct Dependency {
+	pub mv string name
+	pub mv string url
+	pub mv string folder
+	/** At most one of these three; none is for `main`, or else `master`. **/
+	pub mv string branch
+	pub mv string tag
+	pub mv string commit
+	/** Who asked for it. **/
+	pub mv string asked_by
+}
+
+/** What a dependency was settled as. **/
+pub mv struct Locked {
+	pub mv string name
+	pub mv string url
+	pub mv string folder
+	pub mv string ref_
+	pub mv string branch
+	pub mv string commit
+}
+
+const LOCK_FILE = "package.lock.jsonc"
+
+func stop_packages = (string message) {
+	stop_with("Dependency error: \{message}")
+}
+
+func short_commit = (string commit, out string) => commit.substring(0, 12)
+
+func checkout_of = (string root, string name, string commit, out string) => "\{root}/.nomen/packages/\{name}-\{short_commit(commit)}"
+
+func is_identifier = (string name, out bool) {
+	for i of 0..name.length {
+		const c = name.at(i)
+		if !((c >= 'a' && c <= 'z') || (c >= 'A' && c <= 'Z') || c == '_' || (i > 0 && c >= '0' && c <= '9')) {
+			return false
+		}
+	}
+	return name.length > 0
+}
+
+/** `owner/repo` is short for a repository on GitHub. **/
+func whole_url = (string url, out string) {
+	var slashes = 0
+	for i of 0..url.length {
+		const c = url.at(i)
+		if c == '/' {
+			slashes += 1
+		} else {
+			if !((c >= 'a' && c <= 'z') || (c >= 'A' && c <= 'Z') || (c >= '0' && c <= '9') || c == '_' || c == '.' || c == '-') {
+				return url.copy()
+			}
+		}
+	}
+	return if slashes == 1 && !url.starts_with("/") && !url.ends_with("/") && !Directory.exists(url) -> "https://github.com/\{url}" else -> url.copy()
+}
+
+/** One way to write a repository's address, to tell whether two are the same. **/
+func plain_url = (string url, out string) {
+	var made = url.trim()
+	while made.ends_with("/") {
+		made = made.substring(0, made.length - 1)
+	}
+	if made.ends_with(".git") {
+		made = made.substring(0, made.length - 4)
+	}
+	const lower = made.to_lowercase()
+	for start of "https://github.com/ http://github.com/ https://www.github.com/ http://www.github.com/".split(" ") {
+		if lower.starts_with(start) {
+			return "https://github.com/\{lower.substring(start.length, lower.length)}"
+		}
+	}
+	return made
+}
+
+func plain_package_folder = (string folder, out string) {
+	var made = folder.replace_all("\\", "/")
+	while made.starts_with("./") {
+		made = made.substring(2, made.length)
+	}
+	while made.ends_with("/") && made.length > 1 {
+		made = made.substring(0, made.length - 1)
+	}
+	return if made == "." -> "" else -> made
+}
+
+func package_key = (Dependency it, out string) => if it.folder == "" -> plain_url(it.url) else -> "\{plain_url(it.url)}#\{it.folder}"
+
+func wanted_ref = (Dependency it, out string) => switch {
+	case it.commit != "" -> "commit:\{it.commit}"
+	case it.tag != "" -> "tag:\{it.tag}"
+	case it.branch != "" -> "branch:\{it.branch}"
+	case _ -> "default"
+}
+
+func wanted_text = (Dependency it, out string) => switch {
+	case it.commit != "" -> "commit \{it.commit}"
+	case it.tag != "" -> "tag \{it.tag}"
+	case it.branch != "" -> "branch \{it.branch}"
+	case _ -> "the default branch"
+}
+
+/** What a package.jsonc asks for. `source` is what to call that file. **/
+func read_dependencies = (string path, string source, string asked_by, mv out List<Dependency>) {
+	var found = List<Dependency>()
+	var tree = JsonTree()
+	const root = read_json(path, ref tree)
+	const all = json_member(tree, root, "dependencies")
+	if all < 0 {
+		return found
+	}
+	if tree.get_kind(all) != 5 {
+		stop_packages("\{source}: \"dependencies\" must be an object of name → URL or { url, ... }")
+	}
+	var key = tree.get_child(all)
+	while key >= 0 {
+		const name = tree.get_text(key)
+		const value = tree.get_val(key)
+		const where = "\{source}: dependency \"\{name}\""
+		if !is_identifier(name) {
+			stop_packages("\{where}: the name is its import namespace, so it must be an identifier (letters, digits, _)")
+		}
+		if name == "System" {
+			stop_packages("\{where}: \"System\" is reserved for the standard library")
+		}
+		var it = Dependency(name.copy(), "", "", "", "", "", asked_by.copy())
+		const kind = if value < 0 -> 0 else -> tree.get_kind(value)
+		match kind {
+			case 3 {
+				it.url = tree.get_text(value)
+			}
+			case 5 {
+				var field = tree.get_child(value)
+				while field >= 0 {
+					const word = tree.get_text(field)
+					const text_ = tree.get_val(field)
+					if text_ < 0 || tree.get_kind(text_) != 3 {
+						stop_packages("\{where}: \"\{word}\" must be a string")
+					}
+					const given = tree.get_text(text_)
+					match word {
+						case "url" {
+							it.url = given.copy()
+						}
+						case "folder" {
+							it.folder = plain_package_folder(given)
+						}
+						case "branch" {
+							it.branch = given.copy()
+						}
+						case "tag" {
+							it.tag = given.copy()
+						}
+						case "commit" {
+							it.commit = given.copy()
+						}
+						case _ -> stop_packages("\{where}: unknown field \"\{word}\"")
+					}
+					field = tree.get_next(field)
+				}
+			}
+			case _ -> stop_packages("\{where}: expected a URL string or an object with a \"url\"")
+		}
+		if it.url.trim() == "" {
+			stop_packages("\{where}: missing \"url\"")
+		}
+		it.url = whole_url(it.url.trim())
+		if it.folder.starts_with("/") || "/\{it.folder}/".contains("/../") {
+			stop_packages("\{where}: \"folder\" must be a relative path inside the repository")
+		}
+		if (if it.branch == "" -> 0 else -> 1) + (if it.tag == "" -> 0 else -> 1) + (if it.commit == "" -> 0 else -> 1) > 1 {
+			stop_packages("\{where}: give at most one of \"branch\", \"tag\" or \"commit\"")
+		}
+		if it.commit != "" && !is_commit(it.commit) {
+			stop_packages("\{where}: \"commit\" must be a hex commit SHA")
+		}
+		found.push(mv it)
+		key = tree.get_next(key)
+	}
+	return found
+}
+
+func is_commit = (string it, out bool) {
+	for i of 0..it.length {
+		const c = it.at(i)
+		if !((c >= '0' && c <= '9') || (c >= 'a' && c <= 'f') || (c >= 'A' && c <= 'F')) {
+			return false
+		}
+	}
+	return it.length >= 7 && it.length <= 40
+}
+
+func read_lock = (string root, mv out List<Locked>) {
+	var found = List<Locked>()
+	var tree = JsonTree()
+	const path = "\{root}/\{LOCK_FILE}"
+	if !File.exists(path) {
+		return found
+	}
+	const all = json_member(tree, read_json(path, ref tree), "packages")
+	if all < 0 || tree.get_kind(all) != 5 {
+		stop_packages("\{path}: invalid lock file (missing \"packages\")")
+	}
+	var key = tree.get_child(all)
+	while key >= 0 {
+		const at = tree.get_val(key)
+		if !is_identifier(tree.get_text(key)) || !is_commit(json_text(tree, at, "commit")) {
+			stop_packages("\{path}: invalid lock file (\"\{tree.get_text(key)}\" has no commit)")
+		}
+		found.push(Locked(tree.get_text(key), json_text(tree, at, "url"), json_text(tree, at, "folder"), json_text(tree, at, "ref"), json_text(tree, at, "branch"), json_text(tree, at, "commit")))
+		key = tree.get_next(key)
+	}
+	return found
+}
+
+func lock_text = (List<Locked> all, out string) {
+	var names = List<string>()
+	for it of all {
+		names.push(it.name.copy())
+	}
+	names.sort()
+	var made = StringBuilder()
+	made.append("// Generated by `nomen install` — records the exact commit of every dependency.\n")
+	made.append("// Commit this file; run `nomen update` to move dependencies forward.\n{\n\t\"version\": 1,\n\t\"packages\": {")
+	var is_first = true
+	for name of names {
+		for it of all {
+			if it.name != name {
+				continue
+			}
+			made.append(if is_first -> "\n" else -> ",\n")
+			is_first = false
+			made.append("\t\t\{Json.serialize(name)}: {\n\t\t\t\"url\": \{Json.serialize(it.url)},\n\t\t\t\"ref\": \{Json.serialize(it.ref_)},\n\t\t\t\"commit\": \{Json.serialize(it.commit)}")
+			if it.folder != "" {
+				made.append(",\n\t\t\t\"folder\": \{Json.serialize(it.folder)}")
+			}
+			if it.branch != "" {
+				made.append(",\n\t\t\t\"branch\": \{Json.serialize(it.branch)}")
+			}
+			made.append("\n\t\t}")
+		}
+	}
+	made.append(if is_first -> "}\n}\n" else -> "\n\t}\n}\n")
+	return made.to_string()
+}
+
+/** Run git, and give what it prints. With `may_fail`, null if it fails. **/
+func git = (List<string> args, string url, string folder, bool may_fail, out string?) {
+	var it = Process("git")
+	for word of args {
+		it.arg(word.copy())
+	}
+	it.cwd = folder.copy()
+	// (It can't ask for a password here.)
+	it.set_env("GIT_TERMINAL_PROMPT", "0")
+	match it.output() {
+		case .ok(made) {
+			if made.exit_code == 0 {
+				return made.stdout.copy()
+			}
+			if !may_fail {
+				stop_packages(git_failure(url, if made.stderr.trim() != "" -> made.stderr else -> made.stdout))
+			}
+		}
+		case .fail(_) -> stop_packages("git is not installed (or not on PATH); it is needed to fetch dependencies")
+	}
+	return null
+}
+
+func git_failure = (string url, string said, out string) {
+	var last = ""
+	for line of said.trim().split("\n") {
+		last = line.to_string()
+	}
+	const detail = if last == "" -> "" else -> "\n  git: \{last}"
+	const lower = said.to_lowercase()
+	for sign of "repository not found|does not appear to be a git repository|could not read username|authentication failed|terminal prompts disabled|permission denied|returned error: 401|returned error: 403|returned error: 404".split("|") {
+		if lower.contains(sign) {
+			return "cannot access \{url}: the repository does not exist, or it is private. Check the URL; for a private repository, configure git credentials (an SSH key with a git@github.com: URL, or a credential helper) and try again.\{detail}"
+		}
+	}
+	for sign of "could not resolve host|unable to access|failed to connect|timed out|network is unreachable|connection refused".split("|") {
+		if lower.contains(sign) {
+			return "network error fetching \{url} — check your connection and try again.\{detail}"
+		}
+	}
+	return "git failed for \{url}\{detail}"
+}
+
+func words_of = (string all, mv out List<string>) {
+	var made = List<string>()
+	for word of all.split(" ") {
+		made.push(word.to_string())
+	}
+	return made
+}
+
+/** The commit a remote has for the first of some refs that it knows, and that ref, or null. **/
+func remote_ref = (string url, string refs, out string?) {
+	var args = words_of("ls-remote -- URL \{refs}")
+	args.set_or_panic(2, url.copy())
+	const said = git(args, url, "", false) ?? ""
+	for wanted of refs.split(" ") {
+		for line of said.split("\n") {
+			const tab = line.to_string().index_of("\t")
+			if tab > 0 && line.to_string().substring(tab + 1, line.length) == wanted {
+				return "\{line.to_string().substring(0, tab)} \{wanted}"
+			}
+		}
+	}
+	return null
+}
+
+/** What a dependency is now, at its source. **/
+func settle_remote = (Dependency it, mv out Locked) {
+	var made = Locked(it.name.copy(), it.url.copy(), it.folder.copy(), wanted_ref(it), it.branch.copy(), "")
+	const refs = switch {
+		// (Of a tag with a note, the one with `^{}` is the commit.)
+		case it.tag != "" -> "refs/tags/\{it.tag}^{} refs/tags/\{it.tag}"
+		case it.branch != "" -> "refs/heads/\{it.branch}"
+		case _ -> "refs/heads/main refs/heads/master"
+	}
+	const found = remote_ref(it.url, refs) ?? ""
+	if found == "" {
+		stop_packages(switch {
+			case it.tag != "" -> "tag \"\{it.tag}\" not found in \{it.url}"
+			case it.branch != "" -> "branch \"\{it.branch}\" not found in \{it.url}"
+			case _ -> "\{it.url} has neither a \"main\" nor a \"master\" branch — set \"branch\" for dependency \"\{it.name}\""
+		})
+	}
+	const gap = found.index_of(" ")
+	made.commit = found.substring(0, gap)
+	if it.tag == "" && it.branch == "" {
+		made.branch = found.substring(gap + 12, found.length)
+	}
+	return made
+}
+
+/** Get a commit from a repository into the project's folder of packages. Gives the whole name of the commit. **/
+func fetch_commit = (string root, string name, string url, string wanted, out string) {
+	const cache = "\{root}/.nomen/packages"
+	const made = "\{cache}/.tmp-\{name}-\{Process.id()}"
+	var _ = Directory.remove_all(made)
+	match Directory.create_all(made) {
+		case .ok(_) {}
+		case .fail(_) -> stop_packages("can't make \{made}")
+	}
+	var _ = git(words_of("init -q"), url, made, false)
+	var has_it = false
+	if wanted.length == 40 {
+		// (Only that commit, if the server lets us.)
+		var args = words_of("fetch -q --depth 1 -- URL \{wanted}")
+		args.set_or_panic(5, url.copy())
+		has_it = git(args, url, made, true) != null
+	}
+	if !has_it {
+		var args = words_of("fetch -q -- URL +refs/heads/*:refs/remotes/src/* +refs/tags/*:refs/tags/*")
+		args.set_or_panic(3, url.copy())
+		var _ = git(args, url, made, false)
+	}
+	const commit = (git(words_of("rev-parse --verify -q \{wanted}^{commit}"), url, made, true) ?? "").trim()
+	if commit == "" {
+		var _ = Directory.remove_all(made)
+		stop_packages("commit \{wanted} not found in \{url}")
+	}
+	var _ = git(words_of("-c advice.detachedHead=false checkout -q --detach \{commit}"), url, made, false)
+	var _ = Directory.remove_all("\{made}/.git")
+	const to = checkout_of(root, name, commit)
+	if Directory.exists(to) {
+		var _ = Directory.remove_all(made)
+	} else {
+		match File.rename(made, to) {
+			case .ok(_) {}
+			case .fail(_) -> stop_packages("can't make \{to}")
+		}
+	}
+	return commit
+}
+
+var was_locked = List<Locked>()
+var settled = List<Locked>()
+var wanted_all = List<Dependency>()
+var fetched_any = false
+/** What to take the latest of: nothing, one by name, or all ("*"). **/
+var updated = ""
+
+func find_wanted = (string name, out int) {
+	var i = 0
+	while i < wanted_all.length; i += 1 {
+		if wanted_all.at(i).name == name {
+			return i
+		}
+	}
+	return -1
+}
+
+/** Settle one, and what it needs in turn. `chain` has the keys and names of those that led here. **/
+func settle_package = (string root, mv Dependency it, List<string> chain) {
+	const key = package_key(it)
+	var i = 0
+	while i + 1 < chain.length; i += 2 {
+		if chain.at(i) == key {
+			var names = ""
+			var k = i
+			while k + 1 < chain.length; k += 2 {
+				names += "\{chain.at(k + 1)} -> "
+			}
+			stop_packages("dependency cycle: \{names}\{it.name}")
+		}
+	}
+	const all_wanted_all_1 = wanted_all.copy()
+	for had of all_wanted_all_1 {
+		if package_key(had) != key {
+			continue
+		}
+		if wanted_ref(had) != wanted_ref(it) {
+			stop_packages("conflicting versions of \{it.url}\{if it.folder == "" -> "" else -> " (folder \{it.folder})"}: \{had.asked_by} requires \{wanted_text(had)}, \{it.asked_by} requires \{wanted_text(it)}")
+		}
+		if had.name != it.name {
+			stop_packages("\{key} is required under two names, \"\{had.name}\" (by \{had.asked_by}) and \"\{it.name}\" (by \{it.asked_by}) — use one name")
+		}
+		return
+	}
+	const same = find_wanted(it.name)
+	if same >= 0 && same < wanted_all.length {
+		stop_packages("dependency name \"\{it.name}\" refers to two different packages: \{package_key(wanted_all.at(same))} (required by \{wanted_all.at(same).asked_by}) and \{key} (required by \{it.asked_by})")
+	}
+	// What is locked stays, while what is asked for does.
+	var entry = Locked(it.name.copy(), it.url.copy(), it.folder.copy(), wanted_ref(it), "", "")
+	const all_was_locked_2 = was_locked.copy()
+	for had of all_was_locked_2 {
+		if had.name == it.name && plain_url(had.url) == plain_url(it.url) && had.folder == it.folder && had.ref_ == wanted_ref(it) && updated != "*" && updated != it.name {
+			entry.branch = had.branch.copy()
+			entry.commit = had.commit.copy()
+		}
+	}
+	if entry.commit == "" {
+		if it.commit != "" {
+			Console.write_error_line("Fetching \{it.name} (\{it.url} @ \{it.commit})")
+			entry.commit = fetch_commit(root, it.name, it.url, it.commit)
+			fetched_any = true
+		} else {
+			entry = settle_remote(it)
+		}
+	}
+	const folder = checkout_of(root, it.name, entry.commit)
+	if !Directory.exists(folder) {
+		Console.write_error_line("Fetching \{it.name} (\{it.url} \{if entry.branch == "" -> "" else -> "\{entry.branch} @ "}\{short_commit(entry.commit)})")
+		var _ = fetch_commit(root, it.name, it.url, entry.commit)
+		fetched_any = true
+	}
+	const own = if it.folder == "" -> folder.copy() else -> "\{folder}/\{it.folder}"
+	if !Directory.exists(own) {
+		stop_packages("folder \"\{it.folder}\" not found in \{it.url} (at \{if entry.branch == "" -> wanted_text(it) else -> entry.branch}, commit \{short_commit(entry.commit)}) for dependency \"\{it.name}\"")
+	}
+	var longer = chain.copy()
+	longer.push(key.copy())
+	longer.push(it.name.copy())
+	const name = it.name.copy()
+	settled.push(mv entry)
+	wanted_all.push(mv it)
+	for next of read_dependencies("\{own}/package.jsonc", "\{name}/package.jsonc", name) {
+		settle_package(root, next.copy(), longer)
+	}
+}
+
+/** Settle, fetch and lock everything that a project needs. Gives whether the lock file changed. **/
+func install_packages = (string root, out bool) {
+	was_locked = read_lock(root)
+	const asked = read_dependencies("\{root}/package.jsonc", "\{root}/package.jsonc", "the project")
+	if updated != "" && updated != "*" {
+		var is_known = false
+		for it of asked {
+			is_known = is_known || it.name == updated
+		}
+		const all_was_locked_3 = was_locked.copy()
+		for it of all_was_locked_3 {
+			is_known = is_known || it.name == updated
+		}
+		if !is_known {
+			stop_packages("no dependency named \"\{updated}\"")
+		}
+	}
+	for it of asked {
+		settle_package(root, it.copy(), List<string>())
+	}
+	const now_ = lock_text(settled)
+	const changed = now_ != lock_text(was_locked) && (settled.length > 0 || was_locked.length > 0)
+	if changed {
+		put_file("\{root}/\{LOCK_FILE}", now_)
+	}
+	// What nothing asks for any more goes.
+	match Directory.list("\{root}/.nomen/packages") {
+		case .ok(names) {
+			for name of names {
+				var keep = false
+				const all_settled_4 = settled.copy()
+				for it of all_settled_4 {
+					keep = keep || name == "\{it.name}-\{short_commit(it.commit)}"
+				}
+				if !keep && (name.starts_with(".tmp-") || is_checkout_name(name)) {
+					var _ = Directory.remove_all("\{root}/.nomen/packages/\{name}")
+				}
+			}
+		}
+		case .fail(_) {}
+	}
+	return changed
+}
+
+func is_checkout_name = (string name, out bool) {
+	const at = name.last_index_of("-")
+	return at > 0 && name.length == at + 13 && is_commit(name.substring(at + 1, name.length)) && is_identifier(name.substring(0, at))
+}
+
+pub func install_command = (bool is_update) {
+	const root = project_of(if cmd_in != "" -> cmd_in else -> ".")
+	if root == "" {
+		stop_with("No package.jsonc found — run this inside a Nomen project.")
+	}
+	if is_update {
+		updated = if cmd_name != "" -> cmd_name.copy() else -> "*"
+	}
+	const changed = install_packages(root)
+	const all_settled_5 = settled.copy()
+	for it of all_settled_5 {
+		Console.write_line("  \{it.name}  \{it.url}\{if it.folder == "" -> "" else -> " (\{it.folder})"}  \{if it.branch == "" -> "" else -> "\{it.branch} @ "}\{short_commit(it.commit)}")
+	}
+	Console.write_line("\n\{settled.length} \{if settled.length == 1 -> "dependency" else -> "dependencies"} installed\{if changed -> "; package.lock.jsonc updated." else -> "."}")
+}
+
+/** See that everything a project needs is there, before it is read. **/
+pub func ready_packages = (string root, out bool) {
+	if root == "" || was_ready {
+		return true
+	}
+	was_ready = true
+	var tree = JsonTree()
+	if File.exists("\{root}/\{LOCK_FILE}") || json_member(tree, read_json("\{root}/package.jsonc", ref tree), "dependencies") >= 0 {
+		var _ = install_packages(root)
+	}
+	return true
+}
+
+var was_ready = false
+
+/** The packages that a project can import, for reading it. **/
+pub func find_packages = (string root) {
+	if root == "" {
+		return
+	}
+	for it of read_dependencies("\{root}/package.jsonc", "\{root}/package.jsonc", "the project") {
+		packages_missing.push(it.name.copy())
+	}
+	for it of read_lock(root) {
+		const own = "\{checkout_of(root, it.name, it.commit)}\{if it.folder == "" -> "" else -> "/\{it.folder}"}"
+		if Directory.exists(own) {
+			package_names.push(it.name.copy())
+			package_folders.push(sources_of(own))
+		}
+	}
+}
+
+/** Where a package's files are: with the file it starts at, in `src`, or right in its folder. **/
+pub func sources_of = (string folder, out string) {
+	var tree = JsonTree()
+	const entry = json_text(tree, read_json("\{folder}/package.jsonc", ref tree), "entry")
+	if entry != "" {
+		const in_ = bare_folder(folder_of(Path.normalize("\{folder}/\{entry}")))
+		return in_
+	}
+	return if Directory.exists("\{folder}/src") -> "\{folder}/src" else -> folder.copy()
+}
