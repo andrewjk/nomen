@@ -367,6 +367,12 @@ func check_unused = (int done) {
 			clear_locals()
 			only_check(inst)
 		}
+		if fi_decl.at(inst) != 0 && (d_flags.at(fi_decl.at(inst)) & DF_LIBRARY) != 0 && (is_unfit(fi_list.at(inst)) || (fi_owner.at(inst) > 0 && ty_kind.at(fi_owner.at(inst)) == TK_STRUCT && is_unfit(ty_b.at(fi_owner.at(inst))))) {
+			// (It may make a value of zeros.)
+			clear_nodes()
+			clear_locals()
+			var _ = check_body(inst)
+		}
 	}
 	decl = 1
 	const end = d_kind.length
@@ -387,6 +393,19 @@ func check_unused = (int done) {
 		}
 	}
 	only_names = false
+}
+
+/** Whether zeros would break a constraint of any of some types. **/
+func is_unfit = (int list, out bool) {
+	if list == 0 {
+		return false
+	}
+	for i of 0..lists.at(list) {
+		if !zeros_fit(lists.at(list + 1 + i), 0) {
+			return true
+		}
+	}
+	return false
 }
 
 /** Whether any of a function's own types has to have a trait. **/

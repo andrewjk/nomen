@@ -1,0 +1,35 @@
+import System
+import System::Test
+
+pub func test_map_unused = (ref Tester t) {
+	t.expect_error(
+		"import System
+		"
+		"struct P {
+		"	var int m: m >= 1
+		"}
+		"func f = (Map<string, P> ps) {
+		"	const p = ps.get(\"a\")
+		"}
+		"pub func main = () { }",
+		"named_type_not_allowed_here",
+		7,
+	)
+}
+
+pub func test_map_used = (ref Tester t) {
+	t.expect_error(
+		"import System
+		"
+		"struct P {
+		"	var int m: m >= 1
+		"}
+		"func f = (Map<string, P> ps) {
+		"	const p = ps.get(\"a\")
+		"	Console.write_line(\"\\{10 / p.m}\")
+		"}
+		"pub func main = () { }",
+		"named_type_not_allowed_here",
+		7,
+	)
+}
