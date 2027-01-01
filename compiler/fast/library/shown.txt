@@ -717,3 +717,22 @@
 == float
 -	internal func parse_at = (view string s, int start, int len, ref int end, out float) {
 +	internal func parse_at = (view string s, int start: start >= 0 && start <= len, int len: len <= s.length, ref int end: end >= start && end <= len, out float) {
+
+== WeakHandle
+-	internal var uint64 gen = 0
++	internal var uint64 gen = 0
++	/**
++	 * Where the object is (internal).
++	 **/
++	internal var uint64 object = 0
++
++	/**
++	 * A handle to `object`, which something else has to own.
++	 **/
++	pub func #init = (ref self, T object) {
++		#raw {
++		}
++	}
+
+-	pub func get = (self, out T) {
++	pub func get = (self, ref out T?) {

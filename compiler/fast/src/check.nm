@@ -625,6 +625,14 @@ func check_decl = (int n) {
 		const is_method = was_call && n_kind.at(n_a.at(n_a.at(n))) == N_FIELD
 		var value = check(n_a.at(n), want)
 		own_name = was_own
+		if uses_weak && weak_get_of(value) >= 0 {
+			// (What a handle gives can only be read.)
+			if word == K_ref || word == K_mv {
+				error_node(n, "What a WeakHandle gives is only lent, to read: declare it with 'const'")
+			}
+			word = K_const
+			n_x.set(n, word)
+		}
 		if !is_trusted() {
 			check_decl_word(n, value, word, declared != 0, was_call && !is_method)
 		}

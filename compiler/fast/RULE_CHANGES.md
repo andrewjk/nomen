@@ -32,8 +32,8 @@ changed back on its own; the ones that need a decision come first.
    - Changing a captured List or struct inside the closure is an error, as the change would be lost. What can't be copied
      (a Channel) moves in too; `.copy()` of the closure then has it together with the first, and the last one ends it.
 5. **The library is proven too, when it changes.** `library.sh` checks every function of the library with stand-in types
-   (0.15 s), and a compile then relies on that. What it can't show is listed with a reason in `library/unproven.txt`: 526
-   places in 145 functions, 385 of them in `Regex`, 29 in `SortedMap` and 27 in `BigInt`, where the checks would need to know what a list
+   (0.15 s), and a compile then relies on that. What it can't show is listed with a reason in `library/unproven.txt`: 524
+   places in 143 functions, 385 of them in `Regex`, 29 in `SortedMap` and 27 in `BigInt`, where the checks would need to know what a list
    holds. Anything new has to be shown or added to that list. `library/shown.txt` has the constraints that the current
    compiler can't read yet.
 
@@ -81,8 +81,15 @@ changed back on its own; the ones that need a decision come first.
 - Setting a part of what `get`, `get_or` or `at_or` gives is an error, as it may not be what is stored.
   `m.get(k) = v` and `m.get(k) += v` store.
 - A `List` or `Map` of what can't be copied has no `.copy()`.
-- What a `WeakHandle` gives can't be kept: nothing keeps the object alive. (`box` 33; the current compiler lets it be
-  used after the object is freed.)
+- What a `WeakHandle` gives is lent, to read: `const live = h.get()`. The current compiler lets it be used after the
+  object is freed. Who owns the object isn't known, so this goes by type:
+  - `live` ends at whatever could free or change a `Box<T>`: setting, moving or giving with `ref` anything that can hold
+    one, a call of a function of the program if a global can hold one, and the end of a variable that can hold one. A
+    variable declared after `live` doesn't count, nor does one that can't hold a `Box<T>`.
+  - `live` can't be changed, returned, or kept in something that stays. `h.get()` itself can only be given a name or
+    compared with `null`.
+  - A task can't be given a handle, or anything that can hold an object that handles are used for. In a program with
+    tasks, a global can't hold such an object either.
 - Borrows are of the whole owner where the current compiler looks at one field, one index or the body of a method: after
   `view l = h.label()`, any change of `h` ends `l`.
 - A closure that is kept can't take a view, or a struct with one: give it a copy. What a task shows has to stay until its
@@ -117,6 +124,7 @@ changed back on its own; the ones that need a decision come first.
 - A struct with `view` fields can be given to a function, returned, and kept in an enum, a tuple or a list. The borrow
   goes with it: using it after what it shows has changed or ended is an error.
 - `var [n, s] = pairs.at(0)` names the parts where they are. What owns memory can't be set through such a name.
+- A `WeakHandle` variable can be set to another handle. A field, a list or a result can be one too.
 - A `switch` on one bool both ways (`case b`, `case !b`) covers everything.
 - An array parameter takes any length, unless its type says one.
 - A global can use one that is declared below it, if it doesn't need itself.
@@ -144,5 +152,5 @@ changed back on its own; the ones that need a decision come first.
 - C code in a program, and anything but macOS on arm64. The C and JavaScript targets stay with the current
   compiler.
 - Debug information, the audit build, and warnings.
-- `WeakHandle`, `#handle` and the UI library. A `const` lambda that calls itself has to say what it gives (`out int`).
+- `#handle` and the UI library. A `const` lambda that calls itself has to say what it gives (`out int`).
 - Two tasks changing one global at once isn't an error. The current compiler accepts it too.

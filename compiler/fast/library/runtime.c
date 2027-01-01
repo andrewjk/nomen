@@ -335,3 +335,76 @@ static volatile long long fast_interrupted;
 static void fast_on_interrupt(int sig) { fast_interrupted = 1; }
 void fast_catch_interrupt(void) { signal(SIGINT, fast_on_interrupt); }
 long long fast_take_interrupt(void) { return __atomic_exchange_n(&fast_interrupted, 0, __ATOMIC_SEQ_CST); }
+
+// ---- Handles to objects that may be gone (WeakHandle)
+
+// One slot for each object that has a handle, in a table by address. A slot that is used again has another `gen`, so that
+// an old handle can't mean a new object.
+struct fast_weak { u64 object, gen; unsigned next; };
+static struct fast_weak *fast_weaks;
+static unsigned *fast_weak_heads;
+static unsigned fast_weak_count = 1, fast_weak_cap, fast_weak_free;
+static atomic_int fast_weak_lock;
+static _Atomic unsigned fast_weak_live;
+static void fast_weak_take(void) { while (atomic_exchange_explicit(&fast_weak_lock, 1, memory_order_acquire)) sched_yield(); }
+static void fast_weak_give(void) { atomic_store_explicit(&fast_weak_lock, 0, memory_order_release); }
+static unsigned *fast_weak_head(u64 object) { return &fast_weak_heads[((object >> 4) * 0x9E3779B97F4A7C15ull >> 32) & (fast_weak_cap - 1)]; }
+
+// `handle` has the slot, its `gen`, and the object.
+void fast_weak_note(u64 *handle, u64 object) {
+	fast_weak_take();
+	unsigned at = fast_weak_cap ? *fast_weak_head(object) : 0;
+	while (at && fast_weaks[at].object != object) at = fast_weaks[at].next;
+	if (!at) {
+		if (!fast_weak_free && fast_weak_count >= fast_weak_cap) {
+			unsigned cap = fast_weak_cap ? fast_weak_cap * 2 : 64;
+			fast_weaks = realloc(fast_weaks, cap * sizeof *fast_weaks);
+			free(fast_weak_heads);
+			fast_weak_heads = calloc(cap, sizeof *fast_weak_heads);
+			fast_weak_cap = cap;
+			for (unsigned i = 1; i < fast_weak_count; i++) {
+				unsigned *head = fast_weak_head(fast_weaks[i].object);
+				fast_weaks[i].next = *head;
+				*head = i;
+			}
+		}
+		at = fast_weak_free;
+		if (at) fast_weak_free = fast_weaks[at].next;
+		else {
+			at = fast_weak_count++;
+			fast_weaks[at].gen = 1;
+		}
+		unsigned *head = fast_weak_head(object);
+		fast_weaks[at].object = object;
+		fast_weaks[at].next = *head;
+		*head = at;
+		fast_weak_live++;
+	}
+	handle[0] = at;
+	handle[1] = fast_weaks[at].gen;
+	handle[2] = object;
+	fast_weak_give();
+}
+// An object goes: its handles are empty from here on.
+void fast_weak_end(u64 object) {
+	if (!fast_weak_live) return;
+	fast_weak_take();
+	unsigned *from = fast_weak_head(object);
+	while (*from && fast_weaks[*from].object != object) from = &fast_weaks[*from].next;
+	unsigned at = *from;
+	if (at) {
+		*from = fast_weaks[at].next;
+		fast_weaks[at].object = 0;
+		fast_weaks[at].gen++;
+		fast_weaks[at].next = fast_weak_free;
+		fast_weak_free = at;
+		fast_weak_live--;
+	}
+	fast_weak_give();
+}
+long long fast_weak_is_live(u64 at, u64 gen) {
+	fast_weak_take();
+	long long is = at && at < fast_weak_count && fast_weaks[at].gen == gen;
+	fast_weak_give();
+	return is;
+}

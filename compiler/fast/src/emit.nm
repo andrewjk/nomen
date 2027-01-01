@@ -361,6 +361,7 @@ pub var rt_text_of = 0
 pub var rt_text_at = 0
 pub var rt_calloc = 0
 pub var rt_free = 0
+pub var rt_weak_end = 0
 pub var rt_async_open = 0
 pub var rt_async_close = 0
 pub var rt_call_new = 0
@@ -4822,6 +4823,10 @@ func drop_value = (int type_, int a) {
 			const inner = bare_arg(type_, 0)
 			load_word(0, a, 0)
 			jump_if_zero(0, fn_exit)
+			if uses_weak {
+				write_call(rt_weak_end)
+				load_word(0, a, 0)
+			}
 			if owns(inner) {
 				call_drop(inner)
 			}

@@ -1,0 +1,12 @@
+import System
+mv struct Widget { var int id mv string name }
+func set = (ref Box<Widget> w) { w = Box<Widget>(Widget(3, "c" + "d")) }
+pub func main = () {
+	var child = Box<Widget>(Widget(2, "a" + "b"))
+	const h = WeakHandle<Box<Widget>>(child)
+	const live = h.get()
+	if live != null {
+		set(ref child)
+		Console.write("\{live.id}")
+	}
+}

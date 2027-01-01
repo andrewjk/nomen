@@ -1,0 +1,12 @@
+import System
+mv struct W { var int i var int[3] at }
+func set = (ref int[3] xs, WeakHandle<Box<W>> h) {
+	const a = [1, 2, 3]
+	const live = h.get()
+	if live != null { if live.at.at(0) >= 0 && live.at.at(0) < a.length { xs.at(0) = 1000000 Console.write("\{a.at(live.at.at(0))}") } }
+}
+pub func main = () {
+	var c = Box<W>(W(1, [0, 1, 2]))
+	const h = WeakHandle<Box<W>>(c)
+	set(ref c.at, h)
+}

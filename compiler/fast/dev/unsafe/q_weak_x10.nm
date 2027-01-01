@@ -1,0 +1,9 @@
+import System
+mv struct W { var int id mv string name }
+func both = (Box<W> a, ref Box<W> b) { b = Box<W>(W(5, "n" + "n")) Console.write(a.name) }
+pub func main = () {
+	var c = Box<W>(W(1, "a" + "b"))
+	const h = WeakHandle<Box<W>>(c)
+	const live = h.get()
+	if live != null { both(live, ref c) }
+}

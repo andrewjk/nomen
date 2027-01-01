@@ -661,3 +661,12 @@
 
 == ProcessOs set_winsize
 	fast_set_winsize(fd, cols, rows)
+
+== WeakHandle #init
+	fast_weak_note(asm_address(self), (asm_address(object) as ptr uint64)[0])
+
+== WeakHandle get
+	if fast_weak_is_live(self.id, self.gen) == 0 {
+		return null
+	}
+	return slot_ref(asm_address(self.object) as ptr T, 0)

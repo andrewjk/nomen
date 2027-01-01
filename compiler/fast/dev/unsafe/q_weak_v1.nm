@@ -1,0 +1,9 @@
+import System
+mv struct W { var int id mv string name }
+pub func main = () {
+	var c = Box<W>(W(1, "a" + "b"))
+	const h = WeakHandle<Box<W>>(c)
+	const live = h.get() ?? c
+	c = Box<W>(W(2, "a" + "b"))
+	Console.write(live.name)
+}

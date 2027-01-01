@@ -65,9 +65,9 @@ Time against the current compiler's C through `clang -O2` (best of 3; more than 
   99 are rejected here and 96 accepted.
 - `dev/guard.py`: the 4,432 programs that run here, and those 96, under guard malloc: no use of freed memory. (Races between
   tasks aren't looked for.)
-- 661 programs written to break it (`dev/unsafe.sh`): it rejects 659. Of the other two, one keeps what it
+- 713 programs written to break it (`dev/unsafe.sh`): it rejects 711. Of the other two, one keeps what it
   reads, and one is two tasks changing one global.
-- 127 small programs that once went wrong (`dev/right.sh`): all print what they should.
+- 149 small programs that once went wrong (`dev/right.sh`): all print what they should.
 - `dev/fuzz.sh`: a minute at a time, about 37,000 functions with guarded reads each: no wrong proof.
 
 ## How it works

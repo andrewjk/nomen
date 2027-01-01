@@ -1205,3 +1205,268 @@ pub func main = () {
 	call(() => call(() => Console.write("\{bag.xs.length}")))
 	Console.write("\{bag.xs.length}")
 }
+== q_weak_weak: 2 gone.truegone.
+mv struct Widget { var int id
+ #destroy = (self) { Console.write("gone.") } }
+pub func main = () {
+	var child = Box<Widget>(Widget(2))
+	var h = WeakHandle<Box<Widget>>(child)
+	var Box<Widget>? live = h.get()
+	if live != null { Console.write("\{live.id} ") }
+	child = Box<Widget>(Widget(3))
+	const after = h.get()
+	Console.write("\{after == null}")
+}
+== q_weak_w5: ab2abab!
+mv struct Widget { var int id mv string name }
+func show = (Box<Widget> w) { Console.write("\{w.name}\{w.id}") }
+pub func main = () {
+	var child = Box<Widget>(Widget(2, "a" + "b"))
+	const h = WeakHandle<Box<Widget>>(child)
+	const live = h.get()
+	if live != null {
+		show(live)
+		const n = live.name.copy()
+		child.name = n + live.name + "!"
+		Console.write(child.name)
+	}
+}
+== q_weak_x5: xytrue
+mv struct W { var int id mv string name }
+pub func main = () {
+	const out_ = Box<W>(W(9, "x" + "y"))
+	var h = WeakHandle<Box<W>>(out_)
+	var total = ""
+	for i of 0..2 {
+		const c = Box<W>(W(1, "a" + "b"))
+		const live = h.get()
+		if live != null { total = total + live.name }
+		h = WeakHandle<Box<W>>(c)
+	}
+	const last = h.get()
+	Console.write("\{total}\{last == null}")
+}
+== q_weak_x8: ab1
+mv struct W { var int id mv string name }
+func run = (func () f) { f() }
+pub func main = () {
+	var c = Box<W>(W(1, "a" + "b"))
+	const h = WeakHandle<Box<W>>(c)
+	const live = h.get()
+	if live != null { run(() => Console.write(live.name)) Console.write("\{live.id}") }
+}
+== q_weak_x18: 3true
+trait Shape { func area = (self, out int) }
+mv struct Sq: Shape { var int s mv string n func area = (self, out int) => self.s }
+pub func main = () {
+	var c = Box<Shape>(Sq(3, "a" + "b"))
+	const h = WeakHandle<Box<Shape>>(c)
+	const live = h.get()
+	if live != null { Console.write("\{live.area()}") }
+	c = Box<Shape>(Sq(4, "a" + "b"))
+	const gone = h.get()
+	Console.write("\{gone == null}")
+}
+== q_weak_x22: 2true
+mv struct W { var int id mv string name }
+mv struct Own { mv Box<W> w }
+func make = (ref WeakHandle<Box<W>> h, mv Own o, out int) { h = WeakHandle<Box<W>>(o.w) return o.w.id }
+pub func main = () {
+	var c = Box<W>(W(1, "a" + "b"))
+	var h = WeakHandle<Box<W>>(c)
+	const n = make(ref h, Own(Box<W>(W(2, "a" + "b"))))
+	const live = h.get()
+	Console.write("\{n}\{live == null}")
+}
+== q_weak_x27: abtrue
+mv struct W { var int id mv string name }
+pub func main = () {
+	const o = Box<W>(W(7, "o" + "o"))
+	var h = WeakHandle<Box<W>>(o)
+	var text = "none"
+	for i of 0..3 {
+		const c = Box<W>(W(i, "a" + "b"))
+		h = WeakHandle<Box<W>>(c)
+		const live = h.get()
+		if live != null { text = live.name.copy() }
+		if i == 1 { break }
+	}
+	const live = h.get()
+	Console.write("\{text}\{live == null}")
+}
+== q_weak_x29: ab1
+mv struct W { var int id mv string name }
+pub func main = () {
+	var a = Box<W>(W(1, "a" + "b"))
+	const h = WeakHandle<Box<W>>(a)
+	const h2 = h
+	const moved = mv a
+	const live = h2.get()
+	if live != null { Console.write("\{live.name}\{moved.id}") }
+}
+== q_weak_x32: .ab
+mv struct W { var int id mv string name }
+func tick = () { Console.write(".") }
+pub func main = () {
+	var c = Box<W>(W(1, "a" + "b"))
+	const h = WeakHandle<Box<W>>(c)
+	async { Thread(tick()).start() }
+	const live = h.get()
+	if live != null { Console.write(live.name) }
+}
+== q_weak_w6: 10
+mv struct Nod {
+	var int id
+	var WeakHandle<Box<Nod>>? up
+	mv List<Box<Nod>> kids
+}
+func depth = (Nod n, out int) {
+	const h = n.up
+	if h == null { return 0 }
+	const up = h.get()
+	return if up == null -> 0 else -> depth(up) + 1
+}
+pub func main = () {
+	var root = Box<Nod>(Nod(1, null, List<Box<Nod>>()))
+	root.kids.push(Box<Nod>(Nod(2, WeakHandle<Box<Nod>>(root), List<Box<Nod>>())))
+	if root.kids.length > 0 { Console.write("\{depth(root.kids.at(0))}\{depth(root)}") }
+}
+== q_weak_y1: abab
+mv struct W { var int id mv string name }
+mv struct H { mv Box<W> w }
+pub func main = () {
+	var c = H(Box<W>(W(1, "a" + "b")))
+	const h = WeakHandle<Box<W>>(c.w)
+	const taken = mv c.w
+	const live = h.get()
+	if live != null { Console.write(live.name + taken.name) }
+}
+== q_weak_y2: none.none.
+mv struct W { var int id mv string name }
+mv struct Outer { mv Box<W> w
+ #destroy = (self) { Console.write("outer ") } }
+mv struct Seer { var WeakHandle<Box<W>> h
+ #destroy = (self) { const l = self.h.get() Console.write(if l == null -> "none." else -> "some.") } }
+pub func main = () {
+	var c = Box<W>(W(1, "a" + "b"))
+	const s = Seer(WeakHandle<Box<W>>(c))
+	{ const d = Box<W>(W(1, "a" + "b")) const t = Seer(WeakHandle<Box<W>>(d)) }
+	c = Box<W>(W(2, "a" + "b"))
+}
+== q_weak_y3: ab none
+mv struct W { var int id mv string name }
+func see = (WeakHandle<Box<W>> h, out string) {
+	const live = h.get()
+	if live == null { return "none" }
+	return live.name.copy()
+}
+pub func main = () {
+	var c = Box<W>(W(1, "a" + "b"))
+	const h = WeakHandle<Box<W>>(c)
+	const a = see(h)
+	c = Box<W>(W(2, "a" + "b"))
+	Console.write("\{a} \{see(h)}")
+}
+== q_weak_y5: ab1there
+mv struct W { var int id mv string name }
+pub func main = () {
+	var c = Box<W>(W(1, "a" + "b"))
+	const h = WeakHandle<Box<W>>(c)
+	const live = h.get()
+	if live != null { const t = "\{live.name}\{live.id}" c.name = "q" + "r" Console.write(t) }
+	if h.get() == null { Console.write("gone") }
+	if h.get() != null { Console.write("there") }
+}
+== q_weak_y7: 1000 300 300
+mv struct W { var int id mv string name }
+pub func main = () {
+	var list = List<Box<W>>()
+	var handles = List<WeakHandle<Box<W>>>()
+	for i of 0..1000 {
+		const b = Box<W>(W(i, "n\{i}"))
+		handles.push(WeakHandle<Box<W>>(b))
+		list.push(mv b)
+	}
+	var left = 0
+	for h of handles { const l = h.get() if l != null { left += 1 } }
+	while list.length > 300 { const gone = list.pop() }
+	var now = 0
+	for h of handles { const l = h.get() if l != null { now += 1 } }
+	for i of 0..1000 { const b = Box<W>(W(i, "n\{i}")) list.push(mv b) }
+	var then = 0
+	for h of handles { const l = h.get() if l != null { then += 1 } }
+	Console.write("\{left} \{now} \{then}")
+}
+== q_weak_v5: none
+mv struct W { var int id mv string name }
+pub func main = () {
+	const o = Box<W>(W(1, "a" + "b"))
+	var h = WeakHandle<Box<W>>(o)
+	var i = 0
+	var last = ""
+	while i < 3; i += 1 {
+		const c = Box<W>(W(i, "a\{i}"))
+		const live = h.get()
+		h = WeakHandle<Box<W>>(c)
+		if i == 1 { continue }
+		if live != null { last = live.name.copy() } else { last = "none" }
+	}
+	Console.write(last)
+}
+== q_weak_v7: true
+mv struct W { var int id mv string name }
+func see = (Box<W> w, out WeakHandle<Box<W>>) => WeakHandle<Box<W>>(w)
+pub func main = () {
+	const h = see(Box<W>(W(4, "m" + "m")))
+	const l = h.get()
+	Console.write("\{l == null}")
+}
+== q_weak_v14: abab
+mv struct W { var int id mv string name }
+pub func main = () {
+	var c = Box<W>(W(1, "a" + "b"))
+	const h = WeakHandle<Box<W>>(c)
+	const live = h.get()
+	if live != null { for i of 0..2 { Console.write(live.name) const d = Box<W>(W(i, "a" + "b")) } }
+}
+== q_weak_u2: ab
+mv struct W { var int id mv string name }
+pub func main = () {
+	var c = Box<W>(W(1, "a" + "b"))
+	const h = WeakHandle<Box<W>>(c)
+	const live = h.get()
+	if live != null { var d = List<Box<W>>() d.push(Box<W>(W(2, "a" + "b"))) d.clear() Console.write(live.name) }
+}
+== q_weak_u5: oocd
+mv struct W { var int id mv string name }
+pub func main = () {
+	const o = Box<W>(W(0, "o" + "o"))
+	var h = WeakHandle<Box<W>>(o)
+	const first = h.get()
+	var d = Box<W>(W(1, "a" + "b"))
+	d = Box<W>(W(2, "c" + "d"))
+	if first != null { Console.write("\{first.name}\{d.name}") }
+}
+== q_weak_a10: 13
+mv struct W { var int i mv string name }
+mv struct Q { var int n func see = (ref self, WeakHandle<Box<W>> h) { const live = h.get() if live != null { self.n += 1 Console.write("\{live.i}") } } }
+var count = 0
+pub func main = () {
+	const c = Box<W>(W(1, "a" + "b"))
+	const h = WeakHandle<Box<W>>(c)
+	var q = Q(1)
+	q.see(h)
+	const live = h.get()
+	var n = 0
+	if live != null { count += 1 n += 1 Console.write("\{live.i + count + n}") }
+}
+== q_weak_a14: 2
+struct P { var int x var int y }
+mv struct W { var P p mv string name }
+pub func main = () {
+	var c = Box<W>(W(P(1, 2), "a" + "b"))
+	const h = WeakHandle<Box<W>>(c)
+	const a = [1, 2, 3]
+	const live = h.get()
+	if live != null { const q = live.p if q.x >= 0 && q.x < a.length { c.p.x = 1000000 Console.write("\{a.at(q.x)}") } }
+}

@@ -1,0 +1,4 @@
+import System
+mv struct W { var int id mv string name }
+func esc = (WeakHandle<Box<W>> h, out view string?) { const live = h.get() if live != null { return live.name.slice(0, live.name.length) } return null }
+pub func main = () { var c = Box<W>(W(1, "a" + "b")) const h = WeakHandle<Box<W>>(c) const l = esc(h) c = Box<W>(W(2, "c" + "d")) if l != null { Console.write(l.to_string()) } }

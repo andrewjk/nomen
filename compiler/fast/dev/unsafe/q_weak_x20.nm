@@ -1,0 +1,3 @@
+import System
+struct P { var int x }
+pub func main = () { var p = P(1) var h = WeakHandle<P>(p) Console.write("x") }

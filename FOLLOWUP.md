@@ -1376,7 +1376,8 @@ if live != null {
 }
 ```
 
-It needs a decision: `get` could lend what it gives, so that replacing `child` ends it, or it could share ownership.
+Decided (2027-01-01): `get` lends what it gives, so replacing `child` ends it. The fast compiler does this
+(`compiler/fast/src/weak.nm`, and the rules in `compiler/fast/RULE_CHANGES.md`). This compiler still has the hole.
 
 ## `StableIndexable` is believed without a check
 

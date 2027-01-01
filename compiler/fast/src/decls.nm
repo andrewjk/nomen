@@ -74,7 +74,7 @@ var ns_folder = List<string>()
 var ns_loaded = Vec()
 
 pub var file_ns = Vec()
-var file_first = Vec()
+pub var file_first = Vec()
 var file_imports = Vec()
 var file_import_count = Vec()
 var imports = Vec()

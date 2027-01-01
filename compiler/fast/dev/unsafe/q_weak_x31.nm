@@ -1,0 +1,10 @@
+import System
+mv struct W { var int id mv string name }
+var g = Box<W>(W(1, "a" + "b"))
+func tick = () { Console.write(".") }
+pub func main = () {
+	const h = WeakHandle<Box<W>>(g)
+	async { Thread(tick()).start() }
+	const live = h.get()
+	if live != null { Console.write(live.name) }
+}

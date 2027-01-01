@@ -1,0 +1,177 @@
+import System
+
+// What `WeakHandle.get()` gives is lent: it can be used until something could have freed the object, or changed it. Who
+// owns it isn't known, so that goes by type: whatever can hold a `Box<T>` could be its owner. In `flow.nm` there is a
+// mark for each such type, which what `get()` gives borrows from.
+
+/** Whether the program has the name `WeakHandle` in it. **/
+pub var uses_weak = false
+var weak_name = -1
+
+/** Types that handles are followed for, and the types of those handles. **/
+pub var tracked = Vec()
+/** What is given to a task: where, and its type. **/
+var crossed_tok = Vec()
+var crossed_type = Vec()
+/** What is taken out of a Box that stays: where, and the type of that. **/
+var taken_tok = Vec()
+var taken_type = Vec()
+pub var spawns_any = false
+
+/** Look whether the program has handles at all. (The library's own files don't count.) **/
+pub func find_weak = () {
+	weak_name = name_of("WeakHandle")
+	var file = 0
+	while file < file_ns.length; file += 1 {
+		if file_ns.at(file) != NS_ROOT && is_library_ns(file_ns.at(file)) {
+			continue
+		}
+		var i = file_first.at(file)
+		const end = if file + 1 < file_first.length -> file_first.at(file + 1) else -> toks.length
+		while i < end; i += 1 {
+			if kind_of(i) == T_NAME && value_of(i) == weak_name {
+				uses_weak = true
+				return
+			}
+		}
+	}
+}
+
+pub func is_weak_type = (int type_, out bool) {
+	const inner = not_null(type_)
+	return uses_weak && ty_kind.at(inner) == TK_STRUCT && d_name.at(ty_a.at(inner)) == weak_name && (d_flags.at(ty_a.at(inner)) & DF_LIBRARY) != 0
+}
+
+/** Whether a call is `get()` of a handle. **/
+pub func is_weak_get = (int n, out bool) {
+	return uses_weak && n_kind.at(n) == N_CALL && n_x.at(n) == C_FUNC && fi_owner.at(n_d.at(n)) > 0 && fi_decl.at(n_d.at(n)) > 0 && d_name.at(fi_decl.at(n_d.at(n))) == K_get && is_weak_type(fi_owner.at(n_d.at(n)))
+}
+
+/** The `get()` of a handle that an expression is, or -1. **/
+pub func weak_get_of = (int n, out int) {
+	var i = n
+	while i >= 0 && (n_kind.at(i) == N_AS || n_kind.at(i) == N_IN) {
+		i = n_a.at(i)
+	}
+	return if i >= 0 && is_weak_get(i) -> i else -> -1
+}
+
+var on_way = Vec()
+
+/** Whether a value of type `from` can have a `what` in it, however deep. **/
+pub func could_hold = (int from, int what, out bool) {
+	on_way.cut(0)
+	return holds_inside(from, what)
+}
+
+func holds_inside = (int from, int what, out bool) {
+	const kind = ty_kind.at(from)
+	if from == what || from == 0 {
+		return true
+	}
+	if from == TY_STRING || from == TY_TEXT || is_weak_type(from) || on_way.has(from) {
+		return false
+	}
+	if kind == TK_NULLABLE || kind == TK_VIEW || kind == TK_PTR {
+		return holds_inside(ty_a.at(from), what)
+	}
+	if kind == TK_FUNC || kind == TK_STRUCT && is_trait(from) {
+		return true
+	}
+	if kind != TK_STRUCT && kind != TK_ENUM && kind != TK_TUPLE && kind != TK_NAMED {
+		return false
+	}
+	on_way.push(from)
+	const list = ty_b.at(from)
+	var i = 0
+	while list != 0 && i < lists.at(list); i += 1 {
+		if holds_inside(bare(lists.at(list + 1 + i)), what) {
+			return true
+		}
+	}
+	if kind == TK_STRUCT && (d_flags.at(ty_a.at(from)) & DF_LIBRARY) != 0 {
+		return false
+	}
+	lay_out(from)
+	const first = ty_first.at(from)
+	const count = ty_count.at(from)
+	i = 0
+	while i < count; i += 1 {
+		if kind == TK_ENUM || kind == TK_NAMED {
+			var k = 0
+			while k < c_count.at(first + i); k += 1 {
+				if holds_inside(f_type.at(c_first.at(first + i) + k), what) {
+					return true
+				}
+			}
+			continue
+		}
+		if holds_inside(f_type.at(first + i), what) {
+			return true
+		}
+	}
+	return false
+}
+
+/** Whether a global of the program can hold something of a type. (Their types are known by now: `settle_globals`.) **/
+pub func globals_hold = (int what, out bool) => holding_global(what) != 0
+
+func holding_global = (int what, out int) {
+	var decl = 1
+	while decl < d_kind.length; decl += 1 {
+		if d_kind.at(decl) == D_GLOBAL && (d_flags.at(decl) & DF_LIBRARY) == 0 && g_type.at(decl) > 0 && could_hold(g_type.at(decl), what) {
+			return decl
+		}
+	}
+	return 0
+}
+
+/** Find the types of all globals, if handles may need them. **/
+pub func settle_globals = () {
+	var decl = 1
+	while decl < d_kind.length; decl += 1 {
+		if d_kind.at(decl) == D_GLOBAL && (d_flags.at(decl) & DF_LIBRARY) == 0 {
+			settle_global(decl)
+		}
+	}
+}
+
+pub func note_tracked = (int type_) {
+	if !tracked.has(type_) {
+		tracked.push(type_)
+	}
+}
+
+pub func note_crossing = (int tok, int type_) {
+	crossed_tok.push(tok)
+	crossed_type.push(type_)
+}
+
+pub func note_unboxed = (int tok, int type_) {
+	taken_tok.push(tok)
+	taken_type.push(type_)
+}
+
+/** What only makes sense when it is known which types have handles that are used. **/
+pub func check_weak = () {
+	var i = 0
+	while i < tracked.length; i += 1 {
+		const type_ = tracked.at(i)
+		var k = 0
+		while k < crossed_tok.length; k += 1 {
+			if could_hold(crossed_type.at(k), type_) {
+				error_tok(crossed_tok.at(k), if is_weak_type(type_) -> "A task can't have a WeakHandle: the object could be freed while it uses it" else -> "A task can't have what may hold a \{type_text(type_)}: this program has a WeakHandle to one, and the task could free it while that is used")
+			}
+		}
+		k = 0
+		while k < taken_tok.length && !is_weak_type(type_); k += 1 {
+			if could_hold(type_, taken_type.at(k)) {
+				error_tok(taken_tok.at(k), "This can't be moved out of the Box: a WeakHandle can still find what is left. Use 'mv … swap …', or '.copy()'")
+			}
+		}
+		const global = if spawns_any -> holding_global(type_) else -> 0
+		if global != 0 {
+			error_tok(d_tok.at(global), "'\{name_text(d_name.at(global))}' can hold a \{type_text(type_)}, which the program's tasks could free while a WeakHandle to it is used: keep it in a variable")
+		}
+	}
+}

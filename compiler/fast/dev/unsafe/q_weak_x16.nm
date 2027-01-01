@@ -1,0 +1,10 @@
+import System
+mv struct W { var int id mv items = List<string>() }
+pub func main = () {
+	var c = Box<W>(W(1))
+	c.items.push("a" + "b")
+	c.items.push("c" + "d")
+	const h = WeakHandle<Box<W>>(c)
+	const live = h.get()
+	if live != null { for s of live.items { c = Box<W>(W(2)) Console.write("x") } }
+}

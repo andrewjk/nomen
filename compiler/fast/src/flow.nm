@@ -104,6 +104,9 @@ pub func check_flow = (int inst, int body) {
 	shared_out.cut(0)
 	task_mark = -1
 	task_level = -1
+	weak_marks.cut(0)
+	weak_use = -1
+	weak_fine = -1
 	in_spawn = false
 	is_alive = true
 	const name = d_name.at(fi_decl.at(inst))
@@ -509,6 +512,9 @@ func keep_lenders = (int base, string to) {
 	while lender.length > base {
 		const from = lender.pop()
 		const field = lender_field.pop()
+		if is_weak_mark(from) {
+			report(borrow_tok, "\{to} would keep a borrow of what a WeakHandle gave, which can be gone before it")
+		}
 		if from < l_name.length && first_edge.at(from) == 0 && l_name.at(from) != 0 && (owns(l_type.at(from)) || (l_flags.at(from) & LF_PARAM) != 0 && has_view(l_type.at(from))) {
 			report(borrow_tok, "\{to} would keep a borrow of '\{name_text(l_name.at(from))}', which can be gone before it")
 		}
@@ -525,6 +531,9 @@ func borrow_from = (int local, int base, int is_loop) {
 		const field = lender_field.pop()
 		if from == local {
 			continue
+		}
+		if outlives && is_weak_mark(from) {
+			report(borrow_tok, "'\{name_text(l_name.at(local))}' would keep a borrow of what a WeakHandle gave, which can be gone before it")
 		}
 		if outlives && from < l_name.length && first_edge.at(from) == 0 && l_word.at(from) != K_ref && (l_flags.at(from) & LF_REF) == 0 && owns(l_type.at(from)) {
 			report(borrow_tok, "'\{name_text(l_name.at(local))}' would keep a borrow of '\{name_text(l_name.at(from))}', which can be gone before it")
@@ -839,6 +848,9 @@ func find_lenders = (int n) {
 		case N_CALL {
 			const type_ = n_type.at(n)
 			const viewing = has_view(type_)
+			if is_weak_get(n) {
+				push_lender(weak_mark(arg_of(fi_owner.at(n_d.at(n)), 0)), 0)
+			}
 			if ty_kind.at(type_) == TK_PTR && n_c.at(n) > 0 && !is_trusted() {
 				// (Where a lock has its value.)
 				find_lenders(args.at(n_b.at(n)))
@@ -1343,6 +1355,9 @@ func use_local = (int n, int field) {
 	}
 	const bits = now_.at(local)
 	const name = l_name.at(local)
+	if weak_marks.length > 0 && shows_weak(local) {
+		weak_use = n_tok.at(n)
+	}
 	if lent_out.length > 0 {
 		var k = 0
 		while k < lent_out.length; k += 1 {
@@ -1446,6 +1461,9 @@ func move_place = (int n) {
 	}
 	takes_from_ref = takes_from_ref || (flags & LF_REF) != 0
 	if is_field {
+		if uses_weak && is_box(not_null(l_type.at(local))) {
+			note_unboxed(n_tok.at(n), not_null(l_type.at(local)))
+		}
 		change(local, n_b.at(i), false)
 		set_bits(field_mark(local, n_b.at(i)), V_MOVED)
 		return
@@ -1508,11 +1526,198 @@ func check_refilled = (int n) {
 func walk_list = (int first) {
 	var i = first
 	while i >= 0; i = n_next.at(i) {
+		const was = weak_use
 		walk(i)
+		weak_use = was
 		if n_kind.at(i) == N_CALL {
 			check_dropped(i)
 		}
 	}
+}
+
+/** For each type that a handle here is for, a mark that what it gives borrows from. **/
+var weak_marks = Vec()
+/** Where what a handle gave is used in the expression that is walked, or -1. **/
+var weak_use = -1
+/** The one `get()` that is where it can be. **/
+var weak_fine = -1
+const WEAK_LOAN = -7
+const WEAK_BASE = 1 << 27
+
+func weak_mark = (int type_, out int) {
+	const mark_ = field_mark(0 - WEAK_BASE - type_, WEAK_LOAN)
+	first_edge.fill_to(now_.length)
+	first_loan.fill_to(now_.length)
+	if !weak_marks.has(mark_) {
+		weak_marks.push(mark_)
+	}
+	return mark_
+}
+
+func is_weak_mark = (int mark_, out bool) => weak_marks.length > 0 && weak_marks.has(mark_)
+
+func type_of_mark = (int mark_, out int) => 0 - WEAK_BASE - mf_local.at(mark_ - l_name.length)
+
+/** Whether a variable names what a handle gave, or something in it. **/
+func shows_weak = (int local, out bool) {
+	var i = first_edge.at(local)
+	while i != 0; i = e_next.at(i) {
+		if is_weak_mark(e_to.at(i)) {
+			return true
+		}
+	}
+	return false
+}
+
+/** The object of a handle can be gone, or changed, from here on. **/
+func weak_end = (int mark_) {
+	if weak_use >= 0 {
+		report(weak_use, "What the WeakHandle gave can be gone, or changed, before this is done with it: take what you need out of it first")
+		weak_use = -1
+	}
+	change(mark_, 0, false)
+}
+
+/** Whether something that names what a handle gave is newer than a variable. What an older one names isn't in the
+ * variable: it would have had to be moved there, which ends the name. **/
+func is_shown_after = (int mark_, int local, out bool) {
+	if first_edge.at(local) != 0 {
+		return true
+	}
+	var i = local + 1
+	while i < l_name.length; i += 1 {
+		var k = first_edge.at(i)
+		while k != 0; k = e_next.at(k) {
+			if e_to.at(k) == mark_ {
+				return true
+			}
+		}
+	}
+	return false
+}
+
+/** A value of a type ends, or goes where it may. **/
+func weak_ends = (int type_) {
+	var i = 0
+	while i < weak_marks.length; i += 1 {
+		if type_ > 0 && could_hold(type_, type_of_mark(weak_marks.at(i))) {
+			weak_end(weak_marks.at(i))
+		}
+	}
+}
+
+/** What a place has is changed. **/
+func weak_change = (int n) {
+	if weak_marks.length == 0 {
+		return
+	}
+	var i = n
+	while true {
+		const kind = n_kind.at(i)
+		switch {
+			case kind == N_FIELD || kind == N_INDEX || kind == N_AS || kind == N_IN || kind == N_MV || kind == N_CAST {
+				i = n_a.at(i)
+			}
+			case kind == N_CALL && n_c.at(i) > 0 && (n_x.at(i) == C_FUNC || n_x.at(i) == C_TRAIT) && fi_lends.at(n_d.at(i)) != 0 && args.at(n_b.at(i)) >= 0 {
+				i = args.at(n_b.at(i))
+			}
+			case _ {
+				break
+			}
+		}
+	}
+	const local = if n_kind.at(i) == N_NAME && n_x.at(i) == R_LOCAL -> n_d.at(i) else -> -1
+	var root = not_null(n_type.at(i))
+	const is_seen = ty_kind.at(root) == TK_VIEW || ty_kind.at(root) == TK_PTR
+	if is_seen {
+		root = ty_a.at(root)
+	}
+	const is_own = !is_seen && (if local >= 0 -> l_word.at(local) != K_ref && (l_flags.at(local) & LF_REF) == 0 else -> n_kind.at(i) == N_NAME && n_x.at(i) == R_GLOBAL)
+	var k = 0
+	while k < weak_marks.length; k += 1 {
+		const what = type_of_mark(weak_marks.at(k))
+		if is_own && local >= 0 && !is_shown_after(weak_marks.at(k), local) {
+			continue
+		}
+		// (The object can be in what has this place. And a `ref` can be to something in the object.)
+		if could_hold(root, what) || !is_own && could_hold(what, root) {
+			weak_end(weak_marks.at(k))
+		}
+	}
+}
+
+/** Something runs that can change any global. **/
+func weak_globals = () {
+	var i = 0
+	while i < weak_marks.length; i += 1 {
+		if globals_hold(type_of_mark(weak_marks.at(i))) {
+			weak_end(weak_marks.at(i))
+		}
+	}
+}
+
+func weak_leave = (int local) {
+	if weak_marks.length == 0 || local >= l_type.length || l_word.at(local) == K_ref {
+		return
+	}
+	if (first_edge.at(local) != 0 && !has_view(l_type.at(local))) || !owns(l_type.at(local)) {
+		return
+	}
+	var i = 0
+	while i < weak_marks.length; i += 1 {
+		const mark_ = weak_marks.at(i)
+		if could_hold(l_type.at(local), type_of_mark(mark_)) && is_shown_after(mark_, local) {
+			weak_end(mark_)
+		}
+	}
+}
+
+/** The variables of a turn of the loop go. **/
+func weak_jump = () {
+	var i = loop_from
+	while weak_marks.length > 0 && i >= 0 && i < declared_here.length; i += 1 {
+		weak_leave(declared_here.at(i))
+	}
+}
+
+func weak_call = (int n, int inst, int from) {
+	const first = n_b.at(n)
+	const params = fi_params.at(inst)
+	var i = from
+	while i < n_c.at(n); i += 1 {
+		const arg = args.at(first + i)
+		if arg < 0 {
+			continue
+		}
+		const how = if inst != 0 -> p_how.at(params + i) else -> (if n_x.at(n) == C_VALUE -> lists.at(ty_a.at(n_type.at(n_a.at(n))) + 4 + i * 2) else -> BY_LOAN)
+		if how == BY_REF {
+			weak_change(arg)
+		}
+		if is_shared(n_type.at(arg)) {
+			// (A Channel gives away what it has.)
+			weak_ends(n_type.at(arg))
+		}
+	}
+	if n_x.at(n) == C_VALUE {
+		// (It may have anything with it.)
+		weak_ends(n_type.at(n_a.at(n)))
+	}
+	if n_x.at(n) == C_TRAIT || n_x.at(n) == C_VALUE || inst != 0 && ((d_flags.at(fi_decl.at(inst)) & DF_LIBRARY) == 0 || is_waiting(fi_decl.at(inst)) || closure_calls.length > 0) {
+		weak_globals()
+	}
+}
+
+/** What goes along to a task. **/
+func note_crossed = (int arg) {
+	if n_kind.at(arg) == N_LAMBDA {
+		const list = n_v.at(arg)
+		var i = 0
+		while i < lists.at(list); i += 1 {
+			note_crossing(n_tok.at(arg), l_type.at(lists.at(list + 1 + i)))
+		}
+		return
+	}
+	note_crossing(n_tok.at(arg), n_type.at(arg))
 }
 
 func declare = (int local) {
@@ -1530,6 +1735,7 @@ func leave = (int from) {
 	}
 	while declared_here.length > from {
 		const local = declared_here.pop()
+		weak_leave(local)
 		change(local, 0, false)
 		end_value(if local < l_type.length -> l_type.at(local) else -> 0)
 	}
@@ -1537,6 +1743,9 @@ func leave = (int from) {
 
 /** A value can end here, and its `#destroy` change globals. **/
 func end_value = (int type_) {
+	if weak_marks.length > 0 && type_ > 0 && is_loud(type_) {
+		weak_globals()
+	}
 	if mf_local.length > 0 && type_ > 0 && is_loud(type_) && !is_trusted() {
 		change_globals(AT_END)
 	}
@@ -1611,6 +1820,9 @@ func walk_decl = (int n) {
 	if word != K_ref && takes_along(value) {
 		n_a.set(n, moved_closure(value))
 		l_flags.set(local, l_flags.at(local) | LF_CLOSURE)
+	}
+	if uses_weak {
+		weak_fine = weak_get_of(value)
 	}
 	walk(n_a.at(n))
 	const may = may_be_null(value)
@@ -1729,6 +1941,7 @@ func walk_assign = (int n) {
 	if n_x.at(n) != 0 {
 		walk(left)
 		walk(right)
+		weak_change(left)
 		if owns(n_type.at(left)) {
 			change_place(left, 0)
 		} else {
@@ -1751,6 +1964,7 @@ func walk_assign = (int n) {
 		}
 	}
 	walk(n_b.at(n))
+	weak_change(left)
 	const type_ = n_type.at(left)
 	const base = lender.length
 	if has_view(type_) {
@@ -1976,8 +2190,14 @@ func walk_spawn = (int n) {
 	const list = if by_value -> ty_a.at(n_type.at(n_a.at(inner))) else -> 0
 	const params = if by_value -> 0 else -> fi_params.at(n_d.at(inner))
 	var i = 0
+	if uses_weak && !is_trusted() {
+		spawns_any = true
+	}
 	while i < n_c.at(inner); i += 1 {
 		const arg = args.at(n_b.at(inner) + i)
+		if uses_weak && arg >= 0 {
+			note_crossed(arg)
+		}
 		const type_ = if by_value -> bare(lists.at(list + 3 + i * 2)) else -> p_type.at(params + i)
 		const how = if by_value -> lists.at(list + 4 + i * 2) else -> p_how.at(params + i)
 		const along = how == BY_MOVE || how != BY_REF && (is_scalar(type_) && !owns(type_) || type_ == TY_STRING || type_ == TY_TEXT || is_new(arg) && owns(type_) || !owns(type_) && !has_view(type_))
@@ -2125,6 +2345,23 @@ func walk_call = (int n) {
 		walk_spawn(n)
 		return
 	}
+	if uses_weak && is_weak_get(n) {
+		const what = arg_of(fi_owner.at(n_d.at(n)), 0)
+		note_tracked(what)
+		note_tracked(fi_owner.at(n_d.at(n)))
+		if weak_fine != n {
+			report(n_tok.at(n), "What 'get()' gives can only be used while the object is there: give it a name first, as in 'const live = …'")
+		}
+	}
+	if uses_weak && n_x.at(n) == C_INIT && is_weak_type(n_type.at(n)) {
+		const given = args.at(n_b.at(n) + 1)
+		if !is_box(arg_of(n_type.at(n), 0)) {
+			report(n_tok.at(n), "A WeakHandle is for what is in a Box, and \{type_text(arg_of(n_type.at(n), 0))} isn't")
+		}
+		if given >= 0 && is_new(given) {
+			report(n_tok.at(n), "A WeakHandle doesn't own its object, and nothing else would own this one: put it in a variable first")
+		}
+	}
 	const calls_from = closure_calls.length
 	const changes_from = closure_changes.length
 	check_locks(n)
@@ -2195,6 +2432,9 @@ func walk_call = (int n) {
 		closure_level.cut(calls_from)
 		changes_level.cut(changes_from)
 		closure_changes.cut(changes_from)
+	}
+	if weak_marks.length > 0 {
+		weak_call(n, inst, from)
 	}
 	if n_x.at(n) == C_MAKE || n_x.at(n) == C_INIT || (inst != 0 && count > 0 && args.at(first) >= 0 && (d_flags.at(fi_decl.at(inst)) & DF_LIBRARY) != 0 && p_how.at(params) == BY_REF) {
 		end_value(if n_x.at(n) == C_MAKE || n_x.at(n) == C_INIT -> n_type.at(n) else -> n_type.at(args.at(first)))
@@ -2717,6 +2957,9 @@ func walk_return = (int n) {
 			while lender.length > base {
 				const local = lender.pop()
 				const field = lender_field.pop()
+				if is_weak_mark(local) {
+					report(n_tok.at(n), "This would return a borrow of what a WeakHandle gave, which can be gone after it: return a copy")
+				}
 				if local >= l_name.length {
 					// (A global: it stays.)
 					continue
@@ -2757,6 +3000,7 @@ func take_captured = (int list, int tok) {
 			}
 		}
 		if owns(type_) && !is_lent_ && l_name.at(local) != 0 {
+			weak_ends(type_)
 			change(local, 0, false)
 			set_bits(local, now_.at(local) | V_MOVED)
 		}
@@ -2826,6 +3070,15 @@ func walk_lambda = (int n) {
 }
 
 func walk = (int n) {
+	const was = weak_use
+	walk_node(n)
+	if weak_use != was && n_type.at(n) != 0 && n_kind.at(n) != N_LAMBDA && !has_view(n_type.at(n)) && (is_scalar(n_type.at(n)) && !owns(n_type.at(n)) || is_new(n)) {
+		// (What this gives has nothing of the object.)
+		weak_use = was
+	}
+}
+
+func walk_node = (int n) {
 	if n < 0 || !is_alive {
 		return
 	}
@@ -2876,11 +3129,13 @@ func walk = (int n) {
 			if is_nullable(n_type.at(n)) {
 				note_null(n)
 			}
+			weak_ends(n_type.at(n))
 			move_place(n_a.at(n))
 		}
 		case N_SWAP {
 			walk(n_b.at(n))
 			walk(n_a.at(n))
+			weak_change(n_a.at(n))
 			if owns(n_type.at(n_a.at(n))) {
 				change_place(n_a.at(n), 0)
 			} else {
@@ -2924,6 +3179,9 @@ func walk = (int n) {
 			}
 		}
 		case N_BINARY, N_INDEX {
+			if uses_weak && kind == N_BINARY && (n_x.at(n) == T_EQ || n_x.at(n) == T_NE) && n_kind.at(n_b.at(n)) == N_NULL {
+				weak_fine = weak_get_of(n_a.at(n))
+			}
 			walk(n_a.at(n))
 			if n_d.at(n) != 1 || kind == N_INDEX {
 				walk(n_b.at(n))
@@ -2993,12 +3251,14 @@ func walk = (int n) {
 				report(n_tok.at(n), "This would leave the rest of the list unfinished: let the 'for mv' loop reach its end")
 			}
 			check_unended(loop_from, n_tok.at(n), "this 'break'")
+			weak_jump()
 			keep_path(ref end_paths, turn_from)
 			end_count += 1
 			is_alive = false
 		}
 		case N_CONTINUE {
 			check_unended(loop_from, n_tok.at(n), "this 'continue'")
+			weak_jump()
 			keep_path(ref turn_paths, turn_from)
 			turn_count += 1
 			is_alive = false
