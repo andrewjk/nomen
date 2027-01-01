@@ -123,7 +123,7 @@ once went wrong) and `test/commands`, whose helpers run the compiler that runs t
 - As JavaScript (`MODE=--js dev/suite.sh`): 4,358 of the 4,379 programs that run print the same. The others use sockets or a
   terminal, stop a process or a loop that doesn't wait, or ask for `META.arch`. The compiler made that way writes the same
   programs, byte for byte: itself in 1.2 s. In a browser, tasks and sleeping work too.
-- Linux on arm64 (`dev/linux.py`, in a virtual machine): 4,374 of 4,379 programs print what they should, by default and
+- Linux on arm64 (`dev/linux.py`, in a virtual machine): 4,375 of 4,380 programs print what they should, by default and
   with `--release`. Four print the system's name, the home folder or a last digit of `cbrt`, and one writes to a literal
   in glibc's `dirname`. The compiler makes itself there, byte for byte what it makes on macOS, in 0.42 s. Left out: the
   UI library and TLS, which the library only has for macOS.
