@@ -197,7 +197,7 @@ pub func test_empty_interpolation = (ref Tester t) {
 pub func test_unclosed_interpolation_brace = (ref Tester t) {
 	t.expect_error(
 		"Console.write(\"\\{x\")",
-		"unmatched_bracket",
+		"unterminated_string_close",
 		1,
 	)
 }

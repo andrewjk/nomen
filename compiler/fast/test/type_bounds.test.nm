@@ -326,6 +326,101 @@ pub func test_copyable_needs_a_type_that_can_be_copied = (ref Tester t) {
 	)
 }
 
+pub func test_a_body_can_t_copy_what_it_only_borrows_return_a_equatable = (ref Tester t) {
+	t.expect_error(
+		"import System
+		"trait Speaker {
+		"	func speak = (self, out string)
+		"	func twice = (self, out string) {
+		"		return self.speak() + self.speak()
+		"	}
+		"}
+		"
+		"struct Dog: Speaker, Stringable, Equatable {
+		"	var int age
+		"
+		"	func speak = (self, out string) {
+		"		return \"woof\\{self.age}\"
+		"	}
+		"}
+		"
+		"struct Rock {
+		"	var int kg
+		"}
+		"
+		"func f<T: Equatable> = (ref List<T> xs, T a, mv T b, out T) {
+		"	return a
+		"}
+		"pub func main = () {}",
+		"cannot_copy_owning_value",
+		22,
+	)
+}
+
+// a body can't copy what it only borrows: return a (Equatable + Copyable)
+pub func test_a_body_can_t_copy_what_it_only_borrows_return_a_equatable_2 = (ref Tester t) {
+	t.expect_error(
+		"import System
+		"trait Speaker {
+		"	func speak = (self, out string)
+		"	func twice = (self, out string) {
+		"		return self.speak() + self.speak()
+		"	}
+		"}
+		"
+		"struct Dog: Speaker, Stringable, Equatable {
+		"	var int age
+		"
+		"	func speak = (self, out string) {
+		"		return \"woof\\{self.age}\"
+		"	}
+		"}
+		"
+		"struct Rock {
+		"	var int kg
+		"}
+		"
+		"func f<T: Equatable + Copyable> = (ref List<T> xs, T a, mv T b, out T) {
+		"	return a
+		"}
+		"pub func main = () {}",
+		"cannot_copy_owning_value",
+		22,
+	)
+}
+
+// a body can't copy what it only borrows: return a.copy() (Equatable)
+pub func test_a_body_can_t_copy_what_it_only_borrows_return_a_copy_equatable = (ref Tester t) {
+	t.expect_error(
+		"import System
+		"trait Speaker {
+		"	func speak = (self, out string)
+		"	func twice = (self, out string) {
+		"		return self.speak() + self.speak()
+		"	}
+		"}
+		"
+		"struct Dog: Speaker, Stringable, Equatable {
+		"	var int age
+		"
+		"	func speak = (self, out string) {
+		"		return \"woof\\{self.age}\"
+		"	}
+		"}
+		"
+		"struct Rock {
+		"	var int kg
+		"}
+		"
+		"func f<T: Equatable> = (ref List<T> xs, T a, mv T b, out T) {
+		"	return a.copy()
+		"}
+		"pub func main = () {}",
+		"function_not_found",
+		22,
+	)
+}
+
 pub func test_bounds_are_joined_with_not_a_comma = (ref Tester t) {
 	t.expect_error(
 		"import System
@@ -447,6 +542,204 @@ pub func test_a_type_argument_that_doesn_t_conform_is_an_error_at_the_call = (re
 	)
 }
 
+pub func test_a_body_can_t_use_more_than_its_bounds_a_b = (ref Tester t) {
+	t.expect_error(
+		"import System
+		"trait Speaker {
+		"	func speak = (self, out string)
+		"	func twice = (self, out string) {
+		"		return self.speak() + self.speak()
+		"	}
+		"}
+		"
+		"struct Dog: Speaker, Stringable, Equatable {
+		"	var int age
+		"
+		"	func speak = (self, out string) {
+		"		return \"woof\\{self.age}\"
+		"	}
+		"}
+		"
+		"struct Rock {
+		"	var int kg
+		"}
+		"
+		"func f<T: Equatable> = (T a, T b, out bool) {
+		"	return a < b
+		"}
+		"pub func main = () {}",
+		"no_operator_for_type",
+		22,
+	)
+}
+
+// a body can't use more than its bounds: a < b
+pub func test_a_body_can_t_use_more_than_its_bounds_a_b_2 = (ref Tester t) {
+	t.expect_error(
+		"import System
+		"trait Speaker {
+		"	func speak = (self, out string)
+		"	func twice = (self, out string) {
+		"		return self.speak() + self.speak()
+		"	}
+		"}
+		"
+		"struct Dog: Speaker, Stringable, Equatable {
+		"	var int age
+		"
+		"	func speak = (self, out string) {
+		"		return \"woof\\{self.age}\"
+		"	}
+		"}
+		"
+		"struct Rock {
+		"	var int kg
+		"}
+		"
+		"func f<T: Equatable> = (T a, T b, out bool) {
+		"	return a < b
+		"}
+		"
+		"pub func main = () {
+		"	Console.write_line(\"\\{f(1, 2)} \\{f(\"a\", \"a\")}\")
+		"}",
+		"no_operator_for_type",
+		22,
+	)
+}
+
+pub func test_a_body_can_t_use_more_than_its_bounds_a_hash_1 = (ref Tester t) {
+	t.expect_error(
+		"import System
+		"trait Speaker {
+		"	func speak = (self, out string)
+		"	func twice = (self, out string) {
+		"		return self.speak() + self.speak()
+		"	}
+		"}
+		"
+		"struct Dog: Speaker, Stringable, Equatable {
+		"	var int age
+		"
+		"	func speak = (self, out string) {
+		"		return \"woof\\{self.age}\"
+		"	}
+		"}
+		"
+		"struct Rock {
+		"	var int kg
+		"}
+		"
+		"func f<T: Equatable> = (T a, T b, out bool) {
+		"	return a.hash() == 1
+		"}
+		"pub func main = () {}",
+		"function_not_found",
+		22,
+	)
+}
+
+// a body can't use more than its bounds: a.hash() == 1
+pub func test_a_body_can_t_use_more_than_its_bounds_a_hash_1_2 = (ref Tester t) {
+	t.expect_error(
+		"import System
+		"trait Speaker {
+		"	func speak = (self, out string)
+		"	func twice = (self, out string) {
+		"		return self.speak() + self.speak()
+		"	}
+		"}
+		"
+		"struct Dog: Speaker, Stringable, Equatable {
+		"	var int age
+		"
+		"	func speak = (self, out string) {
+		"		return \"woof\\{self.age}\"
+		"	}
+		"}
+		"
+		"struct Rock {
+		"	var int kg
+		"}
+		"
+		"func f<T: Equatable> = (T a, T b, out bool) {
+		"	return a.hash() == 1
+		"}
+		"
+		"pub func main = () {
+		"	Console.write_line(\"\\{f(1, 2)} \\{f(\"a\", \"a\")}\")
+		"}",
+		"function_not_found",
+		22,
+	)
+}
+
+pub func test_a_body_can_t_use_more_than_its_bounds_a = (ref Tester t) {
+	t.expect_error(
+		"import System
+		"trait Speaker {
+		"	func speak = (self, out string)
+		"	func twice = (self, out string) {
+		"		return self.speak() + self.speak()
+		"	}
+		"}
+		"
+		"struct Dog: Speaker, Stringable, Equatable {
+		"	var int age
+		"
+		"	func speak = (self, out string) {
+		"		return \"woof\\{self.age}\"
+		"	}
+		"}
+		"
+		"struct Rock {
+		"	var int kg
+		"}
+		"
+		"func f<T: Equatable> = (T a, T b, out bool) {
+		"	return \"\\{a}\" == \"\"
+		"}
+		"pub func main = () {}",
+		"function_not_found",
+		22,
+	)
+}
+
+// a body can't use more than its bounds: "\{a}" == ""
+pub func test_a_body_can_t_use_more_than_its_bounds_a_2 = (ref Tester t) {
+	t.expect_error(
+		"import System
+		"trait Speaker {
+		"	func speak = (self, out string)
+		"	func twice = (self, out string) {
+		"		return self.speak() + self.speak()
+		"	}
+		"}
+		"
+		"struct Dog: Speaker, Stringable, Equatable {
+		"	var int age
+		"
+		"	func speak = (self, out string) {
+		"		return \"woof\\{self.age}\"
+		"	}
+		"}
+		"
+		"struct Rock {
+		"	var int kg
+		"}
+		"
+		"func f<T: Equatable> = (T a, T b, out bool) {
+		"	return \"\\{a}\" == \"\"
+		"}
+		"
+		"pub func main = () {
+		"	Console.write_line(\"\\{f(1, 2)} \\{f(\"a\", \"a\")}\")
+		"}",
+		"function_not_found",
+		22,
+	)
+}
+
 pub func test_a_body_can_t_use_more_than_its_bounds_oops = (ref Tester t) {
 	t.expect_error(
 		"import System
@@ -510,6 +803,108 @@ pub func test_a_body_can_t_use_more_than_its_bounds_oops_2 = (ref Tester t) {
 		"}",
 		"unknown_value",
 		22,
+	)
+}
+
+pub func test_an_unbounded_parameter_beside_a_bounded_one_provides_nothing = (ref Tester t) {
+	t.expect_error(
+		"import System
+		"trait Speaker {
+		"	func speak = (self, out string)
+		"	func twice = (self, out string) {
+		"		return self.speak() + self.speak()
+		"	}
+		"}
+		"
+		"struct Dog: Speaker, Stringable, Equatable {
+		"	var int age
+		"
+		"	func speak = (self, out string) {
+		"		return \"woof\\{self.age}\"
+		"	}
+		"}
+		"
+		"struct Rock {
+		"	var int kg
+		"}
+		"
+		"func f<T: Equatable, U> = (T a, U b, out bool) {
+		"	return b == b
+		"}
+		"pub func main = () {}",
+		"no_operator_for_type",
+		22,
+	)
+}
+
+pub func test_a_bounded_body_can_t_pass_its_parameter_where_more_is_required = (ref Tester t) {
+	t.expect_error(
+		"import System
+		"trait Speaker {
+		"	func speak = (self, out string)
+		"	func twice = (self, out string) {
+		"		return self.speak() + self.speak()
+		"	}
+		"}
+		"
+		"struct Dog: Speaker, Stringable, Equatable {
+		"	var int age
+		"
+		"	func speak = (self, out string) {
+		"		return \"woof\\{self.age}\"
+		"	}
+		"}
+		"
+		"struct Rock {
+		"	var int kg
+		"}
+		"
+		"func code<U: Hashable> = (U a, out uint) {
+		"	return a.hash()
+		"}
+		"func f<T: Equatable> = (T a, T b, out bool) {
+		"	return code(a) == code(b)
+		"}
+		"
+		"pub func main = () {
+		"	Console.write_line(\"\\{f(1, 2)} \\{f(\"a\", \"a\")}\")
+		"}",
+		"type_argument_not_conform",
+		25,
+	)
+}
+
+pub func test_a_method_s_body_is_checked_against_its_bounds_without_a_call = (ref Tester t) {
+	t.expect_error(
+		"import System
+		"trait Speaker {
+		"	func speak = (self, out string)
+		"	func twice = (self, out string) {
+		"		return self.speak() + self.speak()
+		"	}
+		"}
+		"
+		"struct Dog: Speaker, Stringable, Equatable {
+		"	var int age
+		"
+		"	func speak = (self, out string) {
+		"		return \"woof\\{self.age}\"
+		"	}
+		"}
+		"
+		"struct Rock {
+		"	var int kg
+		"}
+		"
+		"struct Show {
+		"	var int n
+		"	func it<T: Stringable> = (self, T a, out bool) {
+		"		return a == a
+		"	}
+		"}
+		"pub func main = () {}",
+		"no_operator_for_type",
+		24,
 	)
 }
 

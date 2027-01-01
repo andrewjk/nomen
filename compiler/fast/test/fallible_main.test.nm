@@ -1,6 +1,38 @@
 import System
 import System::Test
 
+pub func test_main_can_t_return_a_value_out_int_bad = (ref Tester t) {
+	t.expect_error(
+		"import System
+		"
+		"error Bad {
+		"	case no
+		"}
+		"
+		"pub func main = (out int ! Bad) {
+		"	return 3
+		"}",
+		"main_returns_value",
+		7,
+	)
+}
+
+pub func test_main_can_t_return_a_value_out_int = (ref Tester t) {
+	t.expect_error(
+		"import System
+		"
+		"error Bad {
+		"	case no
+		"}
+		"
+		"pub func main = (out int) {
+		"	return 3
+		"}",
+		"main_returns_value",
+		7,
+	)
+}
+
 pub func test_main_s_error_still_has_to_be_an_error_enum = (ref Tester t) {
 	t.expect_error(
 		"import System

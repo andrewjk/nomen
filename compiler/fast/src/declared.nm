@@ -16,6 +16,7 @@ pub func check_declared = (int decl) {
 		}
 		case kind == D_FUNC {
 			check_func_words(decl)
+			check_test_words(decl)
 			const first = d_tok.at(decl) + 1
 			if d_parent.at(decl) != 0 && d_kind.at(d_parent.at(decl)) != D_STRUCT && kind_of(first) == T_NAME && value_of(first) == K_mv && value_of(first + 1) == K_self {
 				error_tok(
@@ -167,6 +168,9 @@ func check_type_words = (int decl) {
 				break
 			}
 		}
+		if d_kind.at(decl) == D_ENUM && fd_type.at(field) >= 0 && kind_of(fd_type.at(field)) == T_LPAREN {
+			check_part_names(fd_type.at(field))
+		}
 		if field < fd_attr.length && fd_attr.at(field) != 0 {
 			check_attrs(fd_attr.at(field))
 		}
@@ -177,6 +181,91 @@ func check_type_words = (int decl) {
 			error_tok(tok, "ref_field", "A field can't be a 'ref'")
 		}
 	}
+}
+
+/** The names of what an enum's case has, from its parenthesis. **/
+func check_part_names = (int open_) {
+	const end = value_of(open_)
+	var i = open_ + 1
+	while i < end; i += 1 {
+		const from = i
+		while i < end && kind_of(i) != T_COMMA && kind_of(i) != T_SET && kind_of(i) != T_COLON {
+			i = skip_one(i)
+		}
+		if i - from > 1 && kind_of(i - 1) == T_NAME && value_of(i - 1) <= K_LAST && value_of(i - 1) != K_self {
+			error_tok(
+				i - 1,
+				"reserved_word",
+				"'\{name_text(value_of(i - 1))}' is a reserved word and cannot be used as a name",
+			)
+		}
+		while i < end && kind_of(i) != T_COMMA {
+			i = skip_one(i)
+		}
+	}
+}
+
+/** In a file of tests: a function that looks like one, but that `nomen test` wouldn't run. **/
+func check_test_words = (int decl) {
+	const open_ = d_tok.at(decl)
+	if d_kind.at(decl) != D_FUNC || open_ < 0 || !file_paths.at_or_panic(file_of(start_of(open_))).ends_with(".test.nm") {
+		return
+	}
+	const name = name_text(d_name.at(decl))
+	const is_named = name.starts_with("test_") || name.starts_with("bench_")
+	const is_pub = (d_flags.at(decl) & DF_PUB) != 0
+	const end = value_of(open_)
+	var params = 0
+	var has_out = false
+	var has_tester = false
+	var is_plain = false
+	var i = open_ + 1
+	while i < end; i += 1 {
+		const from = i
+		const is_ref = kind_of(i) == T_NAME && value_of(i) == K_ref
+		const is_out_ = kind_of(i) == T_NAME && (value_of(i) == K_out || kind_of(i + 1) == T_NAME && value_of(i + 1) == K_out)
+		var tester = false
+		while i < end && kind_of(i) != T_COMMA {
+			tester = tester || (kind_of(i) == T_NAME && name_text(value_of(i)) == "Tester")
+			i = skip_one(i)
+		}
+		if is_out_ {
+			has_out = true
+			continue
+		}
+		params += 1
+		if tester {
+			has_tester = true
+			is_plain = is_ref && i - from == 3
+		}
+	}
+	if d_parent.at(decl) != 0 {
+		if says_pub(decl) && is_named && has_tester {
+			error_tok(
+				open_,
+				"test_function_signature", "'\{name_text(d_name.at(d_parent.at(decl)))}.\{name}' won't run as a test, because it is in a type: put it outside, or give it another name if it only helps",
+			)
+		}
+		return
+	}
+	if !is_named && !(is_pub && params == 1 && has_tester) {
+		return
+	}
+	const why = switch {
+		case !has_tester -> "it doesn't take a Tester"
+		case params > 1 -> "it takes more than a Tester"
+		case !is_plain -> "its Tester isn't a plain 'ref Tester'"
+		case d_param_count.at(decl) > 0 -> "it is generic"
+		case has_out -> "it gives something back"
+		case _ -> ""
+	}
+	if is_pub == (why == "") {
+		return
+	}
+	error_tok(
+		open_,
+		"test_function_signature", "'\{name}' won't run as a test, because \{if why == "" -> "it isn't 'pub'" else -> why}: write 'pub func \{name} = (ref Tester t)', or \{if is_pub -> "leave out the 'pub'" else -> "give it another name"} if it only helps",
+	)
 }
 
 func check_func_words = (int decl) {

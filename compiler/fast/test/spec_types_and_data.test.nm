@@ -1459,3 +1459,15 @@ pub func test_keyword_case_names_are_declarable_and_dot_accessed = (ref Tester t
 		"}",
 	)
 }
+
+pub func test_case_payload_parameter_names_stay_reserved = (ref Tester t) {
+	t.expect_error(
+		"import System
+		"
+		"enum Res {
+		"	case ok(int out)
+		"}",
+		"reserved_word",
+		4,
+	)
+}

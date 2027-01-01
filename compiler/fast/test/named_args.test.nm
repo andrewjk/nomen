@@ -108,6 +108,22 @@ pub func test_naming_a_parameter_twice_is_an_error = (ref Tester t) {
 	)
 }
 
+pub func test_a_positional_argument_after_a_named_one_is_an_error = (ref Tester t) {
+	t.expect_error(
+		"import System
+		"
+		"func describe = (string name, int count = 1, out string) {
+		"	return name
+		"}
+		"
+		"pub func main = () {
+		"	const _ = describe(count = 2, \"a\")
+		"}",
+		"named_argument_mismatch",
+		8,
+	)
+}
+
 pub func test_a_required_parameter_left_out_is_an_error = (ref Tester t) {
 	t.expect_error(
 		"import System

@@ -97,6 +97,23 @@ pub func test_an_overload_of_the_library_s_own_method_with_and_without = (ref Te
 	t.expect_output("3 1 0\n")
 }
 
+pub func test_it_can_t_add_an_init = (ref Tester t) {
+	t.expect_error(
+		"import System
+		"
+		"extend struct List<T> {
+		"	func #init = (ref self, int n) { }
+		"}
+		"func f = (List<int> xs) {
+		"}
+		"
+		"pub func main = () {
+		"}",
+		"extend_lifecycle",
+		4,
+	)
+}
+
 pub func test_a_program_s_own_struct_can_still_do_both = (ref Tester t) {
 	t.expect_compiles(
 		"import System
@@ -114,6 +131,36 @@ pub func test_a_program_s_own_struct_can_still_do_both = (ref Tester t) {
 }
 
 pub func test_type_parameters_are_named_as_the_type_declares_them = (ref Tester t) {
+	t.expect_error(
+		"import System
+		"
+		"extend struct Map<K, V> {
+		"}
+		"
+		"pub func main = () {
+		"}",
+		"extend_type_parameters",
+		3,
+	)
+}
+
+// type parameters are named as the type declares them
+pub func test_type_parameters_are_named_as_the_type_declares_them_2 = (ref Tester t) {
+	t.expect_error(
+		"import System
+		"
+		"extend struct BigInt<T> {
+		"}
+		"
+		"pub func main = () {
+		"}",
+		"extend_type_parameters",
+		3,
+	)
+}
+
+// type parameters are named as the type declares them
+pub func test_type_parameters_are_named_as_the_type_declares_them_3 = (ref Tester t) {
 	t.expect_compiles(
 		"import System
 		"

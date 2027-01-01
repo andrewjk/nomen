@@ -961,6 +961,14 @@ pub func test_for_ref_on_const_array_is_an_error = (ref Tester t) {
 	)
 }
 
+pub func test_for_ref_on_range_is_an_error = (ref Tester t) {
+	t.expect_error(
+		"for ref i of 0..10 { Console.write(\"\\{i}\") }",
+		"ref_iteration_needs_array",
+		1,
+	)
+}
+
 pub func test_a_block_local_is_invisible_after_the_block = (ref Tester t) {
 	t.expect_error(
 		"{

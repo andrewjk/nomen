@@ -341,6 +341,22 @@ func scan_func = (int at, int scope, int file, int flags, int parent, out int) {
 		error_tok(i, "expected_function_name", "Expected a function's name")
 		return skip_to_decl(i + 1)
 	}
+	if kind_of(i) == T_HASH {
+		const word = name_text(name)
+		if !" init destroy handle op_add op_sub op_mul op_div op_mod op_as op_eq op_ne op_cmp ".contains(" \{word} ") {
+			if word.starts_with("op_") {
+				error_tok(
+					i,
+					"unknown_operator_function", "'#\{word}' isn't an operator: they are #op_add, #op_sub, #op_mul, #op_div, #op_mod, #op_as, #op_eq, #op_ne and #op_cmp",
+				)
+			} else {
+				error_tok(
+					i,
+					"unknown_hash_member", "'#\{word}' means nothing here: it can be #init, #destroy, #handle or an operator like #op_eq",
+				)
+			}
+		}
+	}
 	i += 1
 	const decl = add_decl(D_FUNC, name, file, 0, flags, parent)
 	d_at.set(decl, at)
@@ -796,7 +812,16 @@ pub func chosen_part = (int at, out int) {
 	const end = value_of(i)
 	i += 1
 	while i < end {
+		if value_of(i) == K_else && kind_of(i) == T_NAME {
+			error_tok(
+				i,
+				"switch_else_arms",
+				"A '#switch' has no 'else': write 'case _', as its last arm",
+			)
+			return raw
+		}
 		const from = i + 1
+		check_last_case(from, end)
 		while kind_of(i) != T_LBRACE && kind_of(i) != T_ARROW && kind_of(i) != T_EOF; i += 1 {}
 		if is_true_here(from, i) {
 			if kind_of(i) == T_ARROW || kind_of(i + 1) != T_RAW {
@@ -813,6 +838,23 @@ pub func chosen_part = (int at, out int) {
 		i = value_of(i) + 1
 	}
 	return raw
+}
+
+/** `case _` takes what is left, so nothing can come after it. **/
+func check_last_case = (int from, int end) {
+	if kind_of(from) != T_NAME || value_of(from) != K_underscore {
+		return
+	}
+	var i = from + 1
+	if kind_of(i) == T_LBRACE {
+		i = value_of(i) + 1
+	}
+	while i < end && !(kind_of(i) == T_NAME && value_of(i) == K_case) {
+		i = skip_one(i)
+	}
+	if i < end {
+		error_tok(from, "catch_all_not_last", "'case _' must be the last arm")
+	}
 }
 
 pub func after_choice = (int at, out int) {
@@ -872,6 +914,13 @@ func is_true_here = (int from, int end, out bool) {
 		if kind_of(i) == T_NAME && value_of(i) == K_META {
 			const what = value_of(i + 2)
 			const wanted = string_text(i + 4)
+			if what != K_arch && what != K_platform {
+				error_tok(
+					i + 2,
+					"unknown_meta_member", "META has no '\{name_text(what)}' to choose by: it has 'arch' and 'platform'",
+				)
+				return false
+			}
 			const has = if what == K_arch -> (if is_library_ns(file_ns.at(file_of(start_of(i)))) -> "aarch64" else -> target_name()) else -> (if for_linux -> "linux" else -> "macos")
 			one = (wanted == has) == (kind_of(i + 3) == T_EQ)
 			i += 5
@@ -1253,7 +1302,10 @@ func add_extend = (int tok, int file) {
 		return
 	}
 	note_name(i, value_of(i), d_at.at(decl), 0)
-	i = scan_params(i + 1, add_decl(D_TYPE, 0, file, i, 0, 0))
+	const own = add_decl(D_TYPE, 0, file, i, 0, 0)
+	const name_tok = i
+	i = scan_params(i + 1, own)
+	check_extend(decl, own, name_tok, i, file)
 	if kind_of(i) == T_COLON {
 		// Its traits go after those it has.
 		const had = d_traits.at(decl)
@@ -1270,6 +1322,40 @@ func add_extend = (int tok, int file) {
 		i = flatten(i, file)
 	}
 	scan_members(i + 1, value_of(i), decl, file, true)
+}
+
+/** Something outside the library can add functions to one of its types, but not change what it is. **/
+func check_extend = (int decl, int own, int tok, int from, int file) {
+	if is_library_ns(file_ns.at(file)) || (d_flags.at(decl) & DF_LIBRARY) == 0 {
+		return
+	}
+	const count = d_param_count.at(decl)
+	var is_same_ = d_param_count.at(own) == 0 || count == d_param_count.at(own)
+	for i of 0..d_param_count.at(own) {
+		is_same_ = is_same_ && i < count && param_names.at(d_params.at(decl) + i) == param_names.at(d_params.at(own) + i)
+	}
+	if !is_same_ {
+		var names = ""
+		for i of 0..count {
+			names += "\{if i == 0 -> "<" else -> ", "}\{name_text(param_names.at(d_params.at(decl) + i))}"
+		}
+		const word = name_text(d_name.at(decl))
+		error_tok(
+			tok,
+			"extend_type_parameters", "'\{word}' is declared with other names for its types: write '\{word}\{names}\{if count > 0 -> ">" else -> ""}'",
+		)
+	}
+	var i = from
+	while kind_of(i) != T_LBRACE && kind_of(i) != T_EOF; i += 1 {}
+	const end = value_of(i)
+	while i < end; i += 1 {
+		if kind_of(i) == T_HASH && (value_of(i) == K_init || value_of(i) == K_destroy || value_of(i) == K_handle) {
+			error_tok(
+				i,
+				"extend_lifecycle", "'#\{name_text(value_of(i))}' says how a '\{name_text(d_name.at(decl))}' is made or ends, so only the library can have it: write a function that makes one",
+			)
+		}
+	}
 }
 
 // Declarations inside functions: each block that has any gets a namespace, and a file with the same imports.

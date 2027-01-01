@@ -55,7 +55,34 @@ pub func test_a_line_break_inside_a_call_s_string_argument = (ref Tester t) {
 	t.expect_error(
 		"Console.write_line(\"a b
 		"  c d\")",
-		"unmatched_bracket",
+		"unterminated_string_close",
+		1,
+	)
+}
+
+pub func test_a_line_break_in_an_arrow_body_s_string = (ref Tester t) {
+	t.expect_error(
+		"func t = (out string) => \"line one
+		"func u = () {}",
+		"unterminated_string_close",
+		1,
+	)
+}
+
+pub func test_end_of_file_inside_a_string_with_or_without_an_interpolation = (ref Tester t) {
+	t.expect_error(
+		"const s = \"abc",
+		"unterminated_string_close",
+		1,
+	)
+}
+
+// end of file inside a string, with or without an interpolation
+pub func test_end_of_file_inside_a_string_with_or_without_an_interpolation_2 = (ref Tester t) {
+	t.expect_error(
+		"const s = \"a\\{1}
+		"const t = 2",
+		"unterminated_string_close",
 		1,
 	)
 }

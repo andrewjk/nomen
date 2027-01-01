@@ -433,8 +433,25 @@ pub func test_store_requirement_mv_inserted_before_the_donor_2 = (ref Tester t) 
 }
 
 pub func test_fresh_initializer_mv_rewrites_to_var = (ref Tester t) {
+	t.expect_error(
+		"mv n = \"bob\"",
+		"mv_transfers_nothing",
+		1,
+	)
+}
+
+// fresh initializer: `mv` rewrites to `var`
+pub func test_fresh_initializer_mv_rewrites_to_var_2 = (ref Tester t) {
 	t.expect_compiles(
 		"var n = \"bob\"",
+	)
+}
+
+pub func test_fresh_initializer_through_the_var_mv_canonical_rewrite = (ref Tester t) {
+	t.expect_error(
+		"var mv n = \"bob\"",
+		"mv_transfers_nothing",
+		1,
 	)
 }
 

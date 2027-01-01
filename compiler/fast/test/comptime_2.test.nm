@@ -792,7 +792,7 @@ pub func test_a_malformed_splice_is_a_compile_error = (ref Tester t) {
 		"				var #{nope.name} = 0
 		"			}
 		"		}",
-		"expected_token",
+		"op_eq",
 		8,
 	)
 }

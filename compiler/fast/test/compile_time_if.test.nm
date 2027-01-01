@@ -90,6 +90,15 @@ pub func test_conditions_compose_with_and_parentheses = (ref Tester t) {
 	)
 }
 
+pub func test_unknown_meta_field_is_an_error = (ref Tester t) {
+	t.expect_error(
+		"import System
+		"#if META.os == \"macos\" { }",
+		"unknown_meta_member",
+		2,
+	)
+}
+
 pub func test_non_constant_operands_are_rejected_with_the_supported_grammar = (ref Tester t) {
 	t.expect_error(
 		"import System
@@ -138,8 +147,37 @@ pub func test_switch_case_is_selected_when_no_other_arm_matches = (ref Tester t)
 pub func test_switch_an_else_arm_is_an_error_inside_or_after_the_braces = (ref Tester t) {
 	t.expect_error(
 		"import System
+		"func f = () { #switch { case META.arch == \"c\" { var x = 1 } else { var y = 2 } } }",
+		"switch_else_arms",
+		2,
+	)
+}
+
+// #switch: an `else` arm is an error, inside or after the braces
+pub func test_switch_an_else_arm_is_an_error_inside_or_after_the_braces_2 = (ref Tester t) {
+	t.expect_error(
+		"import System
 		"func f = () { #switch { case META.arch == \"c\" { var x = 1 } } else { var y = 2 } }",
 		"expected_token",
+		2,
+	)
+}
+
+pub func test_switch_case_must_be_last_and_appear_once = (ref Tester t) {
+	t.expect_error(
+		"import System
+		"#switch { case _ { func a = () {} } case META.arch == \"c\" { func b = () {} } }",
+		"catch_all_not_last",
+		2,
+	)
+}
+
+// #switch: `case _` must be last and appear once
+pub func test_switch_case_must_be_last_and_appear_once_2 = (ref Tester t) {
+	t.expect_error(
+		"import System
+		"#switch { case _ { func a = () {} } case _ { func b = () {} } }",
+		"catch_all_not_last",
 		2,
 	)
 }

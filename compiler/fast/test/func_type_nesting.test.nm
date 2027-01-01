@@ -305,6 +305,25 @@ pub func test_return_type_mismatch = (ref Tester t) {
 	)
 }
 
+pub func test_introduced_value_where_a_void_result_is_expected = (ref Tester t) {
+	t.expect_error(
+		"import System
+		"
+		"func takes_int = (int x, out int) => x
+		"func takes_string = (string s, out int) => s.length
+		"func returns_string = (int x, out string) => x.to_string()
+		"
+		"func apply = (func (int, out int) f, int x, out int) { return f(x) }
+		"
+		"func log = (func (int) f, int x) { f(x) }
+		"pub func main = (Init init) {
+		"	log(takes_int, 3)
+		"}",
+		"type_mismatch",
+		11,
+	)
+}
+
 pub func test_nested_func_parameter_mismatch = (ref Tester t) {
 	t.expect_error(
 		"import System

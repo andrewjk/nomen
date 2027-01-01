@@ -106,6 +106,36 @@ pub func test_aarch64_destroys_skip_the_registry_until_a_handle_exists_then = (r
 	t.expect_output("destroying\ndestroying\ngone\ndestroying\n")
 }
 
+pub func test_a_fresh_temporary_has_no_owner_and_is_rejected = (ref Tester t) {
+	t.expect_error(
+		"import System
+		"
+		"mv struct Cell {
+		"	var int id
+		"	func #destroy = (ref self) {
+		"		Console.write_line(\"destroying\")
+		"	}
+		"}
+		"
+		"var WeakHandle<Box<Cell>> h = WeakHandle<Box<Cell>>(Box<Cell>(Cell(5)))",
+		"weakhandle_tracks_object",
+		10,
+	)
+}
+
+pub func test_a_non_class_tracked_type_is_rejected = (ref Tester t) {
+	t.expect_error(
+		"import System
+		"struct P {
+		"	var int x
+		"}
+		"var P p = P(1)
+		"var WeakHandle<P> h = WeakHandle<P>(p)",
+		"weakhandle_tracks_heap",
+		6,
+	)
+}
+
 pub func test_a_handle_is_not_re_pointed_binds_once_at_the_declaration = (ref Tester t) {
 	t.expect_error(
 		"import System

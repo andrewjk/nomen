@@ -629,6 +629,16 @@ func compile = (string path) {
 		if takes > 1 || (takes == 1 && p_type.at(fi_params.at(main_)) != system_type(K_Init, 0)) {
 			error_tok(d_tok.at(main_decl), "main_parameters", "'main' takes nothing, or one Init")
 		}
+		const gives = fi_result.at(main_)
+		if gives > 0 && gives != TY_VOID && !(is_result(gives) && (ty_a.at(gives) == unit_result_decl || arg_of(
+					gives,
+					0,
+				) == TY_VOID)) {
+			error_tok(
+				d_tok.at(main_decl),
+				"main_returns_value", "Nothing takes what 'main' gives: it can only give an error ('out ! E'), and ends with another exit code by 'Process.exit(code)'",
+			)
+		}
 	}
 	need(main_)
 	need(init)

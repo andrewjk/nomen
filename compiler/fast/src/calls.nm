@@ -63,6 +63,18 @@ func calls_only = (int decl, int name, out bool) {
 	return true
 }
 
+/** An argument without a name can't come after one with a name. **/
+func check_named_last = (int arg) {
+	const next = n_next.at(arg)
+	if n_b.at(arg) != 0 && next >= 0 && n_b.at(next) == 0 {
+		error_tok(
+			n_tok.at(next),
+			"named_argument_mismatch",
+			"An argument without a name can't come after one with a name",
+		)
+	}
+}
+
 /** Give each parameter of `inst` its argument. `object` is a method's own, or -1. **/
 func bind_args = (int n, int inst, int object, int first, bool is_checked) {
 	const count = fi_count.at(inst)
@@ -96,6 +108,7 @@ func bind_args = (int n, int inst, int object, int first, bool is_checked) {
 		const next = n_next.at(arg)
 		const name = n_b.at(arg)
 		var place = at
+		check_named_last(arg)
 		if name != 0 {
 			place = 0
 			while place < count && p_name.at(from + place) != name; place += 1 {}

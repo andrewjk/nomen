@@ -1,0 +1,212 @@
+import System
+import System::Test
+
+pub func test_str_end = (ref Tester t) {
+	t.expect_error(
+		"import System
+		"
+		"pub func main = () {
+		"	const s = \"abc
+		"	Console.write_line(s)
+		"}",
+		"unterminated_string_close",
+		4,
+	)
+}
+
+pub func test_str_goes_on = (ref Tester t) {
+	func run = () {
+	const s = "abc
+		"def"
+		Console.write_line(s)
+	}
+	run()
+	t.expect_output("abc\ndef\n")
+}
+
+pub func test_switch_else = (ref Tester t) {
+	t.expect_error(
+		"import System
+		"
+		"pub func main = () {
+		"	#switch {
+		"		case META.arch == \"zz\" { Console.write_line(\"a\") }
+		"		else { Console.write_line(\"b\") }
+		"	}
+		"}",
+		"switch_else_arms",
+		6,
+	)
+}
+
+pub func test_switch_last = (ref Tester t) {
+	t.expect_error(
+		"import System
+		"
+		"pub func main = () {
+		"	#switch {
+		"		case _ { Console.write_line(\"a\") }
+		"		case META.arch == \"c\" { Console.write_line(\"b\") }
+		"	}
+		"}",
+		"catch_all_not_last",
+		5,
+	)
+}
+
+pub func test_meta_what = (ref Tester t) {
+	t.expect_error(
+		"import System
+		"
+		"pub func main = () {
+		"	#if META.color == \"c\" { Console.write_line(\"a\") }
+		"}",
+		"unknown_meta_member",
+		4,
+	)
+}
+
+pub func test_hash_what = (ref Tester t) {
+	t.expect_error(
+		"import System
+		"
+		"struct A {
+		"	var int x
+		"	func #frob = (self) { }
+		"}
+		"pub func main = () { Console.write_line(\"\\{A(1).x}\") }",
+		"unknown_hash_member",
+		5,
+	)
+}
+
+pub func test_op_what = (ref Tester t) {
+	t.expect_error(
+		"import System
+		"
+		"struct A {
+		"	var int x
+		"	func #op_pow = (self, A o, out A) => o
+		"}
+		"pub func main = () { Console.write_line(\"\\{A(1).x}\") }",
+		"unknown_operator_function",
+		5,
+	)
+}
+
+pub func test_main_int = (ref Tester t) {
+	t.expect_error(
+		"import System
+		"
+		"pub func main = (out int) {
+		"	return 3
+		"}",
+		"main_returns_value",
+		3,
+	)
+}
+
+pub func test_main_fails = (ref Tester t) {
+	t.expect_compiles(
+		"import System
+		"
+		"error Bad { case low }
+		"pub func main = (out ! Bad) {
+		"	Console.write_line(\"ok\")
+		"}",
+	)
+}
+
+pub func test_named_last = (ref Tester t) {
+	t.expect_error(
+		"import System
+		"
+		"func f = (int a, int b, out int) => a - b
+		"pub func main = () { Console.write_line(\"\\{f(a = 1, 2)}\") }",
+		"named_argument_mismatch",
+		4,
+	)
+}
+
+pub func test_ref_range = (ref Tester t) {
+	t.expect_error(
+		"import System
+		"
+		"pub func main = () {
+		"	for ref i of 0..3 { Console.write_line(\"\\{i}\") }
+		"}",
+		"ref_iteration_needs_array",
+		4,
+	)
+}
+
+pub func test_extend_names = (ref Tester t) {
+	t.expect_error(
+		"import System
+		"
+		"extend struct List<Q> {
+		"	pub func second = (self, Q other, ref out Q) => self.at_or(1, other)
+		"}
+		"pub func main = () { Console.write_line(\"x\") }",
+		"extend_type_parameters",
+		3,
+	)
+}
+
+pub func test_extend_init = (ref Tester t) {
+	t.expect_error(
+		"import System
+		"
+		"extend struct List<T> {
+		"	func #init = (ref self, int n) { }
+		"}
+		"pub func main = () { Console.write_line(\"x\") }",
+		"extend_lifecycle",
+		4,
+	)
+}
+
+pub func test_extend_fine = (ref Tester t) {
+	extend struct List<T> {
+		pub func second = (self, T other, ref out T) => self.at_or(1, other)
+	}
+	func run = () {
+		var xs = List<int>()
+		Console.write_line("\{xs.second(7)}")
+	}
+	run()
+	t.expect_output("7\n")
+}
+
+pub func test_void_string = (ref Tester t) {
+	t.expect_error(
+		"import System
+		"
+		"func returns_string = (int x, out string) => \"a long string that is on the heap \\{x}\"
+		"func log = (func (int) f, int x) { f(x) }
+		"pub func main = () { log(returns_string, 3) }",
+		"type_mismatch",
+		5,
+	)
+}
+
+pub func test_void_lambda = (ref Tester t) {
+	func log = (func(int) f, int x) { f(x) }
+	func run = () {
+		log((x) => "a long string \{x}", 3)
+		Console.write_line("ok")
+	}
+	run()
+	t.expect_output("ok\n")
+}
+
+pub func test_enum_part = (ref Tester t) {
+	t.expect_error(
+		"import System
+		"
+		"enum E { case a(int out) }
+		"pub func main = () { Console.write_line(\"x\") }",
+		"reserved_word",
+		3,
+	)
+}

@@ -261,7 +261,7 @@ func fits_value = (int value, int type_, out bool) {
 
 /** Whether two function types take and give the same. **/
 func same_func = (int a, int b, out bool) {
-	if lists.at(a) != lists.at(b) || (lists.at(a + 1) != lists.at(b + 1) && lists.at(b + 1) != TY_VOID) {
+	if lists.at(a) != lists.at(b) || lists.at(a + 1) != lists.at(b + 1) {
 		return false
 	}
 	var i = 2
@@ -901,6 +901,12 @@ func check_for = (int n) {
 	const name = n_a.at(n)
 	const word = if n_x.at(n) == 2 -> K_ref else -> (if n_x.at(n) == 1 -> K_mv else -> K_const)
 	if n_kind.at(list) == N_RANGE {
+		if word == K_ref {
+			error_tok(
+				n_tok.at(list),
+				"ref_iteration_needs_array", "These numbers are kept nowhere, so they can't be changed: leave out the 'ref'",
+			)
+		}
 		const low = check(n_a.at(list), 0)
 		const high = check(n_b.at(list), 0)
 		var type_ = n_type.at(low)

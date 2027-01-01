@@ -1,6 +1,64 @@
 import System
 import System::Test
 
+pub func test_an_unknown_method = (ref Tester t) {
+	t.expect_error(
+		"import System
+		"
+		"struct P {
+		"	var int v
+		"	func #frob = (self) {
+		"	}
+		"}
+		"
+		"pub func main = () {
+		"	const p = P(1)
+		"	Console.write_line(\"\\{p.v}\")
+		"}",
+		"op_eq",
+		5,
+	)
+}
+
+pub func test_with_a_visibility = (ref Tester t) {
+	t.expect_error(
+		"import System
+		"
+		"struct P {
+		"	var int v
+		"	pub func #frob = (self) {
+		"	}
+		"}
+		"
+		"pub func main = () {
+		"	const p = P(1)
+		"	Console.write_line(\"\\{p.v}\")
+		"}",
+		"op_eq",
+		5,
+	)
+}
+
+pub func test_an_unknown_operator = (ref Tester t) {
+	t.expect_error(
+		"import System
+		"
+		"struct P {
+		"	var int v
+		"	func #op_frob = (self, P other, out bool) {
+		"		return true
+		"	}
+		"}
+		"
+		"pub func main = () {
+		"	const p = P(1)
+		"	Console.write_line(\"\\{p.v}\")
+		"}",
+		"op_cmp",
+		5,
+	)
+}
+
 pub func test_the_known_members_still_parse = (ref Tester t) {
 	struct P {
 		var int v

@@ -185,6 +185,31 @@ pub func test_through_a_trait = (ref Tester t) {
 	)
 }
 
+pub func test_through_a_destructor = (ref Tester t) {
+	t.expect_error(
+		"import System
+		"
+		"var names = List<string>()
+		"mv struct L {
+		"	var int x
+		"	func #destroy = (self) {
+		"		names.clear()
+		"	}
+		"}
+		"func f = () {
+		"	if names.length > 0 {
+		"		{
+		"			const l = L(1)
+		"			Console.write_line(\"\\{l.x}\")
+		"		}
+		"		Console.write_line(names.at(0))
+		"	}
+		"}",
+		"parameter_constraint_not_verified",
+		16,
+	)
+}
+
 pub func test_a_field_of_a_global = (ref Tester t) {
 	t.expect_error(
 		"import System
