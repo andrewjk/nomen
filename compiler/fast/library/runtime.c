@@ -36,6 +36,33 @@ void *__emutls_get_address(struct fast_tls *c) {
 }
 #endif
 
+#ifdef __linux__
+/** A number of two words divided by one that is larger than the first: compiler-rt has it, which a linker would add. */
+u64 fast_div128(u64 low, u64 high, u64 by) {
+	const u64 half = 0xffffffffull;
+	int shift = __builtin_clzll(by);
+	by <<= shift;
+	u64 top = shift ? (high << shift) | (low >> (64 - shift)) : high;
+	low <<= shift;
+	u64 by1 = by >> 32, by0 = by & half;
+	u64 q1 = top / by1, left = top - q1 * by1;
+	while (q1 > half || q1 * by0 > ((left << 32) | (low >> 32))) {
+		q1--;
+		left += by1;
+		if (left > half) break;
+	}
+	u64 next = ((top << 32) | (low >> 32)) - q1 * by;
+	u64 q0 = next / by1;
+	left = next - q0 * by1;
+	while (q0 > half || q0 * by0 > ((left << 32) | (low & half))) {
+		q0--;
+		left += by1;
+		if (left > half) break;
+	}
+	return (q1 << 32) + q0;
+}
+#endif
+
 // ---- Tasks
 
 // A call to make later: the compiler writes this, with the arguments as they go in registers.

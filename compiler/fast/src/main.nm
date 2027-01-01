@@ -584,7 +584,11 @@ func compile = (string path) {
 		compile_c(path, start)
 	}
 	if error_count == 0 && !for_c {
-		write_program(path, fi_code.at(start))
+		if for_linux {
+			write_elf(path, start)
+		} else {
+			write_program(path, fi_code.at(start))
+		}
 	}
 	link_time = now() - checked
 }
@@ -617,7 +621,7 @@ func bind_foreign = (int inst) {
 		}
 		return
 	}
-	const place = bound_place(name)
+	const place = bound_place(if for_linux -> linux_name(name) else -> name.copy())
 	write_stub(inst, place)
 	if name == "__stdoutp" || name == "__stderrp" || name == "environ" {
 		// Not a function, but a pointer.
@@ -703,6 +707,12 @@ pub func main = (Init init) {
 			}
 			case "--c" {
 				for_c = true
+			}
+			case "--linux" {
+				for_linux = true
+			}
+			case "--macos" {
+				for_linux = false
 			}
 			case "--names" {
 				shows_names = true

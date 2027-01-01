@@ -85,13 +85,13 @@ func runtime_kind = (out string) => match rt_level {
 	case _ -> if for_audit -> "audit_gui" else -> "gui"
 }
 
-func runtime_name = (out string) => "\{runtime_kind()}.bin"
+func runtime_name = (out string) => "\{if for_linux -> "linux_" else -> ""}\{runtime_kind()}.bin"
 
 /** Where a function is in the runtime's code, or -1. This may go on to a larger one, which has it. **/
 func find_runtime = (string name, out int) {
 	var place = runtime_place(name)
 	const was = rt_level
-	while place < 0 && rt_level < 2 {
+	while place < 0 && rt_level < (if for_linux -> 1 else -> 2) {
 		rt_level += 1
 		read_runtime(runtime_name())
 		place = runtime_place(name)
@@ -109,6 +109,9 @@ func find_runtime = (string name, out int) {
 /** The system's libraries that it needs. **/
 pub func runtime_frameworks = (out List<string>) {
 	var all = List<string>()
+	if for_linux {
+		return all
+	}
 	if rt_level > 0 {
 		for name of ["Network", "Security", "CoreFoundation"] {
 			all.push(name.copy())
@@ -236,6 +239,22 @@ pub func runtime_data = (out int) {
 		rt_data.push_block(rt_file.address() + (RT_HEAD + rt_size(0)) as uint64, rt_size(1))
 	}
 	return rt_data.length
+}
+
+/** How many addresses there are in its values. **/
+pub func count_moves = (out int) {
+	if rt_code < 0 {
+		return 0
+	}
+	const places = RT_HEAD + rt_size(0) + rt_size(1)
+	var count = 0
+	var i = 0
+	while i < rt_size(5); i += 1 {
+		if rt_word(places + i * 16 + 4) >= 4 {
+			count += 1
+		}
+	}
+	return count
 }
 
 /** Fill in the addresses in the runtime, when it is known where everything is. **/

@@ -1,7 +1,7 @@
 # The fast compiler
 
 A second compiler for Nomen, written in Nomen. It goes from source to a signed macOS arm64 program by itself:
-no C, no assembler, no linker. With `--arch c` it goes through C and `clang` instead. What it does differently is in
+no C, no assembler, no linker. `--platform linux` makes one for Linux on arm64, from either system. With `--arch c` it goes through C and `clang` instead. What it does differently is in
 [RULE_CHANGES.md](./RULE_CHANGES.md).
 
 Every constraint is proven while compiling, as in the current compiler. One that can't be proven is an error; nothing
@@ -104,6 +104,10 @@ are written could be a list's length as far as `clang` can tell, so it reads tha
   something twice.
 - Through C (`MODE=--c dev/suite.sh`): the same results for all but 6 of the 7,073 test programs. In 5 of them tasks race, and one
   waits for a loop that never ends, which `clang` ends. The compiler built that way writes the same programs, byte for byte.
+- Linux on arm64 (`dev/linux.py`, in a virtual machine): 4,374 of 4,379 programs print what they should, by default and
+  with `--release`. Four print the system's name, the home folder or a last digit of `cbrt`, and one writes to a literal
+  in glibc's `dirname`. The compiler makes itself there, byte for byte what it makes on macOS, in 0.42 s. Left out: the
+  UI library and TLS, which the library only has for macOS.
 - The UI library (`dev/gui.mjs`): the 37 programs in `test/gui` print what they should, by default, with `--release`, with
   `--audit` and through C. Of 67 checks there of what the compiler says of a program, 66 get the same answer.
 - `dev/fuzz.sh`: a minute at a time, about 37,000 functions with guarded reads each: no wrong proof.
@@ -149,6 +153,9 @@ In `dev/`:
   `MODE=--c` goes through C, with the results in `build/c.txt`, and `PART=0/8` takes every eighth program.
   `MODE=--audit` makes it list what leaks in `build/audit.txt`, and `leaks.py` says where that was allocated.
 - `all.sh`: make the library and the compiler, and format its sources. `codes.py [-v]`: the error codes
+- `linux.py [filter]`: the programs of `suite.sh`, in a Lima machine named `nomen-linux` (start it first, and stop it
+  after). `MODE=--release` and `PART=1/4` are for it too. `linux_self.sh` has the compiler make itself there, and
+  `where.py` says in which function a program there crashed.
 - `gui.mjs [--c] [--release] [--audit] [filter]`: the tests of the controls, without showing windows in the Dock.
   `reach.py FUNCTION GLOBAL`: how a function of the compiler comes to change a global
 - `bench.sh try`, `speed.sh`: output and speed of the programs in `bench/`

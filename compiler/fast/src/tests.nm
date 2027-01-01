@@ -127,7 +127,8 @@ pub func run_tests = () {
 	if cmd_debug ?? false {
 		command += " --debug"
 	}
-	const jobs = if cmd_jobs > 0 -> cmd_jobs else -> (if sysconf(58) > 0 -> sysconf(58) else -> 4)
+	const cores = sysconf(if on_linux -> 84 else -> 58)
+	const jobs = if cmd_jobs > 0 -> cmd_jobs else -> (if cores > 0 -> cores else -> 4)
 	var waiting = Channel<int>()
 	var done = Channel<string>()
 	var passed = 0

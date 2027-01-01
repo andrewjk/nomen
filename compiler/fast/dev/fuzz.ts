@@ -1,3 +1,4 @@
+/// <reference types="node" />
 /**
  * dev/fuzz.sh [--minutes N] [--seed N] [--units N]: the prover fuzzer (test/prover_fuzz) with nomenf as the checker.
  */

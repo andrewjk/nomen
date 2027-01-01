@@ -26,6 +26,14 @@ for K in native audit gui audit_gui; do
 		npx tsx library/runtime.mts "$PWD/$C" --native --c $([[ $K = audit* ]] && echo --audit) $([[ $K = *gui ]] && echo --gui) || exit 1
 	fi
 done
-node library.mjs ../../core build/target && cp $R build/{native,audit,gui,audit_gui}.bin build/{native,audit,gui,audit_gui}_c.o build/target/ || exit 1
+# For Linux, if there is something to compile C for it with.
+L=build/linux_audit.bin
+if { command -v zig > /dev/null || [ -n "$NOMEN_CC" ]; } && { [ ! -s $L ] || [ build/audit.bin -nt $L ] || [ library/elf.mts -nt $L ]; }; then
+	npx tsx library/runtime.mts "$PWD/build/linux_runtime.bin" --linux && npx tsx library/runtime.mts "$PWD/build/linux_native.bin" --linux --native &&
+		npx tsx library/runtime.mts "$PWD/$L" --linux --native --audit || exit 1
+	npx tsx library/runtime.mts "$PWD/build/linux_native_c.o" --linux --native --c && npx tsx library/runtime.mts "$PWD/build/linux_audit_c.o" --linux --native --audit --c || exit 1
+fi
+node library.mjs ../../core build/target && cp build/{runtime,native,audit,gui,audit_gui}.bin build/{native,audit,gui,audit_gui}_c.o build/target/ || exit 1
+[ ! -s $L ] || cp build/linux_*.bin build/linux_*_c.o build/target/
 # What is different from last time has to be shown to be right (or be in library/unproven.txt).
 [ ! -x build/nomenf ] || dev/library.py > build/library.log || { cat build/library.log; exit 1; }

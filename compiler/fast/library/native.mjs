@@ -22,23 +22,25 @@ function close(text, at) {
 	return at;
 }
 
-/** Leave out what is for Linux. */
-function for_mac(body) {
+/** Leave out what is for other systems. */
+function for_one(body, platform) {
 	const mark = '#if META.platform == "macos" {';
 	let at;
 	while ((at = body.indexOf(mark)) >= 0) {
 		const from = at + mark.length;
 		const end = close(body, from);
 		const other = /^\s*else \{/.exec(body.slice(end));
-		const last = other ? close(body, end + other[0].length) : end;
-		body = body.slice(0, at) + body.slice(from, end - 1) + body.slice(last);
+		const then = other ? end + other[0].length : end;
+		const last = other ? close(body, then) : end;
+		const kept = platform === "macos" ? body.slice(from, end - 1) : body.slice(then, last - 1);
+		body = body.slice(0, at) + kept + body.slice(last);
 	}
 	return body;
 }
 
 const c_types = { int: "long long", uint64: "unsigned long long", bool: "long long" };
 
-export default function natives(core) {
+export default function natives(core, platform = "macos") {
 	let c = "";
 	let foreign = "";
 	const bodies = {};
@@ -50,8 +52,8 @@ export default function natives(core) {
 			const body = text.slice(from, close(text, from) - 1);
 			if (!body.includes("#raw(") || !names.test(name)) continue;
 			let inside = "";
-			for (const raw of for_mac(body).matchAll(/#raw\("c"(, "file")?\) \{/g)) {
-				const all = for_mac(body);
+			for (const raw of for_one(body, platform).matchAll(/#raw\("c"(, "file")?\) \{/g)) {
+				const all = for_one(body, platform);
 				const start = raw.index + raw[0].length;
 				const code = all.slice(start, close(all, start) - 1);
 				if (raw[1]) c += `${code}\n`;

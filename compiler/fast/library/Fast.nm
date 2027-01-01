@@ -12,7 +12,6 @@ foreign func exit = (int code)
 foreign func isatty = (int fd, out int)
 foreign func __stdoutp = (out uint64)
 foreign func __stderrp = (out uint64)
-foreign func __udivti3 = (uint64 low, uint64 high, uint64 by, uint64 by_high, out uint64)
 foreign func posix_spawn_file_actions_addinherit_np = (uint64 actions, int32 fd, out int)
 foreign func posix_spawn_file_actions_addchdir_np = (uint64 actions, string path, out int)
 
@@ -32,10 +31,21 @@ pub func fast_fcntl = (int fd, int what, int value, out int32) => fcntl(fd, what
 pub func fast_setflags = (uint64 attrs, int flags, out int32) => posix_spawnattr_setflags(attrs, flags)
 
 foreign func __error = (out uint64)
-foreign func _NSGetEnviron = (out uint64)
 
 pub func fast_errno = (out int) => (__error() as ptr int32)[0] as int
-pub func fast_environ = (out uint64) => (_NSGetEnviron() as ptr uint64)[0]
+#if META.platform == "linux" {
+	foreign func environ = (out uint64)
+	foreign func fast_div128 = (uint64 low, uint64 high, uint64 by, out uint64)
+
+	pub func fast_environ = (out uint64) => environ()
+	pub func fast_udivti3 = (uint64 low, uint64 high, uint64 by, uint64 _, out uint64) => fast_div128(low, high, by)
+} else {
+	foreign func _NSGetEnviron = (out uint64)
+	foreign func __udivti3 = (uint64 low, uint64 high, uint64 by, uint64 by_high, out uint64)
+
+	pub func fast_environ = (out uint64) => (_NSGetEnviron() as ptr uint64)[0]
+	pub func fast_udivti3 = (uint64 low, uint64 high, uint64 by, uint64 by_high, out uint64) => __udivti3(low, high, by, by_high)
+}
 
 pub func fast_is_static = (uint64 address, out bool) => asm_static(address)
 
@@ -45,7 +55,6 @@ pub func fast_realloc = (uint64 address, int bytes, out uint64) => realloc(addre
 pub func fast_memcpy = (uint64 dst, uint64 src, int bytes, out uint64) => memcpy(dst, src, bytes)
 pub func fast_memcmp = (uint64 a, uint64 b, int bytes, out int32) => memcmp(a, b, bytes)
 pub func fast_memchr = (uint64 a, int value, int bytes, out uint64) => memchr(a, value, bytes)
-pub func fast_udivti3 = (uint64 low, uint64 high, uint64 by, uint64 by_high, out uint64) => __udivti3(low, high, by, by_high)
 pub func fast_inherit = (uint64 actions, int32 fd, out int) => posix_spawn_file_actions_addinherit_np(actions, fd)
 pub func fast_chdir = (uint64 actions, string path, out int) => posix_spawn_file_actions_addchdir_np(actions, path)
 

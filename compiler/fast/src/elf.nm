@@ -1,0 +1,347 @@
+import System
+
+// Writes the program as an ELF file for Linux on arm64, which the system's own libraries are found for when it starts.
+//
+// Parts are where they are in a Mach-O file (macho.nm): the code from CODE_AT, then the literals, and what can be
+// written in a segment of its own.
+
+/** Whether this compiler itself runs on Linux. **/
+#if META.platform == "linux" {
+	pub const on_linux = true
+} else {
+	pub const on_linux = false
+}
+
+/** Whether the program is for Linux. **/
+pub var for_linux = on_linux
+
+/** The largest page that an arm64 Linux can have. **/
+const ELF_PAGE = 65536
+
+func elf_part = (
+	ref Bytes to,
+	int kind,
+	int flags,
+	int from,
+	int address,
+	int length,
+	int size,
+	int align
+) {
+	to.push32(kind)
+	to.push32(flags)
+	to.push64(from)
+	to.push64(address)
+	to.push64(address)
+	to.push64(length)
+	to.push64(size)
+	to.push64(align)
+}
+
+func elf_section = (
+	ref Bytes to,
+	int name,
+	int kind,
+	int flags,
+	int address,
+	int from,
+	int size,
+	int link,
+	int info_,
+	int entry
+) {
+	to.push32(name)
+	to.push32(kind)
+	to.push64(flags)
+	to.push64(address)
+	to.push64(from)
+	to.push64(size)
+	to.push32(link)
+	to.push32(info_)
+	to.push64(if kind == 1 && entry == 0 -> 1 else -> 8)
+	to.push64(entry)
+}
+
+/** The name that Linux has for a function or a value of the system. **/
+pub func linux_name = (string name, out string) {
+	return match name {
+		case "__stdoutp" -> "stdout"
+		case "__stderrp" -> "stderr"
+		case "__error" -> "__errno_location"
+		case "malloc_size" -> "malloc_usable_size"
+		case _ -> name.copy()
+	}
+}
+
+/** Where the program starts: it has the C library call `start`, as the linker's own code would. **/
+func elf_start = (int start, out int) {
+	const at = code.length
+	const place = bound_place("__libc_start_main")
+	emit_data(0xD280001D)
+	emit_data(0xD280001E)
+	// What to call when it ends, the arguments, and the end of the stack.
+	emit_data(0xAA0003E5)
+	emit_data(0xF94003E1)
+	emit_data(0x910023E2)
+	emit_data(0x910003E6)
+	emit_data(0xD2800003)
+	emit_data(0xD2800004)
+	ref_at.push(code.length)
+	ref_kind.push(REF_CODE)
+	ref_value.push(start)
+	emit_data(0x90000000)
+	emit_data(0x91000000)
+	ref_at.push(code.length)
+	ref_kind.push(REF_BOUND)
+	ref_value.push(place)
+	emit_data(0x90000000 | X16)
+	emit_data(0xF9400000 | (X16 << 5) | X16)
+	emit_data(0xD63F0000 | (X16 << 5))
+	emit_data(0xD4200020)
+	return at
+}
+
+/** Write everything to a file. `start` is the function to start with. **/
+pub func write_elf = (string path, int start) {
+	add_runtime()
+	const entry = elf_start(start)
+	if code.length % 2 == 1 {
+		code.push(0)
+	}
+	const code_size = code.length * 4
+	const text_from = HEADER_ROOM + code_size
+	const own_size = runtime_data()
+	const names_size_ = up(bound_names.length * 8, 16)
+
+	// What the system looks up, by name.
+	var tables = Bytes()
+	tables.push_text("/lib/ld-linux-aarch64.so.1")
+	tables.push(0)
+	const interp_size = tables.length
+	tables.align(8)
+	const symbols_at = tables.length
+	var texts = Bytes()
+	texts.push(0)
+	tables.zeros(24)
+	for name of bound_names {
+		tables.push32(texts.length)
+		tables.push32(0x10)
+		tables.push64(0)
+		tables.push64(0)
+		texts.push_text(name)
+		texts.push(0)
+	}
+	const libc_at = texts.length
+	texts.push_text("libc.so.6")
+	texts.push(0)
+	const libm_at = texts.length
+	texts.push_text("libm.so.6")
+	texts.push(0)
+	// (Nothing looks for names in this one.)
+	const hash_at = tables.length
+	tables.push32(1)
+	tables.push32(bound_names.length + 1)
+	tables.zeros(4 * (bound_names.length + 2))
+	tables.align(8)
+	const texts_at = tables.length
+	tables.push_block(texts.address(), texts.length)
+	tables.align(8)
+	const moves_at = tables.length
+	const tables_from = up(text_from + literals.length, 16)
+
+	// (Where it is in the file is the same within a page as where it is in memory.)
+	const fixed = names_size_ + own_size
+	const moves_count = bound_names.length + count_moves()
+	const text_end = up(tables_from + moves_at + moves_count * 24, 16)
+	const data_at = TEXT_AT + text_end + ELF_PAGE
+	const dynamic_from = up(fixed, 16)
+	const dynamic_size = 14 * 16
+	const zero_at = up(data_at + dynamic_from + dynamic_size, 16)
+	const data_length = dynamic_from + dynamic_size
+	settle_refs(TEXT_AT + text_from, zero_at, data_at)
+	settle_runtime(TEXT_AT + HEADER_ROOM, data_at + names_size_, zero_at, data_at)
+
+	var i = 0
+	while i < bound_names.length; i += 1 {
+		push_move(ref tables, data_at + i * 8, 1025, i + 1, 0)
+	}
+	i = 0
+	while i < rt_filled.length; i += 2 {
+		push_move(
+			ref tables,
+			data_at + names_size_ + rt_filled.at(i),
+			257,
+			rt_filled.at(i + 1) + 1,
+			0,
+		)
+	}
+	i = 0
+	while i < rt_moved.length; i += 1 {
+		const at = rt_moved.at(i)
+		push_move(
+			ref tables,
+			data_at + names_size_ + at,
+			1027,
+			0,
+			Memory.load64(rt_data.address(), at / 8),
+		)
+	}
+	if tables.length != moves_at + moves_count * 24 {
+		error_plain("internal_backend_error", "internal: \{moves_count} places were expected")
+		return
+	}
+
+	const tables_at = TEXT_AT + tables_from
+	var dynamic = Bytes()
+	var k = 0
+	while k < 14; k += 1 {
+		dynamic.push64(match k {
+				case 0, 1 -> 1
+				case 2 -> 4
+				case 3 -> 5
+				case 4 -> 6
+				case 5 -> 10
+				case 6 -> 11
+				case 7 -> 7
+				case 8 -> 8
+				case 9 -> 9
+				case 10 -> 30
+				case 11 -> 21
+				case _ -> 0
+			})
+		dynamic.push64(match k {
+				case 0 -> libc_at
+				case 1 -> libm_at
+				case 2 -> tables_at + hash_at
+				case 3 -> tables_at + texts_at
+				case 4 -> tables_at + symbols_at
+				case 5 -> texts.length
+				case 6 -> 24
+				case 7 -> tables_at + moves_at
+				case 8 -> moves_count * 24
+				case 9 -> 24
+				case 10 -> 8
+				case _ -> 0
+			})
+	}
+
+	var head = Bytes()
+	head.push32(0x464C457F)
+	head.push32(0x00010102)
+	head.push64(0)
+	head.push32(0x00B70003)
+	head.push32(1)
+	head.push64(TEXT_AT + HEADER_ROOM + entry * 4)
+	head.push64(64)
+	const sections_field = head.length
+	head.push64(0)
+	head.push32(0)
+	head.push32(0x00380040)
+	const counts_field = head.length + 2
+	head.push32(0x00400006)
+	head.push32(0)
+	elf_part(ref head, 6, 4, 64, TEXT_AT + 64, 6 * 56, 6 * 56, 8)
+	elf_part(ref head, 3, 4, tables_from, tables_at, interp_size, interp_size, 1)
+	elf_part(ref head, 1, 5, 0, TEXT_AT, text_end, text_end, ELF_PAGE)
+	elf_part(
+		ref head,
+		1,
+		6,
+		text_end,
+		data_at,
+		data_length,
+		zero_at - data_at + zeros_length,
+		ELF_PAGE,
+	)
+	elf_part(
+		ref head,
+		2,
+		6,
+		text_end + dynamic_from,
+		data_at + dynamic_from,
+		dynamic_size,
+		dynamic_size,
+		8,
+	)
+	elf_part(ref head, 0x6474E551, 6, 0, 0, 0, 0, 16)
+
+	var file = Bytes()
+	file.room(text_end + data_length + (1 << 16))
+	file.push_block(head.address(), head.length)
+	file.zeros(HEADER_ROOM - file.length)
+	file.push_block(code.address(), code_size)
+	file.push_block(literals.address(), literals.length)
+	file.zeros(tables_from - file.length)
+	file.push_block(tables.address(), tables.length)
+	file.zeros(text_end + names_size_ - file.length)
+	if own_size > 0 {
+		file.push_block(rt_data.address(), own_size)
+	}
+	file.zeros(text_end + dynamic_from - file.length)
+	file.push_block(dynamic.address(), dynamic.length)
+
+	// For debuggers and profilers.
+	if shows_names || for_debug {
+		var names = Bytes()
+		for name of " .text .symtab .strtab .debug_abbrev .debug_line .debug_info .debug_frame".split(" ") {
+			names.push_text("\{name}")
+			names.push(0)
+		}
+		file.align(8)
+		const list_from = file.length
+		var texts_ = Bytes()
+		texts_.push(0)
+		file.zeros(24)
+		var count = 1
+		i = 1
+		while i < fi_code.length; i += 1 {
+			if fi_code.at(i) >= 0 {
+				file.push32(texts_.length)
+				file.push32(0x00010002)
+				file.push64(TEXT_AT + HEADER_ROOM + fi_code.at(i) * 4)
+				file.push64(0)
+				texts_.push_text(shown_name(i))
+				texts_.push(0)
+				count += 1
+			}
+		}
+		const texts_from = file.length
+		file.push_block(texts_.address(), texts_.length)
+		const names_from = file.length
+		file.push_block(names.address(), names.length)
+		var all = Bytes()
+		all.zeros(64)
+		elf_section(ref all, 1, 1, 6, TEXT_AT + HEADER_ROOM, HEADER_ROOM, code_size, 0, 0, 0)
+		elf_section(ref all, 7, 2, 0, 0, list_from, count * 24, 3, count, 24)
+		elf_section(ref all, 15, 3, 0, 0, texts_from, texts_.length, 0, 0, 1)
+		elf_section(ref all, 0, 3, 0, 0, names_from, names.length, 0, 0, 1)
+		if for_debug {
+			write_debug(TEXT_AT + HEADER_ROOM)
+			var at = file.length
+			file.push_block(abbrevs.address(), abbrevs.length)
+			elf_section(ref all, 23, 1, 0, 0, at, abbrevs.length, 0, 0, 0)
+			at = file.length
+			file.push_block(lines.address(), lines.length)
+			elf_section(ref all, 37, 1, 0, 0, at, lines.length, 0, 0, 0)
+			at = file.length
+			file.push_block(info.address(), info.length)
+			elf_section(ref all, 49, 1, 0, 0, at, info.length, 0, 0, 0)
+			at = file.length
+			file.push_block(frames.address(), frames.length)
+			elf_section(ref all, 61, 1, 0, 0, at, frames.length, 0, 0, 0)
+		}
+		file.align(8)
+		file.set32(sections_field, file.length)
+		file.set32(counts_field, 64 | ((all.length / 64) << 16))
+		file.set(counts_field + 4, 4)
+		file.push_block(all.address(), all.length)
+	}
+	save_program(ref file, path)
+}
+
+func push_move = (ref Bytes to, int at, int kind, int symbol, int more) {
+	to.push64(at)
+	to.push32(kind)
+	to.push32(symbol)
+	to.push64(more)
+}

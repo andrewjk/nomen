@@ -147,6 +147,8 @@ Memory:
   function that gives something back. Write `case x { return value }`, or `return match …`.
 - **Tests that write a program to the temp folder also read the `.nm` files one folder up.** A scratch file left in `$TMPDIR`
   made two of the language server's tests fail. Keep scratch files in a folder of their own.
+- **The port's C target makes a `foreign func` inside a file-scope `#if` call itself forever**, when the program is a
+  folder. The TypeScript compiler doesn't. Declare C functions outside the `#if`, and only call them from inside it.
 
 ## Better fixed in the compiler
 

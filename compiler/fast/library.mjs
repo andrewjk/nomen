@@ -49,11 +49,10 @@ const kernels = {};
 		"-o",
 		object,
 	]);
-	let words;
 	for (const line of execFileSync("otool", ["-tv", "-X", object], { encoding: "utf8" }).split(
 		"\n",
 	)) {
-		if (/^_\w+:$/.test(line)) kernels[line.slice(1, -1)] = words = [];
+		if (/^_\w+:$/.test(line)) kernels[line.slice(1, -1)] = [];
 	}
 	// (The words themselves, in the same order: each kernel ends with one that is all ones.)
 	const names = Object.keys(kernels);
@@ -159,7 +158,16 @@ for (const part of parts) {
 	const params = close(text, start.index + start[0].length, "(", ")");
 	const open = text.indexOf("{", params);
 	const end = close(text, open + 1, "{", "}");
-	files.set(file, `${text.slice(0, open + 1)}\n${body}\n\t}${text.slice(end)}`);
+	// (What is in Nomen for Linux stays.)
+	const mark = '#if META.arch == "aarch64" && META.platform == "linux" {';
+	const arm = text.slice(0, end).indexOf(mark, open);
+	const own = (arm < 0 ? "" : text.slice(arm, close(text, arm + mark.length, "{", "}"))).replace(
+		/#raw \{\s*(\/\/.*\s*)*\}/,
+		"",
+	);
+	const whole =
+		own && !own.includes("#raw") ? `\t\t${own} else {\n${body.replace(/^/gm, "\t")}\n\t\t}` : body;
+	files.set(file, `${text.slice(0, open + 1)}\n${whole}\n\t}${text.slice(end)}`);
 }
 // (`uint` and `uint64` are one type, which has the functions of `uint`.)
 for (const name of ["parse", "parse_or_null"]) {

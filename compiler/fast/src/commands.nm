@@ -125,8 +125,9 @@ func read_arguments = (Init init) {
 				}
 			}
 			case "--platform", "-p" {
-				if value != "macos" {
-					stop_with("This compiler doesn't make programs for '\{value}' yet, only for macos")
+				for_linux = value == "linux"
+				if value != "macos" && !for_linux {
+					stop_with("This compiler doesn't make programs for '\{value}' yet, only for macos and linux")
 				}
 			}
 			case "--watch", "-w" {

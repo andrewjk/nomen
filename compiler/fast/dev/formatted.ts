@@ -1,3 +1,4 @@
+/// <reference types="node" />
 // formatted.ts: lay out every .nm file of the repository, as it is and with its space changed, and every source in the
 // formatter's tests, with the current formatter, for formatted.py to compare
 import fs from "node:fs";

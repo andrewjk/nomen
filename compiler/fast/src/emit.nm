@@ -1475,6 +1475,10 @@ func is_wide_foreign = (int name, out bool) {
 
 /** How many arguments a C function takes before its `...`, or -1. **/
 func fixed_args = (int name, out int) {
+	if for_linux {
+		// (There they go where any others would.)
+		return -1
+	}
 	return match name_text(name) {
 		case "fcntl", "ioctl", "open", "printf", "sem_open" -> 2
 		case "syscall" -> 1
@@ -5439,15 +5443,15 @@ pub func write_start = (int inst, int main_, int init, Vec in_order, Vec g_inst)
 			const place = string_place(g_value.at(decl))
 			const length = last_length
 			address_of(9, REF_ZERO, global_place(decl))
-			address_of(10, REF_TEXT, place)
-			move_int(11, length)
-			store_word(10, 9, 0)
-			store_word(11, 9, 8)
+			address_of(X8, REF_TEXT, place)
+			move_int(7, length)
+			store_word(X8, 9, 0)
+			store_word(7, 9, 8)
 		}
 		if g_state.at(decl) == 1 && g_value.at(decl) != 0 {
 			address_of(9, REF_ZERO, global_place(decl))
-			move_int(10, g_value.at(decl))
-			store_as(10, 9, 0, type_)
+			move_int(X8, g_value.at(decl))
+			store_as(X8, 9, 0, type_)
 		}
 	}
 	const has_init = fi_count.at(main_) > 0

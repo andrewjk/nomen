@@ -194,7 +194,8 @@ source, so:
 
 ## Not there yet
 
-- C code in a program, and anything but macOS on arm64. The JavaScript target stays with the current compiler.
+- C code in a program (`#raw("c")`), and anything but macOS and Linux on arm64.
+- The JavaScript target stays with the current compiler.
 - The errors have the codes of the current compiler where there is one. The 41 others are in `new_codes.txt`, and have no
   page on the site yet.
 - Debug information for what's made with `--release`.

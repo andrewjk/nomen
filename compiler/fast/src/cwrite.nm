@@ -881,7 +881,8 @@ func write_c_foreign = (int inst, string name) {
 			called = "c_\{name}(\{passed})"
 		}
 		case _ {
-			cw_foreign.push_text("extern \{gives} c\{inst}(\{takes}) NAMED(\{cw_quoted(name)});\n")
+			const own_name = if for_linux -> linux_name(name) else -> name.copy()
+			cw_foreign.push_text("extern \{gives} c\{inst}(\{takes}) NAMED(\{cw_quoted(own_name)});\n")
 		}
 	}
 	const back = match result {
@@ -1057,6 +1058,16 @@ func push_c_bytes = (ref Bytes all) {
 	all.push(34)
 }
 
+/** What compiles C: `NOMEN_CC`, for another system than this one, or `clang`. **/
+func c_compiler = (out string) {
+	const own = Env.get("NOMEN_CC") ?? ""
+	return switch {
+		case own != "" -> own.copy()
+		case for_linux && !on_linux -> "clang --target=aarch64-linux-gnu"
+		case _ -> "clang"
+	}
+}
+
 /** Write the program as C, and have it compiled. **/
 pub func compile_c = (string path, int entry) {
 	const all = c_program(entry)
@@ -1076,15 +1087,18 @@ pub func compile_c = (string path, int entry) {
 		return
 	}
 	var _ = close(fd as int)
-	var line = "clang \{if for_release -> "-O2" else -> "-O1"}\{if for_debug -> " -g" else -> ""} -w -fno-strict-aliasing -fno-strict-overflow -ffp-contract=off -fno-math-errno \{shell_word(source)} -o \{shell_word(path)}"
+	var line = "\{c_compiler()} \{if for_release -> "-O2" else -> "-O1"}\{if for_debug -> " -g" else -> ""} -w -fno-strict-aliasing -fno-strict-overflow -ffp-contract=off -fno-math-errno \{shell_word(source)} -o \{shell_word(path)}"
 	if cw_uses_runtime {
-		line += " \{shell_word("\{library_folder}/\{runtime_kind()}_c.o")}"
+		line += " \{shell_word("\{library_folder}/\{if for_linux -> "linux_" else -> ""}\{runtime_kind()}_c.o")}"
 		for name of runtime_frameworks() {
 			line += " -framework \{name}"
 		}
 		if runtime_frameworks().length > 3 {
 			line += " -lobjc"
 		}
+	}
+	if for_linux {
+		line += " -lm -pthread"
 	}
 	if run_here(line) != 0 {
 		error_plain("internal_backend_error", "internal: clang doesn't take \{source}")
