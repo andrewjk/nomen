@@ -1,4 +1,0 @@
-pub func set = (int args, string key, int value) {
-	note_option(key)
-	object_set(mixed.object(args, REC_ARGS), key, value)
-}

@@ -1,5 +1,0 @@
-import System
-
-pub func parse_destroy = (string visibility, int status, string name = "#destroy") {
-	parse_function(visibility, status, name)
-}

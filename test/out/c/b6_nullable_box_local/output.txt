@@ -1,3 +1,0 @@
-null ok
-7
-done

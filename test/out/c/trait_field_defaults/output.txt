@@ -1,2 +1,0 @@
-trait-default 7 own-default
-trait-default 7 1

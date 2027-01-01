@@ -1,6 +1,0 @@
-true
-true false true
-yes
-or
-2
-true

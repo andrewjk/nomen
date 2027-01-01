@@ -1,9 +1,0 @@
-import System
-import runtime
-
-pub func peek_current = (int status, out string) {
-	return token_pool.at(ints.at(
-		parse_status_pool.at(status).tokens,
-		parse_status_pool.at(status).i,
-	)).value.copy()
-}

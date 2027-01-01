@@ -1,4 +1,0 @@
-closed
-ok
-missing
-propagated

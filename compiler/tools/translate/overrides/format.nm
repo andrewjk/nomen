@@ -1,4 +1,0 @@
-/** Whoever has options fills in the ones that weren't given (load_format_options). **/
-pub func complete_options = (int options = 0, out int) {
-	return if options == 0 -> default_format_options else -> options
-}

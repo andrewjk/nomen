@@ -1,9 +1,0 @@
-import System
-import runtime
-
-// `break` (loop labels are not in the v1 subset). Inside a value branch's
-//  IIFE it throws the sentinel its loop catches (emit_loop_body).
-pub func build_break_node__build_js_build_break_node = (int node, int status) {
-	NO_INT
-	emit(status, (if loop_exit_is_nonlocal(status) -> "throw __NOMEN_BREAK;" else -> "break;"))
-}

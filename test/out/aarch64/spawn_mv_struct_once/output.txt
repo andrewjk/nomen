@@ -1,3 +1,0 @@
-work 7
-destroy 7
-joined

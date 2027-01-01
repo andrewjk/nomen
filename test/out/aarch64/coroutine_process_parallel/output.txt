@@ -1,1 +1,0 @@
-done 18, ticks 20, overlapped true

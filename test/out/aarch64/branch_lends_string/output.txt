@@ -1,4 +1,0 @@
-one 6
-two 10
-three 1
-four 1

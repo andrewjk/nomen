@@ -1,9 +1,0 @@
-import System
-import runtime
-
-pub func get_index = (int status, out int) {
-	return token_pool.at(ints.at(
-		parse_status_pool.at(status).tokens,
-		parse_status_pool.at(status).i,
-	)).i
-}

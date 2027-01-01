@@ -1,1 +1,0 @@
-sign=0 len=1 digit=0

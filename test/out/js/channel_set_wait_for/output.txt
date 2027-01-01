@@ -1,3 +1,0 @@
-timeout
-ready 1
-7 closed

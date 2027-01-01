@@ -1,4 +1,0 @@
-true true false
-123
-3
-a#b#c#

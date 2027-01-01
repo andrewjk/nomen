@@ -1,4 +1,0 @@
-first: hello
-second: world
-0
-[!]

@@ -1,5 +1,0 @@
-alive
-destroying
-gone
-9
-destroying

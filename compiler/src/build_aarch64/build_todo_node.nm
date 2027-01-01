@@ -1,7 +1,0 @@
-import System
-import build_aarch64::utils
-import runtime
-
-pub func build_todo_node__build_aarch64_build_todo_node = (int node, int status) {
-	emit_panic(status, strs.text(node_extra_pool.at(node).message).copy(), node_pool.at(node).start)
-}

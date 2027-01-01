@@ -1,3 +1,0 @@
-zero x
-none one many
-zero n7

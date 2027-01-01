@@ -1,2 +1,0 @@
-body of example.com
-fallback

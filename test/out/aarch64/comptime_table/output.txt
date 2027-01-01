@@ -1,2 +1,0 @@
-handled get
-handled post

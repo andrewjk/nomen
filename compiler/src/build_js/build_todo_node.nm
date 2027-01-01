@@ -1,8 +1,0 @@
-import System
-import runtime
-
-// `todo("…")` — same runtime contract as panic.
-pub func build_todo_node__build_js_build_todo_node = (int node, int status) {
-	const message = (if has_name(node_extra_pool.at(node).message) -> "todo: \{strs.text(node_extra_pool.at(node).message)}" else -> "todo")
-	emit(status, panic_call(message, node_pool.at(node).start, status))
-}

@@ -1,3 +1,0 @@
-tcp [] 8
-http timeout 0
-https timeout 0

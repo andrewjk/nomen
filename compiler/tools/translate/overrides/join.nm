@@ -1,2 +1,0 @@
-/** The library is always given by path here. **/
-pub func fallback_lib_path = (out string) => ""

@@ -1,2 +1,0 @@
-ok empty 3 fail
-ok empty 2 fail

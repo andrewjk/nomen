@@ -1,3 +1,0 @@
-big=true
-n=4
-done

@@ -1,1 +1,0 @@
-hello world, a string long enough to be heap 42

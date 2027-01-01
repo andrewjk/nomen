@@ -1,2 +1,0 @@
-scope end
-destroy 3

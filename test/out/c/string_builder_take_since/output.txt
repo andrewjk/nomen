@@ -1,4 +1,0 @@
-XYZ
-abc
-0
-done

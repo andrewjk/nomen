@@ -1,2 +1,0 @@
-Accessor.a
-Accessor.b
