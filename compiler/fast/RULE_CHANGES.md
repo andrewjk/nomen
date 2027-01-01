@@ -14,9 +14,10 @@ changed back on its own; the ones that need a decision come first.
      `readonly_field` 4, `view_whole_string` 50. All five use an index or a length that nothing in the program shows to be
      right, and the current compiler doesn't look.
    - It can't use that the sum of two numbers fits when nothing says how large they are (`base + w > v.length`).
-2. **Unused generic functions are only checked for names.** A generic function is checked with real types, once for each
-   way it is used. In one that nothing uses, and in the functions of a trait, only names, fields and methods that don't
-   exist are errors. An unused function that isn't generic is checked in full.
+2. **Unused generic functions without bounds are only checked for names.** One that says what it asks of its types
+   (`<T: Equatable>`) is checked against that, used or not, as in the current compiler. Any other is checked with real
+   types, once for each way it is used. In one that nothing uses, and in the functions of a trait, only names, fields and
+   methods that don't exist are errors. An unused function that isn't generic is checked in full.
 3. **Copies are said, as in the current compiler.** Text, arrays and functions that captured something need `mv` or
    `.copy()`. What is still copied without a word: an array of a known length (`int[3]`, or a literal without a type), and
    text that is an element (`names.at(0)`), is returned, is one of the values of an `if`, `match` or `??`, or is given to
@@ -45,6 +46,7 @@ changed back on its own; the ones that need a decision come first.
   parameter gets a new value before the function ends, or what is left is just empty (text; a global List, Map or Set).
   `mv r = recs.at_or_panic(0)` is an error; the current compiler copies there.
 - A closure can't give away what it captured, as it may run again.
+- `ref` can't declare a global: it would be a copy.
 - A `match` used as a statement on a string or number needs a `case _`.
 - A plain `struct` can't have an owning field, also when the field comes from a trait or is an anonymous
   struct in another.

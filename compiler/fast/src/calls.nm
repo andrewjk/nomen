@@ -1628,7 +1628,7 @@ func check_method_call = (int n, int callee, int first, int want, out int) {
 			name_of(if d_name.at(ty_a.at(not_null(n_type.at(task)))) == K_Coroutine -> "start_light" else -> "start_thread"),
 		)
 	}
-	if name == K_copy && first < 0 && (decl == 0 || type_ == TY_STRING || type_ == TY_TEXT) {
+	if name == K_copy && first < 0 && (decl == 0 && !is_stand(type_) || type_ == TY_STRING || type_ == TY_TEXT) {
 		n_x.set(n, C_COPY)
 		n_b.set(n, args.length)
 		n_c.set(n, 1)

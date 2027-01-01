@@ -368,15 +368,108 @@ func check_unused = (int done) {
 			only_check(inst)
 		}
 	}
+	decl = 1
+	const end = d_kind.length
+	while decl < end; decl += 1 {
+		if d_kind.at(decl) == D_FUNC && (d_flags.at(decl) & (DF_LIBRARY | DF_FOREIGN | DF_TYPES)) == 0 && has_bounds(decl) {
+			check_bounded(decl)
+		}
+	}
 	only_names = true
 	decl = 1
-	while decl < d_kind.length; decl += 1 {
+	while decl < end; decl += 1 {
 		const parent = d_parent.at(decl)
+		if d_kind.at(decl) == D_FUNC && has_bounds(decl) {
+			continue
+		}
 		if (d_flags.at(decl) & (DF_LIBRARY | DF_FOREIGN | DF_TYPES)) == 0 && (d_param_count.at(decl) > 0 || d_kind.at(decl) == D_TRAIT || (parent != 0 && (d_param_count.at(parent) > 0 || d_kind.at(parent) == D_TRAIT))) {
 			check_names(decl)
 		}
 	}
 	only_names = false
+}
+
+/** Whether any of a function's own types has to have a trait. **/
+func has_bounds = (int decl, out bool) {
+	for i of 0..d_param_count.at(decl) {
+		if d_params.at(decl) + i < param_bound.length && param_bound.at(d_params.at(decl) + i) != 0 {
+			return true
+		}
+	}
+	return false
+}
+
+/** A type that has what a type parameter's bounds ask for, and nothing else. It can own memory. **/
+func stand_for = (int decl, int i, out int) {
+	const name = param_names.at(d_params.at(decl) + i)
+	const made = add_decl(D_STRUCT, name, d_file.at(decl), d_tok.at(decl), DF_MV | DF_STAND, 0)
+	d_first.set(made, fd_name.length)
+	d_traits.set(made, trait_toks.length)
+	var at = if d_params.at(decl) + i < param_bound.length -> param_bound.at(d_params.at(decl) + i) else -> 0
+	var said = ""
+	while at != 0 && kind_of(at) == T_NAME {
+		const trait_ = trait_at(decl, at)
+		if trait_ == 0 || d_kind.at(trait_) != D_TRAIT || d_param_count.at(trait_) > 0 {
+			// (That is an error already, or its own types are wanted.)
+			return 0
+		}
+		trait_toks.push(at)
+		d_trait_count.set(made, d_trait_count.at(made) + 1)
+		said += "\{if said == "" -> "" else -> " + "}\{name_text(value_of(at))}"
+		at = skip_one(at)
+		if kind_of(at) == T_LT {
+			at = angle_end(at)
+		}
+		at = if kind_of(at) == T_PLUS -> at + 1 else -> 0
+	}
+	const word = name_text(name).copy()
+	stand_notes.push(if said == "" -> "'\{word}' has no bound" else -> "'\{word}' is only known to be \{said}")
+	stand_names.push(mv word)
+	return type_of(TK_STRUCT, made, 0)
+}
+
+/** Check a generic function against what it says of its types, so that it works for each type that fits them. **/
+func check_bounded = (int decl) {
+	const parent = d_parent.at(decl)
+	if value_of(d_tok.at(decl)) < 0 {
+		return
+	}
+	clear_nodes()
+	clear_locals()
+	const from = stands.length
+	for i of 0..d_param_count.at(decl) {
+		const type_ = stand_for(decl, i)
+		if type_ == 0 {
+			stands.cut(from)
+			stand_names.clear()
+			stand_notes.clear()
+			return
+		}
+		stands.push(type_)
+	}
+	const list = list_of(ref stands, stands.length - from)
+	const owner = switch {
+		case parent == 0 -> 0
+		case d_kind.at(parent) == D_TRAIT -> type_of(TK_STRUCT, parent, stand_ins(parent))
+		case _ -> declared_type(parent, stand_ins(parent))
+	}
+	const queued = queue.length
+	const inst = inst_of(decl, owner, list)
+	const wrong = wrong_count
+	const body = check_body(inst)
+	if !skipped_raw && wrong_count == wrong {
+		check_flow(inst, body)
+		if wrong_count == wrong {
+			is_rehearsal = true
+			write_body(inst, body)
+			is_rehearsal = false
+		}
+	}
+	while queue.length > queued {
+		fi_queued.set(queue.pop(), 0)
+	}
+	stand_names.clear()
+	stand_notes.clear()
 }
 
 /** Check what a global starts with as a function's own variables are checked. **/

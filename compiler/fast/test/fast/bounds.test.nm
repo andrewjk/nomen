@@ -1,0 +1,219 @@
+import System
+import System::Test
+
+pub func test_lt = (ref Tester t) {
+	t.expect_error(
+		"import System
+		"
+		"func f<T: Equatable> = (T a, T b, out bool) {
+		"	return a < b
+		"}
+		"pub func main = () {}",
+		"no_operator_for_type",
+		4,
+	)
+}
+
+pub func test_hash = (ref Tester t) {
+	t.expect_error(
+		"import System
+		"
+		"func f<T: Equatable> = (T a, T b, out bool) {
+		"	return a.hash() == 1
+		"}
+		"pub func main = () {}",
+		"function_not_found",
+		4,
+	)
+}
+
+pub func test_text = (ref Tester t) {
+	t.expect_error(
+		"import System
+		"
+		"func f<T: Equatable> = (T a, T b, out bool) {
+		"	return \"\\{a}\" == \"\"
+		"}
+		"pub func main = () {}",
+		"function_not_found",
+		4,
+	)
+}
+
+pub func test_unbound = (ref Tester t) {
+	t.expect_error(
+		"import System
+		"
+		"func f<T: Equatable, U> = (T a, U b, out bool) {
+		"	return b == b
+		"}
+		"pub func main = () {}",
+		"no_operator_for_type",
+		4,
+	)
+}
+
+pub func test_pass = (ref Tester t) {
+	t.expect_error(
+		"import System
+		"
+		"func code<U: Hashable> = (U a, out uint) {
+		"	return a.hash()
+		"}
+		"func f<T: Equatable> = (T a, T b, out bool) {
+		"	return code(a) == code(b)
+		"}
+		"pub func main = () {
+		"	Console.write_line(\"\\{f(1, 2)}\")
+		"}",
+		"type_argument_not_conform",
+		7,
+	)
+}
+
+pub func test_method = (ref Tester t) {
+	t.expect_error(
+		"import System
+		"
+		"struct Show {
+		"	var int n
+		"	func it<T: Stringable> = (self, T a, out bool) {
+		"		return a == a
+		"	}
+		"}
+		"pub func main = () {}",
+		"no_operator_for_type",
+		6,
+	)
+}
+
+pub func test_return = (ref Tester t) {
+	t.expect_error(
+		"import System
+		"
+		"func f<T: Equatable> = (ref List<T> xs, T a, mv T b, out T) {
+		"	return a
+		"}
+		"pub func main = () {}",
+		"cannot_copy_owning_value",
+		4,
+	)
+}
+
+pub func test_return_copyable = (ref Tester t) {
+	t.expect_error(
+		"import System
+		"
+		"func f<T: Equatable + Copyable> = (T a, out T) {
+		"	return a
+		"}
+		"pub func main = () {}",
+		"cannot_copy_owning_value",
+		4,
+	)
+}
+
+pub func test_copy = (ref Tester t) {
+	t.expect_error(
+		"import System
+		"
+		"func f<T: Equatable> = (ref List<T> xs, T a, mv T b, out T) {
+		"	return a.copy()
+		"}
+		"pub func main = () {}",
+		"function_not_found",
+		4,
+	)
+}
+
+pub func test_const = (ref Tester t) {
+	func f<T: Equatable> = (ref List<T> xs, T a, mv T b, out T) {
+		const x = a
+		return b
+	}
+	func run = () {}
+	run()
+	t.expect_output("")
+}
+
+pub func test_push = (ref Tester t) {
+	t.expect_error(
+		"import System
+		"
+		"func f<T: Equatable> = (ref List<T> xs, T a, mv T b, out T) {
+		"	xs.push(a)
+		"	return b
+		"}
+		"pub func main = () {}",
+		"cannot_copy_owning_value",
+		4,
+	)
+}
+
+pub func test_loop = (ref Tester t) {
+	t.expect_error(
+		"import System
+		"
+		"func f<T: Equatable> = (ref List<T> xs, T a, mv T b, out T) {
+		"	for x of xs {
+		"		return x
+		"	}
+		"	return b
+		"}
+		"pub func main = () {}",
+		"cannot_copy_owning_value",
+		5,
+	)
+}
+
+pub func test_fine = (ref Tester t) {
+	trait Speaker {
+		func speak = (self, out string)
+		func twice = (self, out string) {
+			return self.speak() + self.speak()
+		}
+	}
+	func larger<T: Comparable + Copyable> = (T a, T b, out T) {
+		if a > b {
+			return a.copy()
+		}
+		return b.copy()
+	}
+	func either<T: Comparable> = (mv T a, mv T b, out T) {
+		if a > b {
+			return a
+		}
+		return b
+	}
+	func say<T: Speaker + Stringable + Hashable> = (T a, ref List<T> xs, mv T b, out string) {
+		xs.push(mv b)
+		const h = a.hash()
+		return a.speak() + a.twice() + "\{a} \{h}" + a.to_string()
+	}
+	func all<T: Stringable> = (List<T> xs, out string) {
+		var s = ""
+		for x of xs {
+			s += x.to_string()
+		}
+		if xs.length > 0 {
+			s += xs.at(0).to_string()
+		}
+		return s
+	}
+	func index<T: Equatable> = (List<T> xs, T x, out int) {
+		for i of 0..xs.length {
+			if xs.at(i) == x {
+				return i
+			}
+		}
+		return -1
+	}
+	func store<K: Hashable + Equatable, V> = (ref Map<K, V> m, mv K k, mv V v) {
+		m.set(mv k, mv v)
+	}
+	func run = () {
+		Console.write_line("\{larger(1, 2)} \{either("a", "b")}")
+	}
+	run()
+	t.expect_output("2 b\n")
+}

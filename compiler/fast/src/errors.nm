@@ -135,8 +135,33 @@ pub var only_names = false
 /** Whether what is reported next is that. **/
 pub var is_about_name = false
 
+/** While a body is checked against its bounds: the type parameters, and what is known of each. **/
+pub var stand_names = List<string>()
+pub var stand_notes = List<string>()
+
+/** What to say of the type parameters that a message is about. **/
+func said_of_stands = (string message, out string) {
+	var said = ""
+	for i of 0..stand_names.length {
+		const name = stand_names.at_or(i, "").copy()
+		if " \{message} ".contains(" \{name} ") || message.contains("'\{name}'") || message.contains("<\{name}>") || message.starts_with("\{name} ") {
+			said += "\{if said == "" -> " (" else -> ", "}\{stand_notes.at_or(i, "")}"
+		}
+	}
+	return if said == "" -> said else -> "\{said})"
+}
+
 /** Report what is wrong at a place in the text. **/
 pub func error_at = (int at, string code, string message) {
+	if stand_names.length > 0 {
+		const note = said_of_stands(message)
+		report_at(at, code, "\{message}\{note}")
+	} else {
+		report_at(at, code, message)
+	}
+}
+
+func report_at = (int at, string code, string message) {
 	const fix = take_offered()
 	const says = !only_names || is_about_name
 	is_about_name = false

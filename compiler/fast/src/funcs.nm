@@ -403,7 +403,8 @@ pub func find_method = (int type_, int name, out int) {
 		return own
 	}
 	const from = d_traits.at(decl)
-	const is_trait_ = d_kind.at(decl) == D_TRAIT
+	// (What a stand-in does is up to the type it stands for.)
+	const is_trait_ = d_kind.at(decl) == D_TRAIT || (d_flags.at(decl) & DF_STAND) != 0
 	var i = 0
 	while i < d_trait_count.at(decl); i += 1 {
 		const trait_ = trait_at(decl, trait_toks.at(from + i))

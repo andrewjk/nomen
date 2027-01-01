@@ -557,6 +557,12 @@ pub func is_plain_destroy = (int type_, out bool) {
 	}
 }
 
+/** Whether a type stands for a type parameter with bounds. **/
+pub func is_stand = (
+	int type_,
+	out bool
+) => ty_kind.at(type_) == TK_STRUCT && (d_flags.at(ty_a.at(type_)) & DF_STAND) != 0
+
 /** Whether a value has something to free. **/
 pub func owns = (int type_, out bool) {
 	const had = ty_owns.at(type_)
@@ -574,7 +580,7 @@ pub func owns = (int type_, out bool) {
 		case kind == TK_FUNC {
 			does = true
 		}
-		case kind == TK_STRUCT && (is_trait(type_) || is_box(type_) || is_array(type_) || destroyer(type_) != 0) {
+		case kind == TK_STRUCT && (is_trait(type_) || is_box(type_) || is_array(type_) || is_stand(type_) || destroyer(type_) != 0) {
 			does = true
 		}
 		case kind == TK_STRUCT || kind == TK_TUPLE {

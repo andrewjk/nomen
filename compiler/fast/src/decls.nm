@@ -30,6 +30,8 @@ pub const DF_TYPES = 4096
 pub const DF_PUB = 8192
 /** Only for the package that declares it. **/
 pub const DF_INTERNAL = 16384
+/** A type that stands for a type parameter with bounds, while the body is checked against those. **/
+pub const DF_STAND = 32768
 
 pub var d_kind = Vec()
 pub var d_name = Vec()
@@ -138,7 +140,7 @@ func add_symbol = (int scope, int name, int decl) {
 	}
 }
 
-func add_decl = (int kind, int name, int file, int tok, int flags, int parent, out int) {
+pub func add_decl = (int kind, int name, int file, int tok, int flags, int parent, out int) {
 	d_kind.push(kind)
 	d_name.push(name)
 	d_file.push(file)
