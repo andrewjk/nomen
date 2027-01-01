@@ -968,6 +968,74 @@ func parse_try = (out int) {
 	return node(N_CATCH, at, value, parse_cases(), 0)
 }
 
+/** The names that a pattern gives to what it takes, in order of their names. **/
+func names_bound = (int n, bool is_inner, ref Vec to) {
+	var i = -1
+	match n_kind.at(n) {
+		case N_P_CASE {
+			i = n_b.at(n)
+		}
+		case N_P_STRUCT {
+			i = n_a.at(n)
+		}
+		case N_P_FIELD {
+			if n_b.at(n) < 0 {
+				put_sorted(n_a.at(n), ref to)
+			} else {
+				names_bound(n_b.at(n), true, ref to)
+			}
+		}
+		case N_P_VALUE {
+			const value = n_a.at(n)
+			if is_inner && n_kind.at(value) == N_NAME && n_b.at(value) == -1 {
+				put_sorted(n_a.at(value), ref to)
+			}
+		}
+		case _ {}
+	}
+	while i >= 0; i = n_next.at(i) {
+		names_bound(i, true, ref to)
+	}
+}
+
+func put_sorted = (int value, ref Vec to) {
+	to.push(value)
+	var i = to.length - 1
+	while i > 0; i -= 1 {
+		const before = to.at(i - 1)
+		const here = to.at(i)
+		if before <= here {
+			return
+		}
+		to.set(i, before)
+		to.set(i - 1, here)
+	}
+}
+
+/** Whether the patterns from `first` on give names: they have to be the same ones. **/
+func all_bind = (int first, out bool) {
+	var names = Vec()
+	names_bound(first, false, ref names)
+	var i = n_next.at(first)
+	while i >= 0; i = n_next.at(i) {
+		var others = Vec()
+		names_bound(i, false, ref others)
+		var is_same = others.length == names.length
+		for k of 0..names.length {
+			is_same = is_same && k < others.length && names.at(k) == others.at(k)
+		}
+		if !is_same {
+			error_tok(
+				n_tok.at(i),
+				"or_pattern_bindings_differ",
+				"The patterns of a 'case' have to give the same names, as what follows can use them whichever it was",
+			)
+			return false
+		}
+	}
+	return names.length > 0
+}
+
 /** `{ case … }`: gives the first. **/
 func parse_cases = (out int) {
 	const end = end_here()
@@ -985,18 +1053,32 @@ func parse_cases = (out int) {
 			n_next.set(last_pattern, more)
 			last_pattern = more
 		}
-		var guard = -1
-		if at_kind(T_ANDS) {
-			p += 1
-			guard = parse_expression()
+		// (Patterns that give names get an arm each, as what a name is differs.)
+		const has_names = pattern != last_pattern && all_bind(pattern)
+		const body_at = p
+		const had_errors = error_count
+		var one = pattern
+		while one >= 0 {
+			p = body_at
+			const after = n_next.at(one)
+			var guard = -1
+			if at_kind(T_ANDS) {
+				p += 1
+				guard = parse_expression()
+			}
+			const made = node(N_CASE, case_at, one, parse_body(), guard)
+			if last < 0 {
+				first = made
+			} else {
+				n_next.set(last, made)
+			}
+			last = made
+			one = -1
+			if has_names && error_count == had_errors {
+				n_next.set(n_a.at(made), -1)
+				one = after
+			}
 		}
-		const made = node(N_CASE, case_at, pattern, parse_body(), guard)
-		if last < 0 {
-			first = made
-		} else {
-			n_next.set(last, made)
-		}
-		last = made
 		if at_kind(T_COMMA) {
 			p += 1
 		}
