@@ -1561,6 +1561,28 @@ func note_made = (int root, int value) {
 	}
 }
 
+/** Whether a value is a function that took something with it, or may have. **/
+func takes_along = (int value, out bool) {
+	if is_trusted() || ty_kind.at(not_null(n_type.at(value))) != TK_FUNC {
+		return false
+	}
+	const from = innermost(value)
+	return match n_kind.at(from) {
+		case N_LAMBDA -> lists.at(n_v.at(from)) > 0
+		case N_CALL -> is_new(from)
+		case N_NAME -> n_x.at(from) == R_LOCAL && ((l_flags.at(n_d.at(from)) & LF_CLOSURE) != 0 || (l_flags.at(n_d.at(from)) & LF_TAKEN) != 0)
+		case _ -> false
+	}
+}
+
+/** That function, which is moved when it has a name. **/
+func moved_closure = (int value, out int) {
+	if n_kind.at(innermost(value)) != N_NAME || n_kind.at(value) == N_MV {
+		return value
+	}
+	return set_type(node(N_MV, n_tok.at(value), value, 0, 0), n_type.at(value))
+}
+
 func walk_decl = (int n) {
 	const local = n_d.at(n)
 	const value = n_a.at(n)
@@ -1573,7 +1595,11 @@ func walk_decl = (int n) {
 		}
 		return
 	}
-	walk(value)
+	if word != K_ref && takes_along(value) {
+		n_a.set(n, moved_closure(value))
+		l_flags.set(local, l_flags.at(local) | LF_CLOSURE)
+	}
+	walk(n_a.at(n))
 	const may = may_be_null(value)
 	declare(local)
 	if !may {
@@ -1698,7 +1724,17 @@ func walk_assign = (int n) {
 		walk_guard(n)
 		return
 	}
-	walk(right)
+	if takes_along(right) {
+		n_b.set(n, moved_closure(right))
+		if n_kind.at(left) == N_NAME && n_x.at(left) == R_LOCAL {
+			l_flags.set(n_d.at(left), l_flags.at(n_d.at(left)) | LF_CLOSURE)
+		}
+	} else {
+		if n_kind.at(left) == N_NAME && n_x.at(left) == R_LOCAL && ty_kind.at(not_null(n_type.at(left))) == TK_FUNC {
+			l_flags.set(n_d.at(left), l_flags.at(n_d.at(left)) & -16385)
+		}
+	}
+	walk(n_b.at(n))
 	const type_ = n_type.at(left)
 	const base = lender.length
 	if has_view(type_) {
@@ -2653,13 +2689,22 @@ func walk_return = (int n) {
 var is_lent_closure = false
 
 /** A closure that is kept takes what it uses, if that can be taken: then nothing else can use it. **/
-func take_captured = (int list) {
+func take_captured = (int list, int tok) {
 	var i = 0
 	while i < lists.at(list); i += 1 {
 		const local = lists.at(list + 1 + i)
 		const flags = l_flags.at(local)
 		const type_ = l_type.at(local)
 		const is_lent_ = l_word.at(local) == K_ref || ((flags & LF_PARAM) != 0 && (flags & LF_TAKEN) == 0) || (first_edge.at(local) != 0 && !has_view(type_))
+		if !is_trusted() && l_name.at(local) != 0 && !in_spawn {
+			if l_word.at(local) == K_ref || (flags & LF_REF) != 0 {
+				report(tok, "'\{name_text(l_name.at(local))}' is a 'ref' to something else, which a function that is kept can't have: take what it needs into a const first")
+			} else {
+				if is_lent_ && ty_kind.at(not_null(type_)) == TK_FUNC {
+					report(tok, "'\{name_text(l_name.at(local))}' is only borrowed here, so a function that is kept can't have it: take it with 'mv'")
+				}
+			}
+		}
 		if owns(type_) && !is_lent_ && l_name.at(local) != 0 {
 			change(local, 0, false)
 			set_bits(local, now_.at(local) | V_MOVED)
@@ -2725,7 +2770,7 @@ func walk_lambda = (int n) {
 	fills_self = was_init
 	is_alive = was_alive
 	if is_kept_ {
-		take_captured(list)
+		take_captured(list, n_tok.at(n))
 	}
 }
 

@@ -3,7 +3,7 @@
 What `compiler/fast` accepts, rejects or does differently from the current compiler. Each entry can be
 changed back on its own; the ones that need a decision come first.
 
-## Needs a decision
+## Agreed
 
 1. **Some proofs have to be helped.** Constraints are proven while compiling, and there are no checks at run time. The
    prover isn't the current one, so it accepts and rejects slightly different programs:
@@ -13,16 +13,23 @@ changed back on its own; the ones that need a decision come first.
    - Eleven test programs that the current compiler accepts are rejected: `computed_globals` 17 and 18, `nested_arrays`
      12, 13, 19, 21, 23 and 24, `nullable` 86, `readonly_field` 4, `view_whole_string` 50. The last two are holes in the
      current one.
-   - The System library is trusted: its bodies aren't proven here. The current compiler checks them.
 2. **Unused generic functions are only checked for names.** A generic function is checked with real types, once for each
    way it is used. In one that nothing uses, and in the functions of a trait, only names, fields and methods that don't
    exist are errors. An unused function that isn't generic is checked in full.
-3. **`Array` values are copied where the current compiler asks for `mv` or `.copy()`.** Safe, but it can
-   hide a cost. Strings, functions and errors are copied in the same way, as they are now.
-4. **A closure takes what it captures.** A local that owns memory moves into a closure that is kept, as now.
-   Something only borrowed is copied, where the current compiler rejects it. Changing a captured List or
-   struct inside the closure is an error, as the change would be lost. What can't be copied (a Channel) moves in too;
-   copies of the closure then have it together, and the last one ends it.
+3. **Copies are said, as in the current compiler.** Text, arrays and functions that captured something need `mv` or
+   `.copy()`. What is still copied without a word: an array of a known length (`int[3]`, or a literal without a type), and
+   text that is an element (`names.at(0)`), is returned, is one of the values of an `if`, `match` or `??`, or is given to
+   `[ .. base, x = s ]`, a `...` parameter or a task. Where the two still differ:
+   - `const t = s` is another name for `s`, and nothing is copied: it is an error only if `s` changes while `t` is used.
+     The current compiler asks for `mv` or `.copy()` at once.
+   - A borrowed `Array<T>` or `int[]` can't be returned or stored without `.copy()`. The current compiler accepts it, and
+     the program then frees it twice or reads freed memory.
+4. **A closure that is kept takes what it captures**, as in the current compiler: text and what else owns memory moves in,
+   and what is only borrowed, or a `ref`, is an error. Where the two differ:
+   - A closure that is only called by the function it is given to borrows what it uses, so there it can use anything.
+   - An array of the function's own moves in like a List. The current compiler can't capture arrays.
+   - Changing a captured List or struct inside the closure is an error, as the change would be lost. What can't be copied
+     (a Channel) moves in too; `.copy()` of the closure then has it together with the first, and the last one ends it.
 
 ## Stricter
 
@@ -87,7 +94,7 @@ changed back on its own; the ones that need a decision come first.
 - A constraint that can't be checked (`x % 2 == 0`) is an error where the function is called, not where it is declared.
 - A nested function may use the variables around it.
 - An `out view` may come from a plain parameter. The result then borrows from that argument.
-- A plain string or array read from something that then changes is a copy, not an error.
+- A nullable string or array read from something that then changes is a copy, not an error.
 - Text given to a task is copied, so it doesn't have to outlive the `async` block.
 - Warnings aren't given (unused variables, `var` that never changes, redundant types).
 

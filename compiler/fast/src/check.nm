@@ -88,6 +88,8 @@ pub const LF_LENT = 4096
 pub const LF_FIXED = 1024
 /** An array of a known length, which is copied like any plain value. **/
 pub const LF_SIZED = 8192
+/** A function that has something of its own with it: there is only one of it, which is moved. **/
+pub const LF_CLOSURE = 16384
 /** What the name meant before, for when its scope ends. **/
 var l_before = Vec()
 /** Its value, if it keeps one that is known. **/

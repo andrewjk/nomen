@@ -4509,6 +4509,11 @@ func put_lambda = (int n, int dest, int off, bool own) {
 		if own && moved_local(value) >= 0 {
 			value = node(N_MV, n_tok.at(n), value, 0, 0)
 			n_type.set(value, type_)
+		} else {
+			if type_ == TY_STRING && l_depth.at(local) < fn_depth {
+				// (The function around this one still has it, and can run again.)
+				allow_copy(value)
+			}
 		}
 		put(value, at, size, own)
 		size += size_of(type_)
