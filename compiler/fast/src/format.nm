@@ -1,0 +1,1337 @@
+import System
+import System::IO
+import System::Text
+
+// `nomen format`: each line is split into pieces, and put together again with the space that should be between them
+
+pub struct FormatOptions {
+	/** The column to break lists at. **/
+	pub var print_width = 100
+	pub var tab_width = 4
+	pub var use_tabs = true
+	pub var sort_imports = true
+	/** Whether a list on lines of its own ends with a comma. **/
+	pub var trailing_comma = true
+	/** Whether a type that the value states already is left out. **/
+	pub var strip_redundant_types = true
+}
+
+// What a piece is.
+const PK_WORD = 1
+const PK_NUMBER = 2
+const PK_STRING = 3
+const PK_CHAR = 4
+const PK_COMMENT = 5
+const PK_SYMBOL = 6
+
+// What a line is.
+const LN_CODE = 1
+const LN_BLANK = 2
+/** In a raw block: it stays as it is. **/
+const LN_VERBATIM = 3
+/** In a string that goes on after it: so does this, with the space at its end. **/
+const LN_TEXT = 5
+/** In a comment that started before. **/
+const LN_COMMENT = 4
+
+// The codes of the symbols: their bytes, the first one lowest.
+const SY_LPAREN = 40
+const SY_RPAREN = 41
+const SY_LBRACK = 91
+const SY_RBRACK = 93
+const SY_LBRACE = 123
+const SY_RBRACE = 125
+const SY_COMMA = 44
+const SY_SEMI = 59
+const SY_COLON = 58
+const SY_QUEST = 63
+const SY_DOT = 46
+const SY_HASH = 35
+const SY_AT = 64
+const SY_BANG = 33
+const SY_LT = 60
+const SY_GT = 62
+const SY_SET = 61
+const SY_PLUS = 43
+const SY_MINUS = 45
+const SY_STAR = 42
+const SY_SLASH = 47
+const SY_PERCENT = 37
+const SY_AND = 38
+const SY_OR = 124
+const SY_XOR = 94
+const SY_PATH = 14906
+const SY_SHR = 15934
+const SY_RANGE = 11822
+const SY_DOTS = 3026478
+const SY_RANGE_TO = 4009518
+const SY_EQ = 15677
+const SY_NE = 15649
+const SY_GE = 15678
+const SY_LE = 15676
+const SY_ANDS = 9766
+const SY_ORS = 31868
+const SY_ELSE_NULL = 16191
+const SY_QDOT = 11839
+const SY_BANGS = 8481
+const SY_ADD_SET = 15659
+const SY_SUB_SET = 15661
+const SY_MUL_SET = 15658
+const SY_DIV_SET = 15663
+const SY_MOD_SET = 15653
+const SY_ARROW = 15917
+const SY_FAT = 15933
+const SY_SHL = 15420
+
+// What is known of a word.
+const WK_KEYWORD = 1
+/** It can't be a name either. **/
+const WK_RESERVED = 2
+/** It goes right before a `(`. **/
+const WK_CALLED = 4
+
+var word_kinds = Vec()
+
+func note_words = (string words, int kind) {
+	for word of words.split(" ") {
+		const name = name_of(word.to_string())
+		word_kinds.fill_to(name + 1)
+		word_kinds.set(name, word_kinds.at(name) | kind)
+	}
+}
+
+func init_format = () {
+	if word_kinds.length > 0 {
+		return
+	}
+	note_words("pub private internal readonly struct class trait enum error bitset extend func var const mv ref out view import return if else switch match try catch case for of while break continue async panic todo let as swap foreign unsafe", WK_KEYWORD | WK_RESERVED)
+	note_words("true false null self", WK_RESERVED)
+	note_words("func struct class trait enum bitset cast panic todo async", WK_CALLED)
+}
+
+/** A file in pieces. **/
+mv struct Layout {
+	mv bytes = Bytes()
+	/** For each piece: what it is, where its text starts and ends, and where the space before it starts. **/
+	mv kind = Vec()
+	mv from = Vec()
+	mv to = Vec()
+	mv gap = Vec()
+	/** The code of a symbol, or the name of a word as a negative number, or 0. **/
+	mv code = Vec()
+	/** For each line: what it is, where it starts and ends, and its pieces. **/
+	mv line_kind = Vec()
+	mv line_from = Vec()
+	mv line_to = Vec()
+	mv line_first = Vec()
+	mv line_count = Vec()
+
+	func byte = (self, int i, out int) => if i >= 0 && i < self.bytes.length -> self.bytes.at(i) else -> 0
+
+	func text_of = (self, int from, int to, out string) {
+		var made = StringBuilder()
+		var i = from
+		while i < to; i += 1 {
+			made.append_char(self.bytes.at(i) as char)
+		}
+		return made.to_string()
+	}
+
+	func piece = (self, int i, out string) => self.text_of(self.from.at(i), self.to.at(i))
+
+}
+
+func add_piece = (ref Layout it, int kind, int from, int to, int gap) {
+	it.kind.push(kind)
+	it.from.push(from)
+	it.to.push(to)
+	it.gap.push(gap)
+	match kind {
+		case PK_SYMBOL {
+			var code = 0
+			var i = to - 1
+			while i >= from; i -= 1 {
+				code = code * 256 + it.bytes.at(i)
+			}
+			it.code.push(code)
+		}
+		case PK_WORD -> it.code.push(-name_of(it.text_of(from, to)))
+		case _ -> it.code.push(0)
+	}
+}
+
+inline func is_word_part = (int c, out bool) => (c >= 48 && c <= 57) || (c >= 65 && c <= 90) || (c >= 97 && c <= 122) || c == 95
+inline func is_figure = (int c, out bool) => c >= 48 && c <= 57
+inline func is_gap = (int c, out bool) => c == 32 || c == 9 || (c >= 11 && c <= 13)
+
+// ---- Into pieces
+
+/** Put what is laid out at the end of the file's bytes, for a `,` that isn't there. **/
+func pieces_of = (string source, mv out Layout) {
+	var it = Layout()
+	it.bytes.push_text(source)
+	const raw = raw_lines(it)
+	var depth = 0
+	var line = 0
+	var from = 0
+	var r = 0
+	while from <= source.length {
+		var to = from
+		while to < source.length && it.bytes.at(to) != 10; to += 1 {}
+		while r + 1 < raw.length && raw.at(r + 1) < line; r += 2 {}
+		it.line_from.push(from)
+		it.line_to.push(to)
+		it.line_first.push(it.kind.length)
+		if r + 1 < raw.length && raw.at(r) <= line {
+			it.line_kind.push(LN_VERBATIM)
+		} else {
+			depth = scan_line(ref it, from, to, depth)
+		}
+		it.line_count.push(it.kind.length - it.line_first.at(line))
+		line += 1
+		from = to + 1
+	}
+	it.bytes.push(44)
+	return it
+}
+
+/** Split a line. Gives how many comments are open at its end. **/
+func scan_line = (ref Layout it, int from, int to, int open, out int) {
+	if open > 0 {
+		it.line_kind.push(LN_COMMENT)
+		return open + comment_change(it, from, to)
+	}
+	const first = it.kind.length
+	var gap = from
+	var i = from
+	var left_open = 0
+	while i < to {
+		const c = it.bytes.at(i)
+		if is_gap(c) {
+			i += 1
+			continue
+		}
+		const start = i
+		const next = if i + 1 < to -> it.bytes.at(i + 1) else -> 0
+		var kind = PK_SYMBOL
+		switch {
+			case c == 47 && next == 47 {
+				kind = PK_COMMENT
+				i = to
+			}
+			case c == 47 && next == 42 {
+				kind = PK_COMMENT
+				const depth = comment_change(it, i, to)
+				if depth > 0 {
+					left_open = depth
+					i = to
+				} else {
+					i = comment_end(it, i, to)
+				}
+			}
+			case c == 34 {
+				kind = PK_STRING
+				i = string_end(it, i, to)
+				if i == start {
+					// It goes on after this line.
+					it.kind.cut(first)
+					it.from.cut(first)
+					it.to.cut(first)
+					it.gap.cut(first)
+					it.code.cut(first)
+					it.line_kind.push(LN_TEXT)
+					return 0
+				}
+			}
+			case c == 39 {
+				kind = PK_CHAR
+				i = char_end(it, i, to)
+			}
+			case is_figure(c) {
+				kind = PK_NUMBER
+				i = number_end(it, i, to)
+			}
+			case is_word_part(c) {
+				kind = PK_WORD
+				while i < to && is_word_part(it.bytes.at(i)); i += 1 {}
+			}
+			case _ {
+				i += symbol_size(it, i, to)
+			}
+		}
+		add_piece(ref it, kind, start, i, gap)
+		gap = i
+	}
+	it.line_kind.push(if it.kind.length == first -> LN_BLANK else -> LN_CODE)
+	return left_open
+}
+
+func comment_change = (Layout it, int from, int to, out int) {
+	var depth = 0
+	var i = from
+	while i + 1 < to; i += 1 {
+		if it.bytes.at(i) == 47 && it.bytes.at(i + 1) == 42 {
+			depth += 1
+			i += 1
+			continue
+		}
+		if it.bytes.at(i) == 42 && it.bytes.at(i + 1) == 47 {
+			depth -= 1
+			i += 1
+		}
+	}
+	return depth
+}
+
+func comment_end = (Layout it, int from, int to, out int) {
+	var depth = 0
+	var i = from
+	while i + 1 < to; i += 1 {
+		if it.bytes.at(i) == 47 && it.bytes.at(i + 1) == 42 {
+			depth += 1
+			i += 1
+			continue
+		}
+		if it.bytes.at(i) == 42 && it.bytes.at(i + 1) == 47 {
+			depth -= 1
+			if depth == 0 {
+				return i + 2
+			}
+			i += 1
+		}
+	}
+	return to
+}
+
+/** Where a string ends, or its start if it isn't on this line. What is in `\{ }` can have strings of its own. **/
+func string_end = (Layout it, int from, int to, out int) {
+	var i = from + 1
+	while i < to; i += 1 {
+		const c = it.bytes.at(i)
+		if c == 34 {
+			return i + 1
+		}
+		if c != 92 {
+			continue
+		}
+		i += 1
+		if it.byte(i) != 123 {
+			continue
+		}
+		var depth = 0
+		while i < to; i += 1 {
+			if it.bytes.at(i) == 123 {
+				depth += 1
+			}
+			if it.bytes.at(i) == 125 {
+				depth -= 1
+				if depth == 0 {
+					break
+				}
+			}
+		}
+	}
+	return from
+}
+
+func char_end = (Layout it, int from, int to, out int) {
+	var i = from + 1
+	while i < to; i += 1 {
+		if it.bytes.at(i) == 92 {
+			i += 1
+			continue
+		}
+		if it.bytes.at(i) == 39 {
+			return i + 1
+		}
+	}
+	return from + 1
+}
+
+func number_end = (Layout it, int from, int to, out int) {
+	var i = from
+	const next = it.byte(i + 1) | 32
+	if it.bytes.at(i) == 48 && (next == 120 || next == 111 || next == 98) {
+		i += 2
+		while i < to && is_word_part(it.bytes.at(i)); i += 1 {}
+		return i
+	}
+	while i < to && (is_figure(it.bytes.at(i)) || it.bytes.at(i) == 95); i += 1 {}
+	if i + 1 < to && it.bytes.at(i) == 46 && is_figure(it.bytes.at(i + 1)) {
+		i += 1
+		while i < to && (is_figure(it.bytes.at(i)) || it.bytes.at(i) == 95); i += 1 {}
+	}
+	if i + 1 < to && (it.bytes.at(i) | 32) == 101 {
+		const sign = it.bytes.at(i + 1)
+		const at = if sign == SY_PLUS || sign == SY_MINUS -> i + 2 else -> i + 1
+		if at < to && is_figure(it.bytes.at(at)) {
+			i = at
+			while i < to && is_figure(it.bytes.at(i)); i += 1 {}
+		}
+	}
+	return i
+}
+
+func symbol_size = (Layout it, int i, int to, out int) {
+	const a = it.bytes.at(i)
+	if a >= 192 {
+		// (A whole character.)
+		return if a >= 240 -> 4 else -> (if a >= 224 -> 3 else -> 2)
+	}
+	const b = if i + 1 < to -> it.bytes.at(i + 1) else -> 0
+	const c = if i + 2 < to -> it.bytes.at(i + 2) else -> 0
+	const three = a + b * 256 + c * 65536
+	if three == SY_DOTS || three == SY_RANGE_TO {
+		return 3
+	}
+	match a + b * 256 {
+		case SY_PATH, SY_SHR, SY_RANGE, SY_EQ, SY_NE, SY_GE, SY_LE, SY_ANDS, SY_ORS, SY_ELSE_NULL, SY_QDOT, SY_BANGS, SY_ADD_SET, SY_SUB_SET, SY_MUL_SET, SY_DIV_SET, SY_MOD_SET, SY_ARROW, SY_FAT, SY_SHL {
+			return 2
+		}
+		case _ {}
+	}
+	return 1
+}
+
+/** The lines that have raw blocks: the first and the last of each. **/
+func raw_lines = (Layout it, mv out Vec) {
+	var found = Vec()
+	const end = it.bytes.length
+	var line = 0
+	var i = 0
+	while i < end {
+		const c = it.bytes.at(i)
+		if c == 10 {
+			line += 1
+			i += 1
+			continue
+		}
+		if c == 34 || c == 39 {
+			i += 1
+			while i < end && it.bytes.at(i) != 10 {
+				if it.bytes.at(i) == 92 {
+					i += 2
+					continue
+				}
+				i += 1
+				if it.byte(i - 1) == c {
+					break
+				}
+			}
+			continue
+		}
+		if c == 47 && it.byte(i + 1) == 47 {
+			while i < end && it.bytes.at(i) != 10; i += 1 {}
+			continue
+		}
+		if c == 47 && it.byte(i + 1) == 42 {
+			i += 2
+			while i < end && !(it.bytes.at(i) == 42 && it.byte(i + 1) == 47); i += 1 {
+				if it.bytes.at(i) == 10 {
+					line += 1
+				}
+			}
+			i += 2
+			continue
+		}
+		const after = it.byte(i + 4)
+		if c != 35 || it.byte(i + 1) != 114 || it.byte(i + 2) != 97 || it.byte(i + 3) != 119 || !(after == 0 || after == 10 || is_gap(after) || after == 40 || after == 123) {
+			i += 1
+			continue
+		}
+		// `#raw`, perhaps with arguments, and then a `{`.
+		const first = line
+		var k = i + 4
+		while k < end && it.bytes.at(k) != 123 && (is_gap(it.bytes.at(k)) || it.bytes.at(k) == 10 || it.bytes.at(k) == 40) {
+			if it.bytes.at(k) == 40 {
+				while k < end && it.bytes.at(k) != 41; k += 1 {
+					if it.bytes.at(k) == 34 {
+						k += 1
+						while k < end && it.bytes.at(k) != 34; k += 1 {}
+					}
+				}
+			}
+			if it.byte(k) == 10 {
+				line += 1
+			}
+			k += 1
+		}
+		if it.byte(k) != 123 {
+			i = k
+			continue
+		}
+		const close = raw_end(it, k + 1)
+		while k < close && k < end; k += 1 {
+			if it.bytes.at(k) == 10 {
+				line += 1
+			}
+		}
+		found.push(first)
+		found.push(line)
+		i = close + 1
+	}
+	return found
+}
+
+/** The `}` that ends a raw block, past the strings and comments in it. **/
+func raw_end = (Layout it, int from, out int) {
+	const end = it.bytes.length
+	var depth = 1
+	var i = from
+	while i < end; i += 1 {
+		const c = it.bytes.at(i)
+		switch {
+			case c == 34 || c == 39 {
+				i += 1
+				while i < end && it.bytes.at(i) != c && it.bytes.at(i) != 10; i += 1 {
+					if it.bytes.at(i) == 92 {
+						i += 1
+					}
+				}
+				if it.byte(i) == 10 {
+					i -= 1
+				}
+			}
+			case c == 47 && it.byte(i + 1) == 47 {
+				while i < end && it.bytes.at(i) != 10; i += 1 {}
+			}
+			case c == 47 && it.byte(i + 1) == 42 {
+				i += 2
+				while i < end && !(it.bytes.at(i) == 42 && it.byte(i + 1) == 47); i += 1 {}
+				i += 1
+			}
+			case c == 123 {
+				depth += 1
+			}
+			case c == 125 {
+				depth -= 1
+				if depth == 0 {
+					return i
+				}
+			}
+			case _ {}
+		}
+	}
+	return end
+}
+
+// ---- The space between pieces (`row` has the pieces of a line, or of a part of one)
+
+inline func code_in = (Layout it, Vec row, int i, out int) => if i >= 0 && i < row.length -> it.code.at(row.at(i)) else -> 0
+
+func word_kind = (int code, out int) => if code < 0 && -code < word_kinds.length -> word_kinds.at(-code) else -> 0
+
+func is_opener = (int code, out bool) => code == SY_LPAREN || code == SY_LBRACK || code == SY_LBRACE
+func is_closer = (int code, out bool) => code == SY_RPAREN || code == SY_RBRACK || code == SY_RBRACE
+
+/** Whether an operator leaves a line unfinished. **/
+func goes_on = (int code, out bool) {
+	match code {
+		case SY_SET, SY_PLUS, SY_MINUS, SY_STAR, SY_SLASH, SY_PERCENT, SY_EQ, SY_NE, SY_GE, SY_LE, SY_ANDS, SY_ORS, SY_ELSE_NULL, SY_QDOT, SY_BANGS, SY_ADD_SET, SY_SUB_SET, SY_MUL_SET, SY_ARROW, SY_FAT, SY_AND, SY_OR, SY_XOR, SY_SHL, SY_SHR, SY_COLON {
+			return true
+		}
+		case _ {}
+	}
+	return false
+}
+
+/** Whether a `-` after it is a sign. **/
+func is_before_sign = (int code, out bool) {
+	match code {
+		case SY_LPAREN, SY_LBRACK, SY_LBRACE, SY_COMMA, SY_SEMI, SY_LT, SY_GT, SY_RANGE, SY_RANGE_TO, SY_BANG {
+			return true
+		}
+		case _ {}
+	}
+	return goes_on(code)
+}
+
+/** Whether a piece can end a value, so that a `(`, `[` or `.` after it is its own. **/
+func ends_value = (Layout it, Vec row, int i, out bool) {
+	if i < 0 || i >= row.length {
+		return false
+	}
+	const code = code_in(it, row, i)
+	match it.kind.at(row.at(i)) {
+		case PK_NUMBER, PK_STRING, PK_CHAR {
+			return true
+		}
+		case PK_WORD {
+			return code_in(it, row, i - 1) == SY_DOT || (word_kind(code) & WK_KEYWORD) == 0
+		}
+		case PK_SYMBOL {
+			return code == SY_RPAREN || code == SY_RBRACK || code == SY_GT || code == SY_QUEST
+		}
+		case _ {}
+	}
+	return false
+}
+
+func is_sign_at = (Layout it, Vec row, int i, out bool) {
+	const code = code_in(it, row, i)
+	if code != SY_MINUS && code != SY_PLUS {
+		return false
+	}
+	return i == 0 || is_before_sign(code_in(it, row, i - 1)) || (word_kind(code_in(it, row, i - 1)) & WK_KEYWORD) != 0
+}
+
+/** Whether a `}` ends a `#{name}`. **/
+func ends_splice = (Layout it, Vec row, int i, out bool) {
+	var open = i - 1
+	while open >= 0 && code_in(it, row, open) != SY_LBRACE && code_in(it, row, open) != SY_RBRACE; open -= 1 {}
+	return open >= 1 && code_in(it, row, open) == SY_LBRACE && code_in(it, row, open - 1) == SY_HASH
+}
+
+// What a `!` does.
+const BANG_BETWEEN = 1
+const BANG_BEFORE = 2
+const BANG_AFTER = 3
+
+/** `T ! E`, `!ready`, or `read()!`. **/
+func bang_kind = (Layout it, Vec row, int i, out int) {
+	const next = code_in(it, row, i + 1)
+	if code_in(it, row, i - 1) == -K_out {
+		return BANG_BETWEEN
+	}
+	if ends_value(it, row, i - 1) {
+		return if next < 0 && (word_kind(next) & WK_KEYWORD) == 0 -> BANG_BETWEEN else -> BANG_AFTER
+	}
+	return if next < 0 || next == SY_LPAREN -> BANG_BEFORE else -> 0
+}
+
+/** Whether there is a space before a piece. **/
+func wants_space = (Layout it, Vec row, int i, out bool) {
+	const at = row.at(i)
+	const code = code_in(it, row, i)
+	const before = code_in(it, row, i - 1)
+	const had = it.gap.at(at) < it.from.at(at)
+	if code == SY_BANG {
+		return bang_kind(it, row, i) == BANG_BETWEEN || had
+	}
+	if before == SY_BANG {
+		const kind = bang_kind(it, row, i - 1)
+		return kind == BANG_BETWEEN || (kind != BANG_BEFORE && had)
+	}
+	// (These are brackets too, or are written both ways.)
+	for both of [code, before] {
+		if both == SY_LT || both == SY_GT || both == SY_SHR || both == SY_RANGE || both == SY_RANGE_TO {
+			return had
+		}
+	}
+	if before == SY_LBRACE && code_in(it, row, i - 2) == SY_HASH {
+		return false
+	}
+	if code == SY_RBRACE && ends_splice(it, row, i) {
+		return false
+	}
+	match code {
+		case SY_COMMA, SY_SEMI, SY_RPAREN, SY_RBRACK, SY_COLON, SY_QUEST, SY_PATH {
+			return false
+		}
+		case _ {}
+	}
+	if before == SY_RBRACE && ends_splice(it, row, i - 1) {
+		return had
+	}
+	var is_tight = false
+	match before {
+		case SY_LPAREN, SY_LBRACK, SY_DOT, SY_HASH, SY_AT, SY_DOTS, SY_PATH {
+			is_tight = true
+		}
+		case _ {}
+	}
+	if code == SY_HASH && code_in(it, row, i + 1) == SY_LBRACE {
+		return had && !is_tight
+	}
+	if code == SY_RBRACE {
+		return before != SY_LBRACE
+	}
+	if is_tight || (code == SY_HASH && before < 0 && (word_kind(before) & WK_RESERVED) == 0) {
+		return false
+	}
+	if before == -K_out {
+		return code != SY_DOT
+	}
+	if is_sign_at(it, row, i - 1) {
+		return false
+	}
+	if code == SY_DOT {
+		return !ends_value(it, row, i - 1)
+	}
+	if code == SY_LPAREN && before == SY_RPAREN && code_in(it, row, i + 1) == -K_ref {
+		return true
+	}
+	if code == SY_LPAREN || code == SY_LBRACK {
+		return !ends_value(it, row, i - 1) && (word_kind(before) & WK_CALLED) == 0
+	}
+	return true
+}
+
+/** The pieces from `from` on, before `to`, as text. **/
+func join_row = (Layout it, Vec row, int from, int to, bool starts_infix, out string) {
+	const part = row_part(row, from, to)
+	var made = StringBuilder()
+	var i = 0
+	while i < part.length; i += 1 {
+		const at = part.at(i)
+		if i > 0 {
+			if it.kind.at(at) == PK_COMMENT {
+				// (It can be lined up with others.)
+				made.append(it.text_of(it.gap.at(at), it.from.at(at)))
+			} else {
+				if (i == 1 && starts_infix) || wants_space(it, part, i) {
+					made.append_char(' ')
+				}
+			}
+		}
+		made.append(it.piece(at))
+	}
+	return made.to_string()
+}
+
+func row_part = (Vec row, int from, int to, mv out Vec) {
+	var made = Vec()
+	var i = from
+	while i < to; i += 1 {
+		made.push(row.at(i))
+	}
+	return made
+}
+
+/** An import: names can have a `-` in them. **/
+func join_import = (Layout it, Vec row, out string) {
+	var made = StringBuilder()
+	var i = 0
+	while i < row.length; i += 1 {
+		const at = row.at(i)
+		if it.kind.at(at) == PK_COMMENT && i > 0 {
+			made.append(it.text_of(it.gap.at(at), it.from.at(at)))
+		} else {
+			var is_tight = i == 0
+			for code of [code_in(it, row, i), code_in(it, row, i - 1)] {
+				is_tight = is_tight || code == SY_PATH || code == SY_DOT || code == SY_MINUS
+			}
+			if !is_tight {
+				made.append_char(' ')
+			}
+		}
+		made.append(it.piece(at))
+	}
+	return made.to_string()
+}
+
+// ---- Lines
+
+func indent_text = (int level, FormatOptions options, out string) => if options.use_tabs -> "\t".repeat(level) else -> " ".repeat(level * options.tab_width)
+
+/** How many columns a text takes, as editors count. **/
+func columns_of = (string it, out int) {
+	var count = 0
+	for i of 0..it.length {
+		const c = it.at(i) as int & 255
+		if c < 128 || c >= 192 {
+			count += if c >= 240 -> 2 else -> 1
+		}
+	}
+	return count
+}
+
+/** Whether a line goes on with the one before. **/
+func is_rest = (Layout it, Vec previous, Vec row, out bool) {
+	if previous.length == 0 {
+		return false
+	}
+	const last = code_in(it, previous, previous.length - 1)
+	const first = code_in(it, row, 0)
+	if goes_on(last) || first == SY_DOT || first == SY_ARROW {
+		return true
+	}
+	return first == -K_else && last != SY_RBRACE && !is_opener(last) && code_in(it, previous, 0) != -K_case
+}
+
+/** Whether a line starts with an operator, after a value on the line before. **/
+func starts_with_infix = (Layout it, Vec previous, bool after_text, Vec row, out bool) {
+	const first = code_in(it, row, 0)
+	if row.length < 2 || !goes_on(first) || first == SY_COLON {
+		return false
+	}
+	return after_text || ends_value(it, previous, previous.length - 1)
+}
+
+/** Whether a bracket has things in it that can end with a comma. **/
+func is_list_at = (Layout it, Vec row, int i, out bool) {
+	const code = code_in(it, row, i)
+	if code == SY_LPAREN {
+		return ends_value(it, row, i - 1)
+	}
+	if code == SY_LBRACK {
+		return (word_kind(code_in(it, row, i - 1)) & WK_KEYWORD) == 0 && !ends_value(it, row, i - 1)
+	}
+	return false
+}
+
+func close_at = (Layout it, Vec row, int open, out int) {
+	var depth = 0
+	var i = open
+	while i < row.length; i += 1 {
+		const code = code_in(it, row, i)
+		if is_opener(code) {
+			depth += 1
+		}
+		if is_closer(code) {
+			depth -= 1
+			if depth == 0 {
+				const from = code_in(it, row, open)
+				return if code == (if from == SY_LPAREN -> SY_RPAREN else -> from + 2) -> i else -> -1
+			}
+		}
+	}
+	return -1
+}
+
+func is_plain_name = (Layout it, Vec row, int i, out bool) {
+	const code = code_in(it, row, i)
+	return code < 0 && (word_kind(code) & WK_KEYWORD) == 0
+}
+
+/** Where the things in a list start and end, in pairs. Those in `<...>` are of one type. **/
+func items_of = (Layout it, Vec row, int from, int to, bool sees_angles, mv out Vec) {
+	var made = Vec()
+	var depth = 0
+	var angles = 0
+	var start = from
+	var i = from
+	while i <= to; i += 1 {
+		const code = if i < to -> code_in(it, row, i) else -> SY_COMMA
+		switch {
+			case i == to || (code == SY_COMMA && depth == 0 && angles == 0) {
+				if i > start {
+					made.push(start)
+					made.push(i)
+				}
+				start = i + 1
+			}
+			case is_opener(code) {
+				depth += 1
+			}
+			case is_closer(code) {
+				depth -= 1
+			}
+			case sees_angles && code == SY_LT && i > from && is_plain_name(it, row, i - 1) {
+				angles += 1
+			}
+			case angles > 0 && code == SY_GT {
+				angles -= 1
+			}
+			case angles > 0 && code == SY_SHR {
+				angles = if angles > 2 -> angles - 2 else -> 0
+			}
+			case _ {}
+		}
+	}
+	// (One that isn't closed compares.)
+	if angles > 0 {
+		return items_of(it, row, from, to, false)
+	}
+	return made
+}
+
+/** Add a line, with its list on lines of its own if it is too wide. **/
+func wrap_row = (Layout it, Vec row, int level, FormatOptions options, bool starts_infix, ref List<string> lines_) {
+	const indent = indent_text(level, options)
+	const whole = join_row(it, row, 0, row.length, starts_infix)
+	if level * options.tab_width + columns_of(whole) > options.print_width {
+		var open = 0
+		while open < row.length; open += 1 {
+			if !is_opener(code_in(it, row, open)) {
+				continue
+			}
+			const close = close_at(it, row, open)
+			if close < 0 {
+				continue
+			}
+			const items = items_of(it, row, open + 1, close, true)
+			if items.length < 4 {
+				continue
+			}
+			const ends_with = options.trailing_comma && is_list_at(it, row, open)
+			lines_.push("\{indent}\{join_row(it, row, 0, open + 1, starts_infix)}")
+			var k = 0
+			while k + 1 < items.length; k += 2 {
+				var item = row_part(row, items.at(k), items.at(k + 1))
+				if k + 2 < items.length || ends_with {
+					item.push(it.kind.length - 1)
+				}
+				wrap_row(it, item, level + 1, options, false, ref lines_)
+			}
+			lines_.push("\{indent}\{join_row(it, row, close, row.length, false)}")
+			return
+		}
+	}
+	lines_.push("\{indent}\{whole}")
+}
+
+/** Add the comma at the end of a list, or take it away, on the line above its bracket. **/
+func settle_comma = (bool is_list, FormatOptions options, ref List<string> lines_) {
+	if lines_.length == 0 {
+		return
+	}
+	const last = lines_.length - 1
+	const had = lines_.at_or(last, "").trim_end()
+	if had == "" || had.ends_with("(") || had.ends_with("[") || had.ends_with("{") {
+		return
+	}
+	if options.trailing_comma && is_list {
+		if !had.ends_with(",") {
+			lines_.set_or_panic(last, "\{had},")
+		}
+		return
+	}
+	if had.ends_with(",") {
+		lines_.set_or_panic(last, had.substring(0, had.length - 1))
+	}
+}
+
+func line_row = (Layout it, int line, mv out Vec) {
+	var made = Vec()
+	var i = 0
+	while i < it.line_count.at(line); i += 1 {
+		made.push(it.line_first.at(line) + i)
+	}
+	return made
+}
+
+/** The lines in an order, laid out. **/
+func write_layout = (Layout it, Vec order, FormatOptions options, bool strips, out string) {
+	var lines_ = List<string>()
+	// The brackets that are open: whether each has a list.
+	var open = Vec()
+	var previous = Vec()
+	var after_text = false
+	var has_blank = false
+	var n = 0
+	while n < order.length; n += 1 {
+		const line = order.at(n)
+		const kind = it.line_kind.at(line)
+		if kind == LN_BLANK {
+			has_blank = lines_.length > 0
+			continue
+		}
+		if has_blank {
+			lines_.push("")
+			has_blank = false
+		}
+		if kind == LN_VERBATIM || kind == LN_TEXT {
+			const whole = it.text_of(it.line_from.at(line), it.line_to.at(line))
+			lines_.push(if kind == LN_TEXT -> whole else -> whole.trim_end())
+			previous = Vec()
+			after_text = true
+			continue
+		}
+		if kind == LN_COMMENT {
+			const said = it.text_of(it.line_from.at(line), it.line_to.at(line)).trim()
+			lines_.push(if said == "" -> "" else -> "\{indent_text(open.length, options)}\{if said.starts_with("*") -> " " else -> ""}\{said}")
+			continue
+		}
+		var row = line_row(it, line)
+		if code_in(it, row, 0) == -K_import {
+			lines_.push(join_import(it, row))
+			previous = Vec()
+			after_text = false
+			continue
+		}
+		if strips {
+			row = without_type(it, row)
+		}
+		const closes = is_closer(code_in(it, row, 0))
+		var level = open.length
+		var starts_infix = false
+		if closes {
+			level = if level > 0 -> level - 1 else -> 0
+			if open.length > 0 {
+				settle_comma(open.top() == 1, options, ref lines_)
+			}
+		} else {
+			starts_infix = starts_with_infix(it, previous, after_text, row)
+			if starts_infix || (after_text && (code_in(it, row, 0) == SY_DOT || code_in(it, row, 0) == SY_ARROW || code_in(it, row, 0) == -K_else)) || is_rest(it, previous, row) {
+				level += 1
+			}
+		}
+		wrap_row(it, row, level, options, starts_infix, ref lines_)
+		var i = 0
+		while i < row.length; i += 1 {
+			const code = code_in(it, row, i)
+			if is_opener(code) {
+				open.push(if is_list_at(it, row, i) -> 1 else -> 0)
+			}
+			if is_closer(code) && open.length > 0 {
+				open.cut(open.length - 1)
+			}
+		}
+		previous = mv row
+		after_text = false
+	}
+	var made = StringBuilder()
+	var count = lines_.length
+	while count > 0 && lines_.at_or(count - 1, "") == ""; count -= 1 {}
+	for i of 0..count {
+		const line = lines_.at_or(i, "")
+		made.append(line)
+		made.append_char('\n')
+	}
+	return made.to_string()
+}
+
+/** The lines with each run of imports in order. **/
+func sorted_lines = (Layout it, bool sorts, mv out Vec) {
+	var order = Vec()
+	var line = 0
+	while line < it.line_kind.length; line += 1 {
+		order.push(line)
+	}
+	if !sorts {
+		return order
+	}
+	var n = 1
+	while n < order.length; n += 1 {
+		if !is_import_line(it, order.at(n)) {
+			continue
+		}
+		const moved = order.at(n)
+		const text_ = join_import(it, line_row(it, moved))
+		var to = n
+		while to > 0 && is_import_line(it, order.at(to - 1)) && text_ < join_import(it, line_row(it, order.at(to - 1))); to -= 1 {
+			order.set(to, order.at(to - 1))
+		}
+		order.set(to, moved)
+	}
+	return order
+}
+
+func is_import_line = (Layout it, int line, out bool) => it.line_kind.at(line) == LN_CODE && it.code.at(it.line_first.at(line)) == -K_import
+
+// ---- Types that the value states
+
+/** A declaration without its type, where the value is a literal of that type or makes one. **/
+func without_type = (Layout it, Vec row, mv out Vec) {
+	var i = 0
+	const first = code_in(it, row, 0)
+	if first == -K_pub || first == -K_internal {
+		i = 1
+	}
+	const declares = code_in(it, row, i)
+	if declares != -K_var && declares != -K_const && declares != -K_mv {
+		return row_part(row, 0, row.length)
+	}
+	i += 1
+	const from = i
+	if is_plain_name(it, row, i) {
+		i += 1
+		if code_in(it, row, i) == SY_LT {
+			var depth = 0
+			while i < row.length; i += 1 {
+				if code_in(it, row, i) == SY_LT {
+					depth += 1
+				}
+				if code_in(it, row, i) == SY_GT {
+					depth -= 1
+					if depth == 0 {
+						break
+					}
+				}
+			}
+			i += 1
+		}
+		if is_plain_name(it, row, i) && code_in(it, row, i + 1) == SY_SET && states_type(it, row, from, i, i + 2) {
+			var made = row_part(row, 0, from)
+			while i < row.length; i += 1 {
+				made.push(row.at(i))
+			}
+			return made
+		}
+	}
+	return row_part(row, 0, row.length)
+}
+
+func states_type = (Layout it, Vec row, int from, int to, int value, out bool) {
+	var end = row.length
+	while end > value && it.kind.at(row.at(end - 1)) == PK_COMMENT; end -= 1 {}
+	if end <= value {
+		return false
+	}
+	const size = to - from
+	if code_in(it, row, value + size) == SY_LPAREN && close_at(it, row, value + size) == end - 1 {
+		var i = 0
+		while i < size && code_in(it, row, from + i) == code_in(it, row, value + i); i += 1 {}
+		if i == size {
+			return true
+		}
+	}
+	const at = if end == value + 2 && code_in(it, row, value) == SY_MINUS && it.kind.at(row.at(value + 1)) == PK_NUMBER -> value + 1 else -> value
+	if size != 1 || end != at + 1 {
+		return false
+	}
+	const type_ = -code_in(it, row, from)
+	const code = code_in(it, row, at)
+	match it.kind.at(row.at(at)) {
+		case PK_STRING {
+			return type_ == K_string
+		}
+		case PK_CHAR {
+			return type_ == K_char
+		}
+		case PK_NUMBER {
+			return type_ == (if it.piece(row.at(at)).contains(".") -> K_float else -> K_int)
+		}
+		case PK_WORD {
+			return type_ == K_bool && (code == -K_true || code == -K_false)
+		}
+		case _ {}
+	}
+	return false
+}
+
+// ---- Field sets that only `self` has now
+
+/** The source without the fields after a `ref` parameter: `(ref Item item { stats })`. **/
+func without_field_sets = (string source, out string) {
+	if !source.contains("func") {
+		return source.copy()
+	}
+	const it = pieces_of(source)
+	var row = Vec()
+	var line = 0
+	while line < it.line_kind.length; line += 1 {
+		var i = 0
+		while i < it.line_count.at(line); i += 1 {
+			const at = it.line_first.at(line) + i
+			if it.kind.at(at) != PK_COMMENT {
+				row.push(at)
+			}
+		}
+	}
+	var cuts = Vec()
+	var i = 0
+	while i < row.length; i += 1 {
+		if code_in(it, row, i) != -K_func {
+			continue
+		}
+		var open = i + 1
+		while open < i + 24 && open < row.length && !is_round(code_in(it, row, open)); open += 1 {}
+		if code_in(it, row, open) != SY_LPAREN {
+			continue
+		}
+		var depth = 0
+		var in_declaration = true
+		var j = open
+		while j < row.length; j += 1 {
+			const code = code_in(it, row, j)
+			if depth == 1 && code == SY_COMMA {
+				in_declaration = true
+			}
+			if depth == 1 && (code == SY_COLON || code == SY_SET) {
+				in_declaration = false
+			}
+			if code == SY_LBRACE && depth == 1 && in_declaration && is_word_piece(it, row, j - 1) {
+				var close = j + 1
+				while is_word_piece(it, row, close) || code_in(it, row, close) == SY_COMMA; close += 1 {}
+				if code_in(it, row, close) == SY_RBRACE {
+					const from = it.to.at(row.at(j - 1))
+					const to = it.to.at(row.at(close))
+					if code_in(it, row, j - 1) != -K_self && is_plain_set(it, from, to) && (cuts.length == 0 || cuts.top() <= from) {
+						cuts.push(from)
+						cuts.push(to)
+					}
+					j = close
+					continue
+				}
+			}
+			if is_opener(code) {
+				depth += 1
+			}
+			if is_closer(code) {
+				depth -= 1
+				if depth == 0 {
+					break
+				}
+			}
+		}
+	}
+	var made = StringBuilder()
+	var from = 0
+	var k = 0
+	while k + 1 < cuts.length; k += 2 {
+		made.append(it.text_of(from, cuts.at(k)))
+		from = cuts.at(k + 1)
+	}
+	made.append(it.text_of(from, source.length))
+	return made.to_string()
+}
+
+func is_round = (int code, out bool) => code == SY_LPAREN || code == SY_RPAREN || code == SY_LBRACE || code == SY_RBRACE
+
+func is_word_piece = (Layout it, Vec row, int i, out bool) => i >= 0 && i < row.length && (it.kind.at(row.at(i)) == PK_WORD || it.kind.at(row.at(i)) == PK_NUMBER)
+
+func is_plain_set = (Layout it, int from, int to, out bool) {
+	var i = from
+	while i < to; i += 1 {
+		const c = it.bytes.at(i)
+		if !is_word_part(c) && !is_gap(c) && c != 10 && c != 44 && c != 123 && c != 125 {
+			return false
+		}
+	}
+	return true
+}
+
+// ---- All of it
+
+/** The pieces that count: a comma at the end of a list is only layout. **/
+func counted_pieces = (Layout it, mv out Vec) {
+	var made = Vec()
+	var i = 0
+	while i < it.kind.length; i += 1 {
+		if it.kind.at(i) == PK_COMMENT {
+			continue
+		}
+		if is_closer(it.code.at(i)) && made.length > 0 && it.code.at(made.top()) == SY_COMMA {
+			made.cut(made.length - 1)
+		}
+		made.push(i)
+	}
+	return made
+}
+
+/** Whether a piece is the sign of the number after it. **/
+func is_joined_sign = (Layout it, int i, out bool) {
+	const code = it.code.at(i)
+	return (code == SY_MINUS || code == SY_PLUS) && i + 1 < it.kind.length && it.kind.at(i + 1) == PK_NUMBER && it.to.at(i) == it.from.at(i + 1)
+}
+
+/** What laying it out changed that isn't layout, or "". **/
+func layout_fault = (Layout before, Layout after, out string) {
+	const a = counted_pieces(before)
+	const b = counted_pieces(after)
+	var i = 0
+	while i < a.length || i < b.length; i += 1 {
+		const was = if i < a.length -> before.piece(a.at(i)) else -> "nothing"
+		const is_ = if i < b.length -> after.piece(b.at(i)) else -> "nothing"
+		if was != is_ {
+			return "'\{was}' would change to '\{is_}'"
+		}
+		if i < a.length && i < b.length && is_joined_sign(before, a.at(i)) != is_joined_sign(after, b.at(i)) {
+			const at = a.at(i)
+			var line = 1
+			var k = 0
+			while k < before.from.at(at); k += 1 {
+				if before.bytes.at(k) == 10 {
+					line += 1
+				}
+			}
+			return "the '\{was}' on line \{line} would be read differently"
+		}
+	}
+	return ""
+}
+
+/** What is wrong with the last source that was formatted, or "". **/
+pub var layout_wrong = ""
+
+/** A source as it should be written, or as it is if that isn't safe. **/
+pub func format_source = (string source, FormatOptions options, out string) {
+	init_format()
+	layout_wrong = ""
+	const current = without_field_sets(source)
+	var it = pieces_of(current)
+	add_piece(ref it, PK_SYMBOL, current.length, current.length + 1, current.length)
+	const plain = write_layout(it, sorted_lines(it, false), options, false)
+	// (The comma that was added isn't in the source.)
+	it.kind.cut(it.kind.length - 1)
+	layout_wrong = layout_fault(it, pieces_of(plain))
+	if layout_wrong != "" {
+		return source.copy()
+	}
+	if !options.sort_imports && !options.strip_redundant_types {
+		return plain
+	}
+	it.kind.push(PK_SYMBOL)
+	return write_layout(it, sorted_lines(it, options.sort_imports), options, options.strip_redundant_types)
+}
+
+/** What the nearest package.jsonc says about it. **/
+func read_format_options = (string start, out FormatOptions) {
+	var made = FormatOptions()
+	var folder = full_path(start)
+	if !Directory.exists(folder) {
+		folder = folder_of(folder)
+	}
+	folder = if folder.ends_with("/") -> folder else -> "\{folder}/"
+	while folder != "" {
+		for path of ["\{folder}package.jsonc", "\{folder}core/package.jsonc"] {
+			if !File.exists(path) {
+				continue
+			}
+			var tree = JsonTree()
+			const at = json_member(tree, read_json(path, ref tree), "format")
+			if at < 0 {
+				continue
+			}
+			made.print_width = json_number(tree, at, "print_width", made.print_width)
+			made.tab_width = json_number(tree, at, "tab_width", made.tab_width)
+			made.use_tabs = json_flag(tree, at, "use_tabs", made.use_tabs)
+			made.sort_imports = json_flag(tree, at, "sort_imports", made.sort_imports)
+			made.trailing_comma = json_flag(tree, at, "trailing_comma", made.trailing_comma)
+			made.strip_redundant_types = json_flag(tree, at, "strip_redundant_types", made.strip_redundant_types)
+			return made
+		}
+		folder = folder_above(folder)
+	}
+	return made
+}
+
+func json_number = (JsonTree tree, int from, string name, int otherwise, out int) {
+	const at = json_member(tree, from, name)
+	return if at >= 0 && tree.get_kind(at) == 2 -> tree.get_int(at) else -> otherwise
+}
+
+func json_flag = (JsonTree tree, int from, string name, bool otherwise, out bool) {
+	const at = json_member(tree, from, name)
+	return if at >= 0 && (tree.get_kind(at) == 1 || tree.get_kind(at) == 6) -> tree.get_kind(at) == 1 else -> otherwise
+}
+
+pub func format_command = (string given, bool only_looks) {
+	const root = if given == "" -> "." else -> given.copy()
+	if !Directory.exists(root) && !File.exists(root) {
+		stop_with("Path not found: \{root}")
+	}
+	init_names()
+	const options = read_format_options(root)
+	var files = List<string>()
+	if Directory.exists(root) {
+		files = files_under(root, ".nm")
+	} else {
+		files.push(root.copy())
+	}
+	var changed = 0
+	for path of files {
+		match File.read_all(path) {
+			case .ok(source) {
+				const made = format_source(source, options)
+				if layout_wrong != "" {
+					Console.write_line("Skipped \{path}: \{layout_wrong}")
+					continue
+				}
+				if made != source {
+					changed += 1
+					if only_looks {
+						Console.write_line("Would format \{path}")
+					} else {
+						put_file(path, made)
+						Console.write_line("Formatted \{path}")
+					}
+				}
+			}
+			case .fail(_) -> Console.write_error_line("Can't read \{path}")
+		}
+	}
+	Console.write_line("\n\{if only_looks -> "Would format" else -> "Formatted"} \{changed} of \{files.length} file(s).")
+}

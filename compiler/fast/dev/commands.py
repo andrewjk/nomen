@@ -14,6 +14,9 @@ ARGS = 'import System\npub func main = (Init init) {\n\tfor a of init.argv {\n\t
 TEST = 'import System\nimport System::Test\n\npub func test_it = (ref Tester t) {\n\tt.expect(%s, "it holds")\n}\n'
 PACK = '{\n\t// A comment\n\t"name": "x",\n\t"entry": "src/main.nm",\n}\n'
 
+GIT = ("(cd %s && export GIT_AUTHOR_DATE=2026-01-01T00:00:00Z GIT_COMMITTER_DATE=2026-01-01T00:00:00Z && git init -q -b main . 2>/dev/null; git add -A && "
+       "git -c user.name=x -c user.email=x@example.com commit -q -m %s); ")
+
 def fixture(name):
     for folder in FIX:
         if os.path.exists(f"{folder}/{name}"):
@@ -48,6 +51,19 @@ CASES = {
     "expectations": ({"expectations.test.nm": fixture("expectations.test.nm")}, ["test"]),
     "spawn": ({"spawn.test.nm": fixture("spawn.test.nm")}, ["test"]),
     "fileio": ({"fileio.test.nm": fixture("fileio.test.nm")}, ["test"]),
+    # (A command that starts with "!" is only for getting ready.)
+    "packages": ({"app/package.jsonc": '{\n\t"name": "app",\n\t"entry": "main.nm",\n\t"dependencies": { "Words": { "url": "HERE/words" } }\n}\n',
+        "app/main.nm": "import Words\nimport Words::More\n" + HI.replace('"hi"', '"\\{word()} \\{more()}"'),
+        "words/package.jsonc": '{\n\t"name": "words",\n\t"entry": "src/words.nm",\n\t"dependencies": { "Base": { "url": "HERE/base", "branch": "main" } }\n}\n',
+        "words/src/words.nm": 'import Base\n\npub func word = (out string) => "word \\{base()}"\n\nfunc main = () {\n\tword()\n}\n',
+        "words/src/More/more.nm": 'pub func more = (out string) => "more"\n',
+        "base/base.nm": 'pub func base = (out string) => "base"\n'},
+        ["!" + GIT % ("base", "one") + GIT % ("words", "one"), "install --in app", "run --in app", "!cat app/package.lock.jsonc; ls app/.nomen/packages",
+         "!echo 'pub func base = (out string) => \"newer\"' > base/base.nm; " + GIT % ("base", "two"), "run --in app", "install --in app", "update Nope --in app", "update Base --in app", "run --in app",
+         "!rm -rf app/.nomen", "run --in app", "!ls app/.nomen/packages", "!sed -i '' s/words/gone/ app/package.jsonc; rm app/package.lock.jsonc", "install --in app"]),
+    "no_package": ({"package.jsonc": '{ "dependencies": { "System": "a/b" } }', "main.nm": HI}, ["install", "run"]),
+    "bad_package": ({"package.jsonc": '{ "dependencies": { "X": { "url": "a/b", "tag": "1", "branch": "x" } } }', "main.nm": HI}, ["install"]),
+    "cycle": ({"package.jsonc": '{ "dependencies": { "A": { "url": "HERE/a" } } }', "main.nm": HI, "a/package.jsonc": '{ "dependencies": { "B": { "url": "HERE/b" } } }', "b/package.jsonc": '{ "dependencies": { "A": { "url": "HERE/a" } } }'}, ["!" + GIT % ("a", "one") + GIT % ("b", "one"), "install"]),
     "init": ({}, ["init demo", "init demo", "init 9x", "init", "check --in demo", "run --in demo", "test --in demo"]),
     "help": ({}, ["lib-path --help", "install"]),
 }
@@ -58,6 +74,7 @@ def plain(text, folder):
     text = re.sub(r"[\d.]+ ?(ms|µs|ns|s)\b", "TIME", text)
     text = re.sub(r"(Processing|Created) .*\n", "", text)
     text = re.sub(r" *See: .*errors#.*\n", "", text)
+    text = re.sub(r"\b([0-9a-f]{40}|[0-9a-f]{12})\b", "COMMIT", text)
     text = text.replace("SIGBUS", "SIGSEGV")
     lines = [line.rstrip() for line in text.split("\n")]
     return "\n".join(line for line in lines if line and "~ NOMEN ~" not in line)
@@ -72,10 +89,10 @@ def run_case(name):
         os.mkdir(folder)
         for path, text in files.items():
             os.makedirs(os.path.dirname(f"{folder}/{path}") or folder, exist_ok=True)
-            open(f"{folder}/{path}", "w").write(text)
+            open(f"{folder}/{path}", "w").write(text.replace("HERE", folder))
         said[which] = []
         for command in commands:
-            line = " ".join(f"'{p}'" for p in start) + " " + command
+            line = command[1:] if command.startswith("!") else " ".join(f"'{p}'" for p in start) + " " + command
             try:
                 it = subprocess.run(line, shell=True, cwd=folder, capture_output=True, text=True, timeout=60, stdin=subprocess.DEVNULL)
                 said[which].append((it.returncode, plain(it.stdout, folder), plain(it.stderr, folder)))
