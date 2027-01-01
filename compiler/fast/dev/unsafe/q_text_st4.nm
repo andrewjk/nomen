@@ -1,0 +1,7 @@
+import System
+func f = (string x: x == "r" || x == "w") { Console.write(x) }
+pub func main = () {
+	var s = "r"
+	s = s + "q"
+	f(s)
+}

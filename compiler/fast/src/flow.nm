@@ -1878,7 +1878,7 @@ var shared_out = Vec()
 var in_spawn = false
 
 /** Types that tasks can use at the same time. **/
-func is_shared = (int type_, out bool) {
+pub func is_shared = (int type_, out bool) {
 	const inner = not_null(type_)
 	if ty_kind.at(inner) != TK_STRUCT || (d_flags.at(ty_a.at(inner)) & DF_LIBRARY) == 0 {
 		return false

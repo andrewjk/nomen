@@ -1246,6 +1246,7 @@ func fill_place = (int n) {
 		}
 		case N_STR {
 			set_number(part_place(made, K_length, TY_INT), fixed_sum(string_text(n_tok.at(n)).length))
+			set_number(part_place(made, K_op_eq, TY_INT), fixed_sum(text_number(n)))
 		}
 		case N_INTERP {
 			// (At least what is there for sure; a number has a digit.)
@@ -1595,6 +1596,15 @@ func take_as = (int n, bool truth) {
 			const a = n_a.at(n)
 			const b = n_b.at(n)
 			const op = n_x.at(n)
+			if n_d.at(n) != 1 && (op == T_EQ || op == T_NE) && is_any_text(n_type.at(a)) && is_any_text(n_type.at(b)) && !is_nullable(n_type.at(a)) && !is_nullable(n_type.at(b)) {
+				const one = value_place(a)
+				const two = value_place(b)
+				assume_compare(op, text_sum(one), text_sum(two), truth)
+				if (op == T_EQ) == truth {
+					assume_compare(T_EQ, length_of_place(one), length_of_place(two), true)
+				}
+				return
+			}
 			if n_d.at(n) == 1 || !is_compare(op) || !is_counted(n_type.at(a)) || !is_counted(n_type.at(b)) {
 				return
 			}
@@ -3465,6 +3475,10 @@ func take_pattern = (int sum, int first) {
 		return
 	}
 	if n_next.at(first) < 0 {
+		if n_kind.at(first) == N_P_CASE && n_d.at(first) >= 0 {
+			add_equal(sum, fixed_sum(c_value.at(n_d.at(first))))
+			return
+		}
 		if n_kind.at(first) == N_P_VALUE && n_x.at(first) != 1 && is_fixed(n_a.at(first)) && !is_float(n_type.at(n_a.at(first))) {
 			add_equal(sum, fixed_sum(n_v.at(n_a.at(first))))
 			return
@@ -3985,6 +3999,9 @@ func convert = (int sum, int from, int to, out int) {
 		return 0
 	}
 	if sum == 0 || is_float(not_null(from)) != is_float(not_null(to)) || not_null(to) == TY_BOOL && not_null(from) != TY_BOOL {
+		return number_of(to)
+	}
+	if not_null(from) != not_null(to) && not_null(from) >= FIRST_MADE {
 		return number_of(to)
 	}
 	if is_float(not_null(to)) {

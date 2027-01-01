@@ -1,0 +1,6 @@
+import System
+pub func main = () {
+	const n = Atomic<int>()
+	n.store(4)
+	Console.write("\{n.load()}")
+}

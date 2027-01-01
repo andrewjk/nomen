@@ -1,0 +1,4 @@
+import System
+enum Color { case red case blue }
+struct P { var Color c: c == Color.red = Color.red }
+pub func main = () { var p = P() p.c = Color.blue Console.write("ok") }

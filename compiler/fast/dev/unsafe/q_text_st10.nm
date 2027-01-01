@@ -1,0 +1,3 @@
+import System
+mv struct P { mv string m: m == "r" || m == "w" = "r" }
+pub func main = () { var p = P() p.m = "x" Console.write(p.m) }

@@ -483,9 +483,9 @@ func keep_fact = (int sum) {
 }
 
 /** Get the numbers between which an unknown is from the facts on it. **/
-pub func tighten = (int sum) {
+pub func tighten = (int sum, int enough = LONGEST) {
 	const which = only_unknown(sum)
-	if which == 0 || (un_low.at(which) > -LONGEST && un_high.at(which) < LONGEST) || is_always || un_open.at(which) != 0 {
+	if which == 0 || (un_low.at(which) > 0 - enough && un_high.at(which) < enough) || is_always || un_open.at(which) != 0 {
 		return
 	}
 	var at = next_fact(which, 0)

@@ -62,7 +62,8 @@ func bind_args = (int n, int inst, int object, int first, bool is_checked) {
 	if object >= 0 && count > 0 {
 		bound.set(base, object)
 		if p_how.at(fi_params.at(inst)) == BY_REF {
-			if ty_kind.at(fi_result.at(inst)) != TK_PTR {
+			// (Tasks share an Atomic, so what has one as a part needn't be there to change.)
+			if ty_kind.at(fi_result.at(inst)) != TK_PTR && !(n_kind.at(object) == N_FIELD && is_shared(n_type.at(object))) {
 				check_can_change(object)
 			}
 		}

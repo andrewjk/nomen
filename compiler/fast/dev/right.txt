@@ -1016,3 +1016,70 @@ pub func main = () {
 	const b = g?.at(1)
 	Console.write("\{a ?? 0} \{b ?? 0}")
 }
+== q_fit_s2: x
+func save = (List<int> v, int base, int words) {
+	if base < 0 || words > v.length - base { return }
+	for k of 0 .. words { const a = v.at(base + k) }
+}
+pub func main = () { Console.write("x") }
+== q_fit_s5: x
+func save = (List<int> v, int base, int words, int k) {
+	if base >= 0 && words <= v.length - base && k >= 0 && k < words { const a = v.at(base + k) }
+}
+pub func main = () { Console.write("x") }
+== q_atom: 4
+mv struct Server { var Atomic<int> n = Atomic<int>() }
+func f = (Server s) {
+	const was = s.n.fetch_add(1)
+	s.n.store(4)
+}
+pub func main = () {
+	var s = Server()
+	f(s)
+	Console.write("\{s.n.load()}")
+}
+== q_rule_i32: x
+func cell = (int[] px, int32 w, int32 h, int32 x, int32 y, out int) {
+	if w <= 10000 && h <= 10000 && x >= 0 && x < w && y >= 0 && y < h && px.length == w * h { return px.at(y * w + x) }
+	return -1
+}
+pub func main = () { Console.write("x") }
+== q_rule_enumrule: redred
+enum Color { case red case blue }
+func f = (Color x: x == Color.red) { Console.write("red") }
+pub func main = () { f(Color.red) const c = Color.red f(c) }
+== q_rule_enumrule3: red
+enum Color { case red case blue }
+func f = (Color x: x == Color.red) { Console.write("red") }
+func g = (Color c) { if c == Color.red { f(c) } }
+pub func main = () { g(Color.red) g(Color.blue) }
+== q_rule_e4: rnr
+enum Color { case red case blue }
+func f = (Color x: x != Color.red) { Console.write("nr") }
+func g = (Color c) { match c { case .blue -> f(c) case _ -> Console.write("r") } }
+pub func main = () { g(Color.red) g(Color.blue) }
+== q_rule_e5: ok
+enum Color { case red case blue }
+struct P { var Color c: c == Color.red = Color.red }
+pub func main = () { var p = P() p.c = Color.red Console.write("ok") }
+== q_text_strrule: rw
+func f = (string x: x == "r" || x == "w") { Console.write(x) }
+pub func main = () { f("r") f("w") }
+== q_text_strrule3: r
+func f = (string x: x == "r" || x == "w") { Console.write(x) }
+func g = (string s) { if s == "r" { f(s) } }
+pub func main = () { g("q") g("r") }
+== q_text_st5: r
+func f = (string x: x != "") { Console.write(x) }
+func g = (string s) { if s != "" { f(s) } }
+pub func main = () { g("") g("r") }
+== q_text_st6: c
+func g = (string s) { if s == "abc" { Console.write("\{s.at(2)}") } }
+pub func main = () { g("") g("abc") }
+== q_text_st7: rr
+const MODE = "r"
+func f = (string x: x == MODE) { Console.write(x) }
+pub func main = () { f("r") f(MODE) }
+== q_text_st9: w
+mv struct P { mv string m: m == "r" || m == "w" = "r" }
+pub func main = () { var p = P() p.m = "w" Console.write(p.m) }

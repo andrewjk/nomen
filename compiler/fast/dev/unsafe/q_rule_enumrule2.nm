@@ -1,0 +1,4 @@
+import System
+enum Color { case red case blue }
+func f = (Color x: x == Color.red) { Console.write("red") }
+pub func main = () { f(Color.blue) }

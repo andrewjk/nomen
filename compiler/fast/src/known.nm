@@ -59,6 +59,9 @@ func keep_rule = (int n, out int) {
 		case N_INT, N_BOOL, N_CHAR {
 			return push_rule(RU_NUMBER, 0, 0, 0, type_, n_v.at(n))
 		}
+		case N_STR {
+			return push_rule(RU_NUMBER, 0, 0, 0, TY_STRING, text_number(n))
+		}
 		case N_FLOAT {
 			return push_rule(RU_NUMBER, 0, 0, 0, type_, float_rank(n_v.at(n)))
 		}
@@ -827,8 +830,11 @@ pub func keep_condition = (int sum, int n) {
 /** Whether values of a type are numbers here: they can be compared. **/
 pub func is_counted = (int type_, out bool) {
 	const inner = not_null(type_)
-	return inner >= TY_BOOL && inner <= TY_FLOAT
+	return inner >= TY_BOOL && inner <= TY_FLOAT || inner >= FIRST_MADE && is_plain_enum(inner)
 }
+
+/** Whether an enum is only its cases: then a value of it is the number of one. **/
+pub func is_plain_enum = (int type_, out bool) => ty_kind.at(type_) == TK_ENUM && !has_payload(type_)
 
 /** Some number of a type. **/
 pub func number_of = (int from, out int) {
@@ -870,6 +876,9 @@ pub func read_number = (int place, out int) {
 		}
 	}
 	const root_owner = pl_owner.at(if parent == 0 -> place else -> parent)
+	if parent != 0 && pl_name.at(place) == K_op_eq && root_owner < 0 && pl_parent.at(parent) == 0 && (d_flags.at(0 - root_owner) & DF_CONST) != 0 && g_state.at(0 - root_owner) == 2 {
+		return fixed_sum(name_of(string_text(g_value.at(0 - root_owner))))
+	}
 	if parent != 0 && pl_name.at(place) == K_length && root_owner < 0 && pl_parent.at(parent) == 0 {
 		const count = global_length(0 - root_owner)
 		if count >= 0 {
@@ -1127,6 +1136,25 @@ pub func rule_sum = (int rule, out int) {
 	return 0
 }
 
+/** A literal text as a number: the same text has the same one. **/
+pub func text_number = (int n, out int) => name_of(string_text(n_tok.at(n)))
+
+pub func is_any_text = (int type_, out bool) => not_null(type_) == TY_STRING || not_null(type_) == TY_TEXT
+
+/** The number of the text in a place: only another text with all the same characters has it too. **/
+pub func text_sum = (int place, out int) => if place == 0 -> 0 else -> read_number(part_place(place, K_op_eq, TY_INT))
+
+/** One side of a comparison in a rule. **/
+func side_number = (int rule, int op, out int) {
+	if !is_any_text(ru_type.at(rule)) {
+		return rule_sum(rule)
+	}
+	if op != T_EQ && op != T_NE {
+		return 0
+	}
+	return if ru_kind.at(rule) == RU_NUMBER -> fixed_sum(ru_v.at(rule)) else -> text_sum(rule_place(rule))
+}
+
 /** Whether a rule surely holds (or surely doesn't). **/
 pub func rule_holds = (int rule, bool truth, out bool) {
 	const kind = ru_kind.at(rule)
@@ -1151,8 +1179,8 @@ pub func rule_holds = (int rule, bool truth, out bool) {
 			return is_so
 		}
 		case kind == RU_COMPARE {
-			const a = rule_sum(ru_a.at(rule))
-			const b = rule_sum(ru_b.at(rule))
+			const a = side_number(ru_a.at(rule), ru_x.at(rule))
+			const b = side_number(ru_b.at(rule), ru_x.at(rule))
 			if !truth && is_float(ru_type.at(ru_a.at(rule))) && !(is_fixed_sum(a) && is_fixed_sum(b)) {
 				return is_impossible
 			}
@@ -1179,8 +1207,8 @@ pub func assume_rule = (int rule, bool truth) {
 			}
 		}
 		case kind == RU_COMPARE {
-			const a = rule_sum(ru_a.at(rule))
-			const b = rule_sum(ru_b.at(rule))
+			const a = side_number(ru_a.at(rule), ru_x.at(rule))
+			const b = side_number(ru_b.at(rule), ru_x.at(rule))
 			if truth || !is_float(ru_type.at(ru_a.at(rule))) {
 				assume_compare(ru_x.at(rule), a, b, truth)
 			}
@@ -1271,6 +1299,8 @@ pub func undo_to = (int from) {
 // ---- Arithmetic
 
 /** A sum, if it fits its type; if not, it is any number. **/
+const ROOM = 1048576
+
 pub func fit = (int sum, int from, out int) {
 	const type_ = not_null(from)
 	if sum == 0 {
@@ -1304,7 +1334,8 @@ pub func fit = (int sum, int from, out int) {
 	const more = fixed_part(sum)
 	const upper = if more < 0 && high == MOST -> add_fixed(sum, 0 - more) else -> sum
 	const under = if more > 0 && low < 0 -> add_fixed(sum, 0 - more) else -> sum
-	const is_fine = (holds(from_fixed(high, upper)) || high == MOST && is_within(sum, 1)) && (holds(add_fixed(under, 0 - low)) || low == 0 - MOST && (more > 0 && only_unknown(sum) != 0 || is_within(sum, -1)))
+	// (Again with some room, so that what is found on the way fits as well.)
+	const is_fine = (holds(from_fixed(high, upper)) || high == MOST && holds(from_fixed(high - ROOM, upper)) || high == MOST && is_within(sum, 1)) && (holds(add_fixed(under, 0 - low)) || low == 0 - MOST && holds(add_fixed(under, MOST - ROOM)) || low == 0 - MOST && (more > 0 && only_unknown(sum) != 0 || is_within(sum, -1)))
 	return if is_fine -> sum else -> number_of(type_)
 }
 
@@ -1336,8 +1367,9 @@ func multiply = (int a, int b, int type_, out int) {
 	if is_fixed_sum(b) {
 		return fit(add_times(fixed_sum(0), a, fixed_part(b)), type_)
 	}
-	tighten(a)
-	tighten(b)
+	const enough = if type_ == TY_INT || type_ == TY_UINT -> LONGEST else -> 46340
+	tighten(a, enough)
+	tighten(b, enough)
 	const size_a = size_of_sum(a)
 	const size_b = size_of_sum(b)
 	if size_a == MOST || size_b == MOST || (size_a > 0 && size_b > MOST / size_a) {
