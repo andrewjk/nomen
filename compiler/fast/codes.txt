@@ -1,0 +1,630 @@
+# Every code that an error or a warning has. Its entry on the site's errors page links here from other people's logs, so a code
+# is never given another name, or used for something else. Those that start with `-` were in 0.19 and before, and aren't given
+# any more. `dev/codes.py` says which are missing here, and `dev/catalog.py` makes the page's data.
+array_length_unproven               an array isn't known to have the length that its type says
+assign_to_const
+async_block_value_needs_let
+attribute_arguments_comptime
+attribute_repeated
+borrow_escapes_scope_use
+borrow_invalidated_mutation
+borrow_temporary_freed
+borrowed_parameter_transfer
+borrowed_until_async
+borrows_payload_still
+bracket_index_needs_at
+break_outside_loop
+cannot_access_field
+cannot_access_function
+cannot_access_type
+cannot_appear_here
+cannot_assign_const
+cannot_assign_readonly
+cannot_assign_returns
+cannot_assign_value                 what is on the left of `=` isn't a place
+cannot_call_mutating_method
+cannot_call_value                   what is called isn't a function
+cannot_capture_closure
+cannot_cast
+cannot_construct_type               a type that has no values of its own is called to make one
+cannot_copy_owning_field
+cannot_copy_owning_value
+cannot_copy_string
+cannot_destructure_index_tuple
+cannot_destructure_value
+cannot_extend_unknown
+cannot_infer_type_arguments
+cannot_mutate_field
+cannot_mutate_self
+cannot_mutate_through
+cannot_pass_const_ref
+cannot_pass_ref
+cannot_pass_value
+cannot_pass_view
+cannot_read_file                    a file or folder can't be read
+cannot_rename_elements
+cannot_return_view
+cannot_write_file                   the program can't be written
+capturing_closure_in_value_struct
+case_binding_count
+catch_all_not_last
+changes_length_undeclared           a function changes a length, and doesn't say so after `out:`
+checked_value_discarded
+closure_argument_lent               a closure is called with a value that is only lent to the one that calls
+closure_change_lost                 a closure changes its own copy of a variable
+closure_gives_away_capture          a closure that can run twice gives away what it has
+coalesce_not_nullable
+comptime_binding_has_no_value
+comptime_resolve_failed
+constraint_lost_in_conversion
+constraint_not_bool
+constraint_not_satisfied
+constraint_not_supported
+constraint_not_verified
+copy_shares_elements
+copy_without_copyable
+copyable_owns_memory
+copyable_with_destroy
+declaration_cannot_appear
+deprecated_method
+detach_discards_result
+detached_task_cannot_take
+duplicate_enum_case
+duplicate_field_set_field
+elements_not_equatable
+elements_not_ordered
+else_if_not_supported
+embed_file_not_read
+empty_array_needs_type              `[]` where nothing says what it holds
+endless_type                        a generic type that needs another of itself, and so on
+endless_value                       a default value that needs another of itself, and so on
+enum_already_declared
+enum_case_argument_count
+enum_case_needs_type
+enum_method_mutates_self
+enum_no_case
+enumerable_at_unbounded
+error_message_not_comptime
+expected_declaration                something at the top of a file that isn't a declaration
+expected_function_name
+expected_string_literal
+expected_token
+expected_type_default
+expected_type_member                something in a type that isn't a field or a function
+expects_unevaluated_call
+extend_lifecycle
+extend_methods_only                 an `extend` with a field or a case
+extend_type_parameters
+field_already_declared
+field_no_default
+field_not_assigned
+field_not_found
+field_set_needs_ref_parameter
+field_set_needs_self
+field_set_violated
+for_cannot_defer_body_scope
+for_cannot_iterate                  a `#for` over what it can't go over
+for_not_iterable
+for_over_range
+foreign_function_in_task            a task that calls a C function by itself
+format_spec_base
+format_spec_exponential
+format_spec_grouping
+format_spec_pattern
+format_spec_precision
+format_spec_zero
+function_already_declared
+function_not_found
+function_returns_value
+generic_needs_bound
+generic_type_needs_arguments
+global_argument_changed
+global_used_before_set
+if_expression_needs_else
+inline_containment_cycle
+instance_field_on_type
+instantiates_owning_type
+internal_backend_error
+invalid_case_param_path
+invalid_event_handler
+invalid_format_spec
+invalid_name_splice
+invalid_pragma_condition
+invalid_string_escape
+lambda_needs_parameter_types
+lambda_needs_return_type            a lambda that gives a value, and doesn't say of what type
+length_effect_not_met
+lent_value_moved                    a `ref` parameter is left without its value
+library_incomplete                  the library that was found lacks something the compiler uses
+lock_already_held
+locked_needs_binding
+loop_ignores_cancellation
+main_missing                        a program without a `main`
+main_parameters                     a `main` that takes something else than an Init
+main_returns_value
+map_loop_needs_pair
+meta_offset_of_type
+missing_arguments
+missing_mv_keyword
+missing_ref_keyword
+missing_ref_out
+missing_return
+must_finish_value_held
+must_finish_value_in_field
+mutable_parameter_aliasing
+mutated_while_iterating
+mv_destructuring_needs_tuple
+mv_field_needs_swap
+mv_not_allowed_for_type
+mv_of_ref
+mv_self_needs_struct_method
+mv_transfers_nothing
+named_argument_mismatch
+named_arguments_need_direct_call
+named_type_already_declared
+named_type_base
+named_type_changed_in_place         a value of a named type is changed where nothing checks it
+named_type_constraint
+named_type_has_no_values
+named_type_needs_constraint
+named_type_not_allowed_here
+needless_copy
+needs_named_binding
+no_empty_value                      a value of zeros would be needed, of a type that has none
+no_operator_for_string
+no_operator_for_type
+no_such_field
+non_exhaustive_match
+not_indexable
+not_supported_yet                   something that this compiler can't do yet
+null_access_not_nullable
+null_compare_not_nullable           `== null` on what can't be null
+null_needs_type                     `null` where nothing says of what type
+nursery_option_syntax
+one_value_per_attribute
+op_cmp_return_int
+or_pattern_bindings_differ
+out_contract_without_return
+outlives_async_block
+overrides_trait_method
+owning_field_needs_mv
+package_not_installed               an import of a package that isn't there
+parameter_already_declared
+parameter_constraint_not_satisfied
+parameter_never_used
+propagate_needs_result_return
+ptr_reserved
+raw_reserved
+receiver_needs_empty_field_set
+receiver_never_mutated
+ref_field
+ref_function_binding
+ref_iteration_needs_array
+ref_iteration_not_available
+ref_iteration_not_supported_channel
+ref_iteration_not_supported_over
+ref_iteration_not_supported_view
+ref_out_returns_unowned
+ref_parameter_never_written
+ref_pattern_not_supported
+ref_to_copy
+requires_error_enum
+reserved_trait_name
+reserved_word
+result_coalesce_not_result
+self_outside_type                   a `self` in a function that isn't a type's
+spawn_argument_owns_heap
+splice_payload_name
+start_needs_async_block
+statement_does_nothing              a value as a statement
+static_method_on_instance
+stricter_than_trait
+struct_already_declared
+struct_no_attribute
+struct_update_needs_struct
+swap_requires_mv
+switch_else_arms
+task_race
+task_result_discarded
+task_result_lent                    a task calls a function that only lends its result
+task_returned_from_async
+test_function_signature
+too_many_arguments
+trait_already_declared
+trait_field_constraint
+trait_field_modifier
+trait_function_modifier
+trait_method_needs_self
+trait_return_constraint             a trait says more of a result than the function that stands for it
+trait_type_argument_count
+try_needs_catch
+try_needs_result
+try_unit_result
+type_already_conforms
+type_annotation_redundant
+type_argument_count
+type_argument_not_conform
+type_mismatch
+type_not_conform_trait_method
+type_not_conform_trait_missing
+type_not_enum
+type_parameter_takes_bare
+type_parameter_takes_no_constraint
+type_parameter_takes_no_default
+unexpected_character                a character that nothing starts with
+unexpected_mv_keyword
+unexpected_ref_keyword
+unknown_compiler_directive
+unknown_for_binding_member
+unknown_hash_member
+unknown_import_path
+unknown_meta_member                 META has nothing of that name
+unknown_namespace
+unknown_operator_function
+unknown_trait
+unknown_trait_bound
+unknown_type
+unknown_value
+unmatched_bracket                   a bracket without the other one
+unsafe_reserved
+unterminated_block_comment_close
+unterminated_character              a character without its second `'`
+unterminated_string_close
+unused_function
+update_const
+use_after_mv
+use_after_partial_move
+user_error
+value_never_used
+value_not_finished
+var_self_not_allowed
+variable_already_declared
+variable_may_be_null
+variable_never_changed
+variable_not_initialized
+variadic_parameter_cannot_default
+variadic_parameter_last
+view_binding_needs_view
+view_binding_requires
+view_field_in_destroy
+view_fixed_or_nullable
+view_never_repointed
+void_no_value
+waits_while_locked
+weakhandle_box_moved                a Box that a WeakHandle can find is emptied
+weakhandle_in_global                a global has what a WeakHandle points at, and tasks could free it
+weakhandle_in_task                  a task is given a WeakHandle, or what one points at
+weakhandle_object_lent              what `get()` gave is kept, or used after it can be gone
+weakhandle_tracks_heap
+weakhandle_tracks_object
+widens_trait_field
+with_needs_variable
+- aliased_value_copied
+- ambiguous_name
+- anonymous_error_set
+- array_assign_length_unproven
+- array_expects_value
+- array_fill_shares_seed
+- array_parameter_length_mismatch
+- array_parameter_unknown_length
+- array_store_shares_buffer
+- arrow_does_not_yield_block
+- arrow_introduces_lambda
+- arrow_needs_expression
+- attributes_not_supported_destructuring
+- attributes_not_supported_local
+- binding_shares_buffer
+- bitset_already_declared
+- borrow_escapes_scope_constructed
+- borrows_array_declare
+- bounds_need_plus
+- box_not_supported
+- box_parameter_needs_mv
+- box_trait_cannot_hold
+- box_trait_not_generic
+- boxing_owns_instance
+- c_raw_block_in_nomen_body
+- c_style_for_is_not_nomen
+- cannot_assign_field
+- cannot_assign_lambda
+- cannot_assign_mv
+- cannot_assign_null
+- cannot_call_mutating_method_const
+- cannot_call_mutating_method_readonly
+- cannot_call_mutating_method_returns
+- cannot_call_result
+- cannot_cast_operator
+- cannot_cast_payload_enum
+- cannot_cast_unknown
+- cannot_cast_unsafe
+- cannot_consume_borrowed
+- cannot_consume_element
+- cannot_copy_array
+- cannot_copy_box
+- cannot_copy_field
+- cannot_copy_mv_enum
+- cannot_copy_trait
+- cannot_destructure_array
+- cannot_destructure_index_array
+- cannot_destructure_out
+- cannot_extend_with_extend
+- cannot_hoist_expression
+- cannot_infer_null_array_element
+- cannot_materialize_instantiation
+- cannot_move_borrowed_parameter
+- cannot_move_field_out
+- cannot_mv_borrowed
+- cannot_mv_class_field_out
+- cannot_mv_owning_field_out
+- cannot_negate_type
+- cannot_pass_array
+- cannot_pass_borrowed
+- cannot_pass_const_field
+- cannot_pass_const_reference
+- cannot_pass_field
+- cannot_pass_readonly
+- cannot_pass_stack_array_mv
+- cannot_pass_stack_array_ref
+- cannot_pass_view_struct
+- cannot_return_borrowed
+- cannot_return_heap
+- cannot_return_ref
+- cannot_return_view_struct
+- cannot_store_mv
+- cannot_verify_init
+- case_ambiguous_error_set_qualify
+- case_ambiguous_error_set_spell
+- case_binds_whole_error
+- case_fail_with_catch
+- case_ok_in_try
+- case_on_error_side
+- case_outside_enum
+- case_type_collides
+- case_type_generic
+- cast_cannot_produce_reference
+- changes_readonly_field
+- channel_loop_needs_name
+- class_field_needs_mv
+- class_retired
+- coalesce_fallback_nullable
+- colon_equals_is_not_nomen
+- comptime_value_has_no_members
+- comptime_value_in_name
+- const_not_fully_set
+- constructor_shares_array
+- copy_shares_stored_instances
+- derived_bound_not_satisfied
+- destructuring_cannot_appear
+- detached_task_cannot_capture
+- detached_task_captures_reference
+- detached_task_captures_temporary
+- does_not_outlive_task
+- duplicate_bitset_case
+- duplicate_catch_all_arm
+- duplicate_error_type
+- duplicate_field_anonymous
+- duplicate_field_overrides
+- duplicate_type_parameter
+- element_read_needs_copy
+- else_in_match
+- else_in_switch
+- embed_file_path_empty
+- enum_body_generates_cases_only
+- enum_case_not_expanded
+- enum_case_positional_arguments
+- enum_payload_view
+- enum_payload_view_struct
+- error_takes_string
+- expected_attribute_name
+- expected_attribute_value
+- expected_case_declaration
+- expected_case_name
+- expected_close_paren
+- expected_end_range
+- expected_enum_bitset
+- expected_for_binding
+- expected_func_after_final
+- expected_func_after_foreign
+- expected_func_after_inline
+- expected_func_after_unsafe
+- expected_member_after_pub
+- expected_message
+- expected_open_paren
+- expected_pattern
+- expected_payload_param
+- expected_pragma
+- expected_struct_field
+- expected_update_clause
+- expects_zero_argument_function
+- field_move_outside_block
+- field_overrides_need_constructor
+- field_set_escapes
+- field_set_needs_struct
+- final_needs_self
+- final_needs_struct_method
+- final_takes_ref_self
+- flat_error_arms_with_fail
+- fn_is_not_nomen
+- for_attr_needs_name
+- for_binding_used_bare
+- for_field_no_attribute
+- for_over_table
+- for_set_not_statement
+- for_specialization_cannot_defer
+- for_specialization_failed
+- for_type_args_needs_index
+- foreign_functions_cannot_generic
+- foreign_parameter_unsupported
+- foreign_return_type
+- foreign_variadic_parameters
+- format_spec_requires
+- func_generic_removed
+- func_type_as_type_argument
+- func_type_cannot_array
+- func_type_cannot_combine
+- function_cannot_appear
+- function_mixes_companion
+- function_no_implementation
+- function_out_contract
+- function_signature_mismatch_expected
+- function_signature_mismatch_parameter
+- function_signature_mismatch_returns
+- function_value_no_string
+- generated_case_needs_name
+- generated_extend_not_merged
+- generic_enum_methods_unsupported
+- generic_enum_needs_type_arguments
+- generic_needs_instantiation
+- generic_trait_bound
+- if_case_needs_literal_name
+- if_condition_not_bool
+- import_cannot_appear
+- import_not_namespace
+- in_is_not_nomen
+- increment_is_not_nomen
+- instance_method_on_type
+- invalid_comptime_path
+- invalid_enum_case
+- invalid_for_type_member
+- invalid_out_effect
+- length_effect_needs_integer
+- let_mut_is_not_nomen
+- let_yields_block
+- let_yields_branch
+- let_yields_value
+- lock_borrow_escapes
+- loop_item_modifier
+- match_case_type
+- match_else_outside_braces
+- meta_generic_reflect
+- meta_offset_of_takes_field
+- meta_offset_of_takes_type
+- meta_takes_type
+- moved_inside_loop
+- moved_iteration_not_available
+- moved_pattern_not_supported
+- mutex_guards_no_value
+- mv_through_ref
+- name_not_comptime_string
+- namespace_folder_not_identifier
+- namespace_moved
+- namespace_not_imported
+- nested_arrays_deeper
+- nested_arrays_tuples
+- nested_function_cannot_capture
+- nested_result
+- no_empty_value_for_swap
+- non_exhaustive_match_guarded
+- not_allowed_on_enum
+- not_generic
+- null_chain_copies_owning_field
+- null_chain_yields_heap_array
+- nullable_chain_cannot_fallback
+- nullable_type_not_supported
+- nullable_value_needs_coalesce
+- nursery_no_mode
+- nursery_start_needs_thread
+- operator_parameter_count
+- or_pattern_not_top_level
+- owning_field_store_needs_mv
+- parameter_constraint_not_verified
+- parameter_not_override
+- pattern_binding_redeclared
+- pointer_cast_needs_unsafe
+- pointer_index_needs_unsafe
+- pointer_index_not_integer
+- pragma_if_not_bool
+- private_retired
+- propagate_error_mismatch
+- propagate_not_result
+- ptr_type_cannot_combined
+- raw_fence_removed
+- raw_header_lines_removed
+- raw_target_tags_removed
+- readonly_not_field
+- receiver_not_declared
+- ref_array_replaced
+- ref_iteration_not_supported_index
+- ref_iteration_requires
+- ref_needs_binding
+- regex_pattern_lint
+- result_coalesce_on_nullable
+- result_fallback_type
+- retired_name
+- return_constraint_not_satisfied
+- return_constraint_not_verified
+- self_type_spelling
+- shift_count_not_integer
+- signed_unsigned_comparison
+- spawn_argument_not_sendable
+- spawn_argument_ref_unbounded
+- spawn_argument_ref_unsupported
+- spawned_call_unresolved
+- splice_whole_param
+- start_on_removed
+- string_local_reused
+- struct_pattern_needs_fields
+- swap_of_ref_in_expression
+- switch_condition_not_bool
+- switch_else_outside_braces
+- switch_expression_case
+- switch_value_discarded
+- takes_no_type_arguments
+- task_shares_temporary
+- ternary_is_not_nomen
+- to_array_not_available
+- trait_requires_declaration
+- trait_typed_field
+- try_value_result
+- type_body_generates_members_only
+- type_cannot_derive
+- type_colon_retired
+- type_mismatch_array
+- type_mismatch_assignment
+- type_mismatch_expected
+- type_mismatch_fallback
+- type_mismatch_param_expected_array
+- type_mismatch_param_expected_int
+- type_mismatch_param_expected_row
+- type_mismatch_param_expected_same
+- type_not_enum_bitset
+- type_not_enum_case
+- type_not_struct
+- type_parameter_takes_no_declaration
+- type_parameter_takes_struct
+- type_parameters_not_allowed
+- unexpected_brace
+- unit_result_no_success
+- unknown_bitset_case
+- unknown_case_binding_member
+- unknown_comptime_entry
+- unknown_comptime_type
+- unknown_enum_case
+- unknown_enum_case_type
+- unknown_field_overrides
+- unknown_generic_enum
+- unknown_node_type
+- unknown_nursery_option
+- unknown_operator
+- unknown_target
+- unknown_type_binding_member
+- unknown_variable
+- unsupported_raw_argument
+- unterminated_block_comment_block
+- unwrap_borrows_payload
+- use_c_constructor_default
+- value_not_finished_every_path
+- var_parameters_not_allowed
+- variadic_float_abi
+- variadic_parameter_requires
+- view_field_invalidated
+- view_function_binding
+- view_used_as_element
+- visibility_not_allowed
+- void_result_success
+- void_type_argument
+- weakhandle_bind_declaration
+- weakhandle_cannot_track
+- weakhandle_obj_expects
+- while_condition_not_bool
+- with_needs_lock

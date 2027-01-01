@@ -70,8 +70,10 @@ only it uses. Stage 7 is the switch. Each stage ends with the checks in the READ
 ### 6. Standing by itself
 
 - [x] The library's scripts stop reading `src/`: the task runtime and the audit runtime are files of their own
-- [ ] It is built by an earlier version of itself: the released one, or its own C for a system that has none
-- [ ] The tests of the tree-sitter grammar, the extension and the site run without `src/`
+- [x] It is built by an earlier version of itself: `build.sh`, from the last one that was made here or from the npm package. The
+      compiler for a system that has none yet is made on another one (`dev/release.sh`), so there is no need for its C
+- [x] The tests of the tree-sitter grammar, the extension and the site run without `src/`: `vp test --config
+      vitest.tools.config.ts`, and `vscode/smoke.mjs`
 
 ### 7. The switch
 

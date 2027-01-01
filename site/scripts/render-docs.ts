@@ -266,7 +266,7 @@ function errors_markdown(catalog: CatalogEntry[]): string {
 		"",
 	];
 	let letter = "";
-	for (const entry of catalog) {
+	for (const entry of catalog.filter((it) => !it.is_old)) {
 		const first = entry.code[0].toUpperCase();
 		if (first !== letter) {
 			letter = first;
@@ -278,6 +278,16 @@ function errors_markdown(catalog: CatalogEntry[]): string {
 		if (description) out.push(description, "");
 		for (const message of entry.messages) out.push(`- ${code_span(message)}`);
 		out.push("");
+	}
+	// (Links to these are in other people's logs.)
+	const old = catalog.filter((it) => it.is_old);
+	if (old.length) {
+		out.push("## Before 0.20", "");
+		out.push(
+			"The compiler doesn't report these any more: it says the same with another code, or allows it.",
+			"",
+		);
+		for (const entry of old) out.push(`#### ${entry.code}`, "");
 	}
 	return out.join("\n");
 }

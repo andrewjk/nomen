@@ -13,6 +13,7 @@ build/
 *.o
 *.s
 !test/gui_quiet.m
+!compiler/fast/library/kernels.s
 main.js
 main.mjs
 bench/rust/target/

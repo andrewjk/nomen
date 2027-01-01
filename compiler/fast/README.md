@@ -160,9 +160,10 @@ Only signatures are kept. One pass over the tokens finds which functions change 
 
 ## Use
 
-It needs the port first (`compiler/tools/dev/build.sh`).
-
-- `library.sh`, then `build.sh`: build it, to `build/nomenf`
+- `build.sh`: build it and its library, to `build/nomenf` and `build/target`, in about ten seconds, or two when the library hasn't
+  changed. An earlier version of it does that: the one kept in `build/from`, or the one of the npm package (`NOMEN_FROM=folder`).
+  The result has to make itself again exactly. `library.sh` makes only the library.
+  It needs Node and `clang`, and `zig` for what's for Linux and JavaScript
 - `build/nomenf COMMAND`: `run`, `build`, `check`, `debug`, `test`, `format`, `docs`, `init`, `install`, `update` and `lsp`, as
   `nomen` has them. `nomenf help` lists the options
 - `dev/library.py`: what of the library can't be shown to be right, against `library/unproven.txt` (`library.sh` runs it);
@@ -181,8 +182,8 @@ It needs the port first (`compiler/tools/dev/build.sh`).
   `MODE=--audit` makes it list what leaks in `build/audit.txt`, and `leaks.py` says where that was allocated.
 - `release.sh`: the compiler for macOS and Linux, on arm64 and x64. Those for x64 are made through C, and make programs
   through C. `package.sh`: those and the library as an npm package, and `installed.sh`: install that in an empty folder and use
-  it, on macOS or Linux. `all.sh`: make the library and the compiler, and format its sources. `catalog.py [OUT.json]`: every error with its texts, for
-  the site's errors page. `codes.py [-v]`: the error codes
+  it, on macOS or Linux. `all.sh`: `build.sh`, and format its sources. `catalog.py [OUT.json]`: every error with its texts, for
+  the site's errors page. `codes.py [-v]`: does every error have a code of those in `codes.txt`?
 - `linux.py [filter]`: the programs of `suite.sh`, in a Lima machine named `nomen-linux` (start it first, and stop it
   after). `MODE=--release` and `PART=1/4` are for it too. `linux_self.sh` has the compiler make itself there, and
   `where.py` says in which function a program there crashed.
@@ -192,7 +193,8 @@ It needs the port first (`compiler/tools/dev/build.sh`).
   tries that in Node
 - `bench.sh try`, `speed.sh`, `js_bench.sh`: output and speed of the programs in `bench/`
 - `fences.mjs [-v] [file…]`: does every example in `docs/` do what the text says? With `-v`: the error it names, next to the real one
-- `quick.sh`: build the compiler with the last one that worked (`build/nomenf.ok`), in a second
+- `quick.sh`: build only the compiler, with the last one that went well (`build/from`), in half a second. `from_port.sh`: the first
+  one, made by the port, until there is a release to start from
 - `guard.py LIST`: programs under guard malloc. `fuzz.sh`: made-up guarded reads
 - `warned.py truth|cmp`: the warnings, against the current compiler's. `advice.py`: follow every warning in every program, and see
   that it still compiles

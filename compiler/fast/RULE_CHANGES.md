@@ -237,8 +237,8 @@ source, so:
 - C code in a program (`#raw("c")`), and anything but macOS and Linux.
 - Source maps for JavaScript. The playground on the site uses the current compiler.
 - A function that runs once, with a long loop in it, is only optimised by Node with `node --no-liftoff`.
-- The errors have the codes of the current compiler where there is one. The 41 others are in `new_codes.txt`, and have no
-  page on the site yet.
+- The errors have the codes of the current compiler where there is one. 41 are new. `codes.txt` has them all, and those
+  that aren't given any more.
 - Debug information for what's made with `--release`.
 - In a debugger, an array in a struct shows its length and where its items are, not the items.
 - A `const` lambda that calls itself has to say what it gives (`out int`).

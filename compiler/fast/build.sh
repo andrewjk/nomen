@@ -1,10 +1,32 @@
 #!/bin/bash
-# build.sh: build the fast compiler with the port (`compiler/src`, built by tools/dev/build.sh), as optimised C.
-cd "$(dirname "$0")/../.." || exit 1
-W=$PWD/compiler/build/work; B=$PWD/compiler/fast/build; mkdir -p "$B/lib"
-rm -rf "$B/lib/core" "$B/src"; cp -r core "$B/lib/core"; cp compiler/fast/core/System/Memory.nm "$B/lib/core/System/"
-cp -r compiler/fast/src "$B/src"; cp NOMEN_AGENTS.md "$B/"
-printf '{\n\t"name": "Fast",\n\t"imports": { "System": "lib/core" },\n\t"entry": "src/main.nm"\n}\n' > "$B/package.jsonc"
-ulimit -s 65520; rm -f "$B/nomenf"
-NOMEN_SKIP_DEBUG=1 "$W/pall/compiler_o2" build ${MODE---release} --arch c --in "$B/src/main.nm" --out "$B/nomenf" > "$B/log" 2>&1
-grep -a -A8 -E "Error|error:" "$B/log" | head -${LINES_SHOWN:-60}; [ -x "$B/nomenf" ]
+# build.sh: the compiler, made by an earlier version of itself, and the library it compiles against. In build/: `nomenf`, and
+# `target` with the library. The earlier version is, with the library that came with it, in the first of these that is there:
+#   $NOMEN_FROM               a folder with `nomenf` or `bin/nomen-…`, and `target`: what the npm package has
+#   build/from                what this made the last time that it went well
+#   node_modules/nomen-lang   the released one
+# That makes one from the sources, which makes the library and then itself, which has to make itself again exactly.
+cd "$(dirname "$0")" || exit 1
+ulimit -s 65520; mkdir -p build; B=$PWD/build
+case $(uname -s)-$(uname -m) in Darwin-arm64) system=macos-arm64 ;; Darwin-*) system=macos-x64 ;; *-aarch64) system=linux-arm64 ;; *) system=linux-x64 ;; esac
+for from in "$NOMEN_FROM" "$B/from" ../../node_modules/nomen-lang; do
+	for it in "$from/nomenf" "$from/bin/nomen-$system"; do [ -x "$it" ] && [ -d "$from/target" ] && break 2; done
+	it=
+done
+if [ -z "$it" ]; then
+	echo "There is no earlier compiler to make this one with. Get the released one with 'npm pack nomen-lang', and give the folder it"
+	echo "unpacks to as NOMEN_FROM. (Until there is a release of this compiler: dev/from_port.sh.)"
+	exit 1
+fi
+make() { # COMPILER LIBRARY
+	(cd "$B" && "$1" "$2" ../src/main.nm --release -o nomenf.new) > "$B/log" 2>&1 || { grep -a -A8 "^Error\|panic\|rror:" "$B/log" | head -${LINES_SHOWN:-60}; exit 1; }
+}
+it=$(cd "$(dirname "$it")" && pwd)/$(basename "$it"); from=$(cd "$from" && pwd)
+make "$it" "$from/target" && mv "$B/nomenf.new" "$B/nomenf"
+cp docs/NOMEN_AGENTS.md "$B/"
+./library.sh > "$B/library.out" 2>&1 || { tail -12 "$B/library.out"; exit 1; }
+make ./nomenf target && mv "$B/nomenf.new" "$B/nomenf"
+make ./nomenf target
+cmp "$B/nomenf" "$B/nomenf.new" || { echo "It doesn't make itself again exactly"; exit 1; }
+# (Kept for the next time.)
+rm -rf "$B/from.new"; mkdir "$B/from.new" && mv "$B/nomenf.new" "$B/from.new/nomenf" && cp -R "$B/target" "$B/from.new/target" &&
+	rm -rf "$B/from" && mv "$B/from.new" "$B/from"

@@ -5,8 +5,8 @@ OUT it says which have no text to show. The page is made from this once this is 
 import glob, json, os, re, sys
 
 os.chdir(os.path.dirname(os.path.abspath(__file__)) + "/..")
-ABOUT = dict.fromkeys(re.findall(r'^\t([a-z_0-9]+):\s*"', open("../../src/error_codes.ts").read(), re.M))
-ABOUT.update(l.split(None, 1) for l in open("new_codes.txt").read().split("\n") if l.strip() and l[0] != "#")
+LINES = [l.split(None, 1) for l in open("codes.txt").read().split("\n") if l.strip() and l[0] != "#"]
+ABOUT = {l[0]: l[1] if len(l) > 1 else None for l in LINES if l[0] != "-"}
 GIVES = r"\b(error_tok|error_node|error_at|error_plain|report|say_wrong|fault_of|warn|say_warning|handler_error)\("
 
 
@@ -63,8 +63,9 @@ for path in sorted(glob.glob("src/*.nm")):
             e["sites"].append(f"compiler/fast/{path}:{text.count(chr(10), 0, m.start()) + 1}")
             e["messages"] += [s for s in said if s not in e["messages"]]
 out = [entries[c] for c in sorted(entries)]
+old = [{"code": l[1], "kind": "error", "messages": [], "sites": [], "is_old": True} for l in LINES if l[0] == "-"]
 if len(sys.argv) > 1:
-    json.dump(out, open(sys.argv[1], "w"), ensure_ascii=False, indent="\t")
+    json.dump(out + old, open(sys.argv[1], "w"), ensure_ascii=False, indent="\t")
 print(f"{len(out)} codes, {sum(len(e['messages']) for e in out)} messages")
 print("without a message:", " ".join(e["code"] for e in out if not e["messages"]) or "none")
-print("new, and not found here:", " ".join(sorted(c for c in set(ABOUT) - set(entries) if ABOUT[c])) or "none")
+print("listed, and not found here:", " ".join(sorted(set(ABOUT) - set(entries))) or "none")

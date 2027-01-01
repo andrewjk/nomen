@@ -1,6 +1,6 @@
 /// <reference types="node" />
 // runtime.mts: compile the task runtime and library/runtime.c into one file that the fast compiler links programs
-// with. Usage: tsx runtime.mts <to> [--native] [--gui] [--audit] [--c [--x64]] [--linux]. With --native it has the library's functions that are
+// with. Usage: node runtime.mts <to> [--native] [--gui] [--audit] [--c [--x64]] [--linux]. With --native it has the library's functions that are
 // written in C too, with --gui the controls, and with --audit it counts what is allocated, for it and for the program (audit.c).
 //
 // The file: "NRT1", then 32-bit numbers: the sizes of code, data, zeros, imports (count), exports (count),
@@ -25,7 +25,8 @@ const for_linux = process.argv.includes("--linux");
 const for_x64 = process.argv.includes("--x64");
 // (For Linux it takes something that has that system's headers.)
 const [cc, ...cc_flags] = for_linux
-	? (process.env.NOMEN_CC ??
+	? (
+			process.env.NOMEN_CC ??
 			`zig cc -target ${for_x64 ? "x86_64" : "aarch64"}-linux-gnu.2.36 -fno-sanitize=all`
 		).split(" ")
 	: ["clang", "-arch", for_x64 ? "x86_64" : "arm64", "-mmacosx-version-min=13.0"];
@@ -107,12 +108,7 @@ function read_mach(o: Buffer): Image {
 		while (end < at + most && o[end]) end++;
 		return o.toString("latin1", at, end);
 	};
-	enum Part {
-		code,
-		data,
-		zeros,
-		bound,
-	}
+	const Part = { code: 0, data: 1, zeros: 2, bound: 3 };
 	interface Section {
 		name: string;
 		from: number;
@@ -120,7 +116,7 @@ function read_mach(o: Buffer): Image {
 		file: number;
 		relocs: number;
 		count: number;
-		part?: Part;
+		part?: number;
 		place: number;
 	}
 	const sections: Section[] = [];

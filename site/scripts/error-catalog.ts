@@ -34,6 +34,8 @@ export interface CatalogEntry {
 	messages: string[];
 	/** `src/…:line` of every place that reports it. */
 	sites: string[];
+	/** Whether only 0.19 and before reported it (compiler/fast/codes.txt). */
+	is_old?: boolean;
 }
 
 const here = path.dirname(fileURLToPath(import.meta.url));
