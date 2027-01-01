@@ -62,7 +62,7 @@ only it uses. Stage 7 is the switch. Each stage ends with the checks in the READ
 
 ### 5. The editor and the site
 
-- [ ] The VS Code extension with this compiler: run, audit, debug, completion, formatting
+- [x] The VS Code extension with this compiler: run, audit, debug, completion, formatting (`vscode/smoke.mjs`, `dev/editor.py`)
 - [x] The playground compiles in the page itself, with this compiler as WebAssembly: 1.2 MB to get the first time, then about
       0.15 s a program. The server no longer compiles anything. `NOMEN_FAST=1 pnpm dev` in `site/` shows it
 - [x] The API pages from `nomen docs --json`, and the errors page from `dev/catalog.py` (with `NOMEN_FAST=1` too)
@@ -81,6 +81,9 @@ only it uses. Stage 7 is the switch. Each stage ends with the checks in the READ
 - [ ] `compiler/fast/src` becomes `compiler/src`, and `src/`, `cli/src`, `lsp/src` and the port go
 - [ ] `npm test` runs `nomen test`, and what is left in Vitest (grammar, extension, site)
 - [ ] `AGENTS.md`, the release scripts and the bump files
+- [ ] The extension: no snippet to debug JavaScript by its source map, which this compiler doesn't make (`vscode/package.json`,
+      `vscode/debug`)
+- [ ] The site: `NOMEN_FAST` is the only way, and `/api/compile`, `src/lib/core.ts` and the two stubs go
 
 ### 8. The release
 

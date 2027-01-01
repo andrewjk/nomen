@@ -129,16 +129,17 @@
 				"nomen.arch": {
 					"type": "string",
 					"enum": [
+						"auto",
 						"aarch64",
 						"c"
 					],
-					"default": "aarch64",
-					"description": "Target architecture passed to the compiler via --arch."
-				},
-				"nomen.auditRuntime": {
-					"type": "string",
-					"default": "",
-					"markdownDescription": "Path to `audit_runtime.c`, linked in when running Audit. Supports `${workspaceFolder}`. Defaults to `${workspaceFolder}/src/audit_runtime.c`."
+					"enumDescriptions": [
+						"Whichever suits this computer.",
+						"Assembly for arm64.",
+						"C, compiled with clang."
+					],
+					"default": "auto",
+					"description": "What the compiler makes when running a file (--arch)."
 				},
 				"nomen.saveBeforeRun": {
 					"type": "boolean",

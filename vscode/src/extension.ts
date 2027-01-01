@@ -6,8 +6,6 @@ import * as vscode from "vscode";
 import { LanguageClient, State } from "vscode-languageclient/node";
 import type { LanguageClientOptions, ServerOptions } from "vscode-languageclient/node";
 
-import { strip_jsonc_comments } from "../../src/packages.ts";
-
 // Every language feature (diagnostics, hover, definition, references,
 // completion, formatting, quick fixes, Run/Audit code lenses) comes from the
 // Nomen language server, `nomen lsp`, shipped with the CLI. This extension
@@ -157,16 +155,11 @@ async function runNomen(target: vscode.Uri | string | undefined, audit: boolean)
 	}
 
 	const executable = resolve_executable(document.uri);
-	const arch = get_config<"aarch64" | "c">("arch", "aarch64");
-	const file_arg = shell_quote(document.uri.fsPath);
-	const flags = ["run", "--in", file_arg, "--arch", arch];
-	const lib_dir = resolve_lib_dir(document.uri);
-	if (lib_dir) flags.push("--lib", shell_quote(lib_dir));
-	if (audit) {
-		flags.push("--audit");
-		const runtime = resolve_audit_runtime(document.uri);
-		if (runtime) flags.push("--audit-runtime", shell_quote(runtime));
-	}
+	// The CLI picks the target that suits this computer, and finds the library.
+	const arch = get_config<string>("arch", "auto");
+	const flags = ["run", "--in", shell_quote(document.uri.fsPath)];
+	if (arch !== "auto") flags.push("--arch", arch);
+	if (audit) flags.push("--audit");
 
 	const command = `${executable} ${flags.join(" ")}`;
 
@@ -203,55 +196,6 @@ function resolve_executable(uri: vscode.Uri): string {
 	}
 
 	return "nomen";
-}
-
-/** The System library to pass to `nomen run --lib`: a local
- *  `imports.System` or `core/` at or above the file, else the workspace's
- *  `core/`. Without one, the CLI falls back to its bundled library itself. */
-function resolve_lib_dir(uri: vscode.Uri): string | undefined {
-	let dir = path.dirname(uri.fsPath);
-	for (let i = 0; i < 20; i++) {
-		const config_path = path.join(dir, "package.jsonc");
-		if (fs.existsSync(config_path)) {
-			try {
-				// Comment stripping must skip strings: `https://…` URLs.
-				const raw = strip_jsonc_comments(fs.readFileSync(config_path, "utf8"));
-				const parsed = JSON.parse(raw);
-				if (parsed.imports?.System) return path.resolve(dir, parsed.imports.System);
-			} catch {
-				// ignore malformed package.jsonc and keep searching
-			}
-		}
-		const lib_config = path.join(dir, "core", "package.jsonc");
-		if (fs.existsSync(lib_config)) return path.join(dir, "core");
-		const parent = path.dirname(dir);
-		if (parent === dir) break;
-		dir = parent;
-	}
-
-	const workspace_folder = workspace_folder_of(uri);
-	if (workspace_folder) {
-		const fallback = path.join(workspace_folder, "core");
-		if (fs.existsSync(path.join(fallback, "package.jsonc"))) return fallback;
-	}
-	return undefined;
-}
-
-function resolve_audit_runtime(uri: vscode.Uri): string | undefined {
-	const workspace_folder = workspace_folder_of(uri);
-
-	const setting = get_config<string>("auditRuntime", "").trim();
-	if (setting) {
-		const resolved = substitute_workspace(setting, workspace_folder);
-		return fs.existsSync(resolved) ? resolved : undefined;
-	}
-
-	if (workspace_folder) {
-		const candidate = path.join(workspace_folder, "src", "audit_runtime.c");
-		if (fs.existsSync(candidate)) return candidate;
-	}
-
-	return undefined;
 }
 
 function substitute_workspace(value: string, workspace_folder: string): string {

@@ -2,7 +2,7 @@
 """editor.py: ask the language servers of both compilers the same things, as an editor would, and show what differs.
 Usage: editor.py [-v] [--each N] [file.nm ...]   (without files: those of the demos, and the cases in lsp/test)
 For every Nth name in each file: what it is, where it is declared, where it is used, and what can come after a `.`."""
-import json, os, re, select, subprocess, sys, time, urllib.parse
+import json, multiprocessing, os, re, select, subprocess, sys, time, urllib.parse
 
 ROOT = os.path.abspath(os.path.join(os.path.dirname(__file__), "../../.."))
 OLD = [f"{ROOT}/cli/node_modules/.bin/tsx", f"{ROOT}/cli/src/index.ts", "lsp"]
@@ -124,6 +124,24 @@ def main():
     files = [os.path.abspath(a) for a in args] or [
         os.path.join(at, name) for folder in ("demos", "bench") for at, _, names in os.walk(f"{ROOT}/{folder}") for name in sorted(names)
         if name.endswith(".nm") and "Controls" not in open(os.path.join(at, name)).read() and "/build" not in at]
+    # (Four pairs of servers at once, each with its share of the text.)
+    shares = [[] for _ in range(min(4, len(files)))]
+    for path in sorted(files, key=os.path.getsize, reverse=True):
+        min(shares, key=lambda it: sum(map(os.path.getsize, it))).append(path)
+    with multiprocessing.Pool(len(shares)) as pool:
+        parts = pool.starmap(compare, [(share, each, shows) for share in shares])
+    counts = {}
+    for part, _ in parts:
+        for what, numbers in part.items():
+            counts[what] = [a + b for a, b in zip(counts.get(what, [0, 0, 0]), numbers)]
+    for what, (same, other, more) in counts.items():
+        print(f"{what}: {same} the same, {other} different, {more} that only the fast one knows")
+    spent = [sum(part[1][i] for part in parts) for i in (0, 1)]
+    print(f"questions took {spent[0]:.1f} s and {spent[1]:.1f} s")
+
+
+def compare(files, each, shows):
+    """Asks both about each of these files. Gives the counts, and the seconds that each took."""
     old, new = Server(OLD), Server(NEW)
     counts = {}
     for path in files:
@@ -162,13 +180,12 @@ def main():
         for s in (old, new):
             s.tell("textDocument/didClose", {"textDocument": {"uri": uris[0]}})
             s.notes.clear()
-    for what, (same, other, more) in counts.items():
-        print(f"{what}: {same} the same, {other} different, {more} that only the fast one knows")
-    print(f"questions took {old.spent:.1f} s and {new.spent:.1f} s")
     for s in (old, new):
         s.ask("shutdown", None)
         s.tell("exit", None)
         s.it.wait(10)
+    sys.stdout.flush()
+    return counts, (old.spent, new.spent)
 
 
 if __name__ == "__main__":
