@@ -85,7 +85,6 @@ ended.then((code) => self.postMessage({ code }));
 		stop();
 		const text = said
 			.replace(/\/app\/main\.nm:(\d+)/g, (_, line: string) => `line ${Number(line) - above}`)
-			.replaceAll("/target/", "")
 			.trim();
 		if (text) to.error(text);
 		else if (data.code) to.error(`The program ended with ${data.code}`);

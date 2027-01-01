@@ -942,10 +942,14 @@ func put_as = (int n, int dest, int off, bool own) {
 	}
 }
 
-/** The path of a file, among the literals. **/
+/** The path of a file, among the literals. One of the library is only `System/…`: where that is on this computer is nobody's
+ * business. **/
 func path_place = (int file, out int) {
 	path_places.fill_to(file + 1)
-	const path = file_paths.at_or_panic(file).copy()
+	var path = file_paths.at_or_panic(file).copy()
+	if path.starts_with("\{library_folder}/") {
+		path = path.substring(library_folder.length + 1, path.length)
+	}
 	last_length = path.length
 	if path_places.at(file) == 0 {
 		path_places.set(file, literals.length)
