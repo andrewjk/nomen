@@ -127,6 +127,8 @@ pub func run_tests = () {
 		Console.write_line(" \{dim(file)}")
 	}
 	Console.write_line("")
+	// (For tests of commands.)
+	var _ = Env.set("NOMEN", full_path(own_path))
 	var command = "\{shell_word(own_path)} test-one --out \{shell_word(full_path(if is_one -> "\{folder_of(root)}." else -> root))}"
 	if cmd_lib != "" {
 		command += " --lib \{shell_word(cmd_lib)}"
@@ -213,7 +215,8 @@ func tester_name = (int decl, out int) {
 	if d_kind.at(decl) != D_FUNC || d_file.at(decl) != 0 || d_parent.at(decl) != 0 || (d_flags.at(decl) & DF_PUB) == 0 {
 		return 0
 	}
-	return tester_of(d_tok.at(decl))
+	// (A generic one is a mistake, which is said where it is declared.)
+	return if kind_of(d_tok.at(decl) - 2) == T_NAME -> tester_of(d_tok.at(decl)) else -> 0
 }
 
 /** The name in `(ref Tester t)`, or 0 for other parameters. **/
