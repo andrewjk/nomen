@@ -1,0 +1,9 @@
+import System
+mv struct P { mv string n }
+func put = (ref P[] a: a.length > 1) { a.set(1, P("new" + "er")) }
+pub func main = () {
+	var a = [P("x" + "1"), P("y" + "2")]
+	ref v = a.at(1)
+	put(ref a)
+	Console.write(v.n)
+}

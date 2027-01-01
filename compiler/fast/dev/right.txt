@@ -1083,3 +1083,55 @@ pub func main = () { f("r") f(MODE) }
 == q_text_st9: w
 mv struct P { mv string m: m == "r" || m == "w" = "r" }
 pub func main = () { var p = P() p.m = "w" Console.write(p.m) }
+== q_v50a: 2
+struct R { var int pos: pos > 0 = 1
+ func setup = (ref self) { self.pos = 2 }
+ func #init = (ref self, int n) { self.setup() } }
+pub func main = () { Console.write("\{R(3).pos}") }
+== q_v50d: 1
+struct R { var int pos: pos > 0 = 1
+ var int other = 0
+ func setup = (ref self) { self.pos = 2 }
+ func #init = (ref self, int n) { if n > 5 { self.setup() } else { self.other = 2 } } }
+pub func main = () { Console.write("\{R(3).pos}") }
+== q_setup5: 1
+struct R { var int pos: pos > 0 = 1
+ func setup = (ref self) { self.pos = 2 }
+ func #init = (ref self, int n) { if n > 5 { self.setup() } } }
+pub func main = () { const r = R(3)
+ Console.write("\{r.pos}") }
+== q_v51sw1: 1
+pub func main = () {
+	var int f
+	var b = true
+	switch { case b == true { f = 1 } case b == false { f = 2 } }
+	Console.write("\{f}")
+}
+== q_v51sw2: 12
+func g = (bool b, out int) { switch { case b { return 1 } case !b { return 2 } } }
+pub func main = () { Console.write("\{g(true)}\{g(false)}") }
+== q_v52k1: z
+mv struct Tag: Copyable { mv string name
+ func copy = (self, out Tag) { Console.write("copy ") return Tag(self.name.copy()) } }
+pub func main = () {
+	var a = [Tag("x".copy())]
+	a.set(0, Tag("z".copy()))
+	Console.write(a.at(0).name)
+}
+== q_v52k4: yz!x lit
+pub func main = () {
+	var a = ["x", "y" + "z"]
+	var i = 0
+	a.set(i + 1, "\{a.at(1)}!" + a.at(0))
+	i = 1
+	a.set(0, a.at(i).copy())
+	a.set(1, "lit")
+	Console.write("\{a.at(0)} \{a.at(1)}")
+}
+== q_v54c9: x1qrqr!
+pub func main = () {
+	var a = ["x" + "1", "y" + "2"]
+	for s of a { Console.write(s) a.set(1, "q" + "r") }
+	for i of 0..a.length { a.set(i, a.at(i) + "!") }
+	Console.write(a.at(1))
+}

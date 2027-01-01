@@ -1,0 +1,7 @@
+import System
+pub func main = () {
+	var a = ["x" + "1", "y" + "2"]
+	view v = a.at(1)
+	a.at(1) = "q" + "r"
+	Console.write(v)
+}

@@ -461,6 +461,31 @@ func check_block = (int n) {
 }
 
 /** Check something whose value isn't used. **/
+/** Whether this is `a.set(i, new)` of an array, where `new` owns something. **/
+func stores_new = (int n, out bool) {
+	if is_trusted() || n_kind.at(n) != N_CALL || n_x.at(n) != C_FUNC || n_c.at(n) != 3 || fi_decl.at(n_d.at(n)) <= 0 {
+		return false
+	}
+	const decl = fi_decl.at(n_d.at(n))
+	if d_name.at(decl) != K_set || (d_flags.at(decl) & DF_LIBRARY) == 0 || !is_array(fi_owner.at(n_d.at(n))) {
+		return false
+	}
+	const first = n_b.at(n)
+	const value = args.at(first + 2)
+	return value >= 0 && is_new(value) && owns(n_type.at(value)) && !is_nullable(n_type.at(value)) && !is_array(n_type.at(value)) && makes_nothing(args.at(first)) && makes_nothing(args.at(first + 1))
+}
+
+/** Whether finding this does nothing that could matter to what comes after it. **/
+func makes_nothing = (int n, out bool) {
+	const kind = n_kind.at(n)
+	return switch {
+		case kind == N_NAME || kind == N_INT -> true
+		case kind == N_FIELD || kind == N_IN || kind == N_AS -> makes_nothing(n_a.at(n))
+		case kind == N_BINARY && n_d.at(n) != 1 -> makes_nothing(n_a.at(n)) && makes_nothing(n_b.at(n))
+		case _ -> false
+	}
+}
+
 pub func check_statement = (int n) {
 	match n_kind.at(n) {
 		case N_BLOCK {
@@ -557,6 +582,20 @@ pub func check_statement = (int n) {
 			// (A statement keeps its number: others link to it.)
 			if made != n {
 				error_node(n, "This statement does nothing")
+			}
+			if stores_new(made) {
+				// `a.set(i, new)` of an array would copy what nothing else has: `a.at(i) = new` doesn't.
+				const first = n_b.at(n)
+				const left = check(method_call(n_tok.at(n), args.at(first), K_at, node(N_ARG, n_tok.at(n), args.at(first + 1), 0, 0)), 0)
+				const stored = node(N_ASSIGN, n_tok.at(n), left, args.at(first + 2), 0)
+				n_type.set(stored, n_type.at(left))
+				n_kind.set(n, N_BLOCK)
+				n_a.set(n, stored)
+				n_b.set(n, 0)
+				n_c.set(n, 0)
+				n_x.set(n, 0)
+				n_d.set(n, 0)
+				n_type.set(n, 0)
 			}
 		}
 	}

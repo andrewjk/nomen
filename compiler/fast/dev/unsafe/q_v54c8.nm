@@ -1,0 +1,9 @@
+import System
+mv struct P { mv string n }
+func make = (out P) => P("k" + "l")
+pub func main = () {
+	var a = [P("x" + "1"), P("y" + "2")]
+	view v = a.at(1).n
+	a.set(make().n.length - 2, make())
+	Console.write(v)
+}

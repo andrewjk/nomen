@@ -1,0 +1,7 @@
+struct R { var int lo
+ var int hi: hi >= lo && hi <= 5
+ func finish = (ref self) { self.hi = 5 }
+ func #init = (ref self, int n) { self.lo = n
+ self.finish() } }
+pub func main = () { const r = R(100)
+ Console.write("\{r.lo} \{r.hi}") }

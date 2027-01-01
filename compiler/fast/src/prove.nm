@@ -868,6 +868,15 @@ func join_ways = (ref Vec list, int base) {
 			is_shared_changed = is_shared_changed || pa_kind.at(at) == PATH_SHARED
 		}
 	}
+	if raw_self != 0 && joined.has(raw_self) {
+		// (Of what is being made, the rules on its fields aren't known to hold: only what each path says.)
+		var part = pl_child.at(raw_self)
+		while part != 0; part = pl_next.at(part) {
+			if is_counted(pl_type.at(part)) && !joined.has(part) {
+				joined.push(part)
+			}
+		}
+	}
 	sort_places()
 	const from = facts_now()
 	jo_sum.cut(0)
@@ -882,7 +891,7 @@ func join_ways = (ref Vec list, int base) {
 			const place = joined.at(k)
 			const sum = read_number(place)
 			jo_sum.push(sum)
-			jo_version.push(pl_version.at(place))
+			jo_version.push(if raw_self != 0 && pl_parent.at(place) == raw_self -> place_version(place) else -> pl_version.at(place))
 			jo_low.push(if sum == 0 -> 0 else -> lowest(sum))
 			jo_high.push(if sum == 0 -> 0 else -> highest(sum))
 		}

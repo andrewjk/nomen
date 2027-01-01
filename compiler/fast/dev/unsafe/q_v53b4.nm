@@ -1,0 +1,11 @@
+import System
+mv struct P { mv string n }
+pub func main = () {
+	var a = List<P>()
+	a.push(P("x" + "y"))
+	if a.length > 0 {
+		ref v = a.at(0)
+		a.at(0) = P("q" + "r")
+		Console.write(v.n)
+	}
+}

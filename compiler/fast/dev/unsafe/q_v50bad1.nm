@@ -1,0 +1,6 @@
+import System
+struct R { var int pos: pos > 0 = 1
+ var int k = 0
+ func setup = (ref self) { self.k = 2 }
+ func #init = (ref self, int n) { if n > 5 { self.setup() self.pos = n - 6 } } }
+pub func main = () { Console.write("\{R(6).pos}") }

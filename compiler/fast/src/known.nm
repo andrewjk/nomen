@@ -717,7 +717,7 @@ pub func fixed_length = (int at, int context, out int) {
 	return if is_fixed(made) -> n_v.at(made) else -> -1
 }
 
-func place_version = (int place, out int) {
+pub func place_version = (int place, out int) {
 	var version = 0
 	var i = place
 	while i != 0 {

@@ -634,12 +634,18 @@ func copy_lenders = (int from, int to) {
 var only_small = false
 var stale_bit = V_STALE
 
+/** Whether a name of this type has the address of what was in a place, not of the place. **/
+func shows_old = (int type_, out bool) {
+	const inner = not_null(type_)
+	return has_view(type_) || inner == TY_STRING || is_array(inner) || is_box(inner) || ty_kind.at(inner) == TK_FUNC
+}
+
 func change = (int local, int field, bool is_inside) {
 	var i = first_loan.at(local)
 	while i != 0; i = e_other.at(i) {
 		if (field == 0 || e_field.at(i) == 0 || e_field.at(i) == field) && !(is_inside && e_loop.at(i) == 1) {
 			const by = e_from.at(i)
-			if only_small && (by >= l_type.length || l_word.at(by) == K_ref || (l_flags.at(by) & LF_READ) == 0 && !is_box(not_null(l_type.at(by)))) {
+			if only_small && (by >= l_type.length || l_word.at(by) == K_ref || (l_flags.at(by) & LF_READ) == 0 && !is_box(not_null(l_type.at(by))) && !shows_old(l_type.at(by))) {
 				continue
 			}
 			set_bits(by, now_.at(by) | stale_bit)
@@ -2592,6 +2598,38 @@ func walk_match = (int n) {
 	join_paths(count)
 }
 
+/** What a condition says of one bool variable: that * 2, + 1 if it has to be true. -1 if it is anything else. **/
+func bool_test = (int n, out int) {
+	const kind = n_kind.at(n)
+	if kind == N_NAME {
+		return if n_x.at(n) == R_LOCAL && n_type.at(n) == TY_BOOL -> n_d.at(n) * 2 + 1 else -> -1
+	}
+	if kind == N_IN || kind == N_NOT {
+		const inner = bool_test(n_a.at(n))
+		return if inner < 0 || kind == N_IN -> inner else -> inner ^ 1
+	}
+	if kind == N_BINARY && (n_x.at(n) == T_EQ || n_x.at(n) == T_NE) && n_b.at(n) >= 0 && n_kind.at(n_b.at(n)) == N_BOOL {
+		const inner = bool_test(n_a.at(n))
+		return if inner < 0 || (n_v.at(n_b.at(n)) != 0) == (n_x.at(n) == T_EQ) -> inner else -> inner ^ 1
+	}
+	return -1
+}
+
+/** Whether an arm of a `switch` takes all that is left: one before it is for the same bool, and the other way. **/
+func takes_the_rest = (int first, int last, out bool) {
+	const test = bool_test(n_a.at(last))
+	var found = false
+	var i = first
+	while i != last && test >= 0; i = n_next.at(i) {
+		const other = bool_test(n_a.at(i))
+		if other < 0 {
+			return false
+		}
+		found = found || other == (test ^ 1)
+	}
+	return found
+}
+
 func walk_switch = (int n) {
 	const start = changes.length
 	var count = 0
@@ -2605,7 +2643,7 @@ func walk_switch = (int n) {
 			}
 			walk(condition)
 		}
-		has_else = condition < 0 || n_kind.at(condition) == N_BOOL
+		has_else = condition < 0 || n_kind.at(condition) == N_BOOL || takes_the_rest(n_a.at(n), i)
 		const from = changes.length
 		if condition >= 0 {
 			assume(condition, true)

@@ -1,0 +1,6 @@
+import System
+pub func main = () {
+	const a = ["x", "y"]
+	a.set(1, "q" + "r")
+	Console.write(a.at(1))
+}
