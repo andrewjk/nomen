@@ -304,7 +304,7 @@ class Builder {
 				kind: "type",
 				start: node.name_start,
 				length: node.name.length,
-				signature: `${visibility_prefix(node.visibility)}type ${node.name} = ${named_type_name(node.base)}${constraint}`,
+				signature: `${visibility_prefix(node.visibility)}type ${node.name} = ${named_type_name(node.base_type)}${constraint}`,
 				doc: node.doc,
 				visibility: node.visibility,
 			});

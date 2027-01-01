@@ -464,4 +464,19 @@ func fields = (Point p, out int) {
 		// A struct pattern's shorthand field binding.
 		expect(ref_at(analysis, at(source, "-> y") + 3)?.def.start).toEqual(at(source, "y]"));
 	});
+
+	test("indexes a named type and its uses", () => {
+		const source = `
+type Month = uint8: self >= 1 && self <= 12
+
+func main = () {
+	const Month month = 3
+}
+`;
+		const { analysis } = index(source);
+		const def = def_at(analysis, at(source, "Month"));
+		expect(def?.kind).toEqual("type");
+		expect(def?.signature).toContain("type Month = uint8: ");
+		expect(ref_at(analysis, at(source, "Month", 2))?.def).toBe(def);
+	});
 });
