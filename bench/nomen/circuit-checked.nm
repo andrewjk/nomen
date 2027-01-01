@@ -1,0 +1,138 @@
+import System
+
+// Simulates a logic circuit, 64 test cases at a time: an n-bit multiplier made
+// of NAND gates. A gate names its three wires by number. A Wire is proved to be
+// in range when the circuit is built, so running it needs no bounds checks.
+const max_wires = 10000
+
+type Wire = int32: self >= 0 && self < max_wires
+
+struct Gate {
+	const Wire a
+	const Wire b
+	const Wire result
+}
+
+mv struct Circuit {
+	mv gates = List<Gate>()
+	mv levels = List<int>()
+	mv outputs = List<Wire>()
+
+	// Adds a wire, `level` gates away from the inputs.
+	func wire = (ref self, int level, out Wire) {
+		const made = Wire.check(self.levels.length) ?? panic("too many wires")
+		self.levels.push(level)
+		return made
+	}
+
+	func nand = (ref self, Wire a, Wire b, out Wire) {
+		const x = self.levels.at_or(a, 0)
+		const y = self.levels.at_or(b, 0)
+		const result = self.wire((if x > y -> x else -> y) + 1)
+		self.gates.push(Gate(a, b, result))
+		return result
+	}
+
+	func and = (ref self, Wire a, Wire b, out Wire) {
+		const n = self.nand(a, b)
+		return self.nand(n, n)
+	}
+
+	// A full adder: nine gates giving the sum and the carry.
+	func add = (ref self, Wire a, Wire b, Wire c, out [Wire, Wire]) {
+		const ab = self.nand(a, b)
+		const half = self.nand(self.nand(a, ab), self.nand(b, ab))
+		const hc = self.nand(half, c)
+		const sum = self.nand(self.nand(half, hc), self.nand(c, hc))
+		return [sum, self.nand(ab, hc)]
+	}
+}
+
+// Wires 0..n and n..2n are the inputs, and wire 2n is always 0.
+func multiplier = (int n, mv out Circuit) {
+	var c = Circuit()
+	var a = List<Wire>()
+	var b = List<Wire>()
+	for i of 0..n {
+		a.push(c.wire(0))
+	}
+	for i of 0..n {
+		b.push(c.wire(0))
+	}
+	const zero = c.wire(0)
+	// Add up the rows of a long multiplication, one bit of b at a time.
+	for i of 0..2 * n {
+		c.outputs.push(zero)
+	}
+	for i of 0..n {
+		var Wire carry = zero
+		for j of 0..n {
+			const product = c.and(a.at_or(j, zero), b.at_or(i, zero))
+			const [sum, next] = c.add(c.outputs.at_or(i + j, zero), product, carry)
+			c.outputs.set_or_panic(i + j, sum)
+			carry = next
+		}
+		c.outputs.set_or_panic(i + n, carry)
+	}
+	return c
+}
+
+// The gates in order of level, so that each depends only on earlier levels.
+func by_level = (Circuit c, mv out List<Gate>) {
+	var sorted = List<Gate>()
+	var level = 1
+	while sorted.length < c.gates.length; level += 1 {
+		for g of c.gates {
+			if c.levels.at_or(g.result, 0) == level {
+				sorted.push(g)
+			}
+		}
+	}
+	return sorted
+}
+
+func run = (List<Gate> gates, ref int[] wires: wires.length >= max_wires) {
+	for g of gates {
+		wires.set(g.result, (wires.at(g.a) & wires.at(g.b)) ^ -1)
+	}
+}
+
+pub func main = (Init init) {
+	const n = parse_int(init.args.at(1))
+	const batches = parse_int(init.args.at(2))
+	const c = multiplier(n)
+	const gates = by_level(c)
+	var wires = Array<int>.with(0, max_wires)
+	var seed = 42
+	var checksum = 0
+	var wrong = 0
+	for batch of 0..batches {
+		for i of 0..2 * n {
+			seed = seed * 6364136223846793005 + 1442695040888963407
+			if i < wires.length {
+				wires.set(i, seed ^ (seed >> 32))
+			}
+		}
+		run(gates, ref wires)
+		for w of c.outputs {
+			checksum = checksum * 31 + wires.at(w)
+		}
+	}
+	// Check the last batch against ordinary multiplication.
+	for test of 0..64 {
+		var a = 0
+		var b = 0
+		var product = 0
+		for i of 0..n {
+			a += ((wires.at_or_panic(i) >> test) & 1) << i
+			b += ((wires.at_or_panic(i + n) >> test) & 1) << i
+		}
+		for i of 0..2 * n {
+			product += ((wires.at(c.outputs.at_or_panic(i)) >> test) & 1) << i
+		}
+		if a * b != product {
+			wrong += 1
+		}
+	}
+	Console.write_line("\{gates.length} gates, \{wrong} wrong, checksum \{checksum}")
+}

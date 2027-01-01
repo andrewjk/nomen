@@ -118,3 +118,7 @@ path = "carts1.rs"
 [[bin]]
 name = "orders"
 path = "orders1.rs"
+
+[[bin]]
+name = "circuit-checked"
+path = "circuit-checked1.rs"

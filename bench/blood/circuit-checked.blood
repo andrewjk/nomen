@@ -1,0 +1,138 @@
+/// Simulates a logic circuit, 64 test cases at a time: an n-bit multiplier made
+/// of NAND gates. The same circuit as the Go, Rust, Zig and Nomen versions.
+namespace circuit_checked
+
+const MAX_WIRES: u64 = 10000
+
+@derive(Copy)
+pub struct Gate {
+    a: u32,
+    b: u32,
+    result: u32,
+}
+
+pub struct Circuit {
+    gates: Vec<Gate> = [],
+    levels: Vec<u64> = [],
+    outputs: Vec<u32> = [],
+}
+
+fn arg(i: u64) -> u64 needs { std.sys.Env } {
+    let text = std.sys.Env.arg(i) ?? ""
+    std.num.parse_u64(text) ?? 0
+}
+
+fn wire(mut c: Circuit, level: u64) -> u32 {
+    assert(c.levels.len() < MAX_WIRES)
+    c.levels.push(level)
+    c.levels.len().to_u32() - 1
+}
+
+fn nand(mut c: Circuit, a: u32, b: u32) -> u32 {
+    let level = std.num.max(c.levels[a.to_u64()], c.levels[b.to_u64()]) + 1
+    let result = wire(mut c, level)
+    c.gates.push(Gate { a, b, result })
+    result
+}
+
+fn both(mut c: Circuit, a: u32, b: u32) -> u32 {
+    let n = nand(mut c, a, b)
+    nand(mut c, n, n)
+}
+
+/// A full adder: nine gates giving the sum and the carry.
+fn add(mut c: Circuit, a: u32, b: u32, carry: u32) -> (u32, u32) {
+    let ab = nand(mut c, a, b)
+    let left = nand(mut c, a, ab)
+    let right = nand(mut c, b, ab)
+    let half = nand(mut c, left, right)
+    let hc = nand(mut c, half, carry)
+    let low = nand(mut c, half, hc)
+    let high = nand(mut c, carry, hc)
+    let sum = nand(mut c, low, high)
+    (sum, nand(mut c, ab, hc))
+}
+
+/// Wires 0..n and n..2n are the inputs, and wire 2n is always 0.
+fn multiplier(n: u64) -> Circuit {
+    let c = Circuit {}
+    let a = [wire(mut c, 0) for _i in 0..n]
+    let b = [wire(mut c, 0) for _i in 0..n]
+    let zero = wire(mut c, 0)
+    // Add up the rows of a long multiplication, one bit of b at a time.
+    c.outputs = Vec.filled(2 * n, zero)
+    for i in 0..n {
+        let carry = zero
+        for j in 0..n {
+            let product = both(mut c, a[j], b[i])
+            let so_far = c.outputs[i + j]
+            let (sum, next) = add(mut c, so_far, product, carry)
+            c.outputs[i + j] = sum
+            carry = next
+        }
+        c.outputs[i + n] = carry
+    }
+    c
+}
+
+/// The gates in order of level, so that each depends only on earlier levels.
+fn by_level(c: Circuit) -> Vec<Gate> {
+    let sorted: Vec<Gate> = []
+    let level: u64 = 1
+    while sorted.len() < c.gates.len() {
+        for g in c.gates {
+            if c.levels[g.result.to_u64()] == level { sorted.push(g) }
+        }
+        level += 1
+    }
+    sorted
+}
+
+fn run(gates: [Gate], mut wires: [i64]) {
+    for g in gates {
+        wires[g.result.to_u64()] = ~(wires[g.a.to_u64()] & wires[g.b.to_u64()])
+    }
+}
+
+@overflow(wrap)
+fn step(seed: i64) -> i64 { seed * 6364136223846793005 + 1442695040888963407 }
+
+@overflow(wrap)
+fn mix(checksum: i64, word: i64) -> i64 { checksum * 31 + word }
+
+pub fn main() fails { std.sys.IoError } {
+    provide { std.sys.Host } {
+        let n = arg(0)
+        let c = multiplier(n)
+        let gates = by_level(c)
+        let wires = Vec.filled(MAX_WIRES, 0i64)
+        let seed: i64 = 42
+        let checksum: i64 = 0
+        for _batch in 0..arg(1) {
+            for i in 0..2 * n {
+                seed = step(seed)
+                wires[i] = seed ^ (seed >> 32)
+            }
+            run(gates, mut wires)
+            for w in c.outputs {
+                checksum = mix(checksum, wires[w.to_u64()])
+            }
+        }
+        // Check the last batch against ordinary multiplication.
+        let wrong: u64 = 0
+        for lane in 0..64i64 {
+            let a: i64 = 0
+            let b: i64 = 0
+            let product: i64 = 0
+            for i in 0..n {
+                a += (wires[i] >> lane & 1) << i.to_i64()
+                b += (wires[i + n] >> lane & 1) << i.to_i64()
+            }
+            for i in 0..2 * n {
+                product += (wires[c.outputs[i].to_u64()] >> lane & 1) << i.to_i64()
+            }
+            if a * b != product { wrong += 1 }
+        }
+        std.sys.Stdio.write_out("${gates.len()} gates, $wrong wrong, checksum $checksum\n")?
+    }
+}

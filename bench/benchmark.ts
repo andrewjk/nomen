@@ -67,6 +67,8 @@ interface Bench {
 	args: string[];
 	/** File under zig/src. */
 	zig: string;
+	/** Build Zig as ReleaseSafe, which checks array bounds (and overflow). */
+	zig_safe?: boolean;
 	/** File under rust/; absent for an upstream benchmark. */
 	rust?: string;
 	/**
@@ -161,6 +163,13 @@ const BENCHES: Bench[] = [
 		tidy: (s) => s.replace("2.7", "27"),
 	},
 	{ name: "components", args: ["200000", "20"], zig: "components1.zig", rust: "components1.rs" },
+	{
+		name: "circuit-checked",
+		args: ["16", "100000"],
+		zig: "circuit-checked1.zig",
+		zig_safe: true,
+		rust: "circuit-checked1.rs",
+	},
 	{ name: "particles", args: ["100000", "1000"], zig: "particles1.zig", rust: "particles1.rs" },
 	{ name: "wordcount", args: ["200000", "20"], zig: "wordcount1.zig", rust: "wordcount1.rs" },
 	{ name: "carts", args: ["1000000"], zig: "carts1.zig", rust: "carts1.rs" },
@@ -495,7 +504,8 @@ function build_zig(b: Bench): string | null {
 	// A cache private to this run, so Zig doesn't reuse an earlier build.
 	const cache = ["--cache-dir", path.join(WORK, "zig-cache")];
 	const out = `-femit-bin=${bin(b, "zig")}`;
-	return run("zig", ["build-exe", "-O", "ReleaseFast", "-lc", ...cache, out, source]).error;
+	const mode = b.zig_safe ? "ReleaseSafe" : "ReleaseFast";
+	return run("zig", ["build-exe", "-O", mode, "-lc", ...cache, out, source]).error;
 }
 
 function build_rust(b: Bench): string | null {

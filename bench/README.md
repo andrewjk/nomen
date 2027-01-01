@@ -60,6 +60,7 @@ Each has a version in `nomen/`, `blood/`, `go/`, `zig/src/` and `rust/`; the siz
 | mandelbrot       | Escape-time image, eight pixels at a time                                |
 | edigits          | BigInt digits of e by binary splitting                                   |
 | components       | Connected components of a sparse graph: indirect int loads and stores    |
+| circuit-checked  | Simulates a 16-bit multiplier made of NAND gates, 64 cases at a time     |
 | particles        | Particle step over four parallel float lists (a struct of arrays)        |
 | wordcount        | Splits a text into words, lower-cases and counts them in a hash map      |
 | carts            | A small map and set per shopping cart: add, remove, look up and total    |
@@ -135,6 +136,10 @@ spawns threads, Go runs under `GOMAXPROCS=1`, Rust under
 - **spectral-norm**: one running total per row, `u[j]` divided by the matrix
   term, which is worked out in full for every element.
 - **nbody**: `mass * mag` once per body in a pair, bodies stored inline.
+- **circuit-checked**: 2,816 gates, each naming its three wires by number, sorted by
+  level and run 100,000 times. The last 64 products are checked against ordinary
+  multiplication. Every language keeps its bounds checks here, so this is the one
+  row that builds Zig with `ReleaseSafe`. See [How it measures](#how-it-measures).
 - **mandelbrot**: eight pixels at a time in plain arrays, ten blocks of five
   iterations, with an escape check between blocks.
 
@@ -263,6 +268,31 @@ special destructor. With one integer added to each node, at depth 16, Blood's CP
 time goes from 0.25 s to 0.70 s, and Rust's from 0.64 s to 0.66 s. Read that row
 as a result for bare two-pointer nodes, not for trees that hold data.
 
+**circuit-checked shows what bounds checks cost.** It was chosen for that: the wire
+numbers are data, so no optimizer can tell that they are in range. In Nomen they
+have a type that says so (`type Wire = int32: self >= 0 && self < max_wires`). Each is
+checked once, when the circuit is built, and with a plain `int32` the program doesn't
+compile. The others check every access, or trust it. The results below have them all
+checking, which for Zig means `ReleaseSafe`; every other row uses `ReleaseFast`.
+Rust, Zig and Go can match Nomen/C by giving the checks up. Median ms of 10
+interleaved runs:
+
+|                                     | Checked | Unchecked |
+| ----------------------------------- | ------: | --------: |
+| Rust (`get_unchecked`)              |     214 |       131 |
+| Zig (`ReleaseSafe` / `ReleaseFast`) |     214 |       130 |
+| Go (`-gcflags=-B`)                  |     196 |       137 |
+| Blood                               |     214 |         - |
+| Nomen/C, proved                     |       - |       135 |
+| Nomen/A, proved                     |       - |       186 |
+
+`ReleaseSafe` also checks for overflow, as Blood does, but the inner loop has no
+arithmetic that can overflow. Nomen/A has no checks either; the rest of its loop is
+longer than it needs to be. The gap is unusually large because a gate does little
+else: in Rust, checks cost under about 10% in trial versions of a mesh, a bytecode
+interpreter and pair forces. A Nomen gate takes 24 bytes against 12, so a circuit
+too big for the L1 cache (24 bits) loses part of the lead.
+
 **Rust's pidigits row measures a slow `num-bigint` release.** With 0.4.6 the same
 program takes about 316 ms; with 0.4.8 or 0.5.1, which divide differently, it
 takes about 1100 ms. The table uses the latest, 0.5.1.
@@ -272,6 +302,7 @@ takes about 1100 ms. The table uses the latest, 0.5.1.
 Apple M2 (16 GB), macOS 27.2, 2026-12-31, 5 runs after 2 warmups. Toolchains:
 Blood 0.0.27, go 1.27.5, rustc 1.101.0, zig 0.17.1, Apple clang 21.0.0,
 hyperfine 2.0.0. Each row was timed on its own, with the machine otherwise quiet.
+The circuit-checked row was added on 2027-01-01, with a newer Nomen.
 
 ### Compile times (ms)
 
@@ -293,6 +324,7 @@ hyperfine 2.0.0. Each row was timed on its own, with the machine otherwise quiet
 | mandelbrot        |    1776 |     961 |   435 | 139 | 5292 | 1984 | 0.3 0.9 4.1 12.8 |
 | edigits           |    3582 |    1523 |   589 | 135 | 5698 | 2339 | 0.6 1.5 6.1 26.6 |
 | components        |    1127 |     691 |   410 | 123 | 5298 | 1879 |  0.2 0.6 2.8 9.2 |
+| circuit-checked   |    1677 |     955 |   678 | 123 | 6500 | 2519 | 0.3 0.7 2.5 13.7 |
 | particles         |    1351 |     804 |   406 | 125 | 5308 | 1882 | 0.3 0.7 3.3 10.8 |
 | wordcount         |    2285 |    1205 |   529 | 140 | 5959 | 2158 | 0.4 1.1 4.3 16.3 |
 | carts             |    2179 |    1174 |   435 | 126 | 5395 | 2033 | 0.4 1.1 5.0 17.3 |
@@ -325,6 +357,7 @@ hyperfine 2.0.0. Each row was timed on its own, with the machine otherwise quiet
 | mandelbrot        |    51.6 ± 0.2 |   47.4 ± 0.2 |   48.2 ± 0.8 |   117.1 ± 2.0 |    57.0 ± 0.6 |    50.8 ± 0.1 | 0.4 0.9 1.0 1.1 |
 | edigits           |    11.1 ± 0.2 |   10.7 ± 0.1 |   32.7 ± 0.5 |     9.6 ± 0.1 |    82.6 ± 0.7 |    11.4 ± 0.2 | 0.1 0.3 1.0 1.2 |
 | components        |   163.3 ± 1.1 |  158.3 ± 0.7 |  166.5 ± 3.1 |   224.5 ± 6.1 |   140.0 ± 1.2 |   166.6 ± 1.7 | 0.7 1.0 1.0 1.2 |
+| circuit-checked   |   184.5 ± 0.4 |  136.1 ± 3.1 |  213.0 ± 0.2 |   194.6 ± 0.3 |   213.2 ± 0.8 |   212.6 ± 0.1 | 0.9 0.9 0.9 0.9 |
 | particles         |    78.6 ± 1.1 |  168.7 ± 1.7 |  158.6 ± 1.4 |   388.0 ± 3.6 |   633.1 ± 5.4 |   201.7 ± 1.0 | 0.3 0.4 0.8 1.1 |
 | wordcount         |    66.3 ± 0.4 |   60.0 ± 0.4 |   52.0 ± 0.3 |   147.2 ± 2.1 |    78.8 ± 1.1 |    65.1 ± 0.1 | 0.5 0.8 1.0 1.3 |
 | carts             |   300.9 ± 2.0 |  215.4 ± 1.6 |  439.0 ± 2.2 |   307.3 ± 1.1 |   277.4 ± 1.5 |   273.9 ± 3.2 | 0.7 1.0 1.1 1.1 |
@@ -357,6 +390,7 @@ hyperfine 2.0.0. Each row was timed on its own, with the machine otherwise quiet
 | mandelbrot        |     2.2 |     2.2 |   2.2 |  4.4 |  2.2 |  2.2 | 0.5 1.0 1.0 1.0 |
 | edigits           |     3.5 |     3.3 |   2.5 |  8.3 |  2.8 |  3.0 | 0.4 1.2 1.3 1.4 |
 | components        |    37.9 |    37.9 |  57.8 | 68.6 | 31.3 | 29.8 | 0.6 0.7 1.2 1.3 |
+| circuit-checked   |     2.1 |     2.1 |   2.1 |  4.2 |  2.2 |  2.0 | 0.5 1.0 1.0 1.1 |
 | particles         |     7.3 |     7.3 |   6.5 | 11.7 |  6.6 |  6.7 | 0.6 1.1 1.1 1.1 |
 | wordcount         |     5.7 |     5.7 |   5.4 | 12.4 |  5.5 |  5.4 | 0.5 1.1 1.1 1.1 |
 | carts             |     1.7 |     1.7 |   1.8 |  8.8 |  1.8 |  1.8 | 0.2 1.0 1.0 1.0 |
