@@ -1187,6 +1187,24 @@ pub func test_a_proven_number_can_be_passed_to_a_constrained_ref_parameter_2 = (
 
 // a proven number can be passed to a constrained ref parameter
 pub func test_a_proven_number_can_be_passed_to_a_constrained_ref_parameter_3 = (ref Tester t) {
+	t.expect_compiles(
+		"func bump = (ref int y, out int) {
+		"	y = 0
+		"	return 1
+		"}
+		"func w = (ref int y: y > 5, int k) {
+		"}
+		"func f = (int n) {
+		"	var x = n
+		"	x = 6
+		"	w(ref x, 1)
+		"	w(ref x, 1)
+		"}",
+	)
+}
+
+// a proven number can be passed to a constrained ref parameter
+pub func test_a_proven_number_can_be_passed_to_a_constrained_ref_parameter_4 = (ref Tester t) {
 	t.expect_error(
 		"func bump = (ref int y, out int) {
 		"	y = 0
@@ -1205,6 +1223,38 @@ pub func test_a_proven_number_can_be_passed_to_a_constrained_ref_parameter_3 = (
 }
 
 pub func test_is_an_error_where_it_is_declared = (ref Tester t) {
+	t.expect_compiles(
+		"func w = (int x: x % 2 == 0) {
+		"}",
+	)
+}
+
+// is an error where it is declared
+pub func test_is_an_error_where_it_is_declared_2 = (ref Tester t) {
+	t.expect_compiles(
+		"func w = (int x: x > 0 && (x & 3) == 0) {
+		"}",
+	)
+}
+
+// is an error where it is declared
+pub func test_is_an_error_where_it_is_declared_3 = (ref Tester t) {
+	t.expect_compiles(
+		"func w = (int x: -x < 5) {
+		"}",
+	)
+}
+
+// is an error where it is declared
+pub func test_is_an_error_where_it_is_declared_4 = (ref Tester t) {
+	t.expect_compiles(
+		"func w = (int x: (x > 5) == true) {
+		"}",
+	)
+}
+
+// is an error where it is declared
+pub func test_is_an_error_where_it_is_declared_5 = (ref Tester t) {
 	t.expect_error(
 		"func w = (int? x: x != null) {
 		"}",
@@ -1214,12 +1264,39 @@ pub func test_is_an_error_where_it_is_declared = (ref Tester t) {
 }
 
 // is an error where it is declared
-pub func test_is_an_error_where_it_is_declared_2 = (ref Tester t) {
+pub func test_is_an_error_where_it_is_declared_6 = (ref Tester t) {
 	t.expect_error(
 		"func w = (string x: x.starts_with(\"a\")) {
 		"}",
 		"constraint_not_supported",
 		1,
+	)
+}
+
+// is an error where it is declared
+pub func test_is_an_error_where_it_is_declared_7 = (ref Tester t) {
+	t.expect_compiles(
+		"func f = (int n) {
+		"var int x: x % 2 == 0 = 4
+		"}",
+	)
+}
+
+// is an error where it is declared
+pub func test_is_an_error_where_it_is_declared_8 = (ref Tester t) {
+	t.expect_compiles(
+		"struct S {
+		"	var int x: x % 2 == 0
+		"}",
+	)
+}
+
+// is an error where it is declared
+pub func test_is_an_error_where_it_is_declared_9 = (ref Tester t) {
+	t.expect_compiles(
+		"func f = (out int: out % 2 == 0) {
+		"	return 4
+		"}",
 	)
 }
 
@@ -3441,6 +3518,25 @@ pub func test_as_a_new_value_for_a_field_4 = (ref Tester t) {
 }
 
 pub func test_not_where_it_runs_code_or_a_written_init = (ref Tester t) {
+	t.expect_compiles(
+		"struct Point {
+		"	var int x
+		"	var int y
+		"}
+		"struct Pin { var Point at: at.x >= 0 }
+		"func bump = (ref int n, out int) {
+		"	n = 0 - n
+		"	return n
+		"}
+		"func f = (ref Pin p, int n) {
+		"var m = 3
+		"const a = Pin(Point(m, bump(ref m)))
+		"}",
+	)
+}
+
+// not where it runs code, or a written #init
+pub func test_not_where_it_runs_code_or_a_written_init_2 = (ref Tester t) {
 	t.expect_error(
 		"struct Point {
 		"	var int x

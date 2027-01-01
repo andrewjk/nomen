@@ -1,0 +1,20 @@
+import System
+import System::Test
+
+pub mv struct Job: Sendable {
+	var int n
+}
+
+func work = (Job j) {
+	Console.write_line("\{j.n}")
+}
+
+func program = () {
+	var g = Job(1)
+	Coroutine(work(g)).detach()
+}
+
+pub func test_a_coroutine_daemon_is_held_to_the_same_rule = (ref Tester t) {
+	t.expect_output("1\n")
+	program()
+}

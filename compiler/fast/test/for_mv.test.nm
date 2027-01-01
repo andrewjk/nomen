@@ -544,6 +544,40 @@ pub func test_a_closure = (ref Tester t) {
 	)
 }
 
+pub func test_an_array = (ref Tester tester) {
+	mv struct Tx {
+		mv string name
+		final func commit = (self) {
+			Console.write("c\{self.name} ")
+		}
+		final func rollback = (self) {
+			Console.write("r\{self.name} ")
+		}
+	}
+	func begin = (int n, out Tx) {
+		return Tx("t\{n}")
+	}
+	func open_all = (int count, out List<Tx>) {
+		var open = List<Tx>()
+		for i of 0..count {
+			open.push(begin(i))
+		}
+		return open
+	}
+
+	func main = () {
+		var open = open_all(2)
+		const xs = [1, 2]
+		for mv x of xs {
+		}
+		for mv t of open {
+			t.commit()
+		}
+	}
+	main()
+	tester.expect_output("ct0 ct1 ")
+}
+
 pub func test_a_pattern = (ref Tester t) {
 	t.expect_error(
 		"import System

@@ -605,6 +605,23 @@ pub func test_a_runtime_value_is_not_a_type_argument = (ref Tester t) {
 	)
 }
 
+pub func test_an_enum_is_rejected_as_a_type_argument = (ref Tester t) {
+	t.expect_compiles(
+		"import System
+		"
+		"		enum Color {
+		"			case red
+		"			case green
+		"		}
+		"		func f = (type T, out int) {
+		"			return 0
+		"		}
+		"		pub func main = () {
+		"			f(Color)
+		"		}",
+	)
+}
+
 pub func test_a_generic_spelling_is_rejected_pass_a_concrete_instantiation = (ref Tester t) {
 	t.expect_error(
 		"import System
@@ -685,6 +702,18 @@ pub func test_a_default_value_on_a_type_parameter_is_an_error = (ref Tester t) {
 		"			return 0
 		"		}",
 		"type_parameter_takes_no_default",
+		3,
+	)
+}
+
+pub func test_types_with_takes_an_attribute_name_string = (ref Tester t) {
+	t.expect_error(
+		"import System
+		"
+		"		#for t of META.types_with(42) {
+		"			pub func f_#{t.name} = (out int) { return 0 }
+		"		}",
+		"comptime_resolve_failed",
 		3,
 	)
 }

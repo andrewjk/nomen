@@ -16,6 +16,15 @@ pub func test_array_length_access = (ref Tester t) {
 	)
 }
 
+pub func test_binding_an_array_is_spelled = (ref Tester t) {
+	t.expect_compiles(
+		"var Array<int> q = [1, 2]
+		"const w = q
+		"var c = q.copy()
+		"const m = mv q",
+	)
+}
+
 pub func test_a_plain_struct_cannot_hold_an_array_t_field = (ref Tester t) {
 	t.expect_error(
 		"import System
@@ -79,6 +88,38 @@ pub func test_an_operator_other_than_and_needs_a_value = (ref Tester t) {
 		"const g = find(2) == 10",
 		"variable_may_be_null",
 		8,
+	)
+}
+
+pub func test_chains_group_to_the_right_and_end_in_a_non_null_fallback = (ref Tester t) {
+	t.expect_compiles(
+		"func find = (int id, out int?) {
+		"    if id == 1 {
+		"        return 10
+		"    }
+		"    return null
+		"}
+		"
+		"const e = find(2) ?? find(1) ?? 0
+		"const f = find(2) ?? find(1)",
+	)
+}
+
+pub func test_a_mv_struct_on_the_left_of_needs_mv = (ref Tester t) {
+	t.expect_compiles(
+		"mv struct Name {
+		"    mv string text
+		"}
+		"func name_of = (int id, out Name?) {
+		"    if id == 1 {
+		"        return Name(\"Ann\")
+		"    }
+		"    return null
+		"}
+		"const a = name_of(1)
+		"const b = mv a ?? Name(\"nobody\")
+		"const c = name_of(2)
+		"const d = c ?? Name(\"nobody\")",
 	)
 }
 
@@ -442,6 +483,29 @@ pub func test_method_call_hops_and_call_bases_evaluate_once = (ref Tester t) {
 		"	var p = find(1)
 		"	var d = p?.double()
 		"	var v = find(1)?.score
+		"}",
+	)
+}
+
+pub func test_a_nullable_chain_cannot_be_a_fallback = (ref Tester t) {
+	t.expect_compiles(
+		"import System
+		"
+		"struct Profile {
+		"	var int score
+		"}
+		"
+		"func find = (int id, out Profile?) {
+		"	if id == 1 {
+		"		return Profile(7)
+		"	}
+		"	return null
+		"}
+		"
+		"pub func main = () {
+		"	var p = find(1)
+		"	var int? x = null
+		"	var y = x ?? p?.score
 		"}",
 	)
 }
@@ -1367,6 +1431,18 @@ pub func test_the_hashable_default_skips_hash_ignore_fields = (ref Tester t) {
 		"}
 		"const p = Point(1, 2)
 		"const uint h = p.hash()",
+	)
+}
+
+pub func test_a_non_derivable_field_is_a_per_field_error = (ref Tester t) {
+	t.expect_compiles(
+		"pub struct Weak: Hashable {
+		"    pub var float ratio
+		"}
+		"pub func main = () {
+		"    var w = Weak(1.0)
+		"    var uint h = w.hash()
+		"}",
 	)
 }
 

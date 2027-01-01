@@ -1214,6 +1214,31 @@ pub func test_stored_in_a_field = (ref Tester t) {
 	)
 }
 
+pub func test_captured_by_a_closure = (ref Tester t) {
+	t.expect_compiles(
+		"import System
+		"
+		"mv struct N {
+		"	mv tag = \"x\"
+		"	mv string? info = null
+		"	mv xs = List<string>()
+		"}
+		"
+		"mv struct O {
+		"	mv n = N()
+		"}
+		"
+		"func g = (func (out int) h) { Console.write_line(\"\\{h()}\") }
+		"func f = (N n) {
+		"	view t = n.tag
+		"	g(() => t.length)
+		"}
+		"
+		"pub func main = () {
+		"}",
+	)
+}
+
 pub func test_set_again = (ref Tester t) {
 	t.expect_error(
 		"import System
@@ -1289,6 +1314,31 @@ pub func test_of_a_literal = (ref Tester t) {
 		"}",
 		"view_binding_requires",
 		14,
+	)
+}
+
+pub func test_of_a_new_struct_s_field = (ref Tester t) {
+	t.expect_compiles(
+		"import System
+		"
+		"mv struct N {
+		"	mv tag = \"x\"
+		"	mv string? info = null
+		"	mv xs = List<string>()
+		"}
+		"
+		"mv struct O {
+		"	mv n = N()
+		"}
+		"
+		"func make = (out N) => N()
+		"func f = () {
+		"	view t = make().tag
+		"	Console.write_line(t)
+		"}
+		"
+		"pub func main = () {
+		"}",
 	)
 }
 

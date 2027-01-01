@@ -145,6 +145,32 @@ pub func test_a_ref_binding_is_destroyed_exactly_once_with_its_owner = (ref Test
 	t.expect_output("x\nD")
 }
 
+// a user type's at is not a slot borrow, whatever its methods are named
+pub func test_a_user_type_s_at_is_not_a_slot_borrow_whatever_its_methods_are = (ref Tester t) {
+	struct Cell {
+		var v = 7
+	}
+	struct Shelf {
+		var base = 0
+		func at = (self, int i, out Cell) {
+			var c = Cell()
+			c.v = self.base + i + 7
+			return c
+		}
+		func slot_ptr = (self, int i, out int) {
+			return 42
+		}
+	}
+
+	func main = () {
+		const s = Shelf()
+		ref c = s.at(0)
+		Console.write_line("\{c.v}")
+	}
+	main()
+	t.expect_output("7\n")
+}
+
 pub func test_a_user_type_s_at_reads_its_own_result_as_a_receiver = (ref Tester t) {
 	struct Cell {
 		var v = 7
@@ -167,6 +193,15 @@ pub func test_a_user_type_s_at_reads_its_own_result_as_a_receiver = (ref Tester 
 	}
 	main()
 	t.expect_output("8\n")
+}
+
+pub func test_an_unspelled_class_alias_is_an_error = (ref Tester t) {
+	t.expect_compiles(
+		"import System
+		"mv struct Cell { var int v }
+		"var Box<Cell> p = Box<Cell>(Cell(1))
+		"var Box<Cell> q = p",
+	)
 }
 
 pub func test_mutation_through_a_ref_requires_a_var_source_a3_1 = (ref Tester t) {
@@ -741,6 +776,40 @@ pub func test_a_field_store_takes_a_copy = (ref Tester t) {
 	}
 	main()
 	t.expect_output("fallback 16\n")
+}
+
+// a borrowing variable re-pointed at a temporary from an inner block is an error
+pub func test_a_borrowing_variable_re_pointed_at_a_temporary_from_an_inner = (ref Tester t) {
+	var xs = List<string>()
+	xs.push("x0".copy())
+	var s = xs.at_or(0, "none")
+	const a = "fall".copy()
+	if xs.length == 1 {
+		s = xs.at_or(5, a + "back")
+	}
+	Console.write_line(s)
+	t.expect_output("fallback\n")
+}
+
+// a borrowing variable re-pointed at a temporary receiver's element is an error
+pub func test_a_borrowing_variable_re_pointed_at_a_temporary_receiver_s = (ref Tester t) {
+	func make_list = (mv out List<string>) {
+		var l = List<string>()
+		l.push("m0".copy())
+		return mv l
+	}
+
+	func main = () {
+		var xs = List<string>()
+		xs.push("x0".copy())
+		var s = xs.at_or(0, "none")
+		for i of 0..2 {
+			s = make_list().at_or(i, "none")
+		}
+		Console.write_line(s)
+	}
+	main()
+	t.expect_output("none\n")
 }
 
 // an element of a temporary receiver bound in its own scope runs cleanly

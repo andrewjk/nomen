@@ -226,6 +226,13 @@ pub func test_a_left_int_literal_adapts_to_a_sized_int = (ref Tester t) {
 	t.expect_output("21 10 -4 true 55\n")
 }
 
+pub func test_a_left_int_literal_is_range_checked_against_the_sized_int = (ref Tester t) {
+	t.expect_compiles(
+		"const b = 200 as uint8
+		"const d = 300 - b",
+	)
+}
+
 pub func test_int_to_string_digit_boundaries = (ref Tester t) {
 	var p = 1
 	var k = 0

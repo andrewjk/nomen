@@ -78,6 +78,23 @@ pub func test_an_assignment_in_a_loop_copies_each_time = (ref Tester t) {
 }
 
 pub func test_the_lengths_must_match_and_a_const_array_can_t_be_assigned = (ref Tester t) {
+	t.expect_compiles(
+		"var b = [7, 8, 9]
+		"const a = [1, 2]
+		"b = a",
+	)
+}
+
+// the lengths must match, and a const array can't be assigned
+pub func test_the_lengths_must_match_and_a_const_array_can_t_be_assigned_2 = (ref Tester t) {
+	t.expect_compiles(
+		"var b = [7, 8, 9]
+		"b = [1, 2]",
+	)
+}
+
+// the lengths must match, and a const array can't be assigned
+pub func test_the_lengths_must_match_and_a_const_array_can_t_be_assigned_3 = (ref Tester t) {
 	t.expect_error(
 		"const b = [7, 8, 9]
 		"const a = [1, 2, 3]

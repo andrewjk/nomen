@@ -418,6 +418,19 @@ pub func test_a_string_assigned_again_after_a_move = (ref Tester tester) {
 	tester.expect_output("a1 b1\nc1 d1\n")
 }
 
+pub func test_a_swap_of_a_ref_parameter_that_may_not_run = (ref Tester t) {
+	t.expect_compiles(
+		"import System
+		"
+		"func take = (mv string a, out bool) => a.length > 0
+		"func f = (ref string s, bool b) {
+		"	if b && take(mv s swap \"q\") {
+		"		s = \"x\"
+		"	}
+		"}",
+	)
+}
+
 pub func test_a_var_of_a_ref_string_is_a_copy = (ref Tester tester) {
 	func f = (ref string s) {
 		var t = s

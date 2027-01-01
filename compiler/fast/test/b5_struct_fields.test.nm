@@ -224,3 +224,42 @@ pub func test_a_method_taking_a_mv_struct_param_reclaims_it_runtime_both = (ref 
 	main()
 	t.expect_output("406")
 }
+
+// A trait field already IS the pointer-shaped owner, so `Box<Trait>`
+// (a box around that box) names the plain spelling instead.
+pub func test_box_trait_fields_name_the_trait_field_spelling = (ref Tester t) {
+	t.expect_compiles(
+		"import System
+		"
+		"trait Speaker {
+		"	func say = (self, out string)
+		"}
+		"struct Dog: Speaker {
+		"	var n = 1
+		"	func say = (self, out string) {
+		"		return \"woof\"
+		"	}
+		"}
+		"mv struct Holder {
+		"	mv Box<Speaker> t
+		"}",
+	)
+}
+
+pub func test_box_trait_construction_says_the_same = (ref Tester t) {
+	t.expect_compiles(
+		"import System
+		"
+		"trait Speaker {
+		"	func say = (self, out string)
+		"}
+		"mv struct Dog: Speaker {
+		"	mv name = \"\"
+		"	func say = (self, out string) {
+		"		return \"woof\"
+		"	}
+		"}
+		"var d = Dog()
+		"const b = Box<Speaker>(mv d)",
+	)
+}

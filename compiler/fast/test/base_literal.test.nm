@@ -115,6 +115,29 @@ pub func test_base_literal_error_cases_3 = (ref Tester t) {
 		"    var int index = 0
 		"}
 		"
+		"struct Req {
+		"    var int must
+		"    var int opt = 2
+		"}
+		"
+		"pub func main = () {
+		"    var Req r = [ .. Req(1), must = 5 ]
+		"}",
+		"field_no_default",
+		14,
+	)
+}
+
+// base literal error cases
+pub func test_base_literal_error_cases_4 = (ref Tester t) {
+	t.expect_error(
+		"import System
+		"
+		"mv struct Node {
+		"    mv string node_type = \"\"
+		"    var int index = 0
+		"}
+		"
 		"pub func main = () {
 		"    var Node o = [ .. Node() ]
 		"    var Node p = [ .. o ]

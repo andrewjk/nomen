@@ -175,6 +175,21 @@ pub func test_a_branch_arm_read_of_an_array_local_can_t_be_bound = (ref Tester t
 
 // `make(…)` returning `T[]` gives a heap array, like `Array<T>`.
 pub func test_a_returned_t_local_can_t_be_bound_bare = (ref Tester t) {
+	func make = (out int[]) {
+		return [1] + [2]
+	}
+	func use = () {
+		const q = make()
+		const w = q
+		Console.write("\{w.length} \{q.length}")
+	}
+	use()
+	t.expect_output("2 2")
+}
+
+// a returned T[] local can't be bound bare
+// `make(…)` returning `T[]` gives a heap array, like `Array<T>`.
+pub func test_a_returned_t_local_can_t_be_bound_bare_2 = (ref Tester t) {
 	t.expect_error(
 		"func make = (out int[]) {
 		"	return [1] + [2]

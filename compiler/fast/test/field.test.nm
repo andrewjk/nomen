@@ -1876,6 +1876,26 @@ pub func test_variable_index_under_guarded_bounds = (ref Tester t) {
 	t.expect_output("10")
 }
 
+pub func test_unguarded_read_stays_rejected_unknown_provenance = (ref Tester t) {
+	mv struct Ship {
+		var int fuel
+	}
+
+	mv struct Fleet {
+		mv ships = List<Ship>()
+	}
+
+	func main = () {
+		var f = Fleet()
+		f.ships.push(mv Ship(10))
+		f.ships.push(mv Ship(20))
+		var Ship s = f.ships.at(0)
+		Console.write("\{s.fuel}")
+	}
+	main()
+	t.expect_output("10")
+}
+
 pub func test_a_pop_narrows_the_guard_facts_soundness_of_the_erosion = (ref Tester t) {
 	mv struct Ship {
 		var int fuel

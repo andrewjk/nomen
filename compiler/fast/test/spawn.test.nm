@@ -797,6 +797,30 @@ pub func test_a_moved_argument_to_a_daemon_is_the_sanctioned_spelling = (ref Tes
 	)
 }
 
+pub func test_a_donor_declared_in_a_loop_body_inside_async_is_rejected = (ref Tester tester) {
+	pub mv struct Job: Sendable {
+		var int n
+	}
+
+	func work = (Job j) {
+		Console.write_line("\{j.n}")
+	}
+
+	func main = () {
+		async {
+			var i = 0
+			while i < 2 {
+				var inner = Job(i)
+				var t = Thread(work(inner)).start()
+				t.wait()
+				i = i + 1
+			}
+		}
+	}
+	main()
+	tester.expect_output("0\n1\n")
+}
+
 pub func test_a_donor_declared_in_the_async_block_s_own_scope_is_accepted = (ref Tester tester) {
 	pub mv struct Job: Sendable {
 		var int n
@@ -835,6 +859,30 @@ pub func test_a_donor_declared_outside_the_async_block_is_accepted = (ref Tester
 	}
 	main()
 	tester.expect_output("7\n")
+}
+
+// a fresh class temporary constructed inside a nested block is rejected
+pub func test_a_fresh_class_temporary_constructed_inside_a_nested_block_is = (ref Tester tester) {
+	pub mv struct Job: Sendable {
+		var int n
+	}
+
+	func work = (Job j) {
+		Console.write_line("\{j.n}")
+	}
+
+	func main = () {
+		async {
+			var i = 0
+			while i < 2 {
+				var t = Thread(work(Job(i))).start()
+				t.wait()
+				i = i + 1
+			}
+		}
+	}
+	main()
+	tester.expect_output("0\n1\n")
 }
 
 // a fresh class temporary constructed in the block's own scope is accepted
@@ -898,6 +946,29 @@ pub func test_a_scalar_argument_is_exempt = (ref Tester tester) {
 	tester.expect_output("0\n1\n")
 }
 
+// a loop-local root does not join-bound (R2 ✗); the outer root does (R2 ✓)
+pub func test_a_loop_local_root_does_not_join_bound_r2_the_outer_root_does_r2 = (ref Tester tester) {
+	pub mv struct Job {
+		var int n
+	}
+	func work = (Job j) {
+		Console.write_line("\{j.n}")
+	}
+	func main = () {
+		async {
+			var i = 0
+			while i < 2 {
+				var inner = Job(i)
+				var t = Thread(work(inner)).start()
+				t.wait()
+				i = i + 1
+			}
+		}
+	}
+	main()
+	tester.expect_output("0\n1\n")
+}
+
 pub func test_a_bare_mv_spawn_outside_any_async_block_is_rejected_r1 = (ref Tester t) {
 	t.expect_error(
 		"import System
@@ -921,6 +992,26 @@ pub func test_a_bare_mv_spawn_outside_any_async_block_is_rejected_r1 = (ref Test
 		"}",
 		"start_needs_async_block",
 		15,
+	)
+}
+
+// a bare mv argument to a daemon is rejected (R1 outside a nursery)
+pub func test_a_bare_mv_argument_to_a_daemon_is_rejected_r1_outside_a_nursery = (ref Tester t) {
+	t.expect_compiles(
+		"import System
+		"
+		"pub mv struct Job : Sendable {
+		"	var int n
+		"}
+		"
+		"func work = (Job j) {
+		"	Console.write_line(\"\\{j.n}\")
+		"}
+		"
+		"pub func main = (Init init) {
+		"	var Job g = Job(1)
+		"	Thread(work(g)).detach()
+		"}",
 	)
 }
 

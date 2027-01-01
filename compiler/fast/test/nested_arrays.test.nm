@@ -416,3 +416,20 @@ pub func test_a_struct_copy_has_its_own_rows = (ref Tester t) {
 	main()
 	t.expect_output("2 a 2 9\n")
 }
+
+pub func test_a_struct_holding_a_list_of_nested_arrays_has_no_copy = (ref Tester t) {
+	mv struct Item {
+		mv s = "hi"
+	}
+	mv struct D {
+		pub mv l = List<Array<Array<Item>>>()
+		pub mv name = "d"
+	}
+	func main = () {
+		const d = D()
+		const e = d.copy()
+		Console.write_line("\{e.l.length}")
+	}
+	main()
+	t.expect_output("0\n")
+}

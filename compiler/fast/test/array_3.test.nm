@@ -49,6 +49,13 @@ pub func test_inferred_owning_element_arrays_work_too = (ref Tester t) {
 	t.expect_output("a")
 }
 
+pub func test_destructuring_an_owning_element_out_of_the_array_is_rejected = (ref Tester t) {
+	t.expect_compiles(
+		"var [int, string][] pairs = [[1, \"a\"]]
+		"var [n, s] = pairs.at(0)",
+	)
+}
+
 pub func test_run_owning_element_construction_and_field_reads = (ref Tester t) {
 	var [int, string][] pairs = [[1, "a"], [2, "b"]]
 	Console.write("\{pairs.at(0)._0} \{pairs.at(1)._1}")
@@ -201,6 +208,23 @@ pub func test_varying_length_literals_across_call_sites_check_clean = (ref Teste
 	)
 }
 
+pub func test_raw_t_conflicting_lengths_are_still_rejected = (ref Tester t) {
+	t.expect_compiles(
+		"func sum_lengths = (string[] items, out int) {
+		"	var total = 0
+		"	var i = 0
+		"	while i < items.length; i += 1 {
+		"		total += items.at_or_panic(i).length
+		"	}
+		"	return total
+		"}
+		"pub func main = (Init init) {
+		"	Console.write(\"a=\\{sum_lengths([\"ab\", \"cd\"])}\\n\")
+		"	Console.write(\"b=\\{sum_lengths([\"ab\", \"cd\", \"ef\"])}\\n\")
+		"}",
+	)
+}
+
 pub func test_array_string_param_runs_with_varying_length_literals = (ref Tester t) {
 	func total_len = (Array<string> items, out int) {
 		var total = 0
@@ -237,6 +261,36 @@ pub func test_array_int_param_runs_with_varying_length_literals = (ref Tester t)
 	}
 	main()
 	t.expect_output("a=3\nb=10\n")
+}
+
+pub func test_raw_t_given_a_stamped_array_then_a_heap_array_is_rejected = (ref Tester t) {
+	t.expect_compiles(
+		"func count = (int[] xs, out int) => xs.length
+		"func grow = (int n, out int[]) {
+		"	return Array<int>.with(n, 4)
+		"}
+		"
+		"pub func main = () {
+		"	const xs = [7, 8]
+		"	const hs = grow(3)
+		"	Console.write(\"\\{count(xs)} \\{count(hs)}\\n\")
+		"}",
+	)
+}
+
+pub func test_raw_t_given_a_heap_array_then_a_stamped_array_is_rejected = (ref Tester t) {
+	t.expect_compiles(
+		"func count = (int[] xs, out int) => xs.length
+		"func grow = (int n, out int[]) {
+		"	return Array<int>.with(n, 4)
+		"}
+		"
+		"pub func main = () {
+		"	const hs = grow(3)
+		"	const xs = [7, 8]
+		"	Console.write(\"\\{count(hs)} \\{count(xs)}\\n\")
+		"}",
+	)
 }
 
 pub func test_xs_xs_xs_add_ys_and_forwarding = (ref Tester tester) {

@@ -51,3 +51,32 @@ pub func test_from_an_owned_parameter = (ref Tester t) {
 	test("own".to_string())
 	t.expect_output("own own ")
 }
+
+// an owning struct can't be moved through a lambda that may run again
+pub func test_an_owning_struct_can_t_be_moved_through_a_lambda_that_may_run = (ref Tester t) {
+	mv struct Bag {
+		mv xs = List<int>()
+	}
+	func call = (func() f) {
+		f()
+	}
+	func main = () {
+		const bag = Bag()
+		call(() => call(() => Console.write("\{bag.xs.length}")))
+	}
+	main()
+	t.expect_output("0")
+}
+
+pub func test_a_borrowed_string_parameter_is_called_a_borrowed_parameter = (ref Tester t) {
+	t.expect_compiles(
+		"import System
+		"
+		"func call = (func () f) {
+		"	f()
+		"}
+		"func show = (string name) {
+		"	call(() => Console.write(name))
+		"}",
+	)
+}

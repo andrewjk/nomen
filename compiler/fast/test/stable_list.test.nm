@@ -279,6 +279,22 @@ pub func test_a_borrow_cannot_escape_by_being_returned = (ref Tester t) {
 	)
 }
 
+// 'ref' over the copying at_or_panic read is a compile error naming .at(i)
+pub func test_ref_over_the_copying_at_or_panic_read_is_a_compile_error_naming = (ref Tester t) {
+	mv struct Res {
+		var uint64 handle
+	}
+
+	func main = () {
+		var items = StableList<Res>()
+		items.push(Res(7))
+		ref Res r = items.at_or_panic(0)
+		Console.write("\{r.handle}")
+	}
+	main()
+	t.expect_output("7")
+}
+
 pub func test_ref_iteration_over_a_stablelist_is_allowed = (ref Tester t) {
 	var xs = StableList<int>()
 	xs.push(1)

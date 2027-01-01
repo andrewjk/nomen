@@ -128,28 +128,13 @@ pub func test_ref_iteration_names_the_user_s_container = (ref Tester t) {
 		"	for ref x of t {
 		"	}
 		"}",
-		"for_not_iterable",
+		"ref_iteration_not_available",
 		36,
 	)
 }
 
-pub func test_a_conformer_must_bound_at_s_index_by_one_of_its_fields = (ref Tester t) {
+pub func test_a_struct_with_the_members_but_no_conformance_doesn_t_iterate = (ref Tester t) {
 	t.expect_error(
-		"struct Unbounded: Enumerable<int> {
-		"	var int[2] items = [1, 3]
-		"	func at = (self, int i, ref out int) {
-		"		return self.items[i]
-		"	}
-		"}",
-		"bracket_index_needs_at",
-		4,
-	)
-}
-
-pub func test_for_x_of_iterates_user_containers = (ref Tester t) {
-	t.expect_error(
-		"import System
-		"
 		"mv struct Tens: Enumerable<int> {
 		"	mv List<int> items = List<int>()
 		"	pub func add = (ref self, int x) {
@@ -184,29 +169,85 @@ pub func test_for_x_of_iterates_user_containers = (ref Tester t) {
 		"}
 		"
 		"pub func main = () {
-		"	for o of Odds() {
-		"		Console.write(\"\\{o} \")
-		"	}
-		"	var t = Tens()
-		"	t.add(1)
-		"	t.add(2)
-		"	for x of t {
-		"		Console.write(\"\\{x} \")
-		"	}
-		"	var names = List<string>()
-		"	names.push(\"x\")
-		"	names.push(\"y\")
-		"	const p = Pair<string>(mv names)
-		"	for s of p {
-		"		Console.write(\"\\{s} \")
-		"	}
-		"	var l = List<int>()
-		"	l.push(4)
-		"	for v of l {
-		"		Console.write(\"\\{v}\")
+		"	const p = Plain()
+		"	for x of p {
 		"	}
 		"}",
 		"for_not_iterable",
-		43,
+		36,
 	)
+}
+
+pub func test_a_conformer_must_bound_at_s_index_by_one_of_its_fields = (ref Tester t) {
+	t.expect_error(
+		"struct Unbounded: Enumerable<int> {
+		"	var int[2] items = [1, 3]
+		"	func at = (self, int i, ref out int) {
+		"		return self.items[i]
+		"	}
+		"}",
+		"enumerable_at_unbounded",
+		3,
+	)
+}
+
+pub func test_for_x_of_iterates_user_containers = (ref Tester tester) {
+	mv struct Tens: Enumerable<int> {
+		mv items = List<int>()
+		pub func add = (ref self, int x) {
+			self.items.push(x * 10)
+		}
+		func at = (self, int i: i >= 0 && i < self.items.length, ref out int) {
+			return self.items.at(i)
+		}
+	}
+
+	struct Odds: Enumerable<int> {
+		var int[2] items = [1, 3]
+		var count = 2
+		func at = (self, int i: i >= 0 && i < self.count, ref out int) {
+			return self.items.at_or_panic(i)
+		}
+	}
+
+	mv struct Pair<T>: Enumerable<T> {
+		mv List<T> items
+		func at = (self, int i: i >= 0 && i < self.items.length, ref out T) {
+			return self.items.at(i)
+		}
+	}
+
+	struct Plain {
+		var int[2] items = [1, 3]
+		var count = 2
+		func at = (self, int i: i >= 0 && i < self.count, ref out int) {
+			return self.items.at_or_panic(i)
+		}
+	}
+
+	func main = () {
+		for o of Odds() {
+			Console.write("\{o} ")
+		}
+		var t = Tens()
+		t.add(1)
+		t.add(2)
+		for x of t {
+			Console.write("\{x} ")
+		}
+		var names = List<string>()
+		names.push("x")
+		names.push("y")
+		const p = Pair<string>(mv names)
+		for s of p {
+			Console.write("\{s} ")
+		}
+		var l = List<int>()
+		l.push(4)
+		for v of l {
+			Console.write("\{v}")
+		}
+	}
+	main()
+	tester.expect_output("1 3 10 20 x y 4")
 }

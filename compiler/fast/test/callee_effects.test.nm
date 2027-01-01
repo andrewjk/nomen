@@ -185,6 +185,23 @@ pub func test_through_a_trait = (ref Tester t) {
 	)
 }
 
+pub func test_through_a_function_parameter = (ref Tester t) {
+	t.expect_compiles(
+		"import System
+		"
+		"var names = List<string>()
+		"func wipe = () {
+		"	names.clear()
+		"}
+		"func f = (func () g) {
+		"	if names.length > 0 {
+		"		g()
+		"		Console.write_line(names.at(0))
+		"	}
+		"}",
+	)
+}
+
 pub func test_through_a_destructor = (ref Tester t) {
 	t.expect_error(
 		"import System

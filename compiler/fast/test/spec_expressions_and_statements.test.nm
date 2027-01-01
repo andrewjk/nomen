@@ -295,6 +295,24 @@ pub func test_user_defined_viewable_container_delegates_slice_to_its_buffer = (r
 	)
 }
 
+pub func test_returning_a_view_is_an_error = (ref Tester t) {
+	func bad = (string s: s.length >= 3, out view string) {
+		return s.slice(0, 3)
+	}
+	func main = () { Console.write("x") }
+	main()
+	t.expect_output("x")
+}
+
+pub func test_returning_a_view_that_borrows_from_a_parameter_is_an_error = (ref Tester t) {
+	func bad = (int[] a: a.length >= 2, out view int) {
+		return a.slice(0, 2)
+	}
+	func main = () { Console.write("x") }
+	main()
+	t.expect_output("x")
+}
+
 pub func test_using_a_view_after_reassigning_its_source_is_an_error = (ref Tester t) {
 	t.expect_error(
 		"var string s = \"hello\"
@@ -323,6 +341,19 @@ pub func test_a_view_returned_by_a_call_borrows_from_its_arguments = (ref Tester
 		"borrow_invalidated_mutation",
 		9,
 	)
+}
+
+pub func test_a_method_can_t_keep_a_view_it_was_passed = (ref Tester t) {
+	struct Cursor {
+		var view string text
+
+		func reset = (ref self, view string text) {
+			self.text = text
+		}
+	}
+	func main = () { Console.write("x") }
+	main()
+	t.expect_output("x")
 }
 
 // returning a struct whose view field borrows from this scope is an error
@@ -497,6 +528,19 @@ pub func test_a_signed_value_does_not_convert_to_unsigned_in_a_declaration = (re
 		"const uint64 total = count",
 		"type_mismatch",
 		3,
+	)
+}
+
+pub func test_a_mixed_sign_comparison_of_two_calls_is_an_error = (ref Tester t) {
+	t.expect_compiles(
+		"import System
+		"
+		"func id = (int x, out int) => x
+		"func size = (out uint64) => 10
+		"
+		"func check = (out bool) {
+		"    return id(-1) < size()
+		"}",
 	)
 }
 

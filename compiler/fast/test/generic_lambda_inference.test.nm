@@ -93,6 +93,41 @@ pub func test_generic_methods = (ref Tester tester) {
 	tester.expect_output("4 s3")
 }
 
+pub func test_a_lambda_with_no_result_to_use_asks_for_the_type_arguments = (ref Tester t) {
+	t.expect_compiles(
+		"import System
+		"
+		"func apply<T, U> = (T x, func (T x, out U) f, out U) {
+		"	return f(x)
+		"}
+		"
+		"func half = (int x, out int?) {
+		"	return null
+		"}
+		"pub func main = () {
+		"	const r = apply(3, func (x) {
+		"		return x
+		"	})
+		"}",
+	)
+}
+
+// a lambda with no result to use asks for the type arguments
+pub func test_a_lambda_with_no_result_to_use_asks_for_the_type_arguments_2 = (ref Tester t) {
+	func apply<T, U> = (T x, func(T x, out U) f, out U) {
+		return f(x)
+	}
+
+	func half = (int x, out int?) {
+		return null
+	}
+	func main = () {
+		apply(3, (x) => Console.write_line("\{x}"))
+	}
+	main()
+	t.expect_output("3\n")
+}
+
 pub func test_an_error_in_the_lambda_s_body_is_reported_once = (ref Tester t) {
 	t.expect_error(
 		"import System

@@ -375,6 +375,23 @@ pub func test_a_chain_in_a_return_position_compiles_with_no_errors_was_a_v1 = (r
 	)
 }
 
+// a nullable chain cannot be a `??` fallback (the nullness has no carrier there)
+pub func test_a_nullable_chain_cannot_be_a_fallback_the_nullness_has_no = (ref Tester t) {
+	t.expect_compiles(
+		"import System
+		"
+		"struct Profile {
+		"	var int score
+		"}
+		"
+		"pub func main = () {
+		"	var Profile? p = null
+		"	var int? x = null
+		"	var y = x ?? p?.score
+		"}",
+	)
+}
+
 // `??` on a non-nullable left is an error (the fallback could never run)
 pub func test_on_a_non_nullable_left_is_an_error_the_fallback_could_never_run = (ref Tester t) {
 	t.expect_error(

@@ -110,3 +110,28 @@ pub func test_a_copied_tuple_can_be_destructured = (ref Tester tester) {
 	main()
 	tester.expect_output("<a>1 a1\n<b>2 b2\nq3 q truetu u\nin4 out in\n45\nm6\n")
 }
+
+pub func test_destructuring_an_element_in_place_is_rejected = (ref Tester t) {
+	var ps = List<[string, int]>()
+	ps.push(["a".copy(), 1])
+	var m = Map<int, [string, int]>()
+	m.set(1, ["b".copy(), 2])
+	if ps.length > 0 {
+		const [a, n] = ps.at(0)
+		Console.write_line("\{a}\{n} \{m.length}")
+	}
+	t.expect_output("a1 1\n")
+}
+
+// destructuring an element in place is rejected
+pub func test_destructuring_an_element_in_place_is_rejected_2 = (ref Tester t) {
+	var ps = List<[string, int]>()
+	ps.push(["a".copy(), 1])
+	var m = Map<int, [string, int]>()
+	m.set(1, ["b".copy(), 2])
+	if ps.length > 0 {
+		const [a, n] = m.get_or_panic(1)
+		Console.write_line("\{a}\{n} \{m.length}")
+	}
+	t.expect_output("b2 1\n")
+}

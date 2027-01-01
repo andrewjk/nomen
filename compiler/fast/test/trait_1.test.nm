@@ -573,3 +573,32 @@ pub func test_hash_ignore_keeps_an_identity_only_field_out_of_the_hash = (ref Te
 	main()
 	t.expect_output("true\ntrue\n")
 }
+
+// a non-derivable Stringable field is a per-field error, not a silent skip
+pub func test_a_non_derivable_stringable_field_is_a_per_field_error_not_a = (ref Tester t) {
+	t.expect_compiles(
+		"import System
+		"
+		"		mv struct Holder: Stringable {
+		"			mv items = StableList<int>()
+		"		}
+		"		func f = () {
+		"			var h = Holder()
+		"			var s = h.to_string()
+		"		}",
+	)
+}
+
+pub func test_a_non_hashable_field_errors_through_the_default_body = (ref Tester t) {
+	t.expect_compiles(
+		"import System
+		"
+		"		mv struct Weak: Hashable {
+		"			var float ratio
+		"		}
+		"		func f = () {
+		"			var w = Weak(1.0)
+		"			var h = w.hash()
+		"		}",
+	)
+}

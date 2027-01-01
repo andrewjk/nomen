@@ -1018,6 +1018,27 @@ pub func test_a_struct_set_one_field_at_a_time = (ref Tester t) {
 }
 
 pub func test_a_missing_key_gives_a_zeroed_struct = (ref Tester t) {
+	t.expect_error(
+		"import System
+		"
+		"type Month = uint8: self >= 1 && self <= 12
+		"struct P {
+		"	var int m: m >= 1
+		"	var int k: k >= 1
+		"}
+		"func f = (Map<string, P> ps) {
+		"	const p = ps.get(\"a\")
+		"}
+		"
+		"pub func main = () {
+		"}",
+		"named_type_not_allowed_here",
+		9,
+	)
+}
+
+// a missing key gives a zeroed struct
+pub func test_a_missing_key_gives_a_zeroed_struct_2 = (ref Tester t) {
 	t.expect_compiles(
 		"import System
 		"
@@ -1737,6 +1758,22 @@ pub func test_a_fixed_array_nobody_filled_has_to_be_proved = (ref Tester t) {
 		"pub func main = () {
 		"}",
 		"constraint_not_satisfied",
+		5,
+	)
+}
+
+pub func test_a_missing_key_s_has_to_be_proved = (ref Tester t) {
+	t.expect_error(
+		"import System
+		"
+		"type Month = uint8: self >= 1 && self <= 12
+		"func f = (Map<string, Month> ms) {
+		"	const m = ms.get(\"a\")
+		"}
+		"
+		"pub func main = () {
+		"}",
+		"named_type_not_allowed_here",
 		5,
 	)
 }

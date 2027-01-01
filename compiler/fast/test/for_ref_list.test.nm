@@ -103,7 +103,7 @@ pub func test_a_user_enumerable_rejects_for_ref = (ref Tester t) {
 		"		p.x = 1
 		"	}
 		"}",
-		"for_not_iterable",
+		"ref_iteration_not_available",
 		17,
 	)
 }

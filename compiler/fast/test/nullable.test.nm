@@ -1259,6 +1259,13 @@ pub func test_at_or_null_on_a_nested_array_returns_a_nullable_row = (ref Tester 
 	t.expect_output("1 none b 2 2 3 1\n")
 }
 
+pub func test_a_nullable_array_cannot_be_used_as_a_plain_one = (ref Tester t) {
+	t.expect_compiles(
+		"var Array<int>? a = [1]
+		"const Array<int> b = mv a",
+	)
+}
+
 pub func test_a_null_array_may_not_be_read = (ref Tester t) {
 	t.expect_error(
 		"var Array<int>? a = null
@@ -1648,6 +1655,14 @@ pub func test_a_literal_of_only_null_needs_a_declared_element_type = (ref Tester
 		"const a = [null, null]",
 		"null_needs_type",
 		1,
+	)
+}
+
+pub func test_ref_iteration_over_nullable_elements_is_rejected = (ref Tester t) {
+	t.expect_compiles(
+		"var int?[] c = [1, null]
+		"for ref v of c {
+		"}",
 	)
 }
 

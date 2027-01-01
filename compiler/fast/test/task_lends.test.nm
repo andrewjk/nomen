@@ -2249,6 +2249,45 @@ pub func test_without_an_async_block_nothing_keeps_it_alive = (ref Tester t) {
 	)
 }
 
+pub func test_a_ref_string_can_t_cross = (ref Tester t) {
+	func add = (ref List<int> xs, int n) { xs.push(n) }
+	func total = (List<int> xs, out int) { return xs.length }
+	func bump = (ref int c) { c = c + 1 }
+	func show = (int c) { Console.write_line("\{c}") }
+	func fill = (ref Array<int> xs) { if xs.length > 0 { xs.set(0, 9) } }
+	func sum = (Array<int> xs, out int) { return xs.length }
+	func peek = (view int xs, out int) { return xs.length }
+	func rename = (ref string s) { s = "b" }
+
+	mv struct Pair {
+		mv List<int> a
+		mv List<int> b
+	}
+	func fill_pair = (ref Pair p) { p.a.push(1) }
+
+	struct Stats { var Atomic<int> hits }
+	func hit = (ref Stats s) { s.hits.fetch_add(1) }
+	func count = (ref Atomic<int> c) { c.fetch_add(1) }
+	func hold = (ref Locked<int> c) { with(c) (ref n) { n += 1 } }
+	func feed = (ref Channel<int> c) { c.send(1) }
+
+	func main = () {
+		var names = List<int>()
+		var other = List<int>()
+		var pair = Pair(List<int>(), List<int>())
+		var n = 0
+		var yes = names.length == 0
+		var arr = Array<int>.with(3, 1)
+		var s = "a"
+		async { Thread(rename(ref s)).start() }
+		show(s.length)
+		show(names.length + other.length + pair.a.length + n + arr.length)
+		if yes { return }
+	}
+	main()
+	t.expect_output("1\n1\n")
+}
+
 pub func test_the_task_writes_the_caller_s_variable = (ref Tester t) {
 	enum Kind {
 		case a
@@ -2312,6 +2351,99 @@ pub func test_the_task_writes_the_caller_s_variable = (ref Tester t) {
 	}
 	main()
 	t.expect_output("3 1.5 3.0 7 true 1 3 true\n7 7 9 5\n")
+}
+
+pub func test_either_of_two_owners_is_frozen = (ref Tester t) {
+	mv struct Doc {
+		mv string body
+	}
+	func pick = (view string a, view string b, out view string) {
+		return a
+	}
+	func slow = (view string s) {
+		Console.write_line("\{s}")
+	}
+	func main = () {
+		var a = Doc("a")
+		var d = Doc("d")
+		view v = pick(a.body, d.body)
+		async {
+			Thread(slow(v)).start()
+			d.body = "Y"
+		}
+	}
+	main()
+	t.expect_output("a\n")
+}
+
+pub func test_the_owners_of_a_call_s_result = (ref Tester t) {
+	mv struct Doc {
+		mv string body
+	}
+	func pick = (view string a, view string b, out view string) {
+		return a
+	}
+	func slow = (view string s) {
+		Console.write_line("\{s}")
+	}
+	func main = () {
+		var a = Doc("a")
+		var d = Doc("d")
+		async {
+			Thread(slow(pick(a.body, d.body))).start()
+			d.body = "Y"
+		}
+	}
+	main()
+	t.expect_output("a\n")
+}
+
+pub func test_the_owner_of_a_view_field = (ref Tester t) {
+	mv struct Doc {
+		mv string body
+	}
+	struct Line {
+		var view string text
+	}
+	func slow = (view string s) {
+		Console.write_line("\{s}")
+	}
+	func main = () {
+		var d = Doc("d")
+		var l = Line(d.body.slice(0, d.body.length))
+		async {
+			Thread(slow(l.text)).start()
+			d.body = "Y"
+		}
+	}
+	main()
+	t.expect_output("d\n")
+}
+
+pub func test_no_other_task_can_take_an_owner_by_ref = (ref Tester t) {
+	mv struct Doc {
+		mv string body
+	}
+	func pick = (view string a, view string b, out view string) {
+		return a
+	}
+	func slow = (view string s) {
+		Console.write_line("\{s}")
+	}
+	func edit = (ref Doc d) {
+		d.body = "x"
+	}
+	func main = () {
+		var a = Doc("a")
+		var d = Doc("d")
+		view v = pick(a.body, d.body)
+		async {
+			Thread(slow(v)).start()
+			Thread(edit(ref d)).start()
+		}
+	}
+	main()
+	t.expect_output("a\n")
 }
 
 pub func test_valid_reads_and_other_variables = (ref Tester t) {

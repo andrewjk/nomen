@@ -56,6 +56,19 @@ pub func test_the_box_copy_rejection_names_the_actual_type = (ref Tester t) {
 	)
 }
 
+pub func test_a_bare_box_param_is_an_error_mv_or_ref = (ref Tester t) {
+	t.expect_compiles(
+		"import System
+		"
+		"mv struct Node {
+		"	var int value
+		"}
+		"func take = (Box<Node> h) {
+		"	Console.write_line(\"take\")
+		"}",
+	)
+}
+
 pub func test_a_box_field_in_a_bare_struct_triggers_the_copyable_verifier = (ref Tester t) {
 	t.expect_error(
 		"import System
@@ -222,6 +235,55 @@ pub func test_box_infers_from_a_container_s_element_type = (ref Tester t) {
 	}
 	main()
 	t.expect_output("2 3 pq 0\n")
+}
+
+pub func test_box_with_no_expected_type_still_asks_for_its_type_argument = (ref Tester t) {
+	t.expect_compiles(
+		"const a = Array.with(Box(6), 2)",
+	)
+}
+
+pub func test_a_box_int_is_not_an_int_argument = (ref Tester t) {
+	func make = (out Box<int>) {
+		return Box<int>(7)
+	}
+
+	func show = (int x) {
+		Console.write("\{x}")
+	}
+
+	func main = () {
+		show(make())
+		const m = make()
+		show(m)
+	}
+	main()
+	t.expect_output("77")
+}
+
+pub func test_a_box_int_is_not_an_int_declaration_assignment_or_return = (ref Tester t) {
+	t.expect_compiles(
+		"import System
+		"
+		"func make = (out Box<int>) {
+		"	return Box<int>(7)
+		"}
+		"
+		"func show = (int x) {
+		"	Console.write(\"\\{x}\")
+		"}
+		"
+		"func ret = (out int) {
+		"	const b = make()
+		"	return b
+		"}
+		"
+		"pub func main = () {
+		"	const int x = make()
+		"	var y = 1
+		"	y = make()
+		"}",
+	)
 }
 
 pub func test_an_int_is_not_a_box_int = (ref Tester t) {

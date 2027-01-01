@@ -80,6 +80,25 @@ pub func test_a_func_typed_local_moves_into_the_task = (ref Tester tester) {
 	tester.expect_output("42\n")
 }
 
+pub func test_using_a_moved_func_local_after_the_construction_is_an_error = (ref Tester t) {
+	t.expect_compiles(
+		"import System
+		"
+		"func work = (int n, out uint64) {
+		"	return n as uint64
+		"}
+		"
+		"pub func main = () {
+		"	async {
+		"		var int base = 7
+		"		var func (out uint64) job = () => work(base)
+		"		var t = Thread(job).start()
+		"		var u = Thread(job).start()
+		"	}
+		"}",
+	)
+}
+
 pub func test_a_lambda_with_a_parameter_is_rejected = (ref Tester t) {
 	t.expect_error(
 		"import System

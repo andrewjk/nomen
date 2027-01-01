@@ -228,6 +228,22 @@ pub func test_list_and_map_element_copy_reads_on_every_target = (ref Tester t) {
 
 // binding, assigning or returning an array element without .copy() is an error
 pub func test_binding_assigning_or_returning_an_array_element_without_copy_is = (ref Tester t) {
+	t.expect_compiles(
+		"import System
+		"
+		"mv struct S {
+		"	mv Map<string, int> m
+		"}
+		"
+		"pub func main = () {
+		"	const a = [S(Map<string, int>()), S(Map<string, int>())]
+		"	const s = a.at(0)
+		"}",
+	)
+}
+
+// binding, assigning or returning an array element without .copy() is an error
+pub func test_binding_assigning_or_returning_an_array_element_without_copy_is_2 = (ref Tester t) {
 	t.expect_error(
 		"import System
 		"
@@ -246,7 +262,7 @@ pub func test_binding_assigning_or_returning_an_array_element_without_copy_is = 
 }
 
 // binding, assigning or returning an array element without .copy() is an error
-pub func test_binding_assigning_or_returning_an_array_element_without_copy_is_2 = (ref Tester t) {
+pub func test_binding_assigning_or_returning_an_array_element_without_copy_is_3 = (ref Tester t) {
 	t.expect_error(
 		"import System
 		"
@@ -264,6 +280,24 @@ pub func test_binding_assigning_or_returning_an_array_element_without_copy_is_2 
 
 // binding, assigning or returning a List or Map element without .copy() is an error
 pub func test_binding_assigning_or_returning_a_list_or_map_element_without = (ref Tester t) {
+	t.expect_compiles(
+		"import System
+		"
+		"mv struct S {
+		"	mv Map<string, int> m
+		"}
+		"
+		"pub func main = () {
+		"	var l = List<S>()
+		"	l.push(S(Map<string, int>()))
+		"	var mm = Map<string, S>()
+		"	const s = l.at(0)
+		"}",
+	)
+}
+
+// binding, assigning or returning a List or Map element without .copy() is an error
+pub func test_binding_assigning_or_returning_a_list_or_map_element_without_2 = (ref Tester t) {
 	t.expect_error(
 		"import System
 		"
@@ -284,7 +318,24 @@ pub func test_binding_assigning_or_returning_a_list_or_map_element_without = (re
 }
 
 // binding, assigning or returning a List or Map element without .copy() is an error
-pub func test_binding_assigning_or_returning_a_list_or_map_element_without_2 = (ref Tester t) {
+pub func test_binding_assigning_or_returning_a_list_or_map_element_without_3 = (ref Tester t) {
+	t.expect_panic("key not found")
+	t.expect_output("")
+	mv struct S {
+		mv Map<string, int> m
+	}
+
+	func main = () {
+		var l = List<S>()
+		l.push(S(Map<string, int>()))
+		var mm = Map<string, S>()
+		const s = mm.get_or_panic("k")
+	}
+	main()
+}
+
+// binding, assigning or returning a List or Map element without .copy() is an error
+pub func test_binding_assigning_or_returning_a_list_or_map_element_without_4 = (ref Tester t) {
 	t.expect_compiles(
 		"import System
 		"

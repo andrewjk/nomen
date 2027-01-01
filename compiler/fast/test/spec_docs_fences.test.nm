@@ -3421,25 +3421,21 @@ pub func test_for_loop_8 = (ref Tester t) {
 
 // For Loop
 pub func test_for_loop_9 = (ref Tester t) {
-	t.expect_error(
-		"import System
-		"mv struct Shelf: Enumerable<string> {
-		"    mv List<string> books
-		"    func at = (self, int i: i >= 0 && i < self.books.length, ref out string) {
-		"        return self.books.at(i)
-		"    }
-		"}
-		"
-		"var books = List<string>()
-		"books.push(\"Emma\")
-		"books.push(\"Dune\")
-		"const shelf = Shelf(mv books)
-		"for b of shelf {
-		"    Console.write(\"\\{b} \")    // Emma Dune
-		"}",
-		"expected_declaration",
-		10,
-	)
+	mv struct Shelf: Enumerable<string> {
+		mv List<string> books
+		func at = (self, int i: i >= 0 && i < self.books.length, ref out string) {
+			return self.books.at(i)
+		}
+	}
+
+	var books = List<string>()
+	books.push("Emma")
+	books.push("Dune")
+	const shelf = Shelf(mv books)
+	for b of shelf {
+		Console.write("\{b} ")    // Emma Dune
+	}
+	t.expect_output("Emma Dune ")
 }
 
 // For Loop

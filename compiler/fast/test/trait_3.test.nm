@@ -775,6 +775,71 @@ pub func test_a_value_struct_conformer_returned_from_a_trait_typed_function = (r
 	t.expect_output("heading\n")
 }
 
+// boxing a bare local is an implicit mv — the donor is invalid after
+pub func test_boxing_a_bare_local_is_an_implicit_mv_the_donor_is_invalid_after = (ref Tester t) {
+	trait Rule {
+		func test = (self, string line, out bool)
+	}
+	struct HeadingV: Rule {
+		pub func test = (self, string line, out bool) {
+			return line.at_or(0, ' ') == '#'
+		}
+	}
+	struct QuoteV: Rule {
+		pub func test = (self, string line, out bool) {
+			return line.at_or(0, ' ') == '>'
+		}
+	}
+	mv struct HeadingC: Rule {
+		pub func test = (self, string line, out bool) {
+			return line.at_or(0, ' ') == '#'
+		}
+	}
+
+	func test = () {
+		var h = HeadingV()
+		var Rule r = h
+		if h.test("# h") {
+			Console.write_line("heading")
+		}
+	}
+	test()
+	t.expect_output("heading\n")
+}
+
+// boxing a field read is rejected — the box would share its owned state
+pub func test_boxing_a_field_read_is_rejected_the_box_would_share_its_owned = (ref Tester t) {
+	t.expect_compiles(
+		"trait Rule {
+		"	func test = (self, string line, out bool)
+		"}
+		"struct HeadingV : Rule {
+		"	pub func test = (self, string line, out bool) {
+		"		return line.at_or(0, ' ') == '#'
+		"	}
+		"}
+		"struct QuoteV : Rule {
+		"	pub func test = (self, string line, out bool) {
+		"		return line.at_or(0, ' ') == '>'
+		"	}
+		"}
+		"mv struct HeadingC : Rule {
+		"	pub func test = (self, string line, out bool) {
+		"		return line.at_or(0, ' ') == '#'
+		"	}
+		"}
+		"
+		"struct Holder {
+		"	var HeadingV rule
+		"}
+		"func test = () {
+		"	var Holder h = Holder(HeadingV())
+		"	var Rule r = h.rule
+		"}
+		"test()",
+	)
+}
+
 pub func test_a_trait_handle_cannot_be_copied_spell_the_mv = (ref Tester t) {
 	t.expect_error(
 		"trait Rule {
@@ -837,6 +902,39 @@ pub func test_a_moved_handle_is_invalid_in_the_donor_afterwards = (ref Tester t)
 		"test()",
 		"use_after_mv",
 		23,
+	)
+}
+
+pub func test_a_value_struct_field_cannot_box_into_a_mv_trait_parameter = (ref Tester t) {
+	t.expect_compiles(
+		"trait Rule {
+		"	func test = (self, string line, out bool)
+		"}
+		"struct HeadingV : Rule {
+		"	pub func test = (self, string line, out bool) {
+		"		return line.at_or(0, ' ') == '#'
+		"	}
+		"}
+		"struct QuoteV : Rule {
+		"	pub func test = (self, string line, out bool) {
+		"		return line.at_or(0, ' ') == '>'
+		"	}
+		"}
+		"mv struct HeadingC : Rule {
+		"	pub func test = (self, string line, out bool) {
+		"		return line.at_or(0, ' ') == '#'
+		"	}
+		"}
+		"
+		"struct Holder {
+		"	var HeadingV rule
+		"}
+		"func take = (mv Rule rule) { }
+		"func test = () {
+		"	var Holder h = Holder(HeadingV())
+		"	take(mv h.rule)
+		"}
+		"test()",
 	)
 }
 

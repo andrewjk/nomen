@@ -295,6 +295,32 @@ pub func test_the_init_parameter_rule_follows_the_resolved_overload = (ref Teste
 		"}
 		"
 		"pub func main = () {
+		"	const q = [ .. Pair(5), n = 6 ]
+		"}",
+	)
+}
+
+// the #init-parameter rule follows the resolved overload
+pub func test_the_init_parameter_rule_follows_the_resolved_overload_2 = (ref Tester t) {
+	t.expect_compiles(
+		"import System
+		"
+		"mv struct Pair {
+		"	mv string a = \"default\"
+		"	mv string b = \"bee\"
+		"	var int n = 0
+		"
+		"	#init = (ref self, string s) {
+		"		self.b = s.copy()
+		"	}
+		"
+		"	#init = (ref self, int n) {
+		"		self.n = n
+		"		self.b = \"n\"
+		"	}
+		"}
+		"
+		"pub func main = () {
 		"	const p = [ .. Pair(\"x\"), n = 6 ]
 		"}",
 	)

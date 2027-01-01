@@ -719,6 +719,39 @@ pub func test_heap_array_box_declared_with_literal_freed_without_leak = (ref Tes
 	t.expect_output("15")
 }
 
+// The three unsound `T[]`→`Array<T>` materialisation shapes are rejected
+// at check time (FOLLOWUP "Array<T> materialization" — resolved). They
+// previously fell through to the raw element-pointer codegen, which
+// silently read/wrote the wrong memory.
+pub func test_stack_array_to_ref_array_param_is_rejected = (ref Tester t) {
+	t.expect_compiles(
+		"func fill = (ref Array<int> xs) {
+		"  if xs.length > 0 {
+		"    xs.set(0, 9)
+		"  }
+		"}
+		"var int[] v = [2, 4, 6]
+		"fill(ref v)",
+	)
+}
+
+pub func test_class_element_stack_array_to_array_param_is_rejected = (ref Tester t) {
+	t.expect_compiles(
+		"mv struct Box {
+		"	var int value
+		"}
+		"func sum_vals = (Array<Box> xs, out int) {
+		"  var total = 0
+		"  for b of xs {
+		"    total = total + b.value
+		"  }
+		"  return total
+		"}
+		"var Box[] v = [Box(7), Box(8)]
+		"const n = sum_vals(v)",
+	)
+}
+
 pub func test_mv_value_struct_stack_array_to_array_param_is_rejected = (ref Tester t) {
 	t.expect_error(
 		"struct Person {

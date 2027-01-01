@@ -198,6 +198,19 @@ pub func test_an_item_can_t_outlive_what_it_points_into = (ref Tester t) {
 	)
 }
 
+pub func test_for_ref_isn_t_available = (ref Tester t) {
+	t.expect_error(
+		"import System
+		"pub func main = (Init init) {
+		"	var doc = \"a,b\".to_string() + init.args.length.to_string()
+		"	for ref f of doc.split(\",\") {
+		"}
+		"}",
+		"ref_iteration_not_available",
+		4,
+	)
+}
+
 pub func test_a_view_still_can_t_be_stored_as_a_string = (ref Tester t) {
 	t.expect_error(
 		"import System

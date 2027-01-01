@@ -355,6 +355,48 @@ pub func test_json_decodes_into_it = (ref Tester t) {
 	)
 }
 
+pub func test_in_a_field = (ref Tester t) {
+	t.expect_compiles(
+		"import System
+		"import System::Text
+		"
+		"struct R {
+		"	var int pos
+		"	func at = (ref self, ref out int) {
+		"		return self.pos
+		"	}
+		"}
+		"func f = (ref R r) {
+		"	var ref x = r.pos
+		"	x = -1
+		"}
+		"
+		"pub func main = () {
+		"}",
+	)
+}
+
+pub func test_from_a_method = (ref Tester t) {
+	t.expect_compiles(
+		"import System
+		"import System::Text
+		"
+		"struct R {
+		"	var int pos
+		"	func at = (ref self, ref out int) {
+		"		return self.pos
+		"	}
+		"}
+		"func f = (ref R r) {
+		"	var ref x = r.at()
+		"	x = 4
+		"}
+		"
+		"pub func main = () {
+		"}",
+	)
+}
+
 pub func test_in_a_list = (ref Tester t) {
 	t.expect_compiles(
 		"import System

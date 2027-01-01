@@ -982,6 +982,16 @@ pub func test_a_ref_argument_needs_a_parameter_with_its_constraint = (ref Tester
 	)
 }
 
+pub func test_what_the_compiler_can_t_check_is_an_error = (ref Tester t) {
+	t.expect_compiles(
+		"import System
+		"
+		"func half = (int x: x % 2 == 0, out int) {   // Error: Constraint can't be checked
+		"    return x / 2
+		"}",
+	)
+}
+
 pub func test_an_early_return_zero_guard_proves_0_for_a_user_constraint = (ref Tester t) {
 	t.expect_compiles(
 		"func divide = (int a, int b: b != 0, out int) => a / b
@@ -1289,6 +1299,42 @@ pub func test_a_returned_field_contract_lets_a_guard_on_the_call_prove_the = (re
 	)
 }
 
+// a readonly field keeps its facts across a method that declares no change to it
+pub func test_a_readonly_field_keeps_its_facts_across_a_method_that_declares = (ref Tester t) {
+	t.expect_compiles(
+		"import System
+		"
+		"mv struct Pool {
+		"    readonly size = 0
+		"
+		"    pub func touch = (ref self) {
+		"    }
+		"
+		"    pub func reset = (ref self, out: self.size = 0) {
+		"        self.size = 0
+		"    }
+		"
+		"    pub func get = (self, int i: i >= 0 && i < self.size, out int) {
+		"        return i
+		"    }
+		"}
+		"
+		"func run = () {
+		"    var p = Pool()
+		"    if p.size > 0 {
+		"        p.touch()
+		"        Console.write(\"\\{p.get(0)}\")   // OK — touch declares no change to size
+		"        p.reset()
+		"        Console.write(\"\\{p.get(0)}\")   // Error: Parameter constraint not satisfied
+		"    }
+		"}
+		"
+		"pub func main = () {
+		"    run()
+		"}",
+	)
+}
+
 pub func test_user_unsafe_block_is_rejected_lockdown = (ref Tester t) {
 	t.expect_error(
 		"unsafe {
@@ -1324,6 +1370,17 @@ pub func test_binary_files_round_trip_byte_exactly = (ref Tester t) {
 		"Console.write_line(\"\\{data.at(0) as int} \\{data.at(1) as int} \\{data.at(127) as int} \\{data.at(128) as int} \\{data.at(255) as int}\")",
 		"embed_file_not_read",
 		1,
+	)
+}
+
+pub func test_a_function_that_only_looks_like_a_test_is_an_error = (ref Tester t) {
+	t.expect_compiles(
+		"import System
+		"import System::Test
+		"
+		"pub func test_sum = (ref Tester t, int n) {   // Error: it takes other parameters
+		"    t.expect(n > 0, \"positive\")
+		"}",
 	)
 }
 

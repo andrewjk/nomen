@@ -127,6 +127,22 @@ pub func test_for_loop_variable_is_const_modification_is_rejected = (ref Tester 
 	)
 }
 
+pub func test_for_loop_variable_with_non_literal_range_fails_constraint = (ref Tester t) {
+	t.expect_compiles(
+		"import System
+		"func restricted = (Array<string> source, int i: i >= 0 && i < source.length) {
+		"    Console.write(\"ok\")
+		"}
+		"func caller = () {
+		"    var Array<string> things = Array(\"a\", \"b\", \"c\")
+		"    var start = 0
+		"    for i of start .. things.length {
+		"        restricted(things, i)
+		"    }
+		"}",
+	)
+}
+
 pub func test_for_loop_variable_satisfies_lower_bound_only = (ref Tester t) {
 	t.expect_compiles(
 		"import System

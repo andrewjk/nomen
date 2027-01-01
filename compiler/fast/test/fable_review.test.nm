@@ -344,6 +344,18 @@ pub func test_17_a_fixed_array_bound_by_mv_keeps_its_length_and_elements = (ref 
 	)
 }
 
+pub func test_22_calling_a_call_s_result_is_rejected = (ref Tester t) {
+	t.expect_compiles(
+		"func make_adder = (int n, out func (int, out int)) {
+		"	return (int x, out int) => x + n
+		"}
+		"func main = () {
+		"	const v = make_adder(3)(1)
+		"	make_adder(3)(1)
+		"}",
+	)
+}
+
 pub func test_22_a_on_a_new_line_after_a_call_starts_a_statement = (ref Tester t) {
 	func id = (int x, out int) => x
 	func ids = (string x, out string) => x.copy()
@@ -953,6 +965,28 @@ pub func test_11_list_element_mutation_through_at_is_rejected_ref_works = (ref T
 	}
 	main()
 	t.expect_output("16 12")
+}
+
+// 11: `List` element mutation through `at` is rejected; `ref` works (checks)
+pub func test_11_list_element_mutation_through_at_is_rejected_ref_works_checks = (ref Tester t) {
+	t.expect_compiles(
+		"func id = (int x, out int) => x
+		"func ids = (string x, out string) => x.copy()
+		"struct Point {
+		"	var int x
+		"	func bump = (ref self) {
+		"		self.x += 1
+		"	}
+		"}
+		"
+		"pub func main = () {
+		"	var l = List<Point>()
+		"	l.push(Point(5))
+		"	l.at(0).bump()
+		"	l.at(0).x += 10
+		"	Console.write(\"\\{l.at_or_panic(0).x}\")
+		"}",
+	)
 }
 
 pub func test_2_array_of_payload_enums = (ref Tester tester) {

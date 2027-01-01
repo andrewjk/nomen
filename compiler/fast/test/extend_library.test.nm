@@ -97,6 +97,66 @@ pub func test_an_overload_of_the_library_s_own_method_with_and_without = (ref Te
 	t.expect_output("3 1 0\n")
 }
 
+pub func test_readonly_and_internal_fields = (ref Tester t) {
+	t.expect_compiles(
+		"import System
+		"
+		"extend struct List<T> {
+		"	func poke = (ref self) { self.length = 100 }
+		"}
+		"func f = (List<int> xs) {
+		"}
+		"
+		"pub func main = () {
+		"}",
+	)
+}
+
+// readonly and internal fields
+pub func test_readonly_and_internal_fields_2 = (ref Tester t) {
+	t.expect_compiles(
+		"import System
+		"
+		"extend struct List<T> {
+		"	func cap = (self, out int) => self.items.cap
+		"}
+		"func f = (List<int> xs) {
+		"}
+		"
+		"pub func main = () {
+		"}",
+	)
+}
+
+// readonly and internal fields
+pub func test_readonly_and_internal_fields_3 = (ref Tester t) {
+	t.expect_compiles(
+		"import System
+		"
+		"extend struct BigInt {
+		"	func poke = (ref self) { self.len = 9 }
+		"}
+		"
+		"pub func main = () {
+		"}",
+	)
+}
+
+pub func test_its_indexes_are_checked = (ref Tester t) {
+	t.expect_compiles(
+		"import System
+		"
+		"extend struct List<T> {
+		"	func third = (self, out T) => self.at(2)
+		"}
+		"func f = (List<int> xs) {
+		"}
+		"
+		"pub func main = () {
+		"}",
+	)
+}
+
 pub func test_it_can_t_add_an_init = (ref Tester t) {
 	t.expect_error(
 		"import System

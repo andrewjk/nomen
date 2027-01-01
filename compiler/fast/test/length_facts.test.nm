@@ -328,6 +328,42 @@ pub func test_a_user_method_s_declared_growth_shifts_the_caller_s_guard = (ref T
 	)
 }
 
+// a user method's declared growth shifts the caller's guard
+pub func test_a_user_method_s_declared_growth_shifts_the_caller_s_guard_2 = (ref Tester t) {
+	t.expect_compiles(
+		"mv struct Bag {
+		"	mv items = List<int>()
+		"	pub func add_two = (ref self, int a, int b, out: self.items.length += 2) {
+		"		self.items.push(a)
+		"		self.items.push(b)
+		"	}
+		"}
+		"var bag = Bag()
+		"if bag.items.length > 0 {
+		"	bag.add_two(1, 2)
+		"	var y = bag.items.at(3)
+		"}",
+	)
+}
+
+pub func test_an_undeclared_ref_self_method_kills_a_field_path_s_guard = (ref Tester t) {
+	t.expect_compiles(
+		"mv struct Bag {
+		"	mv items = List<int>()
+		"	pub func shake = (ref self) {
+		"		if self.items.length > 0 {
+		"			var discard = self.items.pop()
+		"		}
+		"	}
+		"}
+		"var bag = Bag()
+		"if bag.items.length > 0 {
+		"	bag.shake()
+		"	var y = bag.items.at(0)
+		"}",
+	)
+}
+
 pub func test_a_ref_parameter_s_declared_shrink_erodes_the_caller_s_guard = (ref Tester t) {
 	t.expect_compiles(
 		"func consume = (ref List<int> xs: xs.length > 0, out int: xs.length -= 1) {
@@ -592,6 +628,57 @@ pub func test_a_declared_effect_on_extent_shifts_the_caller_s_guard = (ref Teste
 	)
 }
 
+pub func test_an_undeclared_mutator_drops_a_guard_on_extent = (ref Tester t) {
+	t.expect_compiles(
+		"mv struct Shelf {
+		"	mv items = List<int>()
+		"	var extent = 0
+		"	pub func put = (ref self, int v, out: self.extent += 1) {
+		"		self.items.push(v)
+		"		self.extent += 1
+		"	}
+		"	pub func clear = (ref self) {
+		"		self.extent = 0
+		"	}
+		"	pub func get = (self, int i: i >= 0 && i < self.extent, out int) {
+		"		return i
+		"	}
+		"}
+		"var s = Shelf()
+		"			if s.extent > 0 {
+		"				s.clear()
+		"				var y = s.get(0)
+		"			}",
+	)
+}
+
+pub func test_an_undeclared_mutator_drops_a_guard_on_a_nested_extent = (ref Tester t) {
+	t.expect_compiles(
+		"mv struct Shelf {
+		"	mv items = List<int>()
+		"	var extent = 0
+		"	pub func put = (ref self, int v, out: self.extent += 1) {
+		"		self.items.push(v)
+		"		self.extent += 1
+		"	}
+		"	pub func clear = (ref self) {
+		"		self.extent = 0
+		"	}
+		"	pub func get = (self, int i: i >= 0 && i < self.extent, out int) {
+		"		return i
+		"	}
+		"}
+		"mv struct Box {
+		"				mv s = Shelf()
+		"			}
+		"			var b = Box()
+		"			if b.s.extent > 0 {
+		"				b.s.clear()
+		"				var y = b.s.get(0)
+		"			}",
+	)
+}
+
 pub func test_a_declared_effect_on_count_shifts_the_caller_s_guard = (ref Tester t) {
 	t.expect_compiles(
 		"mv struct Shelf {
@@ -616,6 +703,57 @@ pub func test_a_declared_effect_on_count_shifts_the_caller_s_guard = (ref Tester
 	)
 }
 
+pub func test_an_undeclared_mutator_drops_a_guard_on_count = (ref Tester t) {
+	t.expect_compiles(
+		"mv struct Shelf {
+		"	mv items = List<int>()
+		"	var count = 0
+		"	pub func put = (ref self, int v, out: self.count += 1) {
+		"		self.items.push(v)
+		"		self.count += 1
+		"	}
+		"	pub func clear = (ref self) {
+		"		self.count = 0
+		"	}
+		"	pub func get = (self, int i: i >= 0 && i < self.count, out int) {
+		"		return i
+		"	}
+		"}
+		"var s = Shelf()
+		"			if s.count > 0 {
+		"				s.clear()
+		"				var y = s.get(0)
+		"			}",
+	)
+}
+
+pub func test_an_undeclared_mutator_drops_a_guard_on_a_nested_count = (ref Tester t) {
+	t.expect_compiles(
+		"mv struct Shelf {
+		"	mv items = List<int>()
+		"	var count = 0
+		"	pub func put = (ref self, int v, out: self.count += 1) {
+		"		self.items.push(v)
+		"		self.count += 1
+		"	}
+		"	pub func clear = (ref self) {
+		"		self.count = 0
+		"	}
+		"	pub func get = (self, int i: i >= 0 && i < self.count, out int) {
+		"		return i
+		"	}
+		"}
+		"mv struct Box {
+		"				mv s = Shelf()
+		"			}
+		"			var b = Box()
+		"			if b.s.count > 0 {
+		"				b.s.clear()
+		"				var y = b.s.get(0)
+		"			}",
+	)
+}
+
 pub func test_a_declared_effect_on_size_shifts_the_caller_s_guard = (ref Tester t) {
 	t.expect_compiles(
 		"mv struct Shelf {
@@ -637,6 +775,57 @@ pub func test_a_declared_effect_on_size_shifts_the_caller_s_guard = (ref Tester 
 		"					s.put(1)
 		"					var y = s.get(1)
 		"				}",
+	)
+}
+
+pub func test_an_undeclared_mutator_drops_a_guard_on_size = (ref Tester t) {
+	t.expect_compiles(
+		"mv struct Shelf {
+		"	mv items = List<int>()
+		"	var size = 0
+		"	pub func put = (ref self, int v, out: self.size += 1) {
+		"		self.items.push(v)
+		"		self.size += 1
+		"	}
+		"	pub func clear = (ref self) {
+		"		self.size = 0
+		"	}
+		"	pub func get = (self, int i: i >= 0 && i < self.size, out int) {
+		"		return i
+		"	}
+		"}
+		"var s = Shelf()
+		"			if s.size > 0 {
+		"				s.clear()
+		"				var y = s.get(0)
+		"			}",
+	)
+}
+
+pub func test_an_undeclared_mutator_drops_a_guard_on_a_nested_size = (ref Tester t) {
+	t.expect_compiles(
+		"mv struct Shelf {
+		"	mv items = List<int>()
+		"	var size = 0
+		"	pub func put = (ref self, int v, out: self.size += 1) {
+		"		self.items.push(v)
+		"		self.size += 1
+		"	}
+		"	pub func clear = (ref self) {
+		"		self.size = 0
+		"	}
+		"	pub func get = (self, int i: i >= 0 && i < self.size, out int) {
+		"		return i
+		"	}
+		"}
+		"mv struct Box {
+		"				mv s = Shelf()
+		"			}
+		"			var b = Box()
+		"			if b.s.size > 0 {
+		"				b.s.clear()
+		"				var y = b.s.get(0)
+		"			}",
 	)
 }
 
@@ -746,6 +935,28 @@ pub func test_a_method_that_changes_a_readonly_field_must_declare_it_3 = (ref Te
 		"	pub func get = (self, int i: i >= 0 && i < self.size, out int) {
 		"		return i
 		"	}
+		"	pub func shrink = (ref self, out: self.size = 0) {
+		"			self.size = 0
+		"		}
+		"}
+		"var p = Pool()
+		"		if p.size > 0 {
+		"			p.shrink()
+		"			var y = p.get(0)
+		"		}",
+	)
+}
+
+// a method that changes a readonly field must declare it
+pub func test_a_method_that_changes_a_readonly_field_must_declare_it_4 = (ref Tester t) {
+	t.expect_compiles(
+		"mv struct Pool {
+		"	readonly size = 0
+		"	pub func touch = (ref self, int v) {
+		"	}
+		"	pub func get = (self, int i: i >= 0 && i < self.size, out int) {
+		"		return i
+		"	}
 		"	pub func add = (ref self, out: self.size += 1) {
 		"			self.size += 1
 		"		}
@@ -765,6 +976,60 @@ pub func test_a_local_that_only_rises_from_a_snapshot_verifies_a_never = (ref Te
 	t.expect_compiles(
 		"mv struct Pool {
 		"	readonly int size: size >= 0 = 0
+		"	pub func touch = (ref self, int v) {
+		"	}
+		"	pub func get = (self, int i: i >= 0 && i < self.size, out int) {
+		"		return i
+		"	}
+		"	pub func grow = (ref self, int needed, out: self.size += 0) {
+		"			if self.size >= needed {
+		"				return
+		"			}
+		"			var int next = self.size
+		"			if next == 0 {
+		"				next = 8
+		"			}
+		"			while next < needed; next *= 2 {}
+		"			self.size = next
+		"		}
+		"}",
+	)
+}
+
+// a local that only rises from a snapshot verifies a never-shrinks effect
+// Buffer.grow's shape: the new capacity starts at the old one and only
+// ever rises (a literal for an empty buffer, doubling), so `+= 0` holds.
+pub func test_a_local_that_only_rises_from_a_snapshot_verifies_a_never_2 = (ref Tester t) {
+	t.expect_compiles(
+		"mv struct Pool {
+		"	readonly int size: size >= 0 = 0
+		"	pub func touch = (ref self, int v) {
+		"	}
+		"	pub func get = (self, int i: i >= 0 && i < self.size, out int) {
+		"		return i
+		"	}
+		"	pub func grow = (ref self, int needed, out: self.size += 0) {
+		"			if self.size >= needed {
+		"				return
+		"			}
+		"			var int next = self.size
+		"			if next == 0 {
+		"				next = 8
+		"			}
+		"			while next < needed; next -= 1 {}
+		"			self.size = next
+		"		}
+		"}",
+	)
+}
+
+// a local that only rises from a snapshot verifies a never-shrinks effect
+// Buffer.grow's shape: the new capacity starts at the old one and only
+// ever rises (a literal for an empty buffer, doubling), so `+= 0` holds.
+pub func test_a_local_that_only_rises_from_a_snapshot_verifies_a_never_3 = (ref Tester t) {
+	t.expect_compiles(
+		"mv struct Pool {
+		"	readonly int size = 0
 		"	pub func touch = (ref self, int v) {
 		"	}
 		"	pub func get = (self, int i: i >= 0 && i < self.size, out int) {

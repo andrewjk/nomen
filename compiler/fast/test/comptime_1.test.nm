@@ -460,6 +460,26 @@ pub func test_generated_extensions_are_independent_per_iteration_no_shared = (re
 	)
 }
 
+// a body-scope generated extend is a loud error, not a silent no-op
+pub func test_a_body_scope_generated_extend_is_a_loud_error_not_a_silent_no_op = (ref Tester t) {
+	t.expect_compiles(
+		"import System
+		"
+		"		pub struct A {
+		"			pub var int n
+		"		}
+		"		pub func main = () {
+		"			#for i of 0..1 {
+		"				extend struct A {
+		"					pub func get = (self, out int) {
+		"						return self.n
+		"					}
+		"				}
+		"			}
+		"		}",
+	)
+}
+
 pub func test_concrete_t_expands_at_check_time_the_loop_compiles_per_field = (ref Tester t) {
 	t.expect_compiles(
 		"import System

@@ -163,6 +163,22 @@ pub func test_struct_copy_copies_the_borrow = (ref Tester t) {
 	t.expect_output("ell0")
 }
 
+pub func test_pushing_a_view_carrying_struct_into_a_container_is_rejected = (ref Tester t) {
+	struct Line {
+		var view string text
+		var start = 0
+	}
+
+	func main = () {
+		var doc = "aa bb"
+		var lines = List<Line>()
+		lines.push(Line(doc.slice(0, 2)))
+		Console.write("x")
+	}
+	main()
+	t.expect_output("x")
+}
+
 pub func test_view_field_alongside_an_owned_string_field = (ref Tester t) {
 	mv struct Mixed {
 		var view string borrowed
@@ -519,6 +535,38 @@ pub func test_passing_a_view_carrying_struct_to_a_function_that_reads_it_is = (r
 	}
 	main()
 	t.expect_output("he")
+}
+
+pub func test_enum_case_payloads_cannot_carry_view_borrows = (ref Tester t) {
+	struct Line {
+		var view string text
+	}
+	enum Holder {
+		case line(Line value)
+		case empty
+	}
+	func main = () {
+		var doc = "hello"
+		var l = Line(doc.slice(0, 2))
+		var Holder h = Holder.line(l)
+		Console.write("x")
+	}
+	main()
+	t.expect_output("x")
+}
+
+// enum case payloads cannot carry view borrows
+pub func test_enum_case_payloads_cannot_carry_view_borrows_2 = (ref Tester t) {
+	struct Line {
+		var view string text
+	}
+	func main = () {
+		var doc = "hello"
+		var [.carries(Line)] h = .carries(Line(doc.slice(0, 2)))
+		Console.write("x")
+	}
+	main()
+	t.expect_output("x")
 }
 
 pub func test_ref_fields_are_still_rejected = (ref Tester t) {
@@ -1323,6 +1371,15 @@ pub func test_slice_length_typecheck = (ref Tester t) {
 	t.expect_output("3")
 }
 
+pub func test_returning_a_view_is_rejected = (ref Tester t) {
+	func bad = (string s: s.length >= 3, out view string) {
+		return s.slice(0, 3)
+	}
+	func main = () { Console.write("x") }
+	main()
+	t.expect_output("x")
+}
+
 pub func test_escaping_a_view_to_an_outer_scope_is_rejected = (ref Tester t) {
 	t.expect_error(
 		"import System
@@ -1457,6 +1514,15 @@ pub func test_int_array_slice_length_at_typecheck = (ref Tester t) {
 	}
 	main()
 	t.expect_output("21")
+}
+
+pub func test_returning_an_array_view_is_rejected = (ref Tester t) {
+	func bad = (int[] a: a.length >= 2, out view int) {
+		return a.slice(0, 2)
+	}
+	func main = () { Console.write("x") }
+	main()
+	t.expect_output("x")
 }
 
 pub func test_using_an_array_view_after_reassigning_its_source_is_rejected = (ref Tester t) {

@@ -139,6 +139,23 @@ changed back on its own; the ones that need a decision come first.
 - An `out view` may come from a plain parameter. The result then borrows from that argument.
 - A nullable string or array read from something that then changes is a copy, not an error.
 - Text given to a task is copied, so it doesn't have to outlive the `async` block.
+- A `??` chain can end in something that may be null (`a ?? b?.c`): the result may then be null too.
+- A `Box<int>` can be given where an `int` is wanted, and a `Box<Node>` to a parameter without `mv` or `ref`, which borrows
+  it.
+- `out Result<T, E>` takes a plain value or an error's case in a `return`, as `out T ! E` does. An enum that isn't an
+  `error` can be one of a function's errors, and so can unnamed cases beside named errors.
+- `try f() catch { … }` as a statement may drop the value of `f()`.
+- Making a trait's value from a plain struct copies it, so the variable can still be used.
+- A signed and an unsigned number that are both the results of calls can be compared: the comparison is right for all
+  values.
+- `?? return` and `mv s swap …` can be anywhere in an expression, as each part runs when it is its turn.
+- `for ref` can go over nullable items, and `for mv` over an array. An array with a fixed place can be given to a
+  `ref Array<T>`.
+- A closure can be given to more than one task, and one that gives an array can be a task.
+- An `enum` can be a `type` argument. A `#for` in a function can have an `extend`.
+- What a type parameter stands for is worked out from a closure's body.
+- A derived `to_string` or `hash` that can't be made, because of a field, is an error where it is used.
+- `const t = s` makes another name in a generic body too, so `const x = a` isn't a copy there.
 
 - A control can hand the app to one of its own functions while it is a part of that app: `self.pager.tick(ref self, ref win)`.
   In return, a function that was lent an app and passes it on knows nothing more about what it was lent after that.

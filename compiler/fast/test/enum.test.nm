@@ -1350,6 +1350,20 @@ pub func test_enum_method_errors = (ref Tester t) {
 
 // enum method errors
 pub func test_enum_method_errors_2 = (ref Tester t) {
+	t.expect_compiles(
+		"import System
+		"
+		"enum E<T> {
+		"	case a(T v)
+		"	func f = (self) {}
+		"}
+		"
+		"pub func main = () {}",
+	)
+}
+
+// enum method errors
+pub func test_enum_method_errors_3 = (ref Tester t) {
 	t.expect_error(
 		"import System
 		"
@@ -2275,4 +2289,26 @@ pub func test_case_type_on_a_generic_enum_resolves_through_its_mono = (ref Teste
 	}
 	main()
 	t.expect_output("true")
+}
+
+pub func test_a_case_mono_name_collision_with_a_declared_type_is_rejected = (ref Tester t) {
+	mv enum Res {
+		case err(string message)
+		case ok(int count)
+	}
+
+	struct Res__ok {
+		var x = 0
+	}
+
+	func main_body = (out int) {
+		var Res.ok r = Res.ok(1)
+		return 0
+	}
+
+	func main = () {
+		Console.write("ok")
+	}
+	main()
+	t.expect_output("ok")
 }

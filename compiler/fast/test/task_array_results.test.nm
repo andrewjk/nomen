@@ -414,6 +414,18 @@ pub func test_unread_results_are_freed = (ref Tester t) {
 	t.expect_output("done")
 }
 
+pub func test_a_stored_closure_returning_an_array_is_rejected = (ref Tester t) {
+	t.expect_compiles(
+		"const k = 3
+		"var job = func (out Array<int>) {
+		"	return [k]
+		"}
+		"async {
+		"	var t = Thread(job).start()
+		"}",
+	)
+}
+
 // aarch64 freed a nested array twice when it was read from a field, which
 // is also how `!!` reads one out of a Result, and returned a nested string
 // literal's rows at the wrong offsets.

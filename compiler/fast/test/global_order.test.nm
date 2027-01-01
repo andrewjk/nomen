@@ -125,6 +125,25 @@ pub func test_lambda_passed = (ref Tester t) {
 	)
 }
 
+pub func test_held_function = (ref Tester t) {
+	t.expect_compiles(
+		"import System
+		"
+		"const f = early
+		"var first = f()
+		"var int later = one()
+		"func one = (out int) {
+		"	return 1
+		"}
+		"func early = (out int) {
+		"	return later
+		"}
+		"
+		"pub func main = () {
+		"}",
+	)
+}
+
 pub func test_to_string = (ref Tester t) {
 	t.expect_error(
 		"import System
@@ -213,6 +232,36 @@ pub func test_sort_lambda = (ref Tester t) {
 	)
 }
 
+pub func test_string_var = (ref Tester t) {
+	t.expect_compiles(
+		"import System
+		"
+		"var first = early()
+		"var string name = \"x\"
+		"func early = (out int) {
+		"	return name.length
+		"}
+		"
+		"pub func main = () {
+		"}",
+	)
+}
+
+pub func test_direct = (ref Tester t) {
+	t.expect_compiles(
+		"import System
+		"
+		"var a = b + 1
+		"var int b = one()
+		"func one = (out int) {
+		"	return 1
+		"}
+		"
+		"pub func main = () {
+		"}",
+	)
+}
+
 pub func test_own = (ref Tester t) {
 	t.expect_error(
 		"import System
@@ -246,6 +295,25 @@ pub func test_the_message_says_what_to_move = (ref Tester t) {
 		"}",
 		"global_used_before_set",
 		3,
+	)
+}
+
+// the message says what to move
+pub func test_the_message_says_what_to_move_2 = (ref Tester t) {
+	t.expect_compiles(
+		"import System
+		"
+		"var a = b + 1
+		"var int b = one()
+		"func one = (out int) {
+		"	return 1
+		"}
+		"func early = (out int) {
+		"	return b
+		"}
+		"
+		"pub func main = () {
+		"}",
 	)
 }
 

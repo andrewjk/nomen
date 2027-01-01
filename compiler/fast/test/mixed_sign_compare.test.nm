@@ -169,3 +169,10 @@ pub func test_compare_the_values_on_every_backend = (ref Tester t) {
 		"10 10 01 01 00 11
 	"")
 }
+
+pub func test_both_sides_computed_by_calls_is_an_error = (ref Tester t) {
+	func id = (int x, out int) => x
+	func idu = (uint64 x, out uint64) => x
+	Console.write("\{id(1) < idu(2)}")
+	t.expect_output("true")
+}

@@ -161,6 +161,31 @@ pub func test_into_a_tuple = (ref Tester t) {
 	)
 }
 
+pub func test_into_a_closure = (ref Tester t) {
+	t.expect_compiles(
+		"import System
+		"
+		"mv struct N {
+		"	mv tag = \"x\"
+		"	mv string? info = null
+		"	mv xs = List<string>()
+		"}
+		"
+		"mv struct O {
+		"	mv n = N()
+		"}
+		"
+		"func g = (func (out int) h) { Console.write_line(\"\\{h()}\") }
+		"func f = (List<string> xs: xs.length > 0) {
+		"	const t = xs.at(0)
+		"	g(() => t.length)
+		"}
+		"
+		"pub func main = () {
+		"}",
+	)
+}
+
 pub func test_is_moved = (ref Tester t) {
 	t.expect_error(
 		"import System

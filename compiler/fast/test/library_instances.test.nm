@@ -739,6 +739,42 @@ pub func test_binding_a_nullable_data_enum_needs_a_fallback = (ref Tester t) {
 		"
 		"pub func main = () {
 		"	const a = List<Maybe>()
+		"	const m = a.at_or_null(0)
+		"}",
+	)
+}
+
+// binding a nullable data enum needs a fallback
+pub func test_binding_a_nullable_data_enum_needs_a_fallback_2 = (ref Tester t) {
+	t.expect_compiles(
+		"import System
+		"
+		"mv struct Deep {
+		"	mv items = List<int>()
+		"}
+		"mv struct NoCopy {
+		"	var fd = 0
+		"
+		"	func #destroy = (self) {
+		"		Console.write(\"\")
+		"	}
+		"}
+		"trait Animal {
+		"	func speak = (self, out string)
+		"}
+		"struct Pt {
+		"	var x = 0
+		"}
+		"struct Line {
+		"	view text = \"\"
+		"}
+		"enum Maybe {
+		"	case some(int n)
+		"	case none
+		"}
+		"
+		"pub func main = () {
+		"	const a = List<Maybe>()
 		"	const m = a.at_or_null(0) ?? .none
 		"}",
 	)

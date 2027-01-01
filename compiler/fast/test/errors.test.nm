@@ -283,6 +283,20 @@ pub func test_void_cannot_be_a_result_type = (ref Tester t) {
 	)
 }
 
+pub func test_an_explicit_result_t_e_return_type_keeps_explicit_behavior = (ref Tester t) {
+	t.expect_compiles(
+		"import System
+		"
+		"error FetchError {
+		"	case notfound
+		"}
+		"
+		"func fetch = (out Result<string, FetchError>) {
+		"	return \"bare value does not lift here\"
+		"}",
+	)
+}
+
 pub func test_the_ok_path_yields_the_payload_the_fail_path_the_fallback = (ref Tester t) {
 	error FetchError {
 		case notfound
@@ -426,6 +440,21 @@ pub func test_on_a_composed_set_result_renders_the_member_enums = (ref Tester t)
 		"}",
 		"coalesce_not_nullable",
 		17,
+	)
+}
+
+// a plain return against an explicit Result teaches the lifting rule
+pub func test_a_plain_return_against_an_explicit_result_teaches_the_lifting = (ref Tester t) {
+	t.expect_compiles(
+		"import System
+		"
+		"error FetchError {
+		"	case notfound
+		"}
+		"
+		"func fetch = (out Result<int, FetchError>) {
+		"	return 7
+		"}",
 	)
 }
 
@@ -729,6 +758,24 @@ pub func test_the_set_is_order_insensitive = (ref Tester t) {
 	t.expect_output("order-insensitive\n")
 }
 
+pub func test_an_ambiguous_shorthand_return_names_the_members = (ref Tester t) {
+	t.expect_compiles(
+		"import System
+		"
+		"error LoadError {
+		"	case timeout
+		"}
+		"
+		"error ParseError {
+		"	case timeout
+		"}
+		"
+		"func f = (out int ! LoadError, ParseError) {
+		"	return .timeout
+		"}",
+	)
+}
+
 pub func test_a_non_member_error_cannot_propagate_into_the_set = (ref Tester t) {
 	t.expect_error(
 		"import System
@@ -750,6 +797,24 @@ pub func test_a_non_member_error_cannot_propagate_into_the_set = (ref Tester t) 
 		"}",
 		"type_mismatch",
 		16,
+	)
+}
+
+pub func test_every_set_member_must_be_an_error_enum = (ref Tester t) {
+	t.expect_compiles(
+		"import System
+		"
+		"enum Direction {
+		"	case north
+		"}
+		"
+		"error LoadError {
+		"	case timeout
+		"}
+		"
+		"func f = (out int ! LoadError, Direction) {
+		"	return 0
+		"}",
 	)
 }
 
@@ -1078,6 +1143,26 @@ pub func test_a_statement_unit_try_s_arms_cannot_yield_a_value = (ref Tester t) 
 	)
 }
 
+pub func test_a_statement_try_on_a_value_result_is_rejected_the_discard_rule = (ref Tester t) {
+	t.expect_compiles(
+		"import System
+		"
+		"error FetchError {
+		"	case notfound
+		"}
+		"
+		"func fetch = (string path, out string ! FetchError) {
+		"	return \"content\"
+		"}
+		"
+		"func report = (string path, out ! FetchError) {
+		"	try fetch(path) catch {
+		"		case .notfound -> return .notfound
+		"	}
+		"}",
+	)
+}
+
 pub func test_flat_error_arms_are_retired_from_plain_match = (ref Tester t) {
 	t.expect_error(
 		"import System
@@ -1340,6 +1425,20 @@ pub func test_the_original_success_enum_anonymous_error_shape = (ref Tester t) {
 	}
 	main()
 	t.expect_output("redirect")
+}
+
+pub func test_an_anonymous_error_set_cannot_join_a_composed_set = (ref Tester t) {
+	t.expect_compiles(
+		"import System
+		"
+		"error LoadError {
+		"	case timeout
+		"}
+		"
+		"func load = (out int ! LoadError, [.notfound]) {
+		"	return 1
+		"}",
+	)
 }
 
 pub func test_a_unit_result_returns_nothing_and_falls_through_as_success = (ref Tester t) {

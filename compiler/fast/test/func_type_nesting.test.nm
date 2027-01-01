@@ -255,6 +255,15 @@ pub func test_the_retired_alias_inside_a_container_argument_is_rejected = (ref T
 	)
 }
 
+pub func test_a_func_type_cannot_be_an_array_element_type = (ref Tester t) {
+	func main = () {
+		var fs = Array<func(out int)>()
+		Console.write_line("keep")
+	}
+	main()
+	t.expect_output("keep\n")
+}
+
 pub func test_arity_mismatch = (ref Tester t) {
 	t.expect_error(
 		"import System

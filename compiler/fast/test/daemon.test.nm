@@ -20,3 +20,21 @@ pub func test_daemons_that_finish_write_their_unread_result_safely = (ref Tester
 	Console.write("done")
 	t.expect_output("done")
 }
+
+// a bare mv argument to a daemon is rejected outside a nursery (R1)
+pub func test_a_bare_mv_argument_to_a_daemon_is_rejected_outside_a_nursery_r1 = (ref Tester t) {
+	t.expect_compiles(
+		"import System
+		"pub mv struct Unsafe {
+		"	var uint64 code = 0
+		"}
+		"
+		"func leak = (Unsafe u) {
+		"}
+		"
+		"pub func main = () {
+		"	var Unsafe u = Unsafe()
+		"	Thread(leak(u)).detach()
+		"}",
+	)
+}

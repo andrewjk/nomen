@@ -1119,6 +1119,50 @@ pub func test_a_match_that_yields_the_variable_it_assigns = (ref Tester t) {
 	)
 }
 
+pub func test_coalescing_a_named_result_needs_mv = (ref Tester t) {
+	t.expect_compiles(
+		"error Bad {
+		"	case no
+		"}
+		"
+		"mv struct Out {
+		"	var int code
+		"	mv string text
+		"}
+		"
+		"func get = (int n, out Out ! Bad) {
+		"	if n < 0 {
+		"		return .no
+		"	}
+		"	return Out(n, \"v\\{n}\")
+		"}
+		"func words = (int n, out List<string> ! Bad) {
+		"	if n < 0 {
+		"		return .no
+		"	}
+		"	var a = List<string>()
+		"	a.push(\"w\\{n}\")
+		"	return a
+		"}
+		"func str = (int n, out string ! Bad) {
+		"	if n < 0 {
+		"		return .no
+		"	}
+		"	return \"s\\{n}\"
+		"}
+		"
+		"func show = (int n) {
+		"	const r = get(n)
+		"	const a = r !! Out(0, \"none\")
+		"	Console.write_line(a.text)
+		"}
+		"
+		"pub func main = () {
+		"	show(4)
+		"}",
+	)
+}
+
 pub func test_propagating_from_a_named_result_needs_mv = (ref Tester t) {
 	t.expect_error(
 		"error Bad {
@@ -1166,6 +1210,53 @@ pub func test_propagating_from_a_named_result_needs_mv = (ref Tester t) {
 		"}",
 		"cannot_copy_owning_value",
 		34,
+	)
+}
+
+pub func test_a_field_s_payload_can_t_be_taken = (ref Tester t) {
+	t.expect_compiles(
+		"error Bad {
+		"	case no
+		"}
+		"
+		"mv struct Out {
+		"	var int code
+		"	mv string text
+		"}
+		"
+		"func get = (int n, out Out ! Bad) {
+		"	if n < 0 {
+		"		return .no
+		"	}
+		"	return Out(n, \"v\\{n}\")
+		"}
+		"func words = (int n, out List<string> ! Bad) {
+		"	if n < 0 {
+		"		return .no
+		"	}
+		"	var a = List<string>()
+		"	a.push(\"w\\{n}\")
+		"	return a
+		"}
+		"func str = (int n, out string ! Bad) {
+		"	if n < 0 {
+		"		return .no
+		"	}
+		"	return \"s\\{n}\"
+		"}
+		"
+		"mv struct H {
+		"	mv Out ! Bad r
+		"}
+		"func show = (int n) {
+		"	const h = H(get(n))
+		"	const a = h.r !! Out(0, \"none\")
+		"	Console.write_line(a.text)
+		"}
+		"
+		"pub func main = () {
+		"	show(4)
+		"}",
 	)
 }
 

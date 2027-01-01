@@ -108,6 +108,39 @@ pub func test_the_aarch64_set_splice_computes_the_slot_inline_and_calls_the = (r
 	t.expect_output("m0 m1 m2 m3 m4 m5 \ntaken 6\n")
 }
 
+pub func test_conflicting_compile_time_lengths_are_rejected = (ref Tester t) {
+	func sum_lengths = (string[] items, out int) {
+		var total = 0
+		var i = 0
+		while i < items.length; i += 1 {
+			total += items.at_or_panic(i).length
+		}
+		return total
+	}
+
+	var string[2] items = ["abc", "de"]
+	Console.write("a=\{sum_lengths(items)}\n")
+	var string[3] more = ["ab", "cde", "x"]
+	Console.write("b=\{sum_lengths(more)}\n")
+	t.expect_output("a=5\nb=6\n")
+}
+
+pub func test_literal_conflicting_with_a_stamped_variable_call_is_rejected_too = (ref Tester t) {
+	func sum_lengths = (string[] items, out int) {
+		var total = 0
+		var i = 0
+		while i < items.length; i += 1 {
+			total += items.at_or_panic(i).length
+		}
+		return total
+	}
+
+	var string[2] items = ["abc", "de"]
+	Console.write("a=\{sum_lengths(items)}\n")
+	Console.write("b=\{sum_lengths(["zz", "yy", "x"])}\n")
+	t.expect_output("a=5\nb=5\n")
+}
+
 pub func test_consistent_lengths_across_call_sites_still_check_clean = (ref Tester t) {
 	func sum_lengths = (string[] items, out int) {
 		var total = 0
