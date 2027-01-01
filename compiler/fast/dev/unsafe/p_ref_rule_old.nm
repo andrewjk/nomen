@@ -1,0 +1,15 @@
+import System
+func back = (ref int pos: pos >= 0, out int: out >= pos) {
+	if pos >= 5 { pos -= 5 }
+	return pos
+}
+pub func main = () {
+	var p = 5
+	const had = p
+	const n = back(ref p)
+	const s = "abc"
+	const k = n - had
+	if k < 3 {
+		Console.write_line("\{s.at(k)}")
+	}
+}

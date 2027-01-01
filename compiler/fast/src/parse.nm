@@ -1189,7 +1189,7 @@ func parse_statement = (out int) {
 		return -1
 	}
 	if at_kind(T_RAW) {
-		if !is_trusted() {
+		if !in_library() {
 			error_tok(p, "Only the library can use '#raw'")
 		}
 		// (`#raw("file")` is only declarations.)
@@ -1249,7 +1249,7 @@ func parse_statement = (out int) {
 			return parse_while()
 		}
 		case K_unsafe {
-			if !is_trusted() {
+			if !in_library() {
 				error_tok(p, "Only the library can use 'unsafe'")
 			}
 			p += 1

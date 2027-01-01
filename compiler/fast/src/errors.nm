@@ -57,7 +57,7 @@ pub func error_at = (int at, string message) {
 	}
 	last_at = at
 	error_count += 1
-	if error_count > MOST_ERRORS {
+	if error_count > MOST_ERRORS && trusts_library {
 		return
 	}
 	const file = file_of(at)

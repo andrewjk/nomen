@@ -820,7 +820,7 @@ func find_lenders = (int n) {
 		}
 		case N_INDEX, N_AS, N_IN, N_CAST {
 			const inner = n_a.at(n)
-			if n_kind.at(n) == N_AS && !owns(n_type.at(n)) && has_view(n_type.at(n)) && owns(n_type.at(inner)) && is_new(inner) {
+			if n_kind.at(n) == N_AS && !owns(n_type.at(n)) && has_view(n_type.at(n)) && owns(n_type.at(inner)) && is_new(inner) && !(n_kind.at(inner) == N_CALL && n_x.at(inner) == C_ASM) {
 				shows_new = true
 			}
 			find_lenders(inner)
@@ -841,7 +841,7 @@ func find_lenders = (int n) {
 			if !viewing && (n_x.at(n) == C_COPY || (n_x.at(n) == C_FUNC || n_x.at(n) == C_TRAIT) && fi_lends.at(n_d.at(n)) == 0 || n_x.at(n) == C_MAKE || n_x.at(n) == C_INIT || n_x.at(n) == C_CASE) {
 				return
 			}
-			if n_x.at(n) == C_COPY && type_ == TY_STRING {
+			if n_x.at(n) == C_COPY && type_ == TY_STRING || n_x.at(n) == C_ASM {
 				return
 			}
 			var i = 0

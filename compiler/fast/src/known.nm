@@ -498,6 +498,8 @@ var global_places = Vec()
 
 /** A struct's own rules aren't sure yet: its `#init` runs, or they are being checked. **/
 var is_doubted = false
+/** A rule on a field was found not to hold: nothing new is taken from such rules from there on. **/
+var is_broken = false
 /** `self` in an `#init`, or 0. **/
 var raw_self = 0
 
@@ -525,6 +527,7 @@ pub func clear_known = () {
 	nulled_place.cut(0)
 	nulled_version.cut(0)
 	is_doubted = false
+	is_broken = false
 	env_name.cut(0)
 	env_node.cut(0)
 	env_sum.cut(0)
@@ -860,30 +863,32 @@ func attach_rules = (int place, int sum) {
 		add_at_most(sum, fixed_sum(LONGEST), 0)
 		// (What it is in can have a rule on it.)
 	}
+	var under = 0
 	var part = place
 	while pl_parent.at(part) != 0 {
 		const object = pl_parent.at(part)
 		const owner = not_null(pl_type.at(object))
 		if is_ruled(owner) {
 			const is_ours = ty_kind.at(owner) == TK_TUPLE || (d_flags.at(ty_a.at(owner)) & DF_LIBRARY) == 0
-			if !is_ours || !(is_doubted || object == raw_self) {
+			if !is_ours || !(is_doubted || is_broken || object == raw_self) {
 				if !is_ours && part == place && rule_of(f_decl.at(find_field(owner, name))) != 0 {
 					add_at_most(sum, fixed_sum(LONGEST), 0)
 				}
-				assume_fields(object, owner, pl_name.at(part))
+				assume_fields(object, owner, pl_name.at(part), under)
 			}
 		}
+		under = pl_name.at(part)
 		part = object
 	}
 }
 
-/** Know what the rules of a type say of one of its fields. **/
-func assume_fields = (int object, int type_, int name) {
+/** Know what the rules of a type say of one of its fields: of what is in that, called `under`, if it isn't 0. **/
+func assume_fields = (int object, int type_, int name, int under) {
 	var i = 0
 	while i < ty_count.at(type_); i += 1 {
 		const field = ty_first.at(type_) + i
 		const rule = rule_of_field(field, type_)
-		if rule > 0 && (f_name.at(field) == name || rule_names(rule, name)) {
+		if rule > 0 && (f_name.at(field) == name || rule_names(rule, name)) && (under == 0 || rule_names(rule, under)) {
 			const had = start_env()
 			name_value(K_self, -1, 0, object)
 			assume_rule(rule, true)

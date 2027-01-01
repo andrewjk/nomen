@@ -910,3 +910,28 @@ pub func main = () { Console.write("\{g.at(2)}") }
 == u10: 5
 const int[2][2] g = [[1, 2], [4, 5]]
 pub func main = () { Console.write("\{g.at(1).at(1)}") }
+== ref_rule_new: a
+func back = (ref int pos: pos >= 0, out int: out >= pos) {
+	if pos >= 5 { pos -= 5 }
+	return pos
+}
+pub func main = () {
+	var p = 5
+	const n = back(ref p)
+	const s = "abc"
+	const k = n - p
+	if k < 3 {
+		Console.write_line("\{s.at(k)}")
+	}
+}
+== ref_rule_mixed: c~e
+func cap = (ref int pos: pos <= top, int top) { pos = top }
+pub func main = () {
+	const s = "abcdef"
+	var p = 0
+	cap(ref p, p + 2)
+	if p >= 0 && p < 3 { Console.write_line("\{s.at(p)}") }
+	var q = 3
+	cap(ref q, 4)
+	if q >= 0 { Console.write_line("\{s.at(q)}") }
+}

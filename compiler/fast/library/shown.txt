@@ -1,0 +1,719 @@
+# Lines of the library that are different for the fast compiler, so that it can show they are right: dev/shown.py.
+
+== Arena
+-	readonly free_count = 0
++	readonly int free_count: free_count >= 0 && free_count <= free_indices.cap = 0
+
+-	readonly int count: count >= 0 = 0
++	readonly int count: count >= 0 && count <= values.cap && count <= generations.cap = 0
+
+-		self.values = Buffer<T>()
+-		self.generations = Buffer<int>()
+-		self.free_indices = Buffer<int>()
++
+
+-			self.count = index + 1
++
+
+-			self.generations.store_int(index, 0)
++			self.generations.store_int(index, 0)
++			self.values.grow(index + 1)
++			self.count = index + 1
+
+-		self.values.grow(index + 1)
++
+
+-	pub func free = (ref self { free_indices, generations, values }, ArenaRef<T> handle) {
+-		if !self.is_valid(handle) {
++	pub func free = (ref self { free_indices, generations, values }, ArenaRef<T> handle) {
++		const at = self.live_index(handle)
++		if at < 0 {
+
+-		var T discarded = self.values.move(handle.index)
+-		self.generations.store_int(handle.index, handle.generation + 1)
++		var T discarded = self.values.move(at)
++		self.generations.store_int(at, handle.generation + 1)
+
+-		return self.generations.load_int(index)
++		return self.generations.load_int(index)
++	}
++
++	// The slot that `handle` names, or -1 if it is stale.
++	internal func live_index = (self, ArenaRef<T> handle, out int: out < self.count) {
++		const at = handle.index
++		if at < 0 || at >= self.count || self.generations.load_int(at) != handle.generation {
++			return -1
++		}
++		return at
+
+-	pub func get = (self, ArenaRef<T> handle, ref out T) {
+-		if !self.is_valid(handle) {
++	pub func get = (self, ArenaRef<T> handle, ref out T) {
++		const at = self.live_index(handle)
++		if at < 0 {
+
+-			panic("arena: get of a stale handle")
+-		}
+-		return self.values.load(handle.index)
++			panic("arena: get of a stale handle")
++		}
++		return self.values.load(at)
+
+-	pub func get_or = (self, ArenaRef<T> handle, T fallback, ref out T) {
+-		if !self.is_valid(handle) {
++	pub func get_or = (self, ArenaRef<T> handle, T fallback, ref out T) {
++		const at = self.live_index(handle)
++		if at < 0 {
+
+-			return fallback
+-		}
+-		return self.values.load(handle.index)
++			return fallback
++		}
++		return self.values.load(at)
+
+-	pub func set = (ref self { values }, ArenaRef<T> handle, mv T value) {
+-		if !self.is_valid(handle) {
++	pub func set = (ref self { values }, ArenaRef<T> handle, mv T value) {
++		const at = self.live_index(handle)
++		if at < 0 {
+
+-		self.values.replace(handle.index, value)
++		self.values.replace(at, value)
+
+
+== Buffer
+-	internal func grow_u32 = (ref self {}, int needed, out int: out >= needed && self.cap += 0) {
++	internal func grow_u32 = (ref self {}, int needed, out int: out >= needed && self.cap >= needed && self.cap += 0) {
+
+-	internal inline func match_u32 = (self, int i: i >= 0 && i < self.cap, uint32 val, out uint64) {
++	internal inline func match_u32 = (self, int i: i >= 0 && i <= self.cap - 8, uint32 val, out uint64) {
+
+-	internal inline func match_empty = (self, int i: i >= 0 && i < self.cap, out uint64) {
++	internal inline func match_empty = (self, int i: i >= 0 && i <= self.cap - 8, out uint64) {
+
+-	internal inline func first_match = (self, uint64 matches, out int) {
++	internal inline func first_match = (self, uint64 matches: matches != 0, out int: out >= 0 && out < 8) {
+
+-	internal func grow_int = (ref self {}, int needed, out int: out >= needed && self.cap += 0) {
++	internal func grow_int = (ref self {}, int needed, out int: out >= needed && self.cap >= needed && self.cap += 0) {
+
+-	func grow = (ref self {}, int needed, out int: out >= needed && self.cap += 0) {
++	func grow = (ref self {}, int needed, out int: out >= needed && self.cap >= needed && self.cap += 0) {
+
+
+== Graph
+-	readonly node_count = 0
++	readonly int node_count: node_count >= 0 && node_count <= values.cap && node_count <= head_edge.cap = 0
+
+-	readonly edge_count = 0
++	readonly int edge_count: edge_count >= 0 && edge_count <= edge_target.cap && edge_count <= edge_next.cap = 0
+
+
+== HandleBuffer
+-	internal func grow_int = (ref self {}, int needed, out int: out >= needed && self.cap += 0) {
++	internal func grow_int = (ref self {}, int needed, out int: out >= needed && self.cap >= needed && self.cap += 0) {
+
+-	func grow = (ref self {}, int needed, out int: out >= needed && self.cap += 0) {
++	func grow = (ref self {}, int needed, out int: out >= needed && self.cap >= needed && self.cap += 0) {
+
+
+== LinkedList
+-	readonly int count: count >= 0 = 0
++	readonly int count: count >= 0 && count <= values.cap && count <= nexts.cap && count <= prevs.cap = 0
+
+
+== List
+-	readonly int length: length >= 0 = 0
++	readonly int length: length >= 0 && length <= items.cap = 0
+
+-		out int: self.length += 0
++		out int: self.length += 0 && self.items.cap >= self.length + extra
+
+-			return self.items.move(0)
++			panic("the list is empty")
+
+-	internal func comes_before = (self, int i, List<T> other, int j, func (T a, T b, out bool) before, out bool) {
++	internal func comes_before = (self, int i: i >= 0 && i < self.items.cap && i < self.length, List<T> other, int j: j >= 0 && j < other.items.cap && j < other.length, func (T a, T b, out bool) before, out bool) {
+
+-	internal func pack = (ref self { items }, Buffer<int> used) {
++	internal func pack = (ref self { items }, Buffer<int> used: used.cap >= self.items.cap) {
+
+-	internal func borrow_slots = (ref self { items }, int count) {
++	internal func borrow_slots = (ref self { items }, int count, out: self.length = count && self.items.cap >= count) {
+
+-			panic("List: negative count")
+-		}
++			panic("List: negative count")
++		}
++		self.length = 0
+
+-	internal func return_slots = (ref self { items }) {
++	internal func return_slots = (ref self { items }, out: self.length = 0) {
+
+-		free(self.items.data)
++		free(self.items.data)
++		self.length = 0
+
+-		self.items.clear_view()
+-		self.length = 0
++		self.items.clear_view()
+
+
+== Map
+-	readonly int length: length >= 0 = 0
++	readonly int length: length >= 0 && keys.cap <= values.cap && values.cap <= used.cap = 0
+
+-		// inferred `cap * 2` would reach the C backend untyped.
+-		if self.length * 4 >= cap * 3 {
++		// inferred `cap * 2` would reach the C backend untyped.
++		if self.length >= cap - cap / 4 {
+
+-			// hit from an empty slot.
+-			if cap == 8 {
++			// hit from an empty slot.
++			if cap <= 8 {
+
+-		if cap > 0 {
+-			if cap == 8 {
++		if cap > 0 {
++			if cap <= 8 {
+
+-	internal func add_insert = (ref self { keys, used, values }, mv TK key, TV amount, uint32 h, int probed) {
++	internal func add_insert = (ref self { keys, used, values }, mv TK key, TV amount, uint32 h, int probed: probed < self.keys.cap) {
+
+-		var idx = probed
+-		// The first insert allocates through rehash, as in `set`.
+-		if self.length * 4 >= cap * 3 {
++		var idx = probed
++		// The first insert allocates through rehash, as in `set`.
++		if self.length >= cap - cap / 4 {
+
+-	internal func set_slot_ptr = (ref self { keys, used, values }, TK key, out ptr TV) {
+-		var int cap = self.keys.cap
+-		// The first insert allocates through rehash, as in `set`.
+-		if self.length * 4 >= cap * 3 {
++	internal func set_slot_ptr = (ref self { keys, used, values }, TK key, out ptr TV) {
++		var int cap = self.keys.cap
++		// The first insert allocates through rehash, as in `set`.
++		if self.length >= cap - cap / 4 {
+
+-	internal func insert_slot = (ref self { keys, used, values }, mv TK key, func (out TV) make, out int) {
++	internal func insert_slot = (ref self { keys, used, values }, mv TK key, func (out TV) make, out int: out >= 0 && out < self.keys.cap) {
+
+-		var int cap = self.keys.cap
+-		// The first insert allocates through rehash, as in `set`.
+-		if self.length * 4 >= cap * 3 {
+-			var int new_cap = cap * 2
+-			if new_cap == 0 {
+-				new_cap = 8
+-			}
+-			self.rehash(new_cap)
+-			cap = self.keys.cap
+-		}
+-		const h = hash_tag(key.hash())
+-		const idx = self.find_slot(key, h, cap)
++		var int cap = self.keys.cap
++		// The first insert allocates through rehash, as in `set`.
++		if self.length >= cap - cap / 4 {
++			var int new_cap = cap * 2
++			if new_cap == 0 {
++				new_cap = 8
++			}
++			self.rehash(new_cap)
++			cap = self.keys.cap
++		}
++		const h = hash_tag(key.hash())
++		const idx = self.find_slot(key, h, cap)
+
+-			return 0
+-		}
+-		const h = hash_tag(key.hash())
+-		// find_slot's probe, inlined (as in Map.add).
+-		if cap != 8 {
++			return 0
++		}
++		const h = hash_tag(key.hash())
++		// find_slot's probe, inlined (as in Map.add).
++		if cap > 8 {
+
+-			return fallback
+-		}
+-		const h = hash_tag(key.hash())
+-		// find_slot's probe, inlined (as in Map.add).
+-		if cap != 8 {
++			return fallback
++		}
++		const h = hash_tag(key.hash())
++		// find_slot's probe, inlined (as in Map.add).
++		if cap > 8 {
+
+-			return false
+-		}
+-		const h = hash_tag(key.hash())
+-		// find_slot's probe, inlined (as in Map.add).
+-		if cap != 8 {
++			return false
++		}
++		const h = hash_tag(key.hash())
++		// find_slot's probe, inlined (as in Map.add).
++		if cap > 8 {
+
+-		var gap = idx
+-		if cap == 8 {
++		var gap = idx
++		if cap <= 8 {
+
+-		} else {
+-			dst.keys = self.keys.copy()
++
+
+-			// The copied values move into the keys' block, with the tags after them.
++			// The copied values move into the keys' block, with the tags after them.
++			var keys = self.keys.copy()
+
+-			dst.keys.data = realloc(dst.keys.data, cap * (TK_SIZE + TV_SIZE + 4))
+-			dst.values.init_view(dst.keys.data + (cap * TK_SIZE) as uint64, cap)
+-			dst.used.init_view(dst.values.data + (cap * TV_SIZE) as uint64, cap)
++			const block = realloc(keys.data, cap * (TK_SIZE + TV_SIZE + 4))
++			keys.clear_view()
++			dst.keys.clear_view()
++			dst.values.clear_view()
++			dst.used.init_view(block + (cap * (TK_SIZE + TV_SIZE)) as uint64, cap)
++			dst.values.init_view(block + (cap * TK_SIZE) as uint64, cap)
++			dst.keys.init_view(block, cap)
+
+-	internal func next_slot = (self, int slot, out int) {
++	internal func next_slot = (self, int slot: slot >= -1 && slot < self.keys.cap, out int: out > slot) {
+
+-	internal func key_at = (self, int slot, ref out TK) {
++	internal func key_at = (self, int slot: slot >= 0 && slot < self.keys.cap, ref out TK) {
+
+-	internal func value_at = (self, int slot, ref out TV) {
++	internal func value_at = (self, int slot: slot >= 0 && slot < self.keys.cap, ref out TV) {
+
+-	internal func find_slot = (self, TK key, uint32 h, int cap, out int: out >= 0 && out < cap) {
++	internal func find_slot = (self, TK key, uint32 h, int cap: cap > 0 && cap <= self.keys.cap, out int: out >= 0 && out < cap) {
+
+-		// walk, since an entry only moves on from a group that was full.
+-		if cap != 8 {
++		// walk, since an entry only moves on from a group that was full.
++		if cap > 8 {
+
+-	internal func free_slot = (self, uint32 h, int cap, out int: out >= 0 && out < cap) {
+-		if cap == 8 {
++	internal func free_slot = (self, uint32 h, int cap: cap > 0 && cap <= self.keys.cap, out int: out >= 0 && out < cap) {
++		if cap <= 8 {
+
+-	internal func rehash = (ref self { keys, used, values }, int new_cap) {
++	internal func rehash = (ref self { keys, used, values }, int new_cap, out int: self.keys.cap = new_cap && self.keys.cap >= 8) {
++		if new_cap < 8 || new_cap > 1152921504606846976 {
++			panic("Map: too many entries")
++		}
+
+-		self.keys.init_view(calloc(new_cap, TK_SIZE + TV_SIZE + 4), new_cap)
+-		self.values.init_view(self.keys.data + (new_cap * TK_SIZE) as uint64, new_cap)
+-		self.used.init_view(self.keys.data + (new_cap * (TK_SIZE + TV_SIZE)) as uint64, new_cap)
++		const block = calloc(new_cap, TK_SIZE + TV_SIZE + 4)
++		self.keys.clear_view()
++		self.values.clear_view()
++		self.used.init_view(block + (new_cap * (TK_SIZE + TV_SIZE)) as uint64, new_cap)
++		self.values.init_view(block + (new_cap * TK_SIZE) as uint64, new_cap)
++		self.keys.init_view(block, new_cap)
+
+-		free(old_keys)
++		free(old_keys)
++		return new_cap
+
+
+== PriorityQueue
+-	readonly int length: length >= 0 = 0
++	readonly int length: length >= 0 && length <= values.cap && length <= priorities.cap && length <= arrivals.cap = 0
+
+-		var hole = self.length
++		var hole = self.length
++		self.length += 1
+
+-		self.length += 1
++
+
+-	internal func close_top = (ref self { arrivals, priorities, values }, out: self.length += 0) {
++	internal func close_top = (ref self { arrivals, priorities, values }, out: self.length += 0) {
++		if self.length < 1 {
++			return
++		}
+
+-		self.shift_entry(hole, last)
++		if hole < last {
++			self.shift_entry(hole, last)
++		}
+
+-		int to,
+-		int from,
+-		out: self.length += 0
++		int to: to >= 0 && to < self.values.cap && to < self.priorities.cap && to < self.arrivals.cap,
++		int from: from >= 0 && from < self.values.cap && from < self.priorities.cap && from < self.arrivals.cap,
++		out: self.length += 0 && self.values.cap += 0 && self.priorities.cap += 0 && self.arrivals.cap += 0
+
+-	internal func goes_first = (self, int i, int j, out bool) {
++	internal func goes_first = (self, int i: i >= 0 && i < self.length, int j: j >= 0 && j < self.length, out bool) {
+
+-	internal func is_below = (self, TP priority, int i, out bool) {
++	internal func is_below = (self, TP priority, int i: i >= 0 && i < self.length, out bool) {
+
+
+== Queue
+-	readonly int length: length >= 0 = 0
++	readonly int length: length >= 0 && length <= items.cap = 0
+
+-	internal var head = 0
++	internal var int head: head >= 0 && head <= items.cap = 0
+
+-	pub func push = (ref self { items }, mv T value, out: self.length += 1) {
+-		if self.length == self.items.cap {
++	pub func push = (ref self { items }, mv T value, out: self.length += 1) {
++		if self.length >= self.items.cap {
+
+-	pub func push_front = (ref self { items }, mv T value, out: self.length += 1) {
+-		if self.length == self.items.cap {
++	pub func push_front = (ref self { items }, mv T value, out: self.length += 1) {
++		if self.length >= self.items.cap {
+
+-			panic("queue is empty")
+-		}
+-		const slot = self.head
++			panic("queue is empty")
++		}
++		const slot = self.slot_of(0)
+
+-			return null
+-		}
+-		const slot = self.head
++			return null
++		}
++		const slot = self.slot_of(0)
+
+-		return self.items.load(self.head)
++		return self.items.load(self.slot_of(0))
+
+-	internal inline func slot_of = (self, int i, out int) {
++	internal inline func slot_of = (self: self.items.cap > 0, int i, out int: out >= 0 && out < self.items.cap) {
+
+-	internal func grow_ring = (ref self { items }, out: self.length += 0) {
++	internal func grow_ring = (ref self { items }, out int: self.length += 0 && self.items.cap > self.length) {
+
+-		var new_cap = old_cap * 2
+-		if new_cap == 0 {
+-			new_cap = 4
++		if old_cap == 0 {
++			self.items.grow(4)
++			return 4
+
+-		}
+-		self.items.grow(new_cap)
++		}
++		const new_cap = old_cap * 2
++		self.items.grow(new_cap)
+
+-			self.items.shift(old_cap + i, i)
+-		}
++			self.items.shift(old_cap + i, i)
++		}
++		return new_cap
+
+
+== Set
+-	readonly int length: length >= 0 = 0
++	readonly int length: length >= 0 && slots.cap <= used.cap = 0
+
+-	internal func add_insert = (ref self { slots, used }, mv T value, uint32 h, int probed) {
++	internal func add_insert = (ref self { slots, used }, mv T value, uint32 h, int probed: probed < self.slots.cap) {
+
+-		if self.length * 4 >= cap * 3 {
++		if self.length >= cap - cap / 4 {
+
+-		const h = hash_tag(value.hash())
+-		// find_slot's probe, inlined (as in Map.add).
+-		if cap != 8 {
++		const h = hash_tag(value.hash())
++		// find_slot's probe, inlined (as in Map.add).
++		if cap > 8 {
+
+-			return 0
+-		}
+-		const h = hash_tag(key.hash())
+-		// find_slot's probe, inlined (as in Map.add).
+-		if cap != 8 {
++			return 0
++		}
++		const h = hash_tag(key.hash())
++		// find_slot's probe, inlined (as in Map.add).
++		if cap > 8 {
+
+-			return fallback
+-		}
+-		const h = hash_tag(key.hash())
+-		// find_slot's probe, inlined (as in Map.add).
+-		if cap != 8 {
++			return fallback
++		}
++		const h = hash_tag(key.hash())
++		// find_slot's probe, inlined (as in Map.add).
++		if cap > 8 {
+
+-		var gap = idx
+-		if cap == 8 {
++		var gap = idx
++		if cap <= 8 {
+
+-		dst.slots = self.slots.copy()
++
+
+-			dst.slots.data = realloc(dst.slots.data, cap * (T_SIZE + 4))
+-			dst.used.init_view(dst.slots.data + (cap * T_SIZE) as uint64, cap)
++			var slots = self.slots.copy()
++			const block = realloc(slots.data, cap * (T_SIZE + 4))
++			slots.clear_view()
++			dst.slots.clear_view()
++			dst.used.init_view(block + (cap * T_SIZE) as uint64, cap)
++			dst.slots.init_view(block, cap)
+
+-	internal func next_slot = (self, int slot, out int) {
++	internal func next_slot = (self, int slot: slot >= -1 && slot < self.slots.cap, out int: out > slot) {
+
+-	internal func value_at = (self, int slot, ref out T) {
++	internal func value_at = (self, int slot: slot >= 0 && slot < self.slots.cap, ref out T) {
+
+-	internal func find_slot = (self, T value, uint32 h, int cap, out int: out >= 0 && out < cap) {
++	internal func find_slot = (self, T value, uint32 h, int cap: cap > 0 && cap <= self.slots.cap, out int: out >= 0 && out < cap) {
+
+-		// walk, since an entry only moves on from a group that was full.
+-		if cap != 8 {
++		// walk, since an entry only moves on from a group that was full.
++		if cap > 8 {
+
+-	internal func free_slot = (self, uint32 h, int cap, out int: out >= 0 && out < cap) {
+-		if cap == 8 {
++	internal func free_slot = (self, uint32 h, int cap: cap > 0 && cap <= self.slots.cap, out int: out >= 0 && out < cap) {
++		if cap <= 8 {
+
+-	internal func rehash = (ref self { slots, used }, int new_cap) {
++	internal func rehash = (ref self { slots, used }, int new_cap, out int: self.slots.cap = new_cap && self.slots.cap >= 8) {
++		if new_cap < 8 || new_cap > 1152921504606846976 {
++			panic("Set: too many entries")
++		}
+
+-		self.slots.init_view(calloc(new_cap, T_SIZE + 4), new_cap)
+-		self.used.init_view(self.slots.data + (new_cap * T_SIZE) as uint64, new_cap)
++		const block = calloc(new_cap, T_SIZE + 4)
++		self.slots.clear_view()
++		self.used.init_view(block + (new_cap * T_SIZE) as uint64, new_cap)
++		self.slots.init_view(block, new_cap)
+
+-		free(old_slots)
++		free(old_slots)
++		return new_cap
+
+
+== String
+-		if at < 0 || at + nlen > n {
++		if at < 0 || at > n - nlen {
+
+-		while nlen > 0 && run_start + nlen <= n {
++		while nlen > 0 && run_start <= n - nlen {
+
+-			if at < run_start || at + nlen > n {
++			if at < run_start || at > n - nlen {
+
+-unsafe func find_bytes = (view string text, view string needle, int from, out int) {
++unsafe func find_bytes = (view string text, view string needle: needle.length > 0, int from, out int) {
+
+-unsafe func find_text = (view string text, view string needle, int from, out int) {
++unsafe func find_text = (view string text, view string needle: needle.length > 0, int from, out int) {
+
+-func match_at = (view string text, view string needle, int pos, out bool) {
++func match_at = (view string text, view string needle, int pos: pos >= 0 && pos <= text.length, out bool) {
+
+
+== Text/Json
+-func json_ws_end = (string s, int pos, int len, out int) {
++func json_ws_end = (string s, int pos: pos >= 0 && pos <= len, int len: len <= s.length, out int: out >= pos && out <= len) {
+
+-func json_parse_string = (string s, ref int pos, int len, ref JsonTree tree, out int) {
++func json_parse_string = (string s, ref int pos: pos >= 0 && pos <= len, int len: len <= s.length, ref JsonTree tree, out int) {
+
+-			i = json_decode_escape(s, i, len, ref sb)
+-		}
+-	}
+-	pos = i
++			i = json_decode_escape(s, i, len, ref sb)
++		}
++	}
++	pos = if i < len -> i else -> len
+
+-func json_parse_number = (string s, ref int pos, int len, ref JsonTree tree, out int) {
++func json_parse_number = (string s, ref int pos: pos >= 0 && pos <= len, int len: len <= s.length, ref JsonTree tree, out int) {
+
+-func json_parse_literal = (string s, ref int pos, int len, ref JsonTree tree, out int) {
+-	var int i = pos
+-	var int code = s.at(i) as int
++func json_parse_literal = (string s, ref int pos: pos >= 0 && pos <= len, int len: len <= s.length, int code, ref JsonTree tree, out int) {
+
+-	pos = i + adv
++	pos = if pos < len - adv -> pos + adv else -> len
+
+-func json_parse_value = (string s, ref int pos, int len, ref JsonTree tree, out int) {
++func json_parse_value = (string s, ref int pos: pos >= 0 && pos <= len, int len: len <= s.length, ref JsonTree tree, out int) {
+
+-		return json_parse_literal(s, ref pos, len, ref tree)
++		return json_parse_literal(s, ref pos, len, code, ref tree)
+
+-func json_parse_elements = (string s, ref int pos, int len, ref JsonTree tree, out int) {
++func json_parse_elements = (string s, ref int pos: pos >= 0 && pos <= len, int len: len <= s.length, ref JsonTree tree, out int) {
+
+-func json_parse_pairs = (string s, ref int pos, int len, ref JsonTree tree, out int) {
++func json_parse_pairs = (string s, ref int pos: pos >= 0 && pos <= len, int len: len <= s.length, ref JsonTree tree, out int) {
+
+-func json_decode_object_into<T> = (string s, ref int pos, int len, ref T target, ref int skipped) {
++func json_decode_object_into<T> = (string s, ref int pos: pos >= 0 && pos <= len, int len: len <= s.length, ref T target, ref int skipped) {
+
+-		p = json_ws_end(s, p, len) + 1
++		p = json_ws_end(s, p, len)
++		if p < len {
++			p += 1
++		}
+
+-func json_decode_list_into<E> = (string s, ref int pos, int len, ref StableList<E> list, ref int skipped) {
++func json_decode_list_into<E> = (string s, ref int pos: pos >= 0 && pos <= len, int len: len <= s.length, ref StableList<E> list, ref int skipped) {
+
+-			pos = p
+-			list.truncate(idx)
++			pos = p
++			if idx < list.length {
++				list.truncate(idx)
++			}
+
+-			pos = p + 1
+-			list.truncate(idx)
++			pos = p + 1
++			if idx < list.length {
++				list.truncate(idx)
++			}
+
+-		if p == elem_start {
+-			list.truncate(idx)
++		if p == elem_start {
++			if idx < list.length {
++				list.truncate(idx)
++			}
+
+-func json_code_at = (string s, int at, int len, out int) {
++func json_code_at = (string s, int at: at >= 0 && at <= len, int len: len <= s.length, out int) {
+
+-func json_key_end = (string s, int start, int len, out int) {
++func json_key_end = (string s, int start: start >= 0 && start <= len, int len: len <= s.length, out int: out >= start && out <= len) {
+
+-func json_key_eq = (string s, int start, int end, string expected, out bool) {
++func json_key_eq = (string s, int start: start >= 0 && start <= end, int end: end <= s.length, string expected, out bool) {
+
+-func json_read_quoted = (string s, ref int pos, int len, out string) {
++func json_read_quoted = (string s, ref int pos: pos >= 0 && pos <= len, int len: len <= s.length, out string) {
+
+-			i += 1
+-			break
+-		}
+-	}
+-	pos = i
++			i += 1
++			break
++		}
++	}
++	pos = if i < len -> i else -> len
+
+-func json_read_string_value = (string s, ref int pos, int len, out string) {
++func json_read_string_value = (string s, ref int pos: pos >= 0 && pos <= len, int len: len <= s.length, out string) {
+
+-func json_number_end = (string s, int pos, int len, out int) {
++func json_number_end = (string s, int pos: pos >= 0 && pos <= len, int len: len <= s.length, out int: out >= pos && out <= len) {
+
+-func json_read_int = (string s, ref int pos, int len, out int) {
++func json_read_int = (string s, ref int pos: pos >= 0 && pos <= len, int len: len <= s.length, out int) {
+
+-func json_int_at = (string s, int start, int len, ref int end, out int) {
++func json_int_at = (string s, int start: start >= 0 && start <= len, int len: len <= s.length, ref int end: end >= start && end <= len, out int) {
+
+-func json_read_float = (string s, ref int pos, int len, out float) {
++func json_read_float = (string s, ref int pos: pos >= 0 && pos <= len, int len: len <= s.length, out float) {
+
+-func json_float_at = (string s, int start, int len, ref int end, out float) {
++func json_float_at = (string s, int start: start >= 0 && start <= len, int len: len <= s.length, ref int end: end >= start && end <= len, out float) {
+
+-func json_float_span = (string s, int start, int end, int len, out float) {
++func json_float_span = (string s, int start: start >= 0 && start <= len, int end: end >= start && end <= len, int len: len <= s.length, out float) {
+
+-unsafe func json_strtod_at = (string s, int at, out float) {
++unsafe func json_strtod_at = (string s, int at: at >= 0 && at <= s.length, out float) {
+
+-func json_read_bool = (string s, ref int pos, int len, out bool) {
++func json_read_bool = (string s, ref int pos: pos >= 0 && pos <= len, int len: len <= s.length, out bool) {
+
+-func json_bool_at = (string s, int start, int len, ref int end, out bool) {
++func json_bool_at = (string s, int start: start >= 0 && start <= len, int len: len <= s.length, ref int end: end >= start && end <= len, out bool) {
+
+-			end = start + 4
++			end = if start < len - 4 -> start + 4 else -> len
+
+-func json_skip_value = (string s, ref int pos, int len) {
++func json_skip_value = (string s, ref int pos: pos >= 0 && pos <= len, int len: len <= s.length) {
+
+-				break
+-			}
+-		}
+-		pos = i
++				break
++			}
++		}
++		pos = if i < len -> i else -> len
+
+-				}
+-			}
+-		}
+-		pos = i
++				}
++			}
++		}
++		pos = if i < len -> i else -> len
+
+-func json_hex_value = (string s, int i, out int) {
++func json_hex_value = (string s, int i: i >= 0 && i < s.length, out int) {
+
+-func json_hex4 = (string s, int i, int len, out int) {
+-	if i + 4 > len {
+-		return -1
+-	}
++func json_hex4 = (string s, int i: i >= 0 && i <= s.length - 4, out int) {
+
+-func json_decode_escape = (string s, int i, int len, ref StringBuilder sb, out int) {
++func json_decode_escape = (string s, int i: i >= 0 && i < len, int len: len <= s.length, ref StringBuilder sb, out int: out > i && out <= len) {
+
+-			var int unit = json_hex4(s, i + 1, len)
++			if i + 5 > len {
++				sb.append_char(e)
++				return i + 1
++			}
++			const unit = json_hex4(s, i + 1)
+
+-				if next + 1 < len && (s.at(next) as int) == 92 && (s.at(next + 1) as int) == 117 {
+-					var int low = json_hex4(s, next + 2, len)
++				if next + 6 <= len && (s.at(next) as int) == 92 && (s.at(next + 1) as int) == 117 {
++					const low = json_hex4(s, next + 2)
+
+
+== Tree
+-	readonly int count: count >= 0 = 0
++	readonly int count: count >= 0 && count <= values.cap && count <= lefts.cap && count <= rights.cap && count <= parents.cap = 0
+
+
+== float
+-	internal func parse_at = (view string s, int start, int len, ref int end, out float) {
++	internal func parse_at = (view string s, int start: start >= 0 && start <= len, int len: len <= s.length, ref int end: end >= start && end <= len, out float) {

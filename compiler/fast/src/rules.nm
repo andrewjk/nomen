@@ -7,8 +7,11 @@ pub var fd_rule = Vec()
 
 /** The struct whose rules are being read, as a node, or -1: its fields go by their names alone. **/
 pub var rule_object = -1
+/** Whether the library is taken to be right: it is checked once, when it is made (`--library`). **/
+pub var trusts_library = true
+
 /** The library's own code was checked when it was written. **/
-pub func is_trusted = (out bool) => is_library_ns(file_ns.at(cx_file.at(cx)))
+pub func is_trusted = (out bool) => trusts_library && is_library_ns(file_ns.at(cx_file.at(cx)))
 
 pub func rule_of = (int field, out int) => if field >= 0 && field < fd_rule.length -> fd_rule.at(field) else -> 0
 

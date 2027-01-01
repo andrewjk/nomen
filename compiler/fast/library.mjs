@@ -67,6 +67,35 @@ const kernels = {};
 	fs.rmSync(object);
 }
 
+// The lines that show that the library is right (dev/shown.py).
+{
+	const parts = fs.readFileSync(path.join(here, "library/shown.txt"), "utf8").split(/^== /m);
+	for (const part of parts.slice(1)) {
+		const file = path.join(to, `System/${part.slice(0, part.indexOf("\n"))}.nm`);
+		const before = `\n${fs.readFileSync(file, "utf8")}`;
+		const changes = [];
+		for (const [block] of part.matchAll(/^-.*\n(?:-.*\n)*(?:\+.*(?:\n|$))*/gm)) {
+			const side = (mark) =>
+				`\n${block
+					.split("\n")
+					.filter((l) => l[0] === mark)
+					.map((l) => `${l.slice(1)}\n`)
+					.join("")}`;
+			const was = side("-");
+			if (before.split(was).length !== 2) {
+				throw new Error(`library/shown.txt: ${file} no longer has (once):${was}`);
+			}
+			changes.push([before.indexOf(was), was.length, side("+")]);
+		}
+		let text = before;
+		for (const [at, length, now] of changes.sort((a, b) => b[0] - a[0])) {
+			// (The line end before and the one after can be another change's.)
+			text = text.slice(0, at + 1) + now.slice(1) + text.slice(at + length);
+		}
+		fs.writeFileSync(file, text.slice(1));
+	}
+}
+
 const files = new Map();
 const read = (name) => {
 	if (!files.has(name))

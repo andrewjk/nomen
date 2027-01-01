@@ -588,11 +588,22 @@ pub func holds = (int sum, out bool) {
 		return false
 	}
 	const had = sums_now()
-	steps_left = 600
-	var is_so = search(sum, 7)
+	// (Most need two facts: many more can be in the way of finding those.)
+	steps_left = 80
+	var is_so = search(sum, 2)
+	if !is_so {
+		cut_sums(had)
+		steps_left = 200
+		is_so = search(sum, 3)
+	}
+	if !is_so {
+		cut_sums(had)
+		steps_left = 600
+		is_so = search(sum, 7)
+	}
 	cut_sums(had)
 	if !is_so {
-		is_so = holds_rounded(sum, 600, 7)
+		is_so = holds_rounded(sum, 200, 4) || holds_rounded(sum, 600, 7)
 	}
 	if !is_so && ne_sum.length > 0 {
 		var is_new_ = false
@@ -697,7 +708,7 @@ pub func holds_short = (int sum, out bool) {
 	var is_so = search(sum, 4)
 	cut_sums(had)
 	if !is_so {
-		is_so = holds_rounded(sum, 600, 6)
+		is_so = holds_rounded(sum, 200, 4) || holds_rounded(sum, 600, 6)
 	}
 	return is_so
 }

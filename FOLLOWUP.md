@@ -1307,7 +1307,7 @@ func same = (Array<int> a, out Array<int>) => a
 variable (`const b = a`) is refused properly; `return`, an expression body, a constructor argument and a field read need the
 same check.
 
-### An index into an array inside an array isn't checked
+## An index into an array inside an array isn't checked
 
 Found by comparing with the fast compiler (2027-01-01). The current compiler accepts both, and they read past the end:
 
@@ -1320,7 +1320,7 @@ Console.write("\{g.at(0).at(1)}")
 
 So does `make().at(1).at(7)` for a `func make = (out int[][])`. Only the outer index is looked at.
 
-### A `switch` that may run no arm counts as setting a variable
+## A `switch` that may run no arm counts as setting a variable
 
 Also from the comparison. `x` is read without a value when no case holds (it printed 4294967297):
 

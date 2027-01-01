@@ -1441,7 +1441,7 @@ pub func check = (int n, int wanted, out int) {
 			n_a.set(n, object)
 			n_b.set(n, check_as(n_b.at(n), TY_INT))
 			const has = n_type.at(object)
-			if n_v.at(n) == 1 && !is_trusted() && has != 0 {
+			if n_v.at(n) == 1 && !in_library() && has != 0 {
 				error_node(n, "Only the library can use '[ ]' to read an element: use '.at(i)'")
 				return n
 			}
@@ -1859,7 +1859,7 @@ func check_type_fact = (int n, int name, out bool) {
 	var value = false
 	match fact {
 		case "SIZE" {
-			if !is_trusted() {
+			if !in_library() {
 				return false
 			}
 			n_kind.set(n, N_INT)
@@ -2309,7 +2309,7 @@ func check_field = (int n, int want, out int) {
 		n_d.set(n, -1)
 		return set_type(n, TY_INT)
 	}
-	if any_ruled && name == name_of(ITSELF) && is_trusted() {
+	if any_ruled && name == name_of(ITSELF) && in_library() {
 		return object
 	}
 	if is_box(type_) && name == K_value_ {
@@ -2705,6 +2705,10 @@ func change_fault = (int n, out string) {
 					return fault.copy()
 				}
 				i = n_a.at(i)
+			}
+			case n_kind.at(i) == N_INDEX && ty_kind.at(n_type.at(n_a.at(i))) == TK_PTR {
+				// (What a pointer points at isn't the variable's.)
+				return ""
 			}
 			case n_kind.at(i) == N_INDEX || n_kind.at(i) == N_AS || n_kind.at(i) == N_IN {
 				i = n_a.at(i)
@@ -3137,7 +3141,7 @@ pub func check_body = (int inst, out int) {
 	let_type = TY_NONE
 	const decl = fi_decl.at(inst)
 	cx = fi_cx.at(inst)
-	returns = if is_trusted() && full_at(fi_full, inst) != 0 -> fi_full.at(inst) else -> fi_result.at(inst)
+	returns = if in_library() && full_at(fi_full, inst) != 0 -> fi_full.at(inst) else -> fi_result.at(inst)
 	infers_return = false
 	async_depth = 0
 	scope_hidden = 0
@@ -3155,7 +3159,7 @@ pub func check_body = (int inst, out int) {
 	} else {
 		body = parse_block()
 	}
-	if skipped_raw {
+	if skipped_raw && trusts_library {
 		error_plain("not here: \{inst_name(inst)}")
 	}
 	const from = fi_params.at(inst)

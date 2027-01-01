@@ -1,0 +1,195 @@
+# What of the library isn't shown to be right, and why not: how many places, by function. dev/library.py compares
+# this with what it finds, so that nothing gets in unseen.
+
+== Arena: a slot from the list of freed ones is one that was used before: what a list holds isn't known
+alloc 2
+
+== Array: the code for an array's own storage (its callers pass an index that fits)
+at_end 1
+mul 1
+set_box 1
+set_enum 1
+set_owned 1
+
+== BalancedTree: links to nodes: what a list holds isn't known
+link 1
+set_link 1
+
+== BigInt: long division works on raw limbs, whose number it works out from the lengths of both
+div_bz 1
+div_school 25
+set_int 1
+
+== Buffer: the storage itself: what an instruction gives, and a chunk of a list that the caller laid out
+first_match 1
+store_in_slab 1
+
+== ConsoleOs: a view given to C with its length
+read_hidden_line 1
+
+== Crypto/ChaCha20Poly1305: the caller has checked that a nonce has 24 bytes
+cc_xnonce 2
+
+== Crypto/Ed25519: the field functions read all they are given before they write, so the result may be one of the arguments
+ed_add 5
+ed_inv 3
+ed_pow2523 3
+ed_scalar_mult 4
+ed_unpack_neg 10
+
+== Crypto/Scrypt: an index that is a multiple of the block size
+sc_block_mix 2
+sc_mix_in 1
+sc_save 1
+
+== DateTimeText: loops over a pattern that look ahead, and a unit from a table
+fraction_unit 1
+read_pattern 1
+write_pattern 1
+
+== Format: the digits after a point are never empty there
+pat_shape_frac 1
+
+== Graph: links to nodes and edges: what a list holds isn't known
+edge_target 1
+edges_of 1
+next_edge 1
+
+== HandleBuffer: a chunk of a list that the caller laid out
+store_in_slab 1
+
+== LinkedList: links to nodes: what a list holds isn't known
+next_at 1
+previous_at 1
+
+== List: a length with an amount added: it would have to be more than 2^63
+reserve 2
+
+== Queue: a ring that is full gets twice the size, so it has room
+push 2
+push_front 2
+
+== SortedMap: nodes from the tree: what a list holds isn't known
+add 4
+clear 2
+get_or 1
+get_or_insert 1
+get_or_panic 1
+insert_node 2
+key_at 1
+key_is_above 1
+key_is_below 1
+key_or_null 1
+keys 1
+remove 6
+set 3
+set_slot_ptr 2
+value_at 1
+values 1
+
+== StableList: which chunk a number is in, from its highest bit
+chunk_of 1
+chunk_slot 1
+chunk_slots 1
+push 1
+set 1
+zero_tail 3
+
+== String: searching and counting in eight bytes at a time
+count_byte 1
+replace_all 2
+
+== StringBuilder: tables of powers of ten, by an exponent worked out from a float's bits
+append_binary 4
+
+== Text/CharIndex: a run's width is never 0: what a list holds isn't known
+char_index_of 1
+
+== Text/JsonTree: links to nodes: what a list holds isn't known
+make_room 1
+set_number_text 1
+set_text 1
+
+== Text/Regex: NOT DONE: its tables are in one block of numbers, and its parser looks ahead in the pattern
+add_class_chars 6
+alt_first_bytes 3
+atom_end_pos 5
+capture_count 1
+captures 2
+char_in_class 6
+char_matches_atom 3
+class_member 3
+collect_first_bytes 1
+counted_quant_end 4
+counted_quant_max 4
+counted_quant_min 2
+emit_captures_legacy 2
+find_next_byte 1
+fold_class 5
+fold_pattern 2
+group_index_at 1
+group_kind 3
+is_non_capturing_open 1
+match_backref 4
+match_group_iteration 2
+match_group_then_rest 2
+match_here 17
+match_optional 2
+match_single_atom 8
+match_star 2
+match_star_backref 1
+next_top_level_alt 1
+nullable_quant_after 3
+record_capture 2
+replace_all 4
+rx_anchored 2
+rx_backref 4
+rx_branches 2
+rx_build 3
+rx_build_class_bits 12
+rx_build_shorthand_bits 1
+rx_byte_matches 6
+rx_class_has 1
+rx_compile_alt 42
+rx_compile_seq 7
+rx_continue 13
+rx_counted 4
+rx_fb_word_at 1
+rx_group_iteration 8
+rx_group_then_rest 8
+rx_last_capture 1
+rx_literal_plan 6
+rx_match_alt 19
+rx_match_seq 10
+rx_needed_atom 9
+rx_next_start 1
+rx_optional 1
+rx_parse_quant 5
+rx_pop_frame 1
+rx_push_atom 3
+rx_push_frame 12
+rx_record 5
+rx_sa_alive 3
+rx_sa_next_skip 3
+rx_sa_prefilter 14
+rx_sa_skip 4
+rx_sa_take 3
+rx_seq_union 1
+rx_set_bit 2
+rx_shift_and 19
+rx_shift_and_next 9
+rx_shift_and_replace 4
+rx_single_atom 12
+rx_sole_first_step 2
+rx_star 7
+rx_star_backref 1
+rx_widest 9
+spans 2
+
+== Tree: links to nodes: what a list holds isn't known
+left 1
+parent_of 1
+right 1
+
+== float: tables of powers of ten, by an exponent that was checked
+eisel_lemire 2

@@ -85,6 +85,8 @@ Only signatures are kept. One pass over the tokens finds which functions change 
 It needs the port first (`compiler/tools/dev/build.sh`).
 
 - `library.sh`, then `build.sh`: build it, to `build/nomenf`
+- `dev/library.py`: what of the library can't be shown to be right, against `library/unproven.txt` (`library.sh` runs it);
+  `dev/shown.py edit`, change `build/shown`, then `dev/shown.py save`: give the library constraints of its own
 - `build/nomenf target x.nm -o x`: compile a program. `--release` takes about 3.5 times as long and makes faster
   programs. `--times` shows where the time goes, and `--names` keeps names for crash reports.
 

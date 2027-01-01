@@ -888,7 +888,7 @@ func lay_out_named = (int type_) {
 	i = 0
 	while i < count; i += 1 {
 		var k = 0
-		while k < i && !is_trusted(); k += 1 {
+		while k < i && !in_library(); k += 1 {
 			if c_name.at(first + k) == c_name.at(first + i) {
 				error_tok(at, "The case '\{name_text(c_name.at(first + i))}' is here twice")
 			}
@@ -1096,7 +1096,7 @@ func parse_type_name = (out int) {
 		return view_of(parse_type_name())
 	}
 	if name == K_ptr && kind_of(p) == T_NAME {
-		if !is_trusted() {
+		if !in_library() {
 			error_tok(at, "Only the library can use 'ptr'")
 		}
 		return type_of(TK_PTR, parse_type_name(), 0)
@@ -1168,7 +1168,7 @@ pub func parse_type = (out int) {
 	if kind_of(p) == T_NAME && value_of(p) == K_view && kind_of(p + 1) != T_COMMA && kind_of(p + 1) != T_RPAREN {
 		// `view int[]`: what an array has, without having it.
 		p += 1
-		if is_trusted() && kind_of(p) == T_NAME && value_of(p + 1) >= 0 && kind_of(p + 1) != T_LBRACK && bound_type(value_of(p)) > 0 {
+		if in_library() && kind_of(p) == T_NAME && value_of(p + 1) >= 0 && kind_of(p + 1) != T_LBRACK && bound_type(value_of(p)) > 0 {
 			// (`view T`: some of the things of this type, whatever that is.)
 			const item = parse_type()
 			return if is_nullable(item) -> nullable(span_of(ty_a.at(item))) else -> span_of(item)

@@ -62,7 +62,9 @@ func bind_args = (int n, int inst, int object, int first, bool is_checked) {
 	if object >= 0 && count > 0 {
 		bound.set(base, object)
 		if p_how.at(fi_params.at(inst)) == BY_REF {
-			check_can_change(object)
+			if ty_kind.at(fi_result.at(inst)) != TK_PTR {
+				check_can_change(object)
+			}
 		}
 		at = 1
 	}
@@ -1139,7 +1141,7 @@ pub func check_call = (int n, int want, out int) {
 			const target = check_callee(callee, want)
 			const what = n_x.at(target)
 			if what == R_TYPE {
-				if is_trusted() && ruled(node_type(target)) != 0 && first >= 0 {
+				if in_library() && ruled(node_type(target)) != 0 && first >= 0 {
 					// (`E(value)`, in what goes over fields.)
 					const only = check(n_a.at(first), n_type.at(target))
 					return coerce(only, n_type.at(target))

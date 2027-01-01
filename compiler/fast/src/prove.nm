@@ -330,6 +330,9 @@ func note_steady_place = (int place) {
 }
 
 func check_steady = (int tok) {
+	if d_name.at(fi_decl.at(now_inst)) == K_destroy {
+		return
+	}
 	var i = 0
 	while i < steady_place.length; i += 1 {
 		const place = steady_place.at(i)
@@ -829,6 +832,8 @@ var jo_high = Wide()
 /** Facts that may hold after paths come together, and the path each is from. **/
 var may_hold = Vec()
 var may_from = Vec()
+/** How many of those the loops around here count on. **/
+var counted_on = 0
 /** Unknowns that stand for whatever a place had on each path. **/
 var jo_unknown = Vec()
 
@@ -929,6 +934,9 @@ func join_ways = (ref Vec list, int base) {
 		}
 		jo_unknown.push(which)
 	}
+	if places > 5 && places <= 30 {
+		know_equal(count, places)
+	}
 	guess_joined(ref list, base, places)
 	keep_what_holds(ref list, base, places)
 	list.cut(base)
@@ -955,6 +963,26 @@ func may_be_so = (int sum, int path) {
 	}
 }
 
+/** Two numbers that were the same on every path still are. **/
+func know_equal = (int count, int places) {
+	var k = 1
+	while k < places; k += 1 {
+		const which = jo_unknown.at(k)
+		var other = k - 1
+		while other >= 0 && which != 0; other -= 1 {
+			var is_same = jo_unknown.at(other) != 0
+			var i = 0
+			while i < count && is_same; i += 1 {
+				is_same = same_sum(jo_sum.at(i * places + k), jo_sum.at(i * places + other))
+			}
+			if is_same {
+				add_equal(sum_of(jo_unknown.at(other)), sum_of(which))
+				break
+			}
+		}
+	}
+}
+
 /** Put facts on `may_hold` that could be so on every path. **/
 func guess_joined = (ref Vec list, int base, int places) {
 	may_hold.cut(0)
@@ -968,6 +996,7 @@ func guess_joined = (ref Vec list, int base, int places) {
 		}
 	}
 	const firsts = may_hold.length
+	counted_on = firsts
 	// What the shortest path knows.
 	var i = base
 	var best = base
@@ -1019,6 +1048,21 @@ func guess_joined = (ref Vec list, int base, int places) {
 			}
 			undo_to(from)
 		}
+		// (What is above 0 on one path may be so on another by what is known of other numbers.)
+		var least = jo_low.at(k)
+		var most_low = least
+		i = 1
+		while i < count; i += 1 {
+			const low = jo_low.at(i * places + k)
+			least = if low < least -> low else -> least
+			most_low = if low > most_low -> low else -> most_low
+		}
+		if least < 0 && most_low >= 0 {
+			may_be_so(sum_of(which), -1)
+		}
+		if least < 1 && most_low >= 1 {
+			may_be_so(add_fixed(sum_of(which), -1), -1)
+		}
 		var other = 0
 		while other < places && places <= 5; other += 1 {
 			if other != k && jo_unknown.at(other) != 0 {
@@ -1051,7 +1095,7 @@ func keep_what_holds = (ref Vec list, int base, int places) {
 					sum = put_in(sum, jo_unknown.at(place), jo_sum.at(i * places + place))
 				}
 			}
-			if !holds_short(sum) {
+			if !(if k < counted_on -> holds(sum) else -> holds_short(sum)) {
 				may_hold.set(k, 0)
 			}
 		}
@@ -1237,6 +1281,9 @@ func fill_place = (int n) {
 			}
 			if n_x.at(n) == C_FUNC {
 				start_result(n, made)
+			}
+			if n_x.at(n) == C_ASM && has_length(type_) && n_d.at(n) == K_asm_array {
+				set_number(part_place(made, K_length, TY_INT), sum_at(args.at(n_b.at(n) + 1)))
 			}
 			if n_x.at(n) == C_COPY {
 				copy_known(value_place(args.at(n_b.at(n))), made)
@@ -1712,6 +1759,10 @@ func is_let_go = (int inst, int rule, out bool) {
 }
 
 func prove_rule_of = (int object, int field, int rule, int tok) {
+	if pl_owner.at(object) == 1 && d_name.at(fi_decl.at(now_inst)) == K_destroy && in_library() {
+		// (It is gone after this.)
+		return
+	}
 	if is_nullable(f_type.at(field)) && is_null_now(part_place(object, f_name.at(field), f_type.at(field))) {
 		return
 	}
@@ -1719,6 +1770,7 @@ func prove_rule_of = (int object, int field, int rule, int tok) {
 	name_value(K_self, -1, 0, object)
 	if !rule_holds(rule, true) {
 		say_unproven(tok, "Constraint", f_name.at(field), rule, rule_holds(rule, false))
+		is_broken = true
 	}
 	end_env(had)
 }
@@ -1847,6 +1899,30 @@ func change_given = (int n, int inst, int i, int first) {
 
 var old_sum = Vec()
 
+/** Whether what is given by `ref` has a rule. **/
+func has_ref_rule = (int inst, out bool) {
+	const params = fi_params.at(inst)
+	var i = 0
+	while i < fi_count.at(inst); i += 1 {
+		if p_how.at(params + i) == BY_REF && p_name.at(params + i) != K_self && rule_of_param(inst, i) > 0 {
+			return true
+		}
+	}
+	return false
+}
+
+/** The numbers given by `ref`, as they are after the call: what a rule says is about those. **/
+func name_changed = (int inst, int first) {
+	const params = fi_params.at(inst)
+	var i = 0
+	while i < fi_count.at(inst); i += 1 {
+		if p_how.at(params + i) == BY_REF && is_counted(p_type.at(params + i)) && args.at(first + i) >= 0 {
+			const place = value_place(args.at(first + i))
+			name_value(p_name.at(params + i), -1, if place != 0 -> read_number(place) else -> number_of(p_type.at(params + i)), 0)
+		}
+	}
+}
+
 /** What is so after a call: what it says it changes, and of its result. **/
 func after_call = (int n, int inst, int first, int from, out int) {
 	read_out(inst)
@@ -1861,7 +1937,7 @@ func after_call = (int n, int inst, int first, int from, out int) {
 	}
 	const type_ = n_type.at(n)
 	const had_old = old_sum.length
-	const needs_names = effects > 0 || rule > 0
+	const needs_names = effects > 0 || rule > 0 || (has_ref && has_ref_rule(inst))
 	var had = 0
 	if needs_names {
 		had = name_args(n, inst, first)
@@ -1915,6 +1991,9 @@ func after_call = (int n, int inst, int first, int from, out int) {
 		}
 	}
 	old_sum.cut(had_old)
+	if needs_names && has_ref {
+		name_changed(inst, first)
+	}
 	if rows != 0 {
 		// (One row is another one now; the others stay.)
 		const at = fixed_part(sum_at(args.at(first + 1)))
@@ -1993,10 +2072,8 @@ func check_given_back = (int n, int inst, int i, int first) {
 		}
 	}
 	if rule > 0 && p_name.at(fi_params.at(inst) + i) != K_self && !is_let_go(inst, rule) {
-		const had = start_env()
-		name_value(p_name.at(fi_params.at(inst) + i), -1, 0, place)
+		// (The names are those of the call: after_call gave them.)
 		assume_rule(rule, true)
-		end_env(had)
 	}
 	is_doubted = was
 	check_around(place, n_tok.at(arg))
@@ -2740,6 +2817,7 @@ func go_loop = (int n, int condition, int body, int each) {
 	const ons = ways_on.length
 	const start = facts_now()
 	const errors = wrong_tok.length
+	const was_broken = is_broken
 	var turn = 0
 	loop_count += 1
 	const givens = given_place.length
@@ -2828,6 +2906,7 @@ func go_loop = (int n, int condition, int body, int each) {
 				// (Nothing new: what was found stands, but it has to be gone over once more.)
 			}
 		}
+		is_broken = was_broken
 		wrong_tok.cut(errors)
 		while wrong_text.length > errors {
 			const gone = wrong_text.pop()
