@@ -9,6 +9,7 @@ func is_digit_byte = (int c, out bool) => c >= 48 && c <= 57
 
 /** What is wrong with the format between two places, or nothing. **/
 pub func format_fault = (int from, int end, int type_, out string) {
+	fault_code = "invalid_format_spec"
 	may_be_pattern = false
 	const simple = simple_fault(from, end, type_)
 	if simple == "" || !may_be_pattern {
@@ -18,7 +19,10 @@ pub func format_fault = (int from, int end, int type_, out string) {
 	if pattern != "" {
 		return if has_pattern_sign(from, end) -> pattern else -> simple
 	}
-	return if is_number(type_) && type_ != TY_CHAR -> "" else -> "a pattern is for a number, and this is \{type_text(type_)}"
+	return if is_number(type_) && type_ != TY_CHAR -> "" else -> fault_of(
+		"format_spec_pattern",
+		"a pattern is for a number, and this is \{type_text(type_)}",
+	)
 }
 
 func has_pattern_sign = (int from, int end, out bool) {
@@ -79,11 +83,26 @@ func simple_fault = (int from, int end, int type_, out string) {
 		case has_places && is_base -> "a base has no places after the point"
 		case is_zero && is_group -> "it can't have both zeros and groups"
 		case has_width && width == 0 -> "the width has to be 1 or more"
-		case is_base && !whole -> "a base is for a whole number, and this is \{type_text(type_)}"
-		case (mode == 101 || mode == 69) && !float_ -> "an exponent is for a float, and this is \{type_text(type_)}"
-		case is_group && !float_ && !whole -> "groups are for a number, and this is \{type_text(type_)}"
-		case has_places && !float_ -> "places after the point are for a float, and this is \{type_text(type_)}"
-		case is_zero && !float_ && !whole -> "zeros are for a number, and this is \{type_text(type_)}"
+		case is_base && !whole -> fault_of(
+			"format_spec_base",
+			"a base is for a whole number, and this is \{type_text(type_)}",
+		)
+		case (mode == 101 || mode == 69) && !float_ -> fault_of(
+			"format_spec_exponential",
+			"an exponent is for a float, and this is \{type_text(type_)}",
+		)
+		case is_group && !float_ && !whole -> fault_of(
+			"format_spec_grouping",
+			"groups are for a number, and this is \{type_text(type_)}",
+		)
+		case has_places && !float_ -> fault_of(
+			"format_spec_precision",
+			"places after the point are for a float, and this is \{type_text(type_)}",
+		)
+		case is_zero && !float_ && !whole -> fault_of(
+			"format_spec_zero",
+			"zeros are for a number, and this is \{type_text(type_)}",
+		)
 		case _ -> ""
 	}
 }

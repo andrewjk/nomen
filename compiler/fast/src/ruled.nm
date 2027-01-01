@@ -58,7 +58,11 @@ pub func named_type = (int decl, out int) {
 		return d_named.at(decl)
 	}
 	if d_named.at(decl) < 0 {
-		error_tok(d_tok.at(decl), "'\{name_text(d_name.at(decl))}' is made from itself")
+		error_tok(
+			d_tok.at(decl),
+			"named_type_base",
+			"'\{name_text(d_name.at(decl))}' is made from itself",
+		)
 		return TY_NONE
 	}
 	d_named.set(decl, -1)
@@ -77,12 +81,16 @@ pub func named_type = (int decl, out int) {
 		return TY_NONE
 	}
 	if !((is_whole(base) && base != TY_CHAR) || is_float(base) || base == TY_STRING) || is_nullable(base) {
-		error_tok(at, "A named type is for a number or a string, and this is \{type_text(base)}")
+		error_tok(
+			at,
+			"named_type_base",
+			"A named type is for a number or a string, and this is \{type_text(base)}",
+		)
 	}
 	if !has_rule {
 		error_tok(
 			at,
-			"'\{name_text(d_name.at(decl))}' needs a constraint: 'type \{name_text(d_name.at(decl))} = \{type_text(base)}: self >= 1'",
+			"named_type_needs_constraint", "'\{name_text(d_name.at(decl))}' needs a constraint: 'type \{name_text(d_name.at(decl))} = \{type_text(base)}: self >= 1'",
 		)
 		d_named.set(decl, base)
 		return base
@@ -231,14 +239,14 @@ pub func check_named_decl = (int decl) {
 	if is_odd {
 		error_tok(
 			at,
-			"The constraint of a named type compares 'self' (or 'self.length') with constants, by '<', '<=', '>' or '>=', joined by '&&'. A number can also be '!= 0'",
+			"named_type_constraint", "The constraint of a named type compares 'self' (or 'self.length') with constants, by '<', '<=', '>' or '>=', joined by '&&'. A number can also be '!= 0'",
 		)
 		return
 	}
 	if least > most || (least == 0 && most == 0 && bars_zero) {
 		error_tok(
 			at,
-			"'\{name_text(d_name.at(decl))}' has no values: nothing is all that its constraint asks",
+			"named_type_has_no_values", "'\{name_text(d_name.at(decl))}' has no values: nothing is all that its constraint asks",
 		)
 	}
 }
@@ -344,7 +352,7 @@ pub func must_be = (int given, int type_) {
 	) || (kind == N_FLOAT || kind == N_STR || kind == N_BINARY || kind == N_CAST || kind == N_NEG) && !(kind == N_STR && zero_fits(name)) {
 		error_tok(
 			asked_at(n_tok.at(n)),
-			"This makes a value of its own, which may not be a \{type_text(name)}",
+			"named_type_not_allowed_here", "This makes a value of its own, which may not be a \{type_text(name)}",
 		)
 	}
 }
@@ -370,7 +378,7 @@ pub func check_zeros = (int tok, int type_) {
 	if is_trusted() && !zeros_fit(type_, 0) {
 		error_tok(
 			asked_at(tok),
-			"This gives a \{type_text(bare(type_))} of zeros where there is none, which breaks a constraint of \{type_text(type_)}: use a method that takes the value to give, such as 'get_or'",
+			"named_type_not_allowed_here", "This gives a \{type_text(bare(type_))} of zeros where there is none, which breaks a constraint of \{type_text(type_)}: use a method that takes the value to give, such as 'get_or'",
 		)
 	}
 }
@@ -385,7 +393,7 @@ pub func check_named_call = (int n, int decl, int name, int first, out int) {
 	if name_text(name) != "check" || first < 0 || n_next.at(first) >= 0 {
 		error_tok(
 			tok,
-			"A named type only has 'check', which takes a value and gives it back, or null if it isn't one",
+			"named_type_not_allowed_here", "A named type only has 'check', which takes a value and gives it back, or null if it isn't one",
 		)
 		return n
 	}
@@ -477,7 +485,7 @@ pub func check_not_part = (int n) {
 	if any_ruled && !is_trusted() && n >= 0 && ruled(node_type(n)) != 0 {
 		error_node(
 			n,
-			"This is \{type_text(ruled(node_type(n)))}, so it can't be changed in place: use 'set', which checks the new value",
+			"named_type_changed_in_place", "This is \{type_text(ruled(node_type(n)))}, so it can't be changed in place: use 'set', which checks the new value",
 		)
 	}
 }
@@ -487,7 +495,7 @@ pub func check_not_named = (int tok, int type_) {
 	if any_ruled && type_ > 0 && ruled(type_) != 0 && !is_trusted() {
 		error_tok(
 			tok,
-			"\{type_text(ruled(type_))} can't be used here: nothing would check that the value is one",
+			"named_type_not_allowed_here", "\{type_text(ruled(type_))} can't be used here: nothing would check that the value is one",
 		)
 	}
 }

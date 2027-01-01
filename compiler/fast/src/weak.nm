@@ -165,7 +165,7 @@ pub func check_weak = () {
 			if could_hold(crossed_type.at(k), type_) {
 				error_tok(
 					crossed_tok.at(k),
-					if is_weak_type(type_) -> "A task can't have a WeakHandle: the object could be freed while it uses it" else -> "A task can't have what may hold a \{type_text(type_)}: this program has a WeakHandle to one, and the task could free it while that is used",
+					"weakhandle_in_task", if is_weak_type(type_) -> "A task can't have a WeakHandle: the object could be freed while it uses it" else -> "A task can't have what may hold a \{type_text(type_)}: this program has a WeakHandle to one, and the task could free it while that is used",
 				)
 			}
 		}
@@ -174,7 +174,7 @@ pub func check_weak = () {
 			if could_hold(type_, taken_type.at(k)) {
 				error_tok(
 					taken_tok.at(k),
-					"This can't be moved out of the Box: a WeakHandle can still find what is left. Use 'mv … swap …', or '.copy()'",
+					"weakhandle_box_moved", "This can't be moved out of the Box: a WeakHandle can still find what is left. Use 'mv … swap …', or '.copy()'",
 				)
 			}
 		}
@@ -182,7 +182,7 @@ pub func check_weak = () {
 		if global != 0 {
 			error_tok(
 				d_tok.at(global),
-				"'\{name_text(d_name.at(global))}' can hold a \{type_text(type_)}, which the program's tasks could free while a WeakHandle to it is used: keep it in a variable",
+				"weakhandle_in_global", "'\{name_text(d_name.at(global))}' can hold a \{type_text(type_)}, which the program's tasks could free while a WeakHandle to it is used: keep it in a variable",
 			)
 		}
 	}

@@ -184,7 +184,7 @@ func expect = (int kind, string what) {
 		p += 1
 		return
 	}
-	error_tok(p, "Expected \{what}")
+	error_tok(p, "expected_token", "Expected \{what}")
 }
 
 /** The end of the bracket at `p`: if there is none, that is where it ends. **/
@@ -197,7 +197,7 @@ func parse_name = (out int) {
 		p += 1
 		return value_of(p - 1)
 	}
-	error_tok(p, "Expected a name")
+	error_tok(p, "expected_token", "Expected a name")
 	p += 1
 	return 0
 }
@@ -508,7 +508,7 @@ func parse_primary = (out int) {
 			p += 1
 			const inner = parse_expression()
 			if p != end {
-				error_tok(p, "Expected ')'")
+				error_tok(p, "expected_token", "Expected ')'")
 			}
 			p = end + 1
 			return inner
@@ -542,16 +542,24 @@ func parse_primary = (out int) {
 					string_text(p + 1),
 				) else -> -1
 				if kind_of(p + 1) != T_STR || value_of(p) != p + 2 {
-					error_tok(at, "'#embed_file' takes the path of a file, as a literal")
+					error_tok(
+						at,
+						"expected_string_literal",
+						"'#embed_file' takes the path of a file, as a literal",
+					)
 				}
 				p = value_of(p) + 1
 				return if made < 0 -> node(N_NULL, at, 0, 0, 0) else -> node(N_STR, made, 0, 0, 0)
 			}
-			error_tok(at, "'#\{name_text(value_of(at))}' isn't supported here yet")
+			error_tok(
+				at,
+				"unknown_compiler_directive",
+				"'#\{name_text(value_of(at))}' isn't supported here yet",
+			)
 			return node(N_NULL, at, 0, 0, 0)
 		}
 		case _ {
-			error_tok(p, "Expected a value")
+			error_tok(p, "expected_token", "Expected a value")
 			p += 1
 			return node(N_NULL, at, 0, 0, 0)
 		}
@@ -571,7 +579,7 @@ func parse_async = (out int) {
 		if at_kind(T_SET) {
 			p += 1
 			if value_of(p) != K_Nursery {
-				error_tok(p, "Expected 'Nursery'")
+				error_tok(p, "expected_token", "Expected 'Nursery'")
 			}
 			p += 1
 		}
@@ -581,7 +589,7 @@ func parse_async = (out int) {
 		p += 1
 		if !at_kind(T_RPAREN) {
 			if !at_kind(T_NAME) || name_text(value_of(p)) != "timeout" {
-				error_tok(p, "Expected 'timeout = …'")
+				error_tok(p, "nursery_option_syntax", "Expected 'timeout = …'")
 			}
 			p += 1
 			expect(T_SET, "'='")
@@ -636,7 +644,7 @@ func parse_word = (out int) {
 		case _ {}
 	}
 	if name <= K_LAST && name != K_self && name != K_error && !(name == K_swap || name == K_out || name == K_view || name == K_foreign || name == K_unsafe || name == K_as) {
-		error_tok(p, "Expected a value")
+		error_tok(p, "expected_token", "Expected a value")
 	}
 	p += 1
 	if lambda_depth > 0 {
@@ -651,7 +659,7 @@ func parse_word = (out int) {
 			p += 2
 		}
 		if ns < 0 {
-			error_tok(at, "Unknown namespace")
+			error_tok(at, "unknown_namespace", "Unknown namespace")
 			ns = 0
 		}
 		found = value_of(p + 1)
@@ -683,7 +691,7 @@ func parse_interpolation = (out int) {
 		const part = node(N_PART, part_at, value, spec, 0)
 		n_next.set(last, part)
 		if !at_kind(T_MID) && !at_kind(T_TAIL) {
-			error_tok(p, "Expected '}'")
+			error_tok(p, "expected_token", "Expected '}'")
 			while !at_kind(T_MID) && !at_kind(T_TAIL) && !at_kind(T_EOF); p += 1 {}
 		}
 		last = node(N_PART, p, -1, 0, 0)
@@ -823,7 +831,7 @@ func parse_if = (out int) {
 	if at_word(K_else) {
 		p += 1
 		if at_word(K_if) {
-			error_tok(p, "Use a 'switch' instead of 'else if'")
+			error_tok(p, "else_if_not_supported", "Use a 'switch' instead of 'else if'")
 		}
 		other = parse_body()
 	}
@@ -858,7 +866,7 @@ func parse_switch = (out int) {
 		}
 	}
 	if p != end {
-		error_tok(p, "Expected 'case' or '}'")
+		error_tok(p, "expected_token", "Expected 'case' or '}'")
 	}
 	p = end + 1
 	return node(N_SWITCH, at, first, 0, 0)
@@ -945,7 +953,7 @@ func parse_try = (out int) {
 	p += 1
 	const value = parse_expression()
 	if !at_word(K_catch) {
-		error_tok(p, "Expected 'catch'")
+		error_tok(p, "try_needs_catch", "Expected 'catch'")
 		return value
 	}
 	p += 1
@@ -986,7 +994,7 @@ func parse_cases = (out int) {
 		}
 	}
 	if p != end {
-		error_tok(p, "Expected 'case' or '}'")
+		error_tok(p, "expected_token", "Expected 'case' or '}'")
 	}
 	p = end + 1
 	return first
@@ -998,7 +1006,7 @@ pub func parse_block = (out int) {
 	if !at_kind(T_LBRACE) {
 		// (It is 0 for what has no body, which was told where that should have been.)
 		if p > 0 || wrong_count == 0 {
-			error_tok(p, "Expected '{'")
+			error_tok(p, "expected_token", "Expected '{'")
 		}
 		return node(N_BLOCK, at, -1, 0, 0)
 	}
@@ -1012,7 +1020,7 @@ func parse_statements = (bool is_open, out int) {
 	if !at_kind(T_LBRACE) {
 		// (It is 0 for what has no body, which was told where that should have been.)
 		if p > 0 || wrong_count == 0 {
-			error_tok(p, "Expected '{'")
+			error_tok(p, "expected_token", "Expected '{'")
 		}
 		return node(N_BLOCK, at, -1, 0, 0)
 	}
@@ -1038,7 +1046,7 @@ func parse_statements = (bool is_open, out int) {
 			last = made
 		}
 		if p == from {
-			error_tok(p, "Expected a statement")
+			error_tok(p, "expected_token", "Expected a statement")
 			p += 1
 		}
 		if at_kind(T_SEMI) {
@@ -1125,7 +1133,7 @@ func parse_declaration = (out int) {
 	}
 	var value = -1
 	if at_kind(T_LBRACE) && ty_kind.at(type_) == TK_FUNC {
-		error_tok(p, "Expected '= func (…)' before the body")
+		error_tok(p, "expected_token", "Expected '= func (…)' before the body")
 	}
 	if at_kind(T_SET) {
 		p += 1
@@ -1182,7 +1190,7 @@ func parse_for = (out int) {
 	if at_word(K_of) {
 		p += 1
 	} else {
-		error_tok(p, "Expected 'of'")
+		error_tok(p, "expected_token", "Expected 'of'")
 	}
 	if how == 2 && at_kind(T_NAME) {
 		note_in_memory(value_of(p))
@@ -1240,7 +1248,7 @@ func parse_statement = (out int) {
 		if value_of(p) == K_type && kind_of(p + 1) == T_NAME && kind_of(p + 2) == T_SET {
 			error_tok(
 				p,
-				"A named type can only be declared at the top level of a file: \{name_text(value_of(p + 1))}",
+				"cannot_appear_here", "A named type can only be declared at the top level of a file: \{name_text(value_of(p + 1))}",
 			)
 		}
 		var after = after_local(p)
@@ -1253,7 +1261,7 @@ func parse_statement = (out int) {
 			after = after_local(p)
 		}
 		if after < 0 {
-			error_tok(p, "This declaration can't be read")
+			error_tok(p, "declaration_cannot_appear", "This declaration can't be read")
 			p += 1
 			return -1
 		}
@@ -1263,7 +1271,7 @@ func parse_statement = (out int) {
 	}
 	if at_kind(T_RAW) {
 		if !in_library() {
-			error_tok(p, "Only the library can use '#raw'")
+			error_tok(p, "raw_reserved", "Only the library can use '#raw'")
 		}
 		// (`#raw("file")` is only declarations.)
 		var i = start_of(at)
@@ -1298,7 +1306,7 @@ func parse_statement = (out int) {
 	}
 	if at_kind(T_HASH) && value_of(p) == K_error {
 		p += 1
-		error_tok(at, literal_text(check(parse_expression(), 0)))
+		error_tok(at, "user_error", literal_text(check(parse_expression(), 0)))
 		return -1
 	}
 	if !at_kind(T_NAME) {
@@ -1323,7 +1331,7 @@ func parse_statement = (out int) {
 		}
 		case K_unsafe {
 			if !in_library() {
-				error_tok(p, "Only the library can use 'unsafe'")
+				error_tok(p, "unsafe_reserved", "Only the library can use 'unsafe'")
 			}
 			p += 1
 			return parse_block()
@@ -1350,7 +1358,7 @@ func parse_with = (out int) {
 	if n_kind.at(root) != N_NAME {
 		error_tok(
 			lock,
-			"'with' takes a variable or field: a lock made here is gone before the block starts",
+			"with_needs_variable", "'with' takes a variable or field: a lock made here is gone before the block starts",
 		)
 	}
 	const callee = node(N_FIELD, at, locked, name_of("fast_hold"), 0)
@@ -1364,7 +1372,7 @@ func parse_with = (out int) {
 		if at_word(K_ref) {
 			p += 1
 		} else {
-			error_tok(p, "Expected 'ref'")
+			error_tok(p, "locked_needs_binding", "Expected 'ref'")
 		}
 		var type_ = 0
 		if kind_of(p + 1) != T_RPAREN {

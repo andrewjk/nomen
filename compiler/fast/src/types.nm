@@ -238,7 +238,7 @@ pub func type_of = (int kind, int a, int b, out int) {
 			is_about_name = true
 			error_tok(
 				d_tok.at(a),
-				"This makes types of types without end: \{MOST_DEEP} are inside each other already",
+				"endless_type", "This makes types of types without end: \{MOST_DEEP} are inside each other already",
 			)
 			return TY_NONE
 		}
@@ -471,7 +471,7 @@ pub func size_of = (int type_, out int) {
 					is_about_name = true
 					error_tok(
 						d_tok.at(ty_a.at(type_)),
-						"\{type_text(type_)} would have another \{type_text(type_)} in it, without end: use a 'Box<\{type_text(type_)}>'",
+						"inline_containment_cycle", "\{type_text(type_)} would have another \{type_text(type_)} in it, without end: use a 'Box<\{type_text(type_)}>'",
 					)
 				}
 				ty_size.set(type_, 8)
@@ -801,7 +801,7 @@ func lay_out_struct = (int type_) {
 			if fd_value.at(from + i) < 0 {
 				error_tok(
 					fd_at.at(from + i),
-					"'\{name_text(fd_name.at(from + i))}' needs a type or a value",
+					"expected_type_default", "'\{name_text(fd_name.at(from + i))}' needs a type or a value",
 				)
 			}
 			made = type_of_value(fd_value.at(from + i))
@@ -937,7 +937,11 @@ func lay_out_named = (int type_) {
 		var k = 0
 		while k < i && !in_library(); k += 1 {
 			if c_name.at(first + k) == c_name.at(first + i) {
-				error_tok(at, "The case '\{name_text(c_name.at(first + i))}' is here twice")
+				error_tok(
+					at,
+					"duplicate_enum_case",
+					"The case '\{name_text(c_name.at(first + i))}' is here twice",
+				)
 			}
 		}
 		const params = c_first.at(first + i)
@@ -1043,7 +1047,7 @@ func close_angle = () {
 	if kind_of(p) == T_GT {
 		p += 1
 	} else {
-		error_tok(p, "Expected '>'")
+		error_tok(p, "expected_token", "Expected '>'")
 	}
 }
 
@@ -1132,7 +1136,7 @@ func parse_type_name = (out int) {
 		return cx_self.at(cx)
 	}
 	if kind != T_NAME {
-		error_tok(p, "Expected a type")
+		error_tok(p, "expected_token", "Expected a type")
 		p += 1
 		return TY_NONE
 	}
@@ -1144,7 +1148,7 @@ func parse_type_name = (out int) {
 	}
 	if name == K_ptr && kind_of(p) == T_NAME {
 		if !in_library() {
-			error_tok(at, "Only the library can use 'ptr'")
+			error_tok(at, "ptr_reserved", "Only the library can use 'ptr'")
 		}
 		return type_of(TK_PTR, parse_type_name(), 0)
 	}
@@ -1158,7 +1162,7 @@ func parse_type_name = (out int) {
 	if name == K_void && !in_library() {
 		error_tok(
 			at,
-			"There are no values of 'void': leave out the 'out' of a function that gives nothing",
+			"void_no_value", "There are no values of 'void': leave out the 'out' of a function that gives nothing",
 		)
 	}
 	if name >= K_void && name <= K_string {
@@ -1177,7 +1181,7 @@ func parse_type_name = (out int) {
 			p += 2
 		}
 		if ns < 0 {
-			error_tok(at, "Unknown namespace")
+			error_tok(at, "unknown_namespace", "Unknown namespace")
 			p += 2
 			return TY_NONE
 		}
@@ -1189,7 +1193,7 @@ func parse_type_name = (out int) {
 	const list = parse_type_args()
 	if decl == 0 || d_kind.at(decl) == D_FUNC || d_kind.at(decl) == D_GLOBAL {
 		is_about_name = true
-		error_tok(at, "Unknown type: \{name_text(name)}")
+		error_tok(at, "unknown_type", "Unknown type: \{name_text(name)}")
 		return TY_NONE
 	}
 	note_access(at, cx_file.at(cx), decl)
@@ -1202,7 +1206,11 @@ func parse_type_name = (out int) {
 		if list == 0 && d_kind.at(decl) == D_TRAIT {
 			return declared_type(decl, 0)
 		}
-		error_tok(at, "'\{name_text(name)}' needs \{d_param_count.at(decl)} type arguments")
+		error_tok(
+			at,
+			"generic_type_needs_arguments",
+			"'\{name_text(name)}' needs \{d_param_count.at(decl)} type arguments",
+		)
 		return TY_NONE
 	}
 	if kind_of(p) == T_DOT && kind_of(p + 1) == T_NAME && d_kind.at(decl) == D_ENUM {
@@ -1231,7 +1239,11 @@ pub func parse_type = (out int) {
 		array_size = -1
 		const inner = parse_type()
 		if array_size >= 0 && !in_library() {
-			error_tok(array_size, "A view has no length of its own: leave it out")
+			error_tok(
+				array_size,
+				"view_fixed_or_nullable",
+				"A view has no length of its own: leave it out",
+			)
 		}
 		array_size = -1
 		if is_nullable(inner) {
@@ -1324,7 +1336,7 @@ pub func parse_error_type = (out int) {
 	if ty_kind.at(made) == TK_ENUM && (d_flags.at(ty_a.at(made)) & (DF_CHECKED | DF_LIBRARY)) == 0 && !is_trusted() {
 		error_tok(
 			at,
-			"'!' is for an error type: declare it with 'error \{name_text(d_name.at(ty_a.at(made)))}'",
+			"requires_error_enum", "'!' is for an error type: declare it with 'error \{name_text(d_name.at(ty_a.at(made)))}'",
 		)
 	}
 	const base = type_stack.length

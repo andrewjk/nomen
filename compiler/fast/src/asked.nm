@@ -78,13 +78,13 @@ pub func tell_lent = (int tok, int global, int called) {
 	if called < 0 {
 		error_tok(
 			tok,
-			if called == -1 -> "This is changed while a loop goes over it" else -> "Borrow '\{name_text(0 - called)}' was invalidated: what it borrows from has changed since",
+			if called == -1 -> "mutated_while_iterating" else -> "borrow_invalidated_mutation", if called == -1 -> "This is changed while a loop goes over it" else -> "Borrow '\{name_text(0 - called)}' was invalidated: what it borrows from has changed since",
 		)
 		return
 	}
 	error_tok(
 		tok,
-		"This is a part of '\{name_text(d_name.at(global))}', which can change while \{if called == 0 || called == closure_node -> "this call" else -> "'\{name_text(d_name.at(called))}'"} has it: give it a copy, or use only one of the two there",
+		"global_argument_changed", "This is a part of '\{name_text(d_name.at(global))}', which can change while \{if called == 0 || called == closure_node -> "this call" else -> "'\{name_text(d_name.at(called))}'"} has it: give it a copy, or use only one of the two there",
 	)
 }
 

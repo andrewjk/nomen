@@ -207,7 +207,7 @@ func lower_catch = (int n, int want, bool is_value) {
 	const type_ = n_type.at(subject)
 	if !is_result(type_) {
 		if type_ != 0 {
-			error_node(n, "'try' needs a result that can fail")
+			error_node(n, "try_needs_result", "'try' needs a result that can fail")
 		}
 		return
 	}
@@ -243,7 +243,11 @@ func check_no_values = (int first) {
 		const body = n_b.at(i)
 		const kind = n_kind.at(body)
 		if kind != N_BLOCK && kind != N_RETURN && kind != N_ASSIGN && n_type.at(body) > 0 && n_type.at(body) != TY_VOID && n_type.at(body) != TY_NEVER {
-			error_node(body, "This result has no value, so an arm can't have one: use '{ … }'")
+			error_node(
+				body,
+				"try_unit_result",
+				"This result has no value, so an arm can't have one: use '{ … }'",
+			)
 		}
 	}
 }
@@ -420,7 +424,7 @@ func check_chain = (int n, out int) {
 			value = wrap(local_node(n_tok.at(link), known), AS_KNOWN, ty_a.at(type_))
 		} else {
 			if n_kind.at(at) == N_NULL_FIELD && type_ != 0 && fill_stack.length == holders {
-				error_node(at, "This can't be null: use '.'")
+				error_node(at, "null_access_not_nullable", "This can't be null: use '.'")
 			}
 		}
 		n_kind.set(at, N_FIELD)

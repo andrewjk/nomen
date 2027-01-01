@@ -101,7 +101,7 @@ pub func check_holds = (int tok, int type_) {
 	if inside != 0 {
 		error_tok(
 			tok,
-			"A \{type_text(inside)} can't be in a \{type_text(type_)}: it has to be finished with \{finishers(inside)}, so keep it in a variable, a parameter or a List",
+			"must_finish_value_held", "A \{type_text(inside)} can't be in a \{type_text(type_)}: it has to be finished with \{finishers(inside)}, so keep it in a variable, a parameter or a List",
 		)
 	}
 }
@@ -118,7 +118,7 @@ pub func check_held_fields = (int tok, int type_) {
 			)
 			error_tok(
 				tok,
-				"'\{name_text(f_name.at(i))}' has to be finished with \{finishers(what)}: give \{type_text(type_)} a 'final func' that moves it out and finishes it, and no '#destroy'",
+				"must_finish_value_in_field", "'\{name_text(f_name.at(i))}' has to be finished with \{finishers(what)}: give \{type_text(type_)} a 'final func' that moves it out and finishes it, and no '#destroy'",
 			)
 		} else {
 			check_holds(tok, f_type.at(i))

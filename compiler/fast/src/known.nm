@@ -153,11 +153,19 @@ func read_condition = (int tok, out int) {
 	const read = check(parse_swap(), TY_BOOL)
 	p = was_p
 	if n_type.at(read) != TY_BOOL && n_type.at(read) != TY_NONE {
-		error_tok(tok, "A constraint has to be a bool, and this is \{type_text(n_type.at(read))}")
+		error_tok(
+			tok,
+			"constraint_not_bool",
+			"A constraint has to be a bool, and this is \{type_text(n_type.at(read))}",
+		)
 	}
 	const made = keep_rule(read)
 	if has_other(made) && !is_trusted() {
-		error_tok(tok, "Constraint can't be checked at compile time: \{rule_source(tok)}")
+		error_tok(
+			tok,
+			"constraint_not_supported",
+			"Constraint can't be checked at compile time: \{rule_source(tok)}",
+		)
 	}
 	return made
 }
@@ -484,7 +492,7 @@ func read_out = (int inst) {
 	if rule >= 0 && result_ == TY_VOID && (d_flags.at(decl) & DF_LIBRARY) == 0 {
 		error_tok(
 			i,
-			"This function gives nothing back, so after 'out:' it can only say how it changes something: with '=', '+=' or '-='",
+			"out_contract_without_return", "This function gives nothing back, so after 'out:' it can only say how it changes something: with '=', '+=' or '-='",
 		)
 		rule = -1
 	}

@@ -389,7 +389,7 @@ func close_bracket = (int kind, int at) {
 		kind,
 	); i -= 1 {}
 	if i >= 0 && open.at(i) != OPEN_PART {
-		error_at(start_of(open.top()), "This bracket has no match")
+		error_at(start_of(open.top()), "unmatched_bracket", "This bracket has no match")
 		while open.length > i + 1 {
 			const inner = open.pop()
 			toks.set(inner, kind_of(inner) | ((toks.length - 1) << 6))
@@ -399,7 +399,7 @@ func close_bracket = (int kind, int at) {
 		add_token(kind, from, at)
 		return
 	}
-	error_at(at, "This bracket has no match")
+	error_at(at, "unmatched_bracket", "This bracket has no match")
 	add_token(kind, 0, at)
 }
 
@@ -433,7 +433,7 @@ func lex_string = (int from, int at, bool is_first, out int) {
 				i = next
 			}
 			case c == 0 {
-				error_at(at, "This string doesn't end")
+				error_at(at, "unterminated_string_close", "This string doesn't end")
 				add_token(if is_first -> T_STR else -> T_TAIL, 0, at)
 				return i
 			}
@@ -447,13 +447,17 @@ func check_escape = (int at) {
 	const c = byte_at(at + 1)
 	switch {
 		case c == 120 && hex_value(byte_at(at + 2)) < 0 {
-			error_at(at, "'\\x' needs one or two hex digits after it")
+			error_at(at, "invalid_string_escape", "'\\x' needs one or two hex digits after it")
 		}
 		case c == 56 || c == 57 || c == 117 || c == 85 {
-			error_at(at, "There is no escape '\\\{(c & 127) as char}'")
+			error_at(at, "invalid_string_escape", "There is no escape '\\\{(c & 127) as char}'")
 		}
 		case c >= 52 && c <= 55 && is_octal(byte_at(at + 2)) && is_octal(byte_at(at + 3)) {
-			error_at(at, "This octal escape doesn't fit in a byte: the last one is '\\377'")
+			error_at(
+				at,
+				"invalid_string_escape",
+				"This octal escape doesn't fit in a byte: the last one is '\\377'",
+			)
 		}
 	}
 }
@@ -586,7 +590,7 @@ func lex_char = (int at, out int) {
 		}
 	}
 	if byte_at(i) != 39 {
-		error_at(at, "This character doesn't end")
+		error_at(at, "unterminated_character", "This character doesn't end")
 	}
 	add_token(T_CHAR, value, at)
 	return i + 1
@@ -852,7 +856,7 @@ func lex_symbol = (int c, int i, out int) {
 			add_token(T_SEMI, 0, i)
 		}
 		case _ {
-			error_at(i, "Unexpected character")
+			error_at(i, "unexpected_character", "Unexpected character")
 		}
 	}
 	return i + 1
@@ -912,7 +916,7 @@ pub func lex = (int from) {
 		}
 	}
 	if open.length > 0 && open.top() >= 0 {
-		error_at(start_of(open.top()), "This bracket has no match")
+		error_at(start_of(open.top()), "unmatched_bracket", "This bracket has no match")
 	}
 	// (They all go up to the end.)
 	while open.length > 0 {
@@ -944,7 +948,7 @@ pub func add_file = (string path, out int) {
 		case .ok(source) {
 			return add_file_text(path, source)
 		}
-		case .fail(_) -> error_plain("Can't read \{path}")
+		case .fail(_) -> error_plain("cannot_read_file", "Can't read \{path}")
 	}
 	return add_file_text(path, "")
 }
@@ -996,7 +1000,7 @@ pub func embed_file = (int tok, string path, out int) {
 			text.push(34)
 		}
 		case .fail(_) {
-			error_tok(tok, "Can't read '\{whole}'")
+			error_tok(tok, "embed_file_not_read", "Can't read '\{whole}'")
 			text.push(34)
 			text.push(34)
 		}

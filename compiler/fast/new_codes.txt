@@ -1,0 +1,43 @@
+# The codes that only this compiler has, and what each is for. Those of both are in src/error_codes.ts.
+# They go there when this becomes the compiler that ships. Until then `dev/codes.py` reads them here.
+array_length_unproven        an array isn't known to have the length that its type says
+cannot_assign_value          what is on the left of `=` isn't a place
+cannot_call_value            what is called isn't a function
+cannot_construct_type        a type that has no values of its own is called to make one
+cannot_read_file             a file or folder can't be read
+cannot_write_file            the program can't be written
+changes_length_undeclared    a function changes a length, and doesn't say so after `out:`
+closure_argument_lent        a closure is called with a value that is only lent to the one that calls
+closure_change_lost          a closure changes its own copy of a variable
+closure_gives_away_capture   a closure that can run twice gives away what it has
+empty_array_needs_type       `[]` where nothing says what it holds
+endless_type                 a generic type that needs another of itself, and so on
+endless_value                a default value that needs another of itself, and so on
+expected_declaration         something at the top of a file that isn't a declaration
+expected_type_member         something in a type that isn't a field or a function
+extend_methods_only          an `extend` with a field or a case
+for_cannot_iterate           a `#for` over what it can't go over
+foreign_function_in_task     a task that calls a C function by itself
+lambda_needs_return_type     a lambda that gives a value, and doesn't say of what type
+lent_value_moved             a `ref` parameter is left without its value
+library_incomplete           the library that was found lacks something the compiler uses
+main_missing                 a program without a `main`
+main_parameters              a `main` that takes something else than an Init
+named_type_changed_in_place  a value of a named type is changed where nothing checks it
+no_empty_value               a value of zeros would be needed, of a type that has none
+not_supported_yet            something that this compiler can't do yet
+null_compare_not_nullable    `== null` on what can't be null
+null_needs_type              `null` where nothing says of what type
+package_not_installed        an import of a package that isn't there
+self_outside_type            a `self` in a function that isn't a type's
+statement_does_nothing       a value as a statement
+task_result_lent             a task calls a function that only lends its result
+trait_return_constraint      a trait says more of a result than the function that stands for it
+unexpected_character         a character that nothing starts with
+unknown_meta_member          META has nothing of that name
+unmatched_bracket            a bracket without the other one
+unterminated_character       a character without its second `'`
+weakhandle_box_moved         a Box that a WeakHandle can find is emptied
+weakhandle_in_global         a global has what a WeakHandle points at, and tasks could free it
+weakhandle_in_task           a task is given a WeakHandle, or what one points at
+weakhandle_object_lent       what `get()` gave is kept, or used after it can be gone

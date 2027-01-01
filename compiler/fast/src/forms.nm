@@ -84,7 +84,7 @@ func parts_of = (int n, out int) {
 	var i = 0
 	const is_made = n_kind.at(n) == N_CALL && n_x.at(n) == C_MAKE
 	if !is_made && n_kind.at(n) != N_NAME && n_kind.at(n) != N_FIELD {
-		error_node(n, "Give this a name first, to add to it")
+		error_node(n, "needs_named_binding", "Give this a name first, to add to it")
 		return -1
 	}
 	while i < count; i += 1 {
@@ -139,13 +139,13 @@ func unpack_by_parts = (int n, int value) {
 			if n_b.at(name) > 0 {
 				error_node(
 					name,
-					"The parts of an array have no names: leave out the '\{name_text(n_b.at(name))} ='",
+					"cannot_rename_elements", "The parts of an array have no names: leave out the '\{name_text(n_b.at(name))} ='",
 				)
 			}
 			if n_x.at(name) == 1 {
 				error_node(
 					name,
-					"What an array holds can't be moved out of it: leave out the 'mv', or use '.copy()'",
+					"mv_destructuring_needs_tuple", "What an array holds can't be moved out of it: leave out the 'mv', or use '.copy()'",
 				)
 			}
 		} else {
@@ -193,7 +193,11 @@ func check_spread = (int n, int base, int type_, out int) {
 	while arg >= 0; arg = n_next.at(arg) {
 		const field = find_field(type_, n_b.at(arg))
 		if field == 0 {
-			error_node(arg, "\{type_text(type_)} has no field '\{name_text(n_b.at(arg))}'")
+			error_node(
+				arg,
+				"field_not_found",
+				"\{type_text(type_)} has no field '\{name_text(n_b.at(arg))}'",
+			)
 			continue
 		}
 		n_d.set(arg, field)

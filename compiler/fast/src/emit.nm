@@ -246,7 +246,10 @@ func push_local = (int local) {
 			var _ = push_value(S_MEM, reg, 0)
 		}
 		case _ {
-			error_plain("internal: '\{name_text(l_name.at(local))}' isn't in memory in \{fn_name}")
+			error_plain(
+				"internal_backend_error",
+				"internal: '\{name_text(l_name.at(local))}' isn't in memory in \{fn_name}",
+			)
 			push_frame(0)
 		}
 	}
@@ -594,7 +597,7 @@ func gen_place = (int n) {
 			var _ = push_value(S_MEM, reg, 0)
 		}
 		case _ {
-			error_tok(n_tok.at(n), "internal: this has no address")
+			error_tok(n_tok.at(n), "internal_backend_error", "internal: this has no address")
 			push_frame(0)
 		}
 	}
@@ -784,7 +787,11 @@ func put = (int n, int dest, int off, bool own) {
 			put(n_a.at(n), dest, off, own)
 		}
 		case _ {
-			error_tok(n_tok.at(n), "This isn't supported yet (\{n_kind.at(n)})")
+			error_tok(
+				n_tok.at(n),
+				"not_supported_yet",
+				"This isn't supported yet (\{n_kind.at(n)})",
+			)
 		}
 	}
 }
@@ -838,7 +845,7 @@ func check_copy = (int n, int type_) {
 		offer_move(n)
 		error_tok(
 			n_tok.at(n),
-			"This would copy \{type_text(type_)}, which owns memory: use 'mv', or '.copy()'",
+			if type_ == TY_STRING -> "cannot_copy_string" else -> "cannot_copy_owning_value", "This would copy \{type_text(type_)}, which owns memory: use 'mv', or '.copy()'",
 		)
 	}
 }
@@ -1213,7 +1220,7 @@ func put_call = (int n, int dest, int off, bool own) {
 			pop_value()
 		}
 		case _ {
-			error_tok(n_tok.at(n), "This call isn't supported yet")
+			error_tok(n_tok.at(n), "not_supported_yet", "This call isn't supported yet")
 		}
 	}
 }
@@ -1490,7 +1497,10 @@ func pass_foreign = (int inst, int base, int count, int dest, int off) {
 			continue
 		}
 		if whole > 7 {
-			error_plain("\{name_text(name)}: a C function with more than 8 arguments isn't supported yet")
+			error_plain(
+				"not_supported_yet",
+				"\{name_text(name)}: a C function with more than 8 arguments isn't supported yet",
+			)
 			whole = 0
 		}
 		move_to(base + i, whole)
@@ -1808,7 +1818,7 @@ func operate = (int op, int type_) {
 		case T_XOR -> three(EOR, reg, at_a, other)
 		case T_SHL -> three(LSLV, reg, at_a, other)
 		case T_SHR -> three(if signed -> ASRV else -> LSRV, reg, at_a, other)
-		case _ -> error_plain("internal: unknown operator")
+		case _ -> error_plain("internal_backend_error", "internal: unknown operator")
 	}
 	fit_reg(reg, reg, type_)
 	push_temp(reg)
@@ -2059,7 +2069,7 @@ func gen = (int n) {
 					load_top(type_)
 				}
 				case _ {
-					error_tok(n_tok.at(n), "This isn't a value")
+					error_tok(n_tok.at(n), "void_no_value", "This isn't a value")
 					push_int(0)
 				}
 			}
@@ -2214,7 +2224,11 @@ func gen = (int n) {
 			push_int(0)
 		}
 		case _ {
-			error_tok(n_tok.at(n), "This isn't supported yet (\{n_kind.at(n)})")
+			error_tok(
+				n_tok.at(n),
+				"not_supported_yet",
+				"This isn't supported yet (\{n_kind.at(n)})",
+			)
 			push_int(0)
 		}
 	}
@@ -2298,7 +2312,7 @@ func gen_scalar_call = (int n) {
 			}
 		}
 		case _ {
-			error_tok(n_tok.at(n), "This call isn't supported yet")
+			error_tok(n_tok.at(n), "not_supported_yet", "This call isn't supported yet")
 			push_int(0)
 		}
 	}
@@ -2580,7 +2594,11 @@ func put_spawn = (int n, int dest, int off) {
 	}
 	if what == C_FUNC {
 		if fi_lends.at(inst) != 0 && !is_scalar(result) {
-			error_tok(n_tok.at(n), "A task can't call a function whose result is only lent")
+			error_tok(
+				n_tok.at(n),
+				"task_result_lent",
+				"A task can't call a function whose result is only lent",
+			)
 		}
 		need(inst)
 		const at = take_temp()
@@ -3317,7 +3335,7 @@ func write_exit = (int n) {
 		case N_BREAK, N_CONTINUE {
 			const i = lp_break.length - 1
 			if i < 0 {
-				error_tok(n_tok.at(n), "This isn't in a loop")
+				error_tok(n_tok.at(n), "break_outside_loop", "This isn't in a loop")
 				return
 			}
 			write_drops(lp_clean.at(i))
@@ -4570,7 +4588,7 @@ func put_lambda = (int n, int dest, int off, bool own) {
 	if shared && !own && (n >= only_called.length || only_called.at(n) == 0) {
 		error_node(
 			n,
-			"This takes a value that can't be copied, and is only lent here: put the function in a variable first, and give that",
+			"closure_argument_lent", "This takes a value that can't be copied, and is only lent here: put the function in a variable first, and give that",
 		)
 	}
 	var at = 0
@@ -5118,7 +5136,10 @@ func copy_value = (int type_, int a, int b) {
 				return
 			}
 			if destroyer(type_) != 0 {
-				error_plain("\{type_text(type_)} would be copied here, which its '#destroy' doesn't allow")
+				error_plain(
+					"cannot_copy_owning_value",
+					"\{type_text(type_)} would be copied here, which its '#destroy' doesn't allow",
+				)
 			}
 			copy_fields(ty_first.at(type_), ty_count.at(type_), a, b)
 		}

@@ -18,7 +18,11 @@ pub func check_declared = (int decl) {
 			check_func_words(decl)
 			const first = d_tok.at(decl) + 1
 			if d_parent.at(decl) != 0 && d_kind.at(d_parent.at(decl)) != D_STRUCT && kind_of(first) == T_NAME && value_of(first) == K_mv && value_of(first + 1) == K_self {
-				error_tok(first, "Only a struct's methods can take 'mv self'")
+				error_tok(
+					first,
+					"mv_self_needs_struct_method",
+					"Only a struct's methods can take 'mv self'",
+				)
 			}
 		}
 		case kind == D_TYPE && d_name.at(decl) != 0 {
@@ -39,14 +43,26 @@ func check_attrs = (int first) {
 			}
 			const kind = kind_of(at)
 			if !(kind == T_STR || kind == T_INT || kind == T_FLOAT || kind == T_CHAR || (kind == T_NAME && (value_of(at) == K_true || value_of(at) == K_false))) {
-				error_tok(at, "An attribute's value has to be a string, number or bool")
+				error_tok(
+					at,
+					"attribute_arguments_comptime",
+					"An attribute's value has to be a string, number or bool",
+				)
 			}
 			if value_of(open_) != at + 1 && kind_of(at + 1) == T_COMMA {
-				error_tok(at + 1, "An attribute has one value: use another attribute for more")
+				error_tok(
+					at + 1,
+					"one_value_per_attribute",
+					"An attribute has one value: use another attribute for more",
+				)
 			}
 		}
 		if find_attr(first, value_of(i + 1)) != i + 1 {
-			error_tok(i + 1, "The attribute '\{name_text(value_of(i + 1))}' is here twice")
+			error_tok(
+				i + 1,
+				"attribute_repeated",
+				"The attribute '\{name_text(value_of(i + 1))}' is here twice",
+			)
 		}
 		i = after_attr(i)
 	}
@@ -59,7 +75,7 @@ func check_bound_names = (int decl) {
 		while at != 0 && kind_of(at) == T_NAME {
 			const trait_ = trait_at(decl, at)
 			if trait_ == 0 || d_kind.at(trait_) != D_TRAIT {
-				error_tok(at, "Unknown trait: \{name_text(value_of(at))}")
+				error_tok(at, "unknown_trait_bound", "Unknown trait: \{name_text(value_of(at))}")
 			} else {
 				note_access(at, d_file.at(decl), trait_)
 			}
@@ -101,7 +117,7 @@ func check_type_words = (int decl) {
 	if MARKERS.contains(" \{name} ") {
 		error_tok(
 			d_tok.at(decl),
-			"'\{name}' is the name of a trait of the library's that the compiler knows: use another",
+			"reserved_trait_name", "'\{name}' is the name of a trait of the library's that the compiler knows: use another",
 		)
 	}
 	var i = 0
@@ -109,7 +125,7 @@ func check_type_words = (int decl) {
 		const tok = trait_toks.at(d_traits.at(decl) + i)
 		const trait_ = trait_at(decl, tok)
 		if trait_ == 0 || d_kind.at(trait_) != D_TRAIT {
-			error_tok(tok, "Unknown trait: \{name_text(value_of(tok))}")
+			error_tok(tok, "unknown_trait", "Unknown trait: \{name_text(value_of(tok))}")
 			continue
 		}
 		note_access(tok, d_file.at(decl), trait_)
@@ -117,13 +133,17 @@ func check_type_words = (int decl) {
 		if count != d_param_count.at(trait_) {
 			error_tok(
 				tok,
-				"'\{name_text(d_name.at(trait_))}' takes \{d_param_count.at(trait_)} type arguments, not \{count}",
+				"trait_type_argument_count", "'\{name_text(d_name.at(trait_))}' takes \{d_param_count.at(trait_)} type arguments, not \{count}",
 			)
 		}
 		var k = 0
 		while k < i; k += 1 {
 			if trait_at(decl, trait_toks.at(d_traits.at(decl) + k)) == trait_ {
-				error_tok(tok, "'\{name}' has the trait '\{name_text(d_name.at(trait_))}' already")
+				error_tok(
+					tok,
+					"type_already_conforms",
+					"'\{name}' has the trait '\{name_text(d_name.at(trait_))}' already",
+				)
 			}
 		}
 	}
@@ -134,12 +154,16 @@ func check_type_words = (int decl) {
 		const tok = if fd_type.at(field) >= 0 -> fd_type.at(field) else -> d_tok.at(decl)
 		const own = name_text(fd_name.at(field))
 		if fd_name.at(field) <= K_LAST && d_kind.at(decl) != D_ENUM {
-			error_tok(tok, "'\{own}' is a reserved word and cannot be used as a name")
+			error_tok(
+				tok,
+				"reserved_word",
+				"'\{own}' is a reserved word and cannot be used as a name",
+			)
 		}
 		var k = 0
 		while k < i; k += 1 {
 			if fd_name.at(from + k) == fd_name.at(field) {
-				error_tok(tok, "'\{own}' is in '\{name}' twice")
+				error_tok(tok, "field_already_declared", "'\{own}' is in '\{name}' twice")
 				break
 			}
 		}
@@ -147,10 +171,10 @@ func check_type_words = (int decl) {
 			check_attrs(fd_attr.at(field))
 		}
 		if d_kind.at(decl) == D_TRAIT && (fd_flags.at(field) & DF_INTERNAL) != 0 {
-			error_tok(tok, "A trait's field can't be internal")
+			error_tok(tok, "trait_field_modifier", "A trait's field can't be internal")
 		}
 		if (fd_flags.at(field) & DF_REF) != 0 {
-			error_tok(tok, "A field can't be a 'ref'")
+			error_tok(tok, "ref_field", "A field can't be a 'ref'")
 		}
 	}
 }
@@ -162,10 +186,10 @@ func check_func_words = (int decl) {
 	const name = name_text(d_name.at(decl))
 	if parent != 0 && d_kind.at(parent) == D_TRAIT {
 		if (d_flags.at(decl) & DF_INTERNAL) != 0 {
-			error_tok(open_, "A trait's function can't be internal")
+			error_tok(open_, "trait_function_modifier", "A trait's function can't be internal")
 		}
 		if is_static(decl) {
-			error_tok(open_, "A trait's function needs a 'self'")
+			error_tok(open_, "trait_method_needs_self", "A trait's function needs a 'self'")
 		}
 	}
 	const from = param_seen.length
@@ -177,14 +201,18 @@ func check_func_words = (int decl) {
 		if is_self && word == K_var {
 			error_tok(
 				i,
-				"'self' can't be 'var': use 'ref self' to change it, or 'mv self' to take it",
+				"var_self_not_allowed", "'self' can't be 'var': use 'ref self' to change it, or 'mv self' to take it",
 			)
 		}
 		if is_self && word == K_mv && parent != 0 && d_kind.at(parent) == D_TRAIT {
-			error_tok(i, "A trait's function can't take 'mv self'")
+			error_tok(i, "mv_self_needs_struct_method", "A trait's function can't take 'mv self'")
 		}
 		if is_self && word == K_ref && parent != 0 && d_kind.at(parent) == D_ENUM {
-			error_tok(i, "An enum's functions can't change it: give back a new one instead")
+			error_tok(
+				i,
+				"enum_method_mutates_self",
+				"An enum's functions can't change it: give back a new one instead",
+			)
 		}
 		if is_self && word == K_ref && kind_of(i + 2) == T_LBRACE && parent != 0 && d_kind.at(parent) == D_STRUCT {
 			check_named_fields(i + 2, parent)
@@ -192,13 +220,17 @@ func check_func_words = (int decl) {
 		const is_rest = kind_of(i) == T_DOTS
 		while i < end && kind_of(i) != T_COMMA {
 			if is_rest && kind_of(i) == T_SET {
-				error_tok(i, "A '...' parameter can't have a default")
+				error_tok(
+					i,
+					"variadic_parameter_cannot_default",
+					"A '...' parameter can't have a default",
+				)
 			}
 			i = skip_one(i)
 		}
 		i += 1
 		if is_rest && i < end && !(kind_of(i) == T_NAME && (value_of(i) == K_out || (kind_of(i + 1) == T_NAME && value_of(i + 1) == K_out))) {
-			error_tok(i, "A '...' parameter has to be the last")
+			error_tok(i, "variadic_parameter_last", "A '...' parameter has to be the last")
 		}
 	}
 	param_seen.cut(from)
@@ -213,7 +245,11 @@ func check_func_words = (int decl) {
 			other,
 			parent,
 		) {
-			error_tok(d_tok.at(other), "'\{name}' is declared twice with these parameters")
+			error_tok(
+				d_tok.at(other),
+				"function_already_declared",
+				"'\{name}' is declared twice with these parameters",
+			)
 		}
 	}
 }
@@ -239,7 +275,11 @@ func check_param_name = (int at, int end, int from) {
 	i = from
 	while i < param_seen.length; i += 1 {
 		if param_seen.at(i) == value_of(last) {
-			error_tok(last, "There are two parameters with the name '\{name_text(value_of(last))}'")
+			error_tok(
+				last,
+				"parameter_already_declared",
+				"There are two parameters with the name '\{name_text(value_of(last))}'",
+			)
 		}
 	}
 	param_seen.push(value_of(last))
@@ -273,7 +313,7 @@ func check_named_fields = (int open_, int parent) {
 		if k == d_count.at(parent) {
 			error_tok(
 				i,
-				"'\{name_text(d_name.at(parent))}' has no field '\{name_text(value_of(i))}'",
+				"no_such_field", "'\{name_text(d_name.at(parent))}' has no field '\{name_text(value_of(i))}'",
 			)
 		}
 	}
@@ -287,7 +327,7 @@ pub func check_param_defaults = (int inst) {
 		if p_how.at(at) == BY_MOVE && p_type.at(at) > 0 && !owns(p_type.at(at)) && !is_moved_only(p_type.at(at)) && !is_trait(not_null(p_type.at(at))) && fi_decl.at(inst) != 0 && (d_flags.at(fi_decl.at(inst)) & DF_LIBRARY) == 0 && d_trait_count.at(d_parent.at(fi_decl.at(inst))) == 0 && fi_list.at(inst) == 0 && fi_owner.at(inst) >= 0 && (fi_owner.at(inst) == 0 || ty_b.at(fi_owner.at(inst)) == 0) {
 			error_tok(
 				d_tok.at(fi_decl.at(inst)),
-				"'\{name_text(p_name.at(at))}' is a \{type_text(p_type.at(at))}, which is copied: leave out the 'mv'",
+				"mv_not_allowed_for_type", "'\{name_text(p_name.at(at))}' is a \{type_text(p_type.at(at))}, which is copied: leave out the 'mv'",
 			)
 		}
 		if p_value.at(at) >= 0 && p_type.at(at) > 0 {

@@ -111,7 +111,7 @@ pub func refuse_rules = (int inst, int tok) {
 		if rule != 0 || full_at(p_full, from + i) != 0 {
 			error_tok(
 				tok,
-				"'\{name_text(d_name.at(fi_decl.at(inst)))}' constrains '\{name_text(p_name.at(from + i))}' (\{param_rule_text(from + i)}), but a function type can't carry that, so calls through it wouldn't be checked: wrap it in a lambda that checks the value first",
+				"constraint_lost_in_conversion", "'\{name_text(d_name.at(fi_decl.at(inst)))}' constrains '\{name_text(p_name.at(from + i))}' (\{param_rule_text(from + i)}), but a function type can't carry that, so calls through it wouldn't be checked: wrap it in a lambda that checks the value first",
 			)
 			return
 		}
@@ -129,7 +129,7 @@ pub func check_open = (int tok, int trait_, int decl) {
 	if name > 0 {
 		error_tok(
 			tok,
-			"'\{name_text(d_name.at(decl))}' can't be called through '\{name_text(d_name.at(trait_))}': the types that have it constrain '\{name_text(name)}', and the trait doesn't, so the call wouldn't be checked: take a type that states the constraint, such as 'List<T>'",
+			"constraint_lost_in_conversion", "'\{name_text(d_name.at(decl))}' can't be called through '\{name_text(d_name.at(trait_))}': the types that have it constrain '\{name_text(name)}', and the trait doesn't, so the call wouldn't be checked: take a type that states the constraint, such as 'List<T>'",
 		)
 	}
 }

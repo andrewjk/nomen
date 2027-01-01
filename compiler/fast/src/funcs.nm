@@ -221,7 +221,7 @@ func check_field_names = (int open_, bool is_ref) {
 	if !is_ref {
 		error_tok(
 			open_,
-			"Only a 'ref self' can say which fields it changes: a plain 'self' is only read",
+			"field_set_needs_ref_parameter", "Only a 'ref self' can say which fields it changes: a plain 'self' is only read",
 		)
 	}
 	var i = open_ + 1
@@ -229,7 +229,11 @@ func check_field_names = (int open_, bool is_ref) {
 		var k = i + 1
 		while k < value_of(open_) && kind_of(i) == T_NAME; k += 1 {
 			if kind_of(k) == T_NAME && value_of(k) == value_of(i) {
-				error_tok(k, "The field '\{name_text(value_of(k))}' is here twice")
+				error_tok(
+					k,
+					"duplicate_field_set_field",
+					"The field '\{name_text(value_of(k))}' is here twice",
+				)
 			}
 		}
 	}
@@ -263,7 +267,7 @@ func read_parameter = (int made, int end, int owner) {
 	}
 	if kind_of(p) == T_NAME && value_of(p) == K_self {
 		if owner == 0 {
-			error_tok(p, "Only the functions of a type have a 'self'")
+			error_tok(p, "self_outside_type", "Only the functions of a type have a 'self'")
 		}
 		p += 1
 		if (d_flags.at(fi_decl.at(made)) & DF_FINAL) != 0 {
@@ -305,7 +309,11 @@ func read_parameter = (int made, int end, int owner) {
 	const name = if kind_of(p) == T_NAME -> value_of(p) else -> 0
 	p += 1
 	if kind_of(p) == T_LBRACE && p < end {
-		error_tok(p, "Only a method's 'ref self' can say which fields it changes")
+		error_tok(
+			p,
+			"field_set_needs_self",
+			"Only a method's 'ref self' can say which fields it changes",
+		)
 	}
 	const rule = if p < end && kind_of(p) == T_COLON -> p + 1 else -> 0
 	while p < end && kind_of(p) != T_COMMA && kind_of(p) != T_SET {
@@ -326,7 +334,7 @@ func read_parameter = (int made, int end, int owner) {
 	const full = type_
 	type_ = bare(type_)
 	if type_ == TY_NONE && value < 0 {
-		error_tok(at, "This parameter needs a type")
+		error_tok(at, "expected_type_default", "This parameter needs a type")
 	}
 	sig.push(name)
 	sig.push(type_)

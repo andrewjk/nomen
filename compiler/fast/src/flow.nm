@@ -210,7 +210,7 @@ func check_done = (int at, int given, string how) {
 			const name = name_text(l_name.at(at))
 			report(
 				tok,
-				"'\{name}' \{still_needs(l_type.at(at), name)}, on every path before \{how}\{if must_finish(l_type.at(at)) -> ": it has no '#destroy', so it can't end by itself" else -> ""}",
+				"value_not_finished", "'\{name}' \{still_needs(l_type.at(at), name)}, on every path before \{how}\{if must_finish(l_type.at(at)) -> ": it has no '#destroy', so it can't end by itself" else -> ""}",
 			)
 		}
 		return
@@ -218,7 +218,7 @@ func check_done = (int at, int given, string how) {
 	const field = name_text(mf_field.at(at - l_name.length))
 	report(
 		tok,
-		"'self.\{field}' has to be finished before \{how}: move it out ('const \{field} = mv self.\{field}') and finish it",
+		"value_not_finished", "'self.\{field}' has to be finished before \{how}: move it out ('const \{field} = mv self.\{field}') and finish it",
 	)
 }
 
@@ -232,7 +232,7 @@ func check_open_all = (int tok, string how) {
 	if taking > 0 {
 		report(
 			tok,
-			"This would leave the rest of the list unfinished: let the 'for mv' loop reach its end",
+			"value_not_finished", "This would leave the rest of the list unfinished: let the 'for mv' loop reach its end",
 		)
 		return
 	}
@@ -248,7 +248,7 @@ func check_dropped = (int value) {
 	if opens && value >= 0 && is_new(value) && n_kind.at(value) != N_MV && must_end(n_type.at(value)) {
 		report(
 			n_tok.at(value),
-			"Nothing has this \{type_text(n_type.at(value))} after this, and it \{still_needs(n_type.at(value), "…")}: keep it in a variable",
+			"value_not_finished", "Nothing has this \{type_text(n_type.at(value))} after this, and it \{still_needs(n_type.at(value), "…")}: keep it in a variable",
 		)
 	}
 }
@@ -268,7 +268,7 @@ func check_made_all = (int n) {
 		if mf_local.at(i) == 0 && now_.at(l_name.length + i) == V_UNSET {
 			report(
 				n_tok.at(n),
-				"Field '\{name_text(mf_field.at(i))}' is not assigned by '#init' and has no default",
+				"field_not_assigned", "Field '\{name_text(mf_field.at(i))}' is not assigned by '#init' and has no default",
 			)
 		}
 	}
@@ -289,7 +289,7 @@ func fill_all = (int n, int decl, int what) {
 		if does == DOES_READ {
 			report(
 				tok,
-				"Field '\{name_text(mf_field.at(i))}' may be read here before '#init' has set it: set it first, or give it a default",
+				"field_not_assigned", "Field '\{name_text(mf_field.at(i))}' may be read here before '#init' has set it: set it first, or give it a default",
 			)
 		}
 		if does != DOES_NOTHING {
@@ -346,7 +346,11 @@ func hold_lock = (int first) {
 	var k = 0
 	while k < held.length; k += 2 {
 		if held.at(k) == what && held.at(k + 1) == field && is_held(k) {
-			report(n_tok.at(value), "This lock is held here already, so it would wait forever")
+			report(
+				n_tok.at(value),
+				"lock_already_held",
+				"This lock is held here already, so it would wait forever",
+			)
 		}
 	}
 	held.push(what)
@@ -388,7 +392,7 @@ func check_locks = (int n) {
 		if does {
 			report(
 				n_tok.at(n),
-				"'\{name_text(d_name.at(decl))}' takes a lock that is held here already, so it would wait forever: call it after the 'with'",
+				"lock_already_held", "'\{name_text(d_name.at(decl))}' takes a lock that is held here already, so it would wait forever: call it after the 'with'",
 			)
 		}
 	}
@@ -417,7 +421,7 @@ func walk_body = (int body, int result, bool lends) {
 	loop_from = was_loop
 	loop_takes = was_takes
 	if is_alive && result != TY_VOID && ty_a.at(result) != unit_result_decl && result != 0 && n_kind.at(body) == N_BLOCK {
-		report(n_tok.at(body), "Missing return")
+		report(n_tok.at(body), "missing_return", "Missing return")
 	}
 	result_type = was_type
 	result_lends = was_lends
@@ -428,10 +432,10 @@ func walk_body = (int body, int result, bool lends) {
 var reported = Vec()
 
 /** Report something, once: loops are gone over twice. **/
-func report = (int tok, string message) {
+func report = (int tok, string code, string message) {
 	if !reported.has(tok) {
 		reported.push(tok)
-		error_tok(tok, message)
+		error_tok(tok, code, message)
 	}
 }
 
@@ -541,13 +545,13 @@ func keep_lenders = (int base, string to) {
 		if is_weak_mark(from) {
 			report(
 				borrow_tok,
-				"\{to} would keep a borrow of what a WeakHandle gave, which can be gone before it",
+				"weakhandle_object_lent", "\{to} would keep a borrow of what a WeakHandle gave, which can be gone before it",
 			)
 		}
 		if from < l_name.length && first_edge.at(from) == 0 && l_name.at(from) != 0 && (owns(l_type.at(from)) || (l_flags.at(from) & LF_PARAM) != 0 && has_view(l_type.at(from))) {
 			report(
 				borrow_tok,
-				"\{to} would keep a borrow of '\{name_text(l_name.at(from))}', which can be gone before it",
+				"borrow_escapes_scope_use", "\{to} would keep a borrow of '\{name_text(l_name.at(from))}', which can be gone before it",
 			)
 		}
 	}
@@ -567,13 +571,13 @@ func borrow_from = (int local, int base, int is_loop) {
 		if outlives && is_weak_mark(from) {
 			report(
 				borrow_tok,
-				"'\{name_text(l_name.at(local))}' would keep a borrow of what a WeakHandle gave, which can be gone before it",
+				"weakhandle_object_lent", "'\{name_text(l_name.at(local))}' would keep a borrow of what a WeakHandle gave, which can be gone before it",
 			)
 		}
 		if outlives && from < l_name.length && first_edge.at(from) == 0 && l_word.at(from) != K_ref && (l_flags.at(from) & LF_REF) == 0 && owns(l_type.at(from)) {
 			report(
 				borrow_tok,
-				"'\{name_text(l_name.at(local))}' would keep a borrow of '\{name_text(l_name.at(from))}', which can be gone before it",
+				"borrow_escapes_scope_use", "'\{name_text(l_name.at(local))}' would keep a borrow of '\{name_text(l_name.at(from))}', which can be gone before it",
 			)
 		}
 		var i = first_edge.at(local)
@@ -1052,7 +1056,7 @@ func check_shown = (int n) {
 	if shows_new && !is_trusted() {
 		report(
 			n_tok.at(n),
-			"This shows a value that is gone after this statement: keep that in a variable first",
+			"borrow_temporary_freed", "This shows a value that is gone after this statement: keep that in a variable first",
 		)
 	}
 	shows_new = false
@@ -1429,7 +1433,7 @@ func use_local = (int n, int field) {
 			if lent_out.at(k) == local {
 				report(
 					n_tok.at(n),
-					"'\{name_text(name)}' was given to a task with 'ref': nothing else can use it until this 'async' block ends",
+					"borrowed_until_async", "'\{name_text(name)}' was given to a task with 'ref': nothing else can use it until this 'async' block ends",
 				)
 				lent_out.set(k, -1)
 			}
@@ -1465,12 +1469,12 @@ func use_local = (int n, int field) {
 		if (bits & V_STALE) != 0 {
 			report(
 				n_tok.at(n),
-				if name == 0 -> "This is changed while a loop goes over it" else -> "Borrow '\{name_text(name)}' was invalidated: what it borrows from has changed since",
+				if name == 0 -> "mutated_while_iterating" else -> "borrow_invalidated_mutation", if name == 0 -> "This is changed while a loop goes over it" else -> "Borrow '\{name_text(name)}' was invalidated: what it borrows from has changed since",
 			)
 		} else {
 			report(
 				n_tok.at(n),
-				if (bits & V_MOVED) != 0 -> "Variable '\{name_text(name)}' used after mv" else -> "Variable '\{name_text(name)}' is not initialized",
+				if (bits & V_MOVED) != 0 -> "use_after_mv" else -> "variable_not_initialized", if (bits & V_MOVED) != 0 -> "Variable '\{name_text(name)}' used after mv" else -> "Variable '\{name_text(name)}' is not initialized",
 			)
 		}
 		set_bits(local, bits & V_NULL)
@@ -1482,19 +1486,23 @@ func use_local = (int n, int field) {
 				if field == 0 && fills_self && local == 0 && !self_is_given {
 					report(
 						n_tok.at(n),
-						"This uses all of 'self', but '#init' hasn't set '\{name_text(mf_field.at(i))}' yet",
+						"field_not_assigned", "This uses all of 'self', but '#init' hasn't set '\{name_text(mf_field.at(i))}' yet",
 					)
 					set_bits(l_name.length + i, 0)
 				}
 				if field != 0 {
-					report(n_tok.at(n), "Field '\{name_text(field)}' has no value yet")
+					report(
+						n_tok.at(n),
+						"field_not_assigned",
+						"Field '\{name_text(field)}' has no value yet",
+					)
 					set_bits(l_name.length + i, 0)
 				}
 				continue
 			}
 			report(
 				n_tok.at(n),
-				"'\{name_text(name)}.\{name_text(mf_field.at(i))}' was moved away: it can't be used here",
+				"use_after_partial_move", "'\{name_text(name)}.\{name_text(mf_field.at(i))}' was moved away: it can't be used here",
 			)
 			set_bits(l_name.length + i, 0)
 		}
@@ -1527,7 +1535,7 @@ func move_place = (int n) {
 		if n_kind.at(root) != N_NAME || (n_x.at(root) == R_GLOBAL && (is_field || !is_fine_empty(n_type.at(i)) || rule_of(d_first.at(n_d.at(root))) != 0)) {
 			report(
 				n_tok.at(n),
-				"This can't be moved out of what holds it, which would be left without it: use 'mv … swap …', or '.copy()'",
+				"mv_field_needs_swap", "This can't be moved out of what holds it, which would be left without it: use 'mv … swap …', or '.copy()'",
 			)
 		}
 		change_place(i, 0)
@@ -1540,25 +1548,25 @@ func move_place = (int n) {
 		case in_closure > 0 && lists_has(in_closure, local) {
 			report(
 				n_tok.at(n),
-				"A closure may run more than once, so it can't give '\{name}' away: use '.copy()', or give it to the closure as a parameter",
+				"closure_gives_away_capture", "A closure may run more than once, so it can't give '\{name}' away: use '.copy()', or give it to the closure as a parameter",
 			)
 		}
 		case (flags & LF_PARAM) != 0 && (flags & (LF_TAKEN | LF_REF)) == 0 && l_name.at(local) != 0 {
 			report(
 				n_tok.at(n),
-				"'\{name}' is only borrowed here, so it can't be moved: declare the parameter with 'mv', or use '.copy()'",
+				"borrowed_parameter_transfer", "'\{name}' is only borrowed here, so it can't be moved: declare the parameter with 'mv', or use '.copy()'",
 			)
 		}
 		case (flags & LF_PARAM) == 0 && l_word.at(local) == K_ref {
 			report(
 				n_tok.at(n),
-				"'\{name}' is only a name for something else, so it can't be moved: use 'mv … swap …', or '.copy()'",
+				"mv_of_ref", "'\{name}' is only a name for something else, so it can't be moved: use 'mv … swap …', or '.copy()'",
 			)
 		}
 		case (flags & LF_PARAM) == 0 && first_edge.at(local) != 0 && !has_view(l_type.at(local)) && l_name.at(local) != 0 && l_name.at(local) != caught {
 			report(
 				n_tok.at(n),
-				"'\{name}' is borrowed from something that still owns it, so it can't be moved: use '.copy()'",
+				"borrows_payload_still", "'\{name}' is borrowed from something that still owns it, so it can't be moved: use '.copy()'",
 			)
 		}
 		case _ {}
@@ -1623,7 +1631,7 @@ func check_refilled = (int n) {
 		if (l_flags.at(i) & LF_REF) != 0 && (now_.at(i) & V_MOVED) != 0 && l_type.at(i) != TY_STRING {
 			report(
 				n_tok.at(n),
-				"'\{name_text(l_name.at(i))}' was moved away, but whoever lent it still needs it: give it a new value first, or use 'mv … swap …'",
+				"lent_value_moved", "'\{name_text(l_name.at(i))}' was moved away, but whoever lent it still needs it: give it a new value first, or use 'mv … swap …'",
 			)
 		}
 	}
@@ -1632,7 +1640,7 @@ func check_refilled = (int n) {
 		if (l_flags.at(mf_local.at(i)) & LF_REF) != 0 && (now_.at(l_name.length + i) & V_MOVED) != 0 {
 			report(
 				n_tok.at(n),
-				"'\{name_text(l_name.at(mf_local.at(i)))}.\{name_text(mf_field.at(i))}' was moved away, but whoever lent it still needs it: give it a new value first, or use 'mv … swap …'",
+				"lent_value_moved", "'\{name_text(l_name.at(mf_local.at(i)))}.\{name_text(mf_field.at(i))}' was moved away, but whoever lent it still needs it: give it a new value first, or use 'mv … swap …'",
 			)
 		}
 	}
@@ -1691,7 +1699,7 @@ func weak_end = (int mark_) {
 	if weak_use >= 0 {
 		report(
 			weak_use,
-			"What the WeakHandle gave can be gone, or changed, before this is done with it: take what you need out of it first",
+			"weakhandle_object_lent", "What the WeakHandle gave can be gone, or changed, before this is done with it: take what you need out of it first",
 		)
 		weak_use = -1
 	}
@@ -1915,7 +1923,7 @@ func check_field_closure = (int owner, int name, int value) {
 	if value >= 0 && is_plain_struct(owner) && takes_along(value) {
 		report(
 			n_tok.at(value),
-			"'\{name_text(d_name.at(ty_a.at(owner)))}' can be copied, so its '\{name_text(name)}' can't have a function that took something with it: declare it as a 'mv struct'",
+			"capturing_closure_in_value_struct", "'\{name_text(d_name.at(ty_a.at(owner)))}' can be copied, so its '\{name_text(name)}' can't have a function that took something with it: declare it as a 'mv struct'",
 		)
 	}
 }
@@ -2046,7 +2054,7 @@ func check_stays = (int value, int to) {
 	if local < 0 || !is_inside(local) {
 		report(
 			n_tok.at(value),
-			"This task belongs to the 'async' block here, which waits for it, so nothing outside the block can keep it: keep its result instead",
+			"outlives_async_block", "This task belongs to the 'async' block here, which waits for it, so nothing outside the block can keep it: keep its result instead",
 		)
 	}
 }
@@ -2103,7 +2111,7 @@ func walk_assign = (int n) {
 		if shared_out.has(local) {
 			report(
 				n_tok.at(n),
-				"'\{name_text(l_name.at(local))}' is used by a task until this 'async' block ends: it can't be replaced before that",
+				"borrowed_until_async", "'\{name_text(l_name.at(local))}' is used by a task until this 'async' block ends: it can't be replaced before that",
 			)
 		}
 		if owns(type_) {
@@ -2114,7 +2122,7 @@ func walk_assign = (int n) {
 		if is_open && (l_word.at(local) == K_ref || (l_flags.at(local) & LF_REF) != 0) {
 			report(
 				n_tok.at(n),
-				"'\{name_text(l_name.at(local))}' may still have to be finished, so it can't be replaced: use 'mv … swap …'",
+				"value_not_finished", "'\{name_text(l_name.at(local))}' may still have to be finished, so it can't be replaced: use 'mv … swap …'",
 			)
 		}
 		if is_open && (now_.at(local) & V_OPEN) != 0 {
@@ -2154,7 +2162,7 @@ func walk_assign = (int n) {
 		if (had & V_UNSET) != 0 {
 			report(
 				n_tok.at(n),
-				"'\{name_text(l_name.at(local))}' has no value yet, and setting one field leaves the others without: make it with '\{type_text(l_type.at(local))}(…)'",
+				"variable_not_initialized", "'\{name_text(l_name.at(local))}' has no value yet, and setting one field leaves the others without: make it with '\{type_text(l_type.at(local))}(…)'",
 			)
 			set_bits(local, had & (V_MOVED | V_STALE | V_DOUBT))
 		}
@@ -2163,7 +2171,7 @@ func walk_assign = (int n) {
 	if opens && must_end(type_) {
 		report(
 			n_tok.at(n),
-			"What is here may still have to be finished, so it can't be replaced: use 'mv … swap …'",
+			"value_not_finished", "What is here may still have to be finished, so it can't be replaced: use 'mv … swap …'",
 		)
 	}
 	if owns(type_) {
@@ -2291,7 +2299,7 @@ func end_tasks = (int tok) {
 	if task_mark >= 0 && (now_.at(task_mark) & (V_STALE | V_DOUBT)) != 0 {
 		report(
 			tok,
-			"'\{name_text(stale_name)}' is changed, or goes away, while a task of this 'async' block can still use it",
+			"borrowed_until_async", "'\{name_text(stale_name)}' is changed, or goes away, while a task of this 'async' block can still use it",
 		)
 		set_bits(task_mark, 0)
 	}
@@ -2351,7 +2359,7 @@ func walk_spawn = (int n) {
 			}
 			report(
 				n_tok.at(arg),
-				"The task may still use this after it has gone: pass it with 'mv', or start the task in an 'async' block, which waits for it",
+				"spawn_argument_owns_heap", "The task may still use this after it has gone: pass it with 'mv', or start the task in an 'async' block, which waits for it",
 			)
 			continue
 		}
@@ -2401,7 +2409,7 @@ func check_ends = (int n) {
 		) {
 			report(
 				n_tok.at(n),
-				"'#destroy' calls '\{name_text(d_name.at(fi_decl.at(inst)))}', which uses a view of this, but what it shows may be gone by then: keep a copy",
+				"view_field_in_destroy", "'#destroy' calls '\{name_text(d_name.at(fi_decl.at(inst)))}', which uses a view of this, but what it shows may be gone by then: keep a copy",
 			)
 		}
 	}
@@ -2552,7 +2560,7 @@ func walk_call = (int n) {
 		if weak_fine != n {
 			report(
 				n_tok.at(n),
-				"What 'get()' gives can only be used while the object is there: give it a name first, as in 'const live = …'",
+				"weakhandle_object_lent", "What 'get()' gives can only be used while the object is there: give it a name first, as in 'const live = …'",
 			)
 		}
 	}
@@ -2561,13 +2569,13 @@ func walk_call = (int n) {
 		if !is_box(arg_of(n_type.at(n), 0)) {
 			report(
 				n_tok.at(n),
-				"A WeakHandle is for what is in a Box, and \{type_text(arg_of(n_type.at(n), 0))} isn't",
+				"weakhandle_tracks_heap", "A WeakHandle is for what is in a Box, and \{type_text(arg_of(n_type.at(n), 0))} isn't",
 			)
 		}
 		if given >= 0 && is_new(given) {
 			report(
 				n_tok.at(n),
-				"A WeakHandle doesn't own its object, and nothing else would own this one: put it in a variable first",
+				"weakhandle_tracks_object", "A WeakHandle doesn't own its object, and nothing else would own this one: put it in a variable first",
 			)
 		}
 	}
@@ -2639,7 +2647,7 @@ func walk_call = (int n) {
 	) && must_end(n_type.at(args.at(first))) && !keeps_all(d_name.at(fi_decl.at(inst))) {
 		report(
 			n_tok.at(n),
-			"'\{name_text(d_name.at(fi_decl.at(inst)))}' could drop a \{type_text(arg_of(n_type.at(args.at(first)), 0))} that isn't finished: take them out with 'pop', 'remove_at' or a 'for mv' loop",
+			"value_not_finished", "'\{name_text(d_name.at(fi_decl.at(inst)))}' could drop a \{type_text(arg_of(n_type.at(args.at(first)), 0))} that isn't finished: take them out with 'pop', 'remove_at' or a 'for mv' loop",
 		)
 	}
 	if count > 0 && !is_trusted() && n_x.at(n) != C_COPY && (n_x.at(n) == C_VALUE || inst != 0 && fi_decl.at(inst) != 0) {
@@ -2793,7 +2801,7 @@ func check_global_apart = (int n, int at) {
 		if part == 0 || part_of(arg) == 0 || part == part_of(arg) {
 			report(
 				n_tok.at(arg),
-				"This is part of '\{name_text(d_name.at(global))}', which the call may change: pass a copy",
+				"global_argument_changed", "This is part of '\{name_text(d_name.at(global))}', which the call may change: pass a copy",
 			)
 		}
 	}
@@ -2836,7 +2844,7 @@ func check_apart = (int n, int inst, int at, int effects) {
 			) && (part == 0 || field == 0 || part == field) {
 				report(
 					n_tok.at(arg),
-					"This points into '\{name_text(l_name.at(root))}', which the call may change: pass a copy",
+					"mutable_parameter_aliasing", "This points into '\{name_text(l_name.at(root))}', which the call may change: pass a copy",
 				)
 			}
 		}
@@ -2958,7 +2966,11 @@ func walk_turns = (int n, int condition, int body, int each, int over) {
 			walk(each)
 		}
 		if is_alive && over > 0 && now_.at(over) != 0 {
-			report(n_tok.at(n), "This is changed while the loop goes over it")
+			report(
+				n_tok.at(n),
+				"mutated_while_iterating",
+				"This is changed while the loop goes over it",
+			)
 			set_bits(over, 0)
 		}
 		if is_alive {
@@ -3189,7 +3201,7 @@ func walk_return = (int n) {
 		if gives_task(value) {
 			report(
 				n_tok.at(n),
-				"This task belongs to the 'async' block here, which waits for it, so it can't be given back: give its result instead",
+				"task_returned_from_async", "This task belongs to the 'async' block here, which waits for it, so it can't be given back: give its result instead",
 			)
 		}
 		walk(value)
@@ -3204,7 +3216,7 @@ func walk_return = (int n) {
 				if is_weak_mark(local) {
 					report(
 						n_tok.at(n),
-						"This would return a borrow of what a WeakHandle gave, which can be gone after it: return a copy",
+						"weakhandle_object_lent", "This would return a borrow of what a WeakHandle gave, which can be gone after it: return a copy",
 					)
 				}
 				if local >= l_name.length {
@@ -3215,7 +3227,7 @@ func walk_return = (int n) {
 				if first_edge.at(local) == 0 && l_name.at(local) != 0 && ((flags & LF_PARAM) == 0 || (flags & LF_TAKEN) != 0) && l_word.at(local) != K_ref && (owns(l_type.at(local)) || result_lends) {
 					report(
 						n_tok.at(n),
-						"This would return a borrow of '\{name_text(l_name.at(local))}', which is gone after it",
+						"cannot_return_view", "This would return a borrow of '\{name_text(l_name.at(local))}', which is gone after it",
 					)
 				}
 			}
@@ -3244,13 +3256,13 @@ func take_captured = (int list, int tok) {
 			if l_word.at(local) == K_ref || (flags & LF_REF) != 0 {
 				report(
 					tok,
-					"'\{name_text(l_name.at(local))}' is a 'ref' to something else, which a function that is kept can't have: take what it needs into a const first",
+					"cannot_capture_closure", "'\{name_text(l_name.at(local))}' is a 'ref' to something else, which a function that is kept can't have: take what it needs into a const first",
 				)
 			} else {
 				if is_lent_ && ty_kind.at(not_null(type_)) == TK_FUNC {
 					report(
 						tok,
-						"'\{name_text(l_name.at(local))}' is only borrowed here, so a function that is kept can't have it: take it with 'mv'",
+						"cannot_capture_closure", "'\{name_text(l_name.at(local))}' is only borrowed here, so a function that is kept can't have it: take it with 'mv'",
 					)
 				}
 			}
@@ -3282,14 +3294,14 @@ func walk_lambda = (int n) {
 			} else {
 				report(
 					n_tok.at(n),
-					"'\{name_text(l_name.at(local))}' shows something that may be gone when this is called: give it a copy",
+					"cannot_capture_closure", "'\{name_text(l_name.at(local))}' shows something that may be gone when this is called: give it a copy",
 				)
 			}
 		}
 		if opens && must_end(l_type.at(local)) {
 			report(
 				n_tok.at(n),
-				"'\{name_text(l_name.at(local))}' \{still_needs(l_type.at(local), name_text(l_name.at(local)))}, which a closure that has it may never do: give it as a parameter",
+				"cannot_capture_closure", "'\{name_text(l_name.at(local))}' \{still_needs(l_type.at(local), name_text(l_name.at(local)))}, which a closure that has it may never do: give it as a parameter",
 			)
 		}
 	}
@@ -3362,7 +3374,7 @@ func walk_node = (int n) {
 			if ends_self && has_view(n_type.at(n)) {
 				report(
 					n_tok.at(n),
-					"'#destroy' uses the view '\{name_text(n_b.at(n))}', but what it shows may be gone by then: keep a copy",
+					"view_field_in_destroy", "'#destroy' uses the view '\{name_text(n_b.at(n))}', but what it shows may be gone by then: keep a copy",
 				)
 			}
 		}
@@ -3427,7 +3439,7 @@ func walk_node = (int n) {
 				if at < 0 || at >= l_name.length || l_name.at(at) != 0 {
 					report(
 						n_tok.at(inner),
-						"\{if n_kind.at(inner) == N_NAME -> "Variable '\{name_text(n_a.at(inner))}'" else -> "This"} may be null",
+						"variable_may_be_null", "\{if n_kind.at(inner) == N_NAME -> "Variable '\{name_text(n_a.at(inner))}'" else -> "This"} may be null",
 					)
 				}
 			}
@@ -3518,7 +3530,7 @@ func walk_node = (int n) {
 			if loop_takes {
 				report(
 					n_tok.at(n),
-					"This would leave the rest of the list unfinished: let the 'for mv' loop reach its end",
+					"value_not_finished", "This would leave the rest of the list unfinished: let the 'for mv' loop reach its end",
 				)
 			}
 			check_unended(loop_from, n_tok.at(n), "this 'break'")

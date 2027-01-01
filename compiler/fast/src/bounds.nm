@@ -190,7 +190,7 @@ pub func check_bounds = (int tok, int decl, int list) {
 			if trait_ != 0 && d_kind.at(trait_) == D_TRAIT && !meets(type_, at, trait_) {
 				error_tok(
 					tok,
-					"\{type_text(type_)} isn't \{name_text(value_of(at))}, which '\{name_text(d_name.at(decl))}' asks of '\{name_text(param_names.at(from + i))}'",
+					"type_argument_not_conform", "\{type_text(type_)} isn't \{name_text(value_of(at))}, which '\{name_text(d_name.at(decl))}' asks of '\{name_text(param_names.at(from + i))}'",
 				)
 			}
 			at = skip_one(at)
@@ -208,7 +208,7 @@ pub func check_bounds = (int tok, int decl, int list) {
 		if owns(made) {
 			error_tok(
 				tok,
-				"'\{name_text(d_name.at(decl))}' can't be copied when it is \{type_text(made)}: declare it as a 'mv struct'",
+				"instantiates_owning_type", "'\{name_text(d_name.at(decl))}' can't be copied when it is \{type_text(made)}: declare it as a 'mv struct'",
 			)
 		}
 	}
@@ -229,7 +229,7 @@ pub func check_elements = (int tok, int inst, int owner, int decl) {
 			if !copies(lists.at(list + 1 + i)) {
 				error_tok(
 					tok,
-					"'\{name}' copies its elements, and \{type_text(lists.at(list + 1 + i))} can't be copied: give it a 'copy', or keep them in one place",
+					"copy_shares_elements", "'\{name}' copies its elements, and \{type_text(lists.at(list + 1 + i))} can't be copied: give it a 'copy', or keep them in one place",
 				)
 				return
 			}
@@ -253,14 +253,14 @@ pub func check_elements = (int tok, int inst, int owner, int decl) {
 			if word == param + "_HAS_EQ" && !has_equals(type_) {
 				error_tok(
 					tok,
-					"'\{name}' compares elements with '==', which \{type_text(type_)} doesn't have: give it an '#op_eq', or make it 'Equatable'",
+					"elements_not_equatable", "'\{name}' compares elements with '==', which \{type_text(type_)} doesn't have: give it an '#op_eq', or make it 'Equatable'",
 				)
 				return
 			}
 			if word == param + "_HAS_ORDER" && !has_order(type_) {
 				error_tok(
 					tok,
-					"'\{name}' compares elements with '<', which \{type_text(type_)} doesn't have: give it an '#op_cmp'",
+					"elements_not_ordered", "'\{name}' compares elements with '<', which \{type_text(type_)} doesn't have: give it an '#op_cmp'",
 				)
 				return
 			}

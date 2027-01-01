@@ -259,7 +259,7 @@ func read_path = (int at, out int) {
 						r_kind = B_ACCEPTS
 					}
 					case _ {
-						error_tok(tok, "A field has no '\{what}' here")
+						error_tok(tok, "invalid_case_param_path", "A field has no '\{what}' here")
 						found(B_NONE, 0, 0)
 					}
 				}
@@ -271,7 +271,7 @@ func read_path = (int at, out int) {
 				return i
 			}
 			case _ {
-				error_tok(tok, "There is no '\{what}' here")
+				error_tok(tok, "unknown_for_binding_member", "There is no '\{what}' here")
 				found(B_NONE, 0, 0)
 				return i
 			}
@@ -345,7 +345,11 @@ func put_found = (int from) {
 			put_number(0, from)
 		}
 		case _ {
-			error_tok(from, "This isn't a value: use one of its members")
+			error_tok(
+				from,
+				"comptime_binding_has_no_value",
+				"This isn't a value: use one of its members",
+			)
 			put_number(0, from)
 		}
 	}
@@ -372,14 +376,14 @@ func put_splice = (int from, int end) {
 			if kind_of(before) == T_TYPE || (kind_of(before) == T_NAME && value_of(before) != K_mv) {
 				error_tok(
 					from,
-					"This puts a type and a name here, where only a name fits: use '.name'",
+					"splice_payload_name", "This puts a type and a name here, where only a name fits: use '.name'",
 				)
 			}
 			put_token(T_TYPE, f_type.at(r_b), from)
 			put_token(T_NAME, f_name.at(r_b), from)
 		}
 		case _ {
-			error_tok(from, "This has no name or type to put here")
+			error_tok(from, "invalid_name_splice", "This has no name or type to put here")
 		}
 	}
 }
@@ -548,13 +552,13 @@ func put_access = (int at, int open_, ref Vec opened, out int) {
 	const how = r_kind
 	const field = r_b
 	if kind_of(open_) != T_LPAREN {
-		error_tok(at, "This needs arguments")
+		error_tok(at, "missing_arguments", "This needs arguments")
 		return open_
 	}
 	const close = value_of(open_)
 	if how == B_ACCEPTS {
 		if close != open_ + 4 || kind_of(open_ + 1) != T_NAME || kind_of(open_ + 3) != T_NAME {
-			error_tok(at, "'accepts' takes two variables")
+			error_tok(at, "missing_arguments", "'accepts' takes two variables")
 			return close + 1
 		}
 		put_accepts(at, open_, ref opened)
@@ -576,7 +580,7 @@ func put_access = (int at, int open_, ref Vec opened, out int) {
 		if (fd_flags.at(f_decl.at(field)) & DF_READONLY) != 0 && !is_trusted() && cx_decl.at(cx) != field_decl(field) {
 			error_tok(
 				open_,
-				"'\{name_text(f_name.at(field))}' is readonly: only its own type can change it",
+				"cannot_assign_readonly", "'\{name_text(f_name.at(field))}' is readonly: only its own type can change it",
 			)
 		}
 		put_token(T_SET, 0, open_)
@@ -598,7 +602,11 @@ pub var empty_name = 0
 
 func literal_text = (int n, out string) {
 	if n_kind.at(n) != N_STR {
-		error_node(n, "This has to be text that is known when compiling")
+		error_node(
+			n,
+			"error_message_not_comptime",
+			"This has to be text that is known when compiling",
+		)
 		return ""
 	}
 	return string_text(n_tok.at(n))
@@ -627,7 +635,7 @@ func add_fields = (int type_) {
 func add_cases = (int type_, int tok) {
 	if ty_kind.at(type_) != TK_ENUM && ty_kind.at(type_) != TK_NAMED {
 		if type_ != 0 {
-			error_tok(tok, "META.info: \{type_text(type_)} isn't an enum")
+			error_tok(tok, "type_not_enum", "META.info: \{type_text(type_)} isn't an enum")
 		}
 		return
 	}
@@ -677,7 +685,7 @@ func read_items = (int at, out int) {
 					add_cases(type_, i)
 				}
 				case _ {
-					error_tok(p + 2, "A '#for' can go over fields or cases")
+					error_tok(p + 2, "for_cannot_iterate", "A '#for' can go over fields or cases")
 				}
 			}
 		}
@@ -689,7 +697,7 @@ func read_items = (int at, out int) {
 		const low = check(n_a.at(over), 0)
 		const high = check(n_b.at(over), 0)
 		if !is_fixed(low) || !is_fixed(high) {
-			error_tok(i, "A '#for' needs numbers that are known when compiling")
+			error_tok(i, "for_over_range", "A '#for' needs numbers that are known when compiling")
 		} else {
 			var k = n_v.at(low)
 			while k < n_v.at(high); k += 1 {
@@ -703,7 +711,7 @@ func read_items = (int at, out int) {
 				add_item(B_TEXT, name_of(literal_text(check(n_a.at(word), 0))), 0)
 			}
 		} else {
-			error_tok(i, "A '#for' can't go over this")
+			error_tok(i, "for_cannot_iterate", "A '#for' can't go over this")
 		}
 	}
 	p = was_p
@@ -907,7 +915,7 @@ func parse_meta = (out int) {
 		case _ {}
 	}
 	if !at_kind(T_LPAREN) {
-		error_tok(at, "META has no '\{what}'")
+		error_tok(at, "unknown_meta_member", "META has no '\{what}'")
 		return known_int(at, 0)
 	}
 	const end = value_of(p)
@@ -929,7 +937,7 @@ func parse_meta = (out int) {
 			if field == 0 {
 				error_tok(
 					at,
-					"META.offset_of: \{type_text(type_)} has no field '\{name_text(name)}'",
+					"meta_offset_of_type", "META.offset_of: \{type_text(type_)} has no field '\{name_text(name)}'",
 				)
 			}
 			made = known_int(at, if field == 0 -> 0 else -> f_offset.at(field))
@@ -979,19 +987,23 @@ func parse_meta = (out int) {
 						return known_bool(at, attr != 0)
 					}
 					if attr == 0 || kind_of(attr + 1) != T_LPAREN {
-						error_tok(at, "\{type_text(type_)} has no such attribute")
+						error_tok(
+							at,
+							"struct_no_attribute",
+							"\{type_text(type_)} has no such attribute",
+						)
 						return known_int(at, 0)
 					}
 					return literal_node(attr + 2)
 				}
 				case _ {
-					error_tok(at, "META.info has no '\{word}' here")
+					error_tok(at, "unknown_meta_member", "META.info has no '\{word}' here")
 					return known_int(at, 0)
 				}
 			}
 		}
 		case _ {
-			error_tok(at, "META has no '\{what}'")
+			error_tok(at, "unknown_meta_member", "META has no '\{what}'")
 			made = known_int(at, 0)
 		}
 	}

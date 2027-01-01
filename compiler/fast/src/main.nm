@@ -231,16 +231,20 @@ func check_start = () {
 			case early_in != 0 {
 				error_tok(
 					d_tok.at(decl),
-					"'\{name_text(d_name.at(early_in))}' uses '\{name}', which isn't set yet when this runs: move the declaration of '\{name}' above it",
+					"global_used_before_set", "'\{name_text(d_name.at(early_in))}' uses '\{name}', which isn't set yet when this runs: move the declaration of '\{name}' above it",
 				)
 			}
 			case early_found == decl {
-				error_tok(d_tok.at(decl), "'\{name}' is used in its own first value")
+				error_tok(
+					d_tok.at(decl),
+					"global_used_before_set",
+					"'\{name}' is used in its own first value",
+				)
 			}
 			case _ {
 				error_tok(
 					d_tok.at(decl),
-					"'\{name}' isn't set yet here: move its declaration above this one",
+					"global_used_before_set", "'\{name}' isn't set yet here: move its declaration above this one",
 				)
 			}
 		}
@@ -250,7 +254,7 @@ func check_start = () {
 func runtime = (string name, out int) {
 	const decl = find_in(NS_SYSTEM, name_of(name))
 	if decl == 0 {
-		error_plain("The library has no \{name}")
+		error_plain("library_incomplete", "The library has no \{name}")
 		return 0
 	}
 	return inst_of(decl, 0, 0)
@@ -489,7 +493,7 @@ func compile = (string path) {
 	if main_decl != 0 {
 		const takes = fi_count.at(main_)
 		if takes > 1 || (takes == 1 && p_type.at(fi_params.at(main_)) != system_type(K_Init, 0)) {
-			error_tok(d_tok.at(main_decl), "'main' takes nothing, or one Init")
+			error_tok(d_tok.at(main_decl), "main_parameters", "'main' takes nothing, or one Init")
 		}
 	}
 	need(main_)
@@ -581,7 +585,7 @@ func bind_foreign = (int inst) {
 	const name = name_text(d_name.at(fi_decl.at(inst))).copy()
 	if name.starts_with("nomen_") || name.starts_with("__nomen_") || name.starts_with("fast_") {
 		if !bind_runtime(inst, name) {
-			error_plain("not here: \{name}")
+			error_plain("internal_backend_error", "not here: \{name}")
 		}
 		return
 	}
@@ -628,7 +632,7 @@ pub func finish_program = (string to) {
 	init_check()
 	loaded = now()
 	if main_decl == 0 && !only_checks {
-		error_plain("There is no main")
+		error_plain("main_missing", "There is no main")
 		return
 	}
 	compile(to)

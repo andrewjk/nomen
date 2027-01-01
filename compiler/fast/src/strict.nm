@@ -109,7 +109,7 @@ pub func check_covers = (int n, int type_, bool is_value) {
 	if missing != "" {
 		error_tok(
 			n_tok.at(n),
-			"This match doesn't cover every value: it needs a 'case' for\{missing}",
+			"non_exhaustive_match", "This match doesn't cover every value: it needs a 'case' for\{missing}",
 		)
 	}
 }
@@ -165,14 +165,14 @@ pub func check_type_decl = (int decl) {
 			if !says_mv && owns(field) && ty_kind.at(field) != TK_FUNC && ty_kind.at(field) != TK_TUPLE && ty_kind.at(field) != TK_ENUM && !(is_nullable(field) && ty_kind.at(ty_a.at(field)) == TK_FUNC) && !is_plain_struct(field) && !(is_array(field) && at < f_size.length && f_size.at(at) > 0) {
 				error_tok(
 					d_tok.at(decl),
-					"'\{name_text(d_name.at(decl))}' can't be copied, as its field '\{name_text(fd_name.at(from + i))}' owns memory: declare it as a 'mv struct'",
+					"copyable_owns_memory", "'\{name_text(d_name.at(decl))}' can't be copied, as its field '\{name_text(fd_name.at(from + i))}' owns memory: declare it as a 'mv struct'",
 				)
 				break
 			}
 			if !says_mv && is_moved_struct(field) && !owns(field) {
 				error_tok(
 					d_tok.at(decl),
-					"'\{name_text(d_name.at(decl))}' can't be copied, as its field '\{name_text(fd_name.at(from + i))}' is only moved: declare it as a 'mv struct'",
+					"copyable_owns_memory", "'\{name_text(d_name.at(decl))}' can't be copied, as its field '\{name_text(fd_name.at(from + i))}' is only moved: declare it as a 'mv struct'",
 				)
 				break
 			}
@@ -180,14 +180,14 @@ pub func check_type_decl = (int decl) {
 				offer_word("Use `var`", fd_at.at(from + i), K_mv, "var", true)
 				error_tok(
 					field_tok(decl, from + i),
-					"The field '\{name_text(fd_name.at(from + i))}' of '\{name_text(d_name.at(decl))}' is a \{type_text(field)}, which is copied: leave out the 'mv'",
+					"mv_not_allowed_for_type", "The field '\{name_text(fd_name.at(from + i))}' of '\{name_text(d_name.at(decl))}' is a \{type_text(field)}, which is copied: leave out the 'mv'",
 				)
 			}
 			if (flags & DF_MV) == 0 && d_name.at(decl) != K_struct && needs_mv(field) && !is_plain_struct(field) && !is_made(decl) {
 				offer_word("Declare it with 'mv'", fd_at.at(from + i), K_var, "mv", true)
 				error_tok(
 					field_tok(decl, from + i),
-					"The field '\{name_text(fd_name.at(from + i))}' of '\{name_text(d_name.at(decl))}' owns memory: declare it with 'mv'",
+					"owning_field_needs_mv", "The field '\{name_text(fd_name.at(from + i))}' of '\{name_text(d_name.at(decl))}' owns memory: declare it with 'mv'",
 				)
 			}
 		}
@@ -195,14 +195,14 @@ pub func check_type_decl = (int decl) {
 		if !says_mv && find_in(TYPE_SCOPE + decl, K_destroy) != 0 {
 			error_tok(
 				d_tok.at(decl),
-				"'\{name_text(d_name.at(decl))}' has a #destroy, so it can't be copied: declare it as a 'mv struct'",
+				"copyable_with_destroy", "'\{name_text(d_name.at(decl))}' has a #destroy, so it can't be copied: declare it as a 'mv struct'",
 			)
 		}
 	}
 	if !is_struct && !says_mv && is_single(type_) {
 		error_tok(
 			d_tok.at(decl),
-			"'\{name_text(d_name.at(decl))}' can't be copied, as one of its cases owns memory: declare it as a 'mv enum'",
+			"copyable_owns_memory", "'\{name_text(d_name.at(decl))}' can't be copied, as one of its cases owns memory: declare it as a 'mv enum'",
 		)
 	}
 	check_conforms(decl, type_)
@@ -226,7 +226,7 @@ func check_says_copyable = (int decl, int type_, bool says_mv) {
 	if fi_count.at(inst) == 1 {
 		error_tok(
 			d_tok.at(own),
-			"'\{name_text(d_name.at(decl))}' has a 'copy()' of its own, so it has to say so: 'mv struct \{name_text(d_name.at(decl))}: Copyable'",
+			"copy_without_copyable", "'\{name_text(d_name.at(decl))}' has a 'copy()' of its own, so it has to say so: 'mv struct \{name_text(d_name.at(decl))}: Copyable'",
 		)
 	}
 }
@@ -274,7 +274,7 @@ func check_conforms = (int decl, int type_) {
 				}
 				error_tok(
 					at,
-					"'\{name_text(d_name.at(decl))}' has no '\{name_text(d_name.at(wanted))}', which '\{name_text(d_name.at(trait_))}' asks for",
+					"type_not_conform_trait_missing", "'\{name_text(d_name.at(decl))}' has no '\{name_text(d_name.at(wanted))}', which '\{name_text(d_name.at(trait_))}' asks for",
 				)
 				continue
 			}
@@ -305,7 +305,7 @@ func check_conforms = (int decl, int type_) {
 			if !same {
 				error_tok(
 					d_tok.at(own),
-					"'\{name_text(d_name.at(own))}' isn't as '\{name_text(d_name.at(trait_))}' asks for",
+					"type_not_conform_trait_method", "'\{name_text(d_name.at(own))}' isn't as '\{name_text(d_name.at(trait_))}' asks for",
 				)
 			}
 		}
@@ -325,7 +325,7 @@ func check_no_wider = (int mine, int theirs, int trait_) {
 	if own == 0 {
 		error_tok(
 			d_tok.at(fi_decl.at(mine)),
-			"'\{name_text(d_name.at(trait_))}' says which fields '\{name_text(d_name.at(fi_decl.at(mine)))}' changes, so this has to say it too: 'ref self { … }'",
+			"overrides_trait_method", "'\{name_text(d_name.at(trait_))}' says which fields '\{name_text(d_name.at(fi_decl.at(mine)))}' changes, so this has to say it too: 'ref self { … }'",
 		)
 		return
 	}
@@ -336,7 +336,7 @@ func check_no_wider = (int mine, int theirs, int trait_) {
 		if kind_of(i) == T_NAME && k == value_of(allowed) {
 			error_tok(
 				i,
-				"'\{name_text(d_name.at(trait_))}' doesn't say that '\{name_text(d_name.at(fi_decl.at(mine)))}' changes '\{name_text(value_of(i))}'",
+				"widens_trait_field", "'\{name_text(d_name.at(trait_))}' doesn't say that '\{name_text(d_name.at(fi_decl.at(mine)))}' changes '\{name_text(value_of(i))}'",
 			)
 		}
 	}

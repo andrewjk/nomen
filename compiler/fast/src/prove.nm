@@ -48,6 +48,7 @@ var gu_holds = Vec()
 
 var wrong_tok = Vec()
 var wrong_text = List<string>()
+var wrong_code = List<string>()
 
 /** For each effect of this function: what its number was at the start. **/
 var effect_was = Vec()
@@ -72,6 +73,7 @@ func start_proofs = () {
 	is_first_turn = false
 	wrong_tok.cut(0)
 	wrong_text.clear()
+	wrong_code.clear()
 	effect_was.cut(0)
 	is_live.cut(0)
 	is_live.fill_to(l_name.length)
@@ -86,7 +88,7 @@ func say_all = () {
 			Console.write_line("Unproven \{position_text(wrong_tok.at(i))}: \{wrong_text.at_or_panic(i)}")
 			continue
 		}
-		error_tok(wrong_tok.at(i), wrong_text.at_or_panic(i))
+		error_tok(wrong_tok.at(i), wrong_code.at_or_panic(i), wrong_text.at_or_panic(i))
 	}
 }
 
@@ -129,7 +131,7 @@ func check_looser = (int mine, int theirs, int trait_) {
 	if !rule_holds(wanted, true) {
 		error_tok(
 			d_tok.at(fi_decl.at(mine)),
-			"The trait '\{name_text(d_name.at(trait_))}' says more of what '\{name_text(d_name.at(fi_decl.at(mine)))}' gives than this does, so a call through the trait couldn't rely on it: put the same constraint after 'out'",
+			"trait_return_constraint", "The trait '\{name_text(d_name.at(trait_))}' says more of what '\{name_text(d_name.at(fi_decl.at(mine)))}' gives than this does, so a call through the trait couldn't rely on it: put the same constraint after 'out'",
 		)
 	}
 	end_env(had_)
@@ -181,7 +183,7 @@ pub func check_stricter = (int mine, int theirs, int trait_) {
 			) > 0) {
 			error_tok(
 				d_tok.at(fi_decl.at(mine)),
-				"'\{name_text(d_name.at(fi_decl.at(mine)))}' constrains '\{name_text(p_name.at(from + i))}' (\{param_rule_text(from + i)}), but the trait '\{name_text(d_name.at(trait_))}' doesn't, so a call through the trait wouldn't be checked: add the constraint to the trait's method, or handle every value here",
+				"stricter_than_trait", "'\{name_text(d_name.at(fi_decl.at(mine)))}' constrains '\{name_text(p_name.at(from + i))}' (\{param_rule_text(from + i)}), but the trait '\{name_text(d_name.at(trait_))}' doesn't, so a call through the trait wouldn't be checked: add the constraint to the trait's method, or handle every value here",
 			)
 			break
 		}
@@ -219,7 +221,7 @@ pub func check_field_rules = (int type_, int trait_type) {
 		const trait_name = name_text(d_name.at(ty_a.at(trait_type)))
 		error_tok(
 			d_tok.at(ty_a.at(type_)),
-			if rule_of(mine) != 0 || full_at(
+			"trait_field_constraint", if rule_of(mine) != 0 || full_at(
 				f_full,
 				found,
 			) != 0 -> "'\{name_text(name)}' has a constraint that trait '\{trait_name}' doesn't declare, so a write through the trait could break it: give the trait's '\{name_text(name)}' the same constraint" else -> "Trait '\{trait_name}' declares a constraint on '\{name_text(name)}' that '\{name_text(d_name.at(ty_a.at(type_)))}' doesn't, so a read through the trait couldn't rely on it: give '\{name_text(name)}' the same constraint",
@@ -241,7 +243,7 @@ pub func check_field_rules = (int type_, int trait_type) {
 			) != 0 {
 				error_tok(
 					d_tok.at(ty_a.at(type_)),
-					"The constraint on '\{name_text(f_name.at(at))}' (\{rule_source(rule)}) uses '\{name_text(value_of(k))}', which can be set through trait '\{name_text(d_name.at(ty_a.at(trait_type)))}': declare '\{name_text(f_name.at(at))}' with its constraint in the trait too",
+					"trait_field_constraint", "The constraint on '\{name_text(f_name.at(at))}' (\{rule_source(rule)}) uses '\{name_text(value_of(k))}', which can be set through trait '\{name_text(d_name.at(ty_a.at(trait_type)))}': declare '\{name_text(f_name.at(at))}' with its constraint in the trait too",
 				)
 				break
 			}
@@ -393,7 +395,7 @@ func check_steady = (int tok) {
 		) {
 			say_wrong(
 				tok,
-				"'\{name_text(d_name.at(fi_decl.at(now_inst)))}' changes '\{place_text(place)}', which callers take to stay as it is: say how it changes after 'out:'",
+				"changes_length_undeclared", "'\{name_text(d_name.at(fi_decl.at(now_inst)))}' changes '\{place_text(place)}', which callers take to stay as it is: say how it changes after 'out:'",
 			)
 		}
 	}
@@ -484,7 +486,7 @@ func check_field_set = (int n, int fields) {
 	}
 	say_wrong(
 		n_tok.at(n),
-		"'\{name_text(d_name.at(fi_decl.at(now_inst)))}' says which fields it changes, and '\{if name > 0 -> "self.\{name_text(name)}" else -> "self".copy()}' isn't one: add it after 'ref self', or take the list away",
+		"field_set_violated", "'\{name_text(d_name.at(fi_decl.at(now_inst)))}' says which fields it changes, and '\{if name > 0 -> "self.\{name_text(name)}" else -> "self".copy()}' isn't one: add it after 'ref self', or take the list away",
 	)
 }
 
@@ -788,11 +790,21 @@ pub func check_proofs = (int inst, int body) {
 
 var returns_rule = true
 
-func say_wrong = (int tok, mv string message) {
+func say_wrong = (int tok, string code, mv string message) {
 	if !wrong_tok.has(tok) {
 		wrong_tok.push(tok)
 		wrong_text.push(mv message)
+		wrong_code.push(code.copy())
 	}
+}
+
+func constraint_code = (string what, bool is_surely_not, out string) {
+	const kind = switch {
+		case what.starts_with("Parameter") -> "parameter_constraint"
+		case what.starts_with("Return") -> "return_constraint"
+		case _ -> "constraint"
+	}
+	return "\{kind}_not_\{if is_surely_not -> "satisfied" else -> "verified"}"
 }
 
 /** Report a rule that doesn't hold, or that nothing shows to hold. **/
@@ -800,13 +812,19 @@ func say_unproven = (int tok, string what, int name, int rule, bool is_surely_no
 	if only_lists {
 		say_wrong(
 			tok,
-			"\{what} \{if is_surely_not -> "not satisfied" else -> "cannot be verified"}: \{name_text(name)}: \{rule_text(rule)}",
+			constraint_code(
+				what,
+				is_surely_not,
+			), "\{what} \{if is_surely_not -> "not satisfied" else -> "cannot be verified"}: \{name_text(name)}: \{rule_text(rule)}",
 		)
 		return
 	}
 	say_wrong(
 		tok,
-		"\{what} \{if is_surely_not -> "not satisfied" else -> "cannot be verified"}: \{name_text(name)}",
+		constraint_code(
+			what,
+			is_surely_not,
+		), "\{what} \{if is_surely_not -> "not satisfied" else -> "cannot be verified"}: \{name_text(name)}",
 	)
 }
 
@@ -1632,7 +1650,7 @@ func check_dims = (int at, int context, int n) {
 	if !dims_fit(at, context, value_place(value)) {
 		say_wrong(
 			n_tok.at(value),
-			"This has to have the length that its type says (\{fixed_length(at, context)}), and that can't be shown",
+			"array_length_unproven", "This has to have the length that its type says (\{fixed_length(at, context)}), and that can't be shown",
 		)
 	}
 }
@@ -1803,7 +1821,7 @@ func check_rows = (int inst, int first, int k) {
 	) {
 		say_wrong(
 			n_tok.at(arg),
-			"'\{name_text(d_name.at(fi_decl.at(inst)))}' could give a row of this another length than its type says: give the parameter the same type",
+			"array_length_unproven", "'\{name_text(d_name.at(fi_decl.at(inst)))}' could give a row of this another length than its type says: give the parameter the same type",
 		)
 	}
 }
@@ -2024,7 +2042,7 @@ func check_leaving = (int tok) {
 		if !is_met {
 			say_wrong(
 				tok,
-				"Length effect not met: '\{text_between(start_of(effects_.at(at + 3)), start_of(effects_.at(at + 3) + 5))}' isn't so on every path",
+				"length_effect_not_met", "Length effect not met: '\{text_between(start_of(effects_.at(at + 3)), start_of(effects_.at(at + 3) + 5))}' isn't so on every path",
 			)
 		}
 	}
@@ -3319,6 +3337,7 @@ func go_loop = (int n, int condition, int body, int each) {
 		wrong_tok.cut(errors)
 		while wrong_text.length > errors {
 			var _ = wrong_text.pop()
+			var _ = wrong_code.pop()
 		}
 		cut_list(ref ways_out, outs)
 		turn += 1
@@ -3699,7 +3718,10 @@ func check_divisor = (int by, int type_) {
 		const is_surely = sum != 0 && is_fixed_sum(sum) && fixed_part(sum) == 0
 		say_wrong(
 			n_tok.at(by),
-			"Parameter constraint \{if is_surely -> "not satisfied" else -> "cannot be verified"}: divisor",
+			constraint_code(
+				"Parameter constraint",
+				is_surely,
+			), "Parameter constraint \{if is_surely -> "not satisfied" else -> "cannot be verified"}: divisor",
 		)
 	}
 }
@@ -4085,7 +4107,10 @@ func go_named = (int n, int from, out int) {
 		if !rule_holds(rule, true) {
 			say_wrong(
 				n_tok.at(n),
-				"This \{if rule_holds(rule, false) -> "isn't" else -> "can't be shown to be"} \{type_text(ruled(must))}",
+				if rule_holds(
+					rule,
+					false,
+				) -> "constraint_not_satisfied" else -> "constraint_not_verified", "This \{if rule_holds(rule, false) -> "isn't" else -> "can't be shown to be"} \{type_text(ruled(must))}",
 			)
 		}
 		end_env(had)
@@ -4401,7 +4426,10 @@ func check_index = (int n, int at) {
 				)) || length != 0 && holds(add_times(at, length, -1)))
 		say_wrong(
 			n_tok.at(n_b.at(n)),
-			"Parameter constraint \{if is_surely_not -> "not satisfied" else -> "cannot be verified"}: index",
+			constraint_code(
+				"Parameter constraint",
+				is_surely_not,
+			), "Parameter constraint \{if is_surely_not -> "not satisfied" else -> "cannot be verified"}: index",
 		)
 	}
 }

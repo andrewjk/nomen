@@ -120,7 +120,7 @@ func add_symbol = (int scope, int name, int decl) {
 			d_next.set(had, decl)
 			return
 		}
-		error_tok(d_tok.at(decl), "'\{name_text(name)}' is declared twice")
+		error_tok(d_tok.at(decl), declared_code(decl), "'\{name_text(name)}' is declared twice")
 		return
 	}
 	sym_scope.push(scope)
@@ -314,11 +314,15 @@ func scan_type_params = (int open_, int decl) {
 			if kind_of(i + 2) == T_COLON {
 				error_tok(
 					i + 2,
-					"A 'type' parameter can't have a constraint: test the type with '#if' instead",
+					"type_parameter_takes_no_constraint", "A 'type' parameter can't have a constraint: test the type with '#if' instead",
 				)
 			}
 			if kind_of(i + 2) == T_SET {
-				error_tok(i + 2, "A 'type' parameter can't have a default")
+				error_tok(
+					i + 2,
+					"type_parameter_takes_no_default",
+					"A 'type' parameter can't have a default",
+				)
 			}
 		}
 		while i < end && kind_of(i) != T_COMMA {
@@ -332,7 +336,7 @@ func scan_func = (int at, int scope, int file, int flags, int parent, out int) {
 	var i = at
 	const name = value_of(i)
 	if kind_of(i) != T_NAME && kind_of(i) != T_HASH {
-		error_tok(i, "Expected a function's name")
+		error_tok(i, "expected_function_name", "Expected a function's name")
 		return skip_to_decl(i + 1)
 	}
 	i += 1
@@ -343,7 +347,7 @@ func scan_func = (int at, int scope, int file, int flags, int parent, out int) {
 		scan_type_params(i + 1, decl)
 	}
 	if kind_of(i) != T_SET || kind_of(i + 1) != T_LPAREN {
-		error_tok(i, "Expected '= (' after a function's name")
+		error_tok(i, "expected_token", "Expected '= (' after a function's name")
 		return skip_to_decl(i + 1)
 	}
 	d_tok.set(decl, i + 1)
@@ -422,7 +426,7 @@ func scan_slot = (int at, int flags, out int) {
 	fd_type.push(if name == at -> -1 else -> at)
 	fd_flags.push(flags)
 	if kind_of(name) != T_NAME {
-		error_tok(at, "Expected a name")
+		error_tok(at, "expected_token", "Expected a name")
 	}
 	// (A rule on the value: only the parts after it matter here.)
 	if kind_of(i) == T_COLON {
@@ -471,7 +475,7 @@ func scan_members = (int from, int end, int decl, int file, bool is_extend) {
 				continue
 			}
 			if word == K_for {
-				error_tok(i, "This '#for' can't be here")
+				error_tok(i, "for_cannot_defer_body_scope", "This '#for' can't be here")
 				while kind_of(i) != T_LBRACE && kind_of(i) != T_EOF; i += 1 {}
 				i = value_of(i) + 1
 				continue
@@ -482,7 +486,7 @@ func scan_members = (int from, int end, int decl, int file, bool is_extend) {
 			continue
 		}
 		if kind != T_NAME {
-			error_tok(i, "Expected a member of the type")
+			error_tok(i, "expected_type_member", "Expected a member of the type")
 			i = skip_to_decl(i + 1)
 			continue
 		}
@@ -566,15 +570,19 @@ func scan_members = (int from, int end, int decl, int file, bool is_extend) {
 				}
 			}
 			case is_extend {
-				error_tok(i, "An 'extend' can only add methods")
+				error_tok(i, "extend_methods_only", "An 'extend' can only add methods")
 				i = skip_to_decl(i + 1)
 			}
 			case _ {
 				if i == at && kind_of(i + 1) == T_SET {
-					error_tok(i, "This isn't a field: one starts with 'var', 'const' or 'mv'")
+					error_tok(
+						i,
+						"expected_type_member",
+						"This isn't a field: one starts with 'var', 'const' or 'mv'",
+					)
 				}
 				if i == at && value_of(i) != K_func && (kind_of(i + 1) == T_DOT || kind_of(i + 1) == T_LPAREN) {
-					error_tok(i, "Expected a member of the type")
+					error_tok(i, "expected_type_member", "Expected a member of the type")
 				}
 				i = scan_slot(i, flags)
 				d_count.set(decl, d_count.at(decl) + 1)
@@ -616,7 +624,7 @@ func scan_traits = (int from, int decl, out int) {
 func scan_type = (int kind, int at, int scope, int file, int flags, out int) {
 	var i = at
 	if kind_of(i) != T_NAME {
-		error_tok(i, "Expected a name")
+		error_tok(i, "expected_token", "Expected a name")
 		return skip_to_decl(i + 1)
 	}
 	const name = value_of(i)
@@ -628,7 +636,7 @@ func scan_type = (int kind, int at, int scope, int file, int flags, out int) {
 		i = scan_traits(i, decl)
 	}
 	if kind_of(i) != T_LBRACE {
-		error_tok(i, "Expected '{'")
+		error_tok(i, "expected_token", "Expected '{'")
 		return skip_to_decl(i + 1)
 	}
 	d_tok.set(decl, i)
@@ -647,7 +655,7 @@ func scan_import = (int at, int file, out int) {
 	var i = at
 	var ns = NS_ROOT
 	if kind_of(i) != T_NAME {
-		error_tok(i, "Expected a name")
+		error_tok(i, "expected_token", "Expected a name")
 		return i
 	}
 	if value_of(i) == K_System {
@@ -662,7 +670,7 @@ func scan_import = (int at, int file, out int) {
 	}
 	while kind_of(i) == T_PATH {
 		if kind_of(i + 1) != T_NAME {
-			error_tok(i + 1, "Expected a name")
+			error_tok(i + 1, "expected_token", "Expected a name")
 			return i + 1
 		}
 		ns = open_ns(ns, i + 1)
@@ -729,7 +737,11 @@ func open_ns = (int parent, int tok, out int) {
 			}
 		}
 		if packages_missing.contains(word) {
-			error_tok(tok, "The package '\{word}' isn't installed: run 'nomen install'")
+			error_tok(
+				tok,
+				"package_not_installed",
+				"The package '\{word}' isn't installed: run 'nomen install'",
+			)
 			return add_ns(parent, name, "")
 		}
 	}
@@ -744,7 +756,7 @@ func open_ns = (int parent, int tok, out int) {
 			files_wanted_ns.push(parent)
 			return parent
 		}
-		error_tok(tok, "There is no folder to import here")
+		error_tok(tok, "unknown_import_path", "There is no folder to import here")
 		const missing = add_ns(parent, name, folder)
 		ns_loaded.set(missing, 1)
 		return missing
@@ -845,7 +857,7 @@ func is_true_here = (int from, int end, out bool) {
 		const value = check(parse_expression(), 0)
 		p = was_p
 		if n_kind.at(value) != N_BOOL {
-			error_tok(from, "This condition isn't known when compiling")
+			error_tok(from, "invalid_pragma_condition", "This condition isn't known when compiling")
 			return false
 		}
 		return n_v.at(value) == 1
@@ -863,7 +875,7 @@ func is_true_here = (int from, int end, out bool) {
 			i += 5
 		} else {
 			if !(kind_of(i) == T_NAME && value_of(i) == K_underscore) {
-				error_tok(i, "This condition isn't supported here yet")
+				error_tok(i, "invalid_pragma_condition", "This condition isn't supported here yet")
 			}
 			i = end
 		}
@@ -909,7 +921,7 @@ func scan_file = (int from, int to, int scope, int file, bool is_one = false, ou
 			continue
 		}
 		if kind == T_HASH && value_of(i) == K_error {
-			error_tok(i, string_text(i + 1))
+			error_tok(i, "user_error", string_text(i + 1))
 			i += 2
 			continue
 		}
@@ -918,7 +930,7 @@ func scan_file = (int from, int to, int scope, int file, bool is_one = false, ou
 			continue
 		}
 		if kind != T_NAME {
-			error_tok(i, "Expected a declaration")
+			error_tok(i, "expected_declaration", "Expected a declaration")
 			i = skip_to_decl(i + 1)
 			continue
 		}
@@ -990,7 +1002,11 @@ func scan_file = (int from, int to, int scope, int file, bool is_one = false, ou
 			}
 			case word == K_extend {
 				if kind_of(i + 1) == T_NAME && value_of(i + 1) != K_struct && value_of(i + 1) != K_enum && value_of(i + 1) != K_error && value_of(i + 1) != K_trait && value_of(i + 1) != K_bitset && value_of(i + 1) != K_mv {
-					error_tok(i + 1, "Expected 'struct', 'enum' or 'trait' after 'extend'")
+					error_tok(
+						i + 1,
+						"expected_token",
+						"Expected 'struct', 'enum' or 'trait' after 'extend'",
+					)
 				}
 				extends.push(i + 2)
 				extends.push(file)
@@ -1021,7 +1037,7 @@ func scan_file = (int from, int to, int scope, int file, bool is_one = false, ou
 				}
 			}
 			case _ {
-				error_tok(i, "Expected a declaration")
+				error_tok(i, "expected_declaration", "Expected a declaration")
 				i = skip_to_decl(i + 1)
 			}
 		}
@@ -1102,7 +1118,7 @@ func load_from = (string folder, int ns, string entry) {
 				}
 			}
 		}
-		case .fail(_) -> error_plain("Can't list \{folder}")
+		case .fail(_) -> error_plain("cannot_read_file", "Can't list \{folder}")
 	}
 }
 
@@ -1137,7 +1153,11 @@ pub func load_program = (string path) {
 		}
 	}
 	if open_comment >= 0 {
-		error_at(open_comment, "This comment isn't closed: '*/' is missing")
+		error_at(
+			open_comment,
+			"unterminated_block_comment_close",
+			"This comment isn't closed: '*/' is missing",
+		)
 	}
 }
 
@@ -1226,7 +1246,7 @@ func add_extend = (int tok, int file) {
 	}
 	const decl = find_name(file, value_of(i))
 	if decl == 0 {
-		error_tok(i, "Unknown type")
+		error_tok(i, "cannot_extend_unknown", "Unknown type")
 		return
 	}
 	note_name(i, value_of(i), d_at.at(decl), 0)
@@ -1408,7 +1428,7 @@ pub func note_access = (int tok, int file, int decl) {
 	}
 	error_tok(
 		tok,
-		"'\{name_text(d_name.at(decl))}' is \{if (flags & DF_INTERNAL) != 0 -> "internal to its package" else -> "private to its namespace"}",
+		if d_kind.at(decl) == D_FUNC -> "cannot_access_function" else -> "cannot_access_type", "'\{name_text(d_name.at(decl))}' is \{if (flags & DF_INTERNAL) != 0 -> "internal to its package" else -> "private to its namespace"}",
 	)
 }
 
@@ -1441,4 +1461,14 @@ pub func find_file_ns = (int file, int name, out int) {
 		}
 	}
 	return -1
+}
+
+/** The code for a name that is declared twice. **/
+func declared_code = (int decl, out string) => switch {
+	case d_kind.at(decl) == D_FUNC -> "function_already_declared"
+	case d_kind.at(decl) == D_STRUCT -> "struct_already_declared"
+	case d_kind.at(decl) == D_ENUM -> "enum_already_declared"
+	case d_kind.at(decl) == D_TRAIT -> "trait_already_declared"
+	case d_kind.at(decl) == D_TYPE -> "named_type_already_declared"
+	case _ -> "variable_already_declared"
 }

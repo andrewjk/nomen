@@ -103,7 +103,10 @@ func settle_refs = (int text_from, int zero_from, int bound_from) {
 		const at = call_at.at(i)
 		const to = fi_code.at(call_to.at(i))
 		if to < 0 {
-			error_plain("internal: no code for \{inst_name(call_to.at(i))}")
+			error_plain(
+				"internal_backend_error",
+				"internal: no code for \{inst_name(call_to.at(i))}",
+			)
 			return
 		}
 		code.set(at, 0x94000000 | ((to - at) & 0x3FFFFFF))
@@ -418,7 +421,7 @@ pub func write_program = (string path, int entry) {
 	head.set32(16, count)
 	head.set32(20, head.length - 32)
 	if head.length > HEADER_ROOM {
-		error_plain("internal: the header is too long")
+		error_plain("internal_backend_error", "internal: the header is too long")
 		return
 	}
 
@@ -492,14 +495,14 @@ pub func write_program = (string path, int entry) {
 	var _ = unlink(path)
 	const fd = creat(path, 493)
 	if fd < 0 {
-		error_plain("Can't write \{path}")
+		error_plain("cannot_write_file", "Can't write \{path}")
 		return
 	}
 	var at = 0
 	while at < file.length {
 		const wrote = write(fd as int, file.address() + at as uint64, file.length - at)
 		if wrote <= 0 {
-			error_plain("Can't write \{path}")
+			error_plain("cannot_write_file", "Can't write \{path}")
 			break
 		}
 		at += wrote

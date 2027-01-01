@@ -216,8 +216,8 @@ func end_scope = (int to) {
 	}
 }
 
-func error_node = (int n, string message) {
-	error_tok(n_tok.at(n), message)
+func error_node = (int n, string code, string message) {
+	error_tok(n_tok.at(n), code, message)
 }
 
 func wrap = (int n, int how, int type_, out int) {
@@ -342,14 +342,14 @@ pub func coerce = (int n, int wanted, out int) {
 		}
 		if is_fixed(n) && !is_float(has) {
 			if want == TY_UINT && has == TY_INT && n_v.at(n) < 0 && (kind_of(n_tok.at(n)) != T_INT || kind_of(n_tok.at(n) - 1) == T_MINUS) && !is_trusted() {
-				error_node(n, "\{n_v.at(n)} doesn't fit in \{type_text(want)}")
+				error_node(n, "type_mismatch", "\{n_v.at(n)} doesn't fit in \{type_text(want)}")
 				return n
 			}
 			if fits_value(n_v.at(n), want) || (want == TY_UINT32 && has == TY_INT32) {
 				n_type.set(n, want)
 				return n
 			}
-			error_node(n, "\{n_v.at(n)} doesn't fit in \{type_text(want)}")
+			error_node(n, "type_mismatch", "\{n_v.at(n)} doesn't fit in \{type_text(want)}")
 			return n
 		}
 		if fits_type(has, want) {
@@ -366,7 +366,7 @@ pub func coerce = (int n, int wanted, out int) {
 		if !makes_text {
 			error_node(
 				n,
-				"This is a 'view string', and a string is needed here: use '.to_string()'",
+				"cannot_pass_view", "This is a 'view string', and a string is needed here: use '.to_string()'",
 			)
 			return n
 		}
@@ -423,7 +423,7 @@ pub func coerce = (int n, int wanted, out int) {
 	if ty_kind.at(has) == TK_PTR && (kind == TK_PTR || want == TY_UINT) {
 		return wrap(n, AS_SAME, want)
 	}
-	error_node(n, "Expected \{type_text(want)}, not \{type_text(has)}")
+	error_node(n, "type_mismatch", "Expected \{type_text(want)}, not \{type_text(has)}")
 	return n
 }
 
@@ -448,7 +448,11 @@ func check_name_of = (int tok, int name) {
 		return
 	}
 	if (name <= K_LAST && name != K_self) {
-		error_tok(tok, "'\{name_text(name)}' is a reserved word and cannot be used as a name")
+		error_tok(
+			tok,
+			"reserved_word",
+			"'\{name_text(name)}' is a reserved word and cannot be used as a name",
+		)
 	}
 }
 
@@ -459,7 +463,11 @@ func check_not_here = (int tok, int name) {
 	var i = in_scope.length - 1
 	while i >= block_from && i >= 0; i -= 1 {
 		if l_name.at(in_scope.at(i)) == name {
-			error_tok(tok, "'\{name_text(name)}' is declared in this block already")
+			error_tok(
+				tok,
+				"variable_already_declared",
+				"'\{name_text(name)}' is declared in this block already",
+			)
 			return
 		}
 	}
@@ -578,7 +586,7 @@ pub func check_statement = (int n) {
 			if let_type == TY_NONE && given > 0 && must_look_at(given) {
 				error_node(
 					n,
-					"This \{type_text(given)} has to be looked at: use '!', 'try' or 'match', or say '_ = …'",
+					"checked_value_discarded", "This \{type_text(given)} has to be looked at: use '!', 'try' or 'match', or say '_ = …'",
 				)
 			}
 			if let_type == TY_NEVER {
@@ -597,7 +605,7 @@ pub func check_statement = (int n) {
 			if n_kind.at(made) == N_CALL && type_ > 0 && must_look_at(type_) {
 				error_node(
 					n,
-					"This \{type_text(type_)} has to be looked at: use '!', 'try' or 'match', or say '_ = …'",
+					"checked_value_discarded", "This \{type_text(type_)} has to be looked at: use '!', 'try' or 'match', or say '_ = …'",
 				)
 			}
 			if n_kind.at(made) == N_CALL && !is_trusted() && ty_kind.at(type_) == TK_STRUCT && d_name.at(ty_a.at(type_)) == K_Task && is_result(arg_of(
@@ -606,12 +614,12 @@ pub func check_statement = (int n) {
 				)) {
 				error_node(
 					n,
-					"What this task gives can be an error, which has to be looked at: keep the task and use its 'result()', or say '_ = …'",
+					"task_result_discarded", "What this task gives can be an error, which has to be looked at: keep the task and use its 'result()', or say '_ = …'",
 				)
 			}
 			// (A statement keeps its number: others link to it.)
 			if made != n {
-				error_node(n, "This statement does nothing")
+				error_node(n, "statement_does_nothing", "This statement does nothing")
 			}
 			if stores_new(made) {
 				// `a.set(i, new)` of an array would copy what nothing else has: `a.at(i) = new` doesn't.
@@ -668,7 +676,7 @@ func check_decl = (int n) {
 			if word == K_ref || word == K_mv {
 				error_node(
 					n,
-					"What a WeakHandle gives is only lent, to read: declare it with 'const'",
+					"weakhandle_object_lent", "What a WeakHandle gives is only lent, to read: declare it with 'const'",
 				)
 			}
 			word = K_const
@@ -706,17 +714,17 @@ func check_decl = (int n) {
 		n_a.set(n, value)
 		type_ = n_type.at(value)
 		if type_ == TY_NULL {
-			error_node(n, "This needs a type: null alone has none")
+			error_node(n, "null_needs_type", "This needs a type: null alone has none")
 		}
 		if type_ == TY_VOID {
 			if n_b.at(n) == K_underscore {
 				type_ = TY_NEVER
 			} else {
-				error_node(n, "There is no value here")
+				error_node(n, "void_no_value", "There is no value here")
 			}
 		}
 		if type_ == TY_EMPTY {
-			error_node(n, "This needs a type: an empty array has none")
+			error_node(n, "empty_array_needs_type", "This needs a type: an empty array has none")
 		}
 		if type_ == TY_NEVER {
 			type_ = declared
@@ -783,28 +791,36 @@ func check_decl_word = (int n, int value, int word, bool has_type, bool is_plain
 		switch {
 			case is_only_copied(type_) {
 				offer_word("Use `var`", n_tok.at(n), K_mv, "var", true)
-				error_node(n, "\{type_text(type_)} is copied, not moved: leave out the 'mv'")
+				error_node(
+					n,
+					"mv_not_allowed_for_type",
+					"\{type_text(type_)} is copied, not moved: leave out the 'mv'",
+				)
 			}
 			case is_plain_call || kind == N_STR || kind == N_ARRAY {
 				offer_word("Use `var`", n_tok.at(n), K_mv, "var", true)
 				error_node(
 					n,
-					"This is a new value, so there is nothing to move it from: use 'var' or 'const' instead of 'mv'",
+					"mv_transfers_nothing", "This is a new value, so there is nothing to move it from: use 'var' or 'const' instead of 'mv'",
 				)
 			}
 		}
 	}
 	if word == K_ref && ty_kind.at(not_null(type_)) == TK_FUNC {
-		error_node(n, "A 'ref' can't name a function: use 'const'")
+		error_node(n, "ref_function_binding", "A 'ref' can't name a function: use 'const'")
 	}
 	if word == K_view && (is_new(value) || kind == N_STR) && (type_ == TY_STRING || is_array(type_)) {
 		error_node(
 			n,
-			"Nothing else has this, so there is nothing to have a view of: use 'const' instead of 'view'",
+			"view_binding_requires", "Nothing else has this, so there is nothing to have a view of: use 'const' instead of 'view'",
 		)
 	}
 	if word != K_view && word != K_ref && !has_type && kind == N_CALL && (type_ == TY_TEXT || ty_kind.at(type_) == TK_VIEW) {
-		error_node(n, "This is a view of something: declare it with 'view'")
+		error_node(
+			n,
+			"view_binding_needs_view",
+			"This is a view of something: declare it with 'view'",
+		)
 	}
 }
 
@@ -823,7 +839,7 @@ func check_unpack = (int n) {
 		return
 	}
 	if ty_kind.at(type_) != TK_TUPLE && type_ != 0 {
-		error_node(n, "A \{type_text(type_)} can't be taken apart")
+		error_node(n, "cannot_destructure_value", "A \{type_text(type_)} can't be taken apart")
 		return
 	}
 	bind_parts(n_a.at(n), type_, if says_const(n) -> K_const else -> K_var)
@@ -848,7 +864,7 @@ func bind_parts = (int first, int type_, int word) {
 	while i >= 0; i = n_next.at(i) {
 		const has = if part < end -> field_type(part) else -> 0
 		if part >= end && type_ != 0 {
-			error_node(i, "There are more names than parts")
+			error_node(i, "cannot_destructure_index_tuple", "There are more names than parts")
 		}
 		n_type.set(i, bare(has))
 		n_b.set(i, part)
@@ -897,7 +913,7 @@ func check_for = (int n) {
 			if word == K_ref {
 				error_tok(
 					n_tok.at(list),
-					"What a Channel gives is the loop's own already: leave out the 'ref'",
+					"ref_iteration_not_supported_channel", "What a Channel gives is the loop's own already: leave out the 'ref'",
 				)
 			}
 			value = check(method_call(n_tok.at(list), value, name_of("fast_drain"), -1), 0)
@@ -960,7 +976,7 @@ func check_loop = (int n, int value, int type_, int word) {
 	if is_map(type_) && n_next.at(n_a.at(n)) < 0 {
 		error_node(
 			n_a.at(n),
-			"A Map's loop gives a key and a value: 'for [key, value] of …', with '_' for one that isn't needed",
+			"map_loop_needs_pair", "A Map's loop gives a key and a value: 'for [key, value] of …', with '_' for one that isn't needed",
 		)
 	}
 	if word != K_ref {
@@ -968,12 +984,16 @@ func check_loop = (int n, int value, int type_, int word) {
 	}
 	switch {
 		case ty_kind.at(type_) == TK_VIEW || type_ == TY_STRING || type_ == TY_TEXT {
-			error_node(value, "What a view shows can't be changed, so this can't be a 'ref' loop")
+			error_node(
+				value,
+				"ref_iteration_not_supported_view",
+				"What a view shows can't be changed, so this can't be a 'ref' loop",
+			)
 		}
 		case ty_kind.at(type_) == TK_STRUCT && (d_flags.at(ty_a.at(type_)) & DF_LIBRARY) != 0 && (d_name.at(ty_a.at(type_)) == K_Set || name_text(d_name.at(ty_a.at(type_))) == "Channel") {
 			error_node(
 				value,
-				"The values of a \{type_text(type_)} can't be changed in place, so this can't be a 'ref' loop",
+				"ref_iteration_not_available", "The values of a \{type_text(type_)} can't be changed in place, so this can't be a 'ref' loop",
 			)
 		}
 		case _ {
@@ -1047,7 +1067,11 @@ func check_for_items = (int n, int type_, int word) {
 		n_type.set(name, n_type.at(key))
 		n_d.set(name, add_bound(n_a.at(name), node_type(key), K_const))
 		if word == K_ref && !is_trusted() && n_next.at(name) >= 0 {
-			error_tok(tok, "The names of a pair can only be read: leave out the 'ref'")
+			error_tok(
+				tok,
+				"ref_pattern_not_supported",
+				"The names of a pair can only be read: leave out the 'ref'",
+			)
 		}
 		const second = n_next.at(name)
 		if second >= 0 {
@@ -1123,7 +1147,7 @@ func check_for_items = (int n, int type_, int word) {
 		bind_item(n, not_null(node_type(item)), K_const)
 		return
 	}
-	error_node(n_b.at(n), "Can't go over a \{type_text(type_)}")
+	error_node(n_b.at(n), "for_not_iterable", "Can't go over a \{type_text(type_)}")
 }
 
 /** A name of a loop or pattern: it has its value, so without `ref` or `var` it can't get another. **/
@@ -1162,7 +1186,7 @@ func bind_item = (int n, int type_, int word) {
 	if word == K_ref && ruled(type_) != 0 && !is_trusted() {
 		error_node(
 			name,
-			"These are \{type_text(ruled(type_))}, so they can't be changed in place: use 'set', which checks the new value",
+			"ref_iteration_not_supported_over", "These are \{type_text(ruled(type_))}, so they can't be changed in place: use 'set', which checks the new value",
 		)
 	}
 	n_type.set(name, bare(type_))
@@ -1259,7 +1283,7 @@ func check_async_body = (int n, int want, bool is_value) {
 	if n_b.at(n) >= 0 {
 		n_b.set(n, check(n_b.at(n), 0))
 		if !is_whole(n_type.at(n_b.at(n))) {
-			error_node(n_b.at(n), "Expected how many milliseconds it can take")
+			error_node(n_b.at(n), "type_mismatch", "Expected how many milliseconds it can take")
 		}
 	}
 	const had = in_scope.length
@@ -1285,7 +1309,11 @@ func check_async_body = (int n, int want, bool is_value) {
 	n_type.set(body, let_type)
 	n_type.set(n, let_type)
 	if let_type == TY_NEVER {
-		error_node(n, "This 'async' block gives no value: it needs a 'let'")
+		error_node(
+			n,
+			"async_block_value_needs_let",
+			"This 'async' block gives no value: it needs a 'let'",
+		)
 	}
 	let_type = was_type
 	let_wanted = was_wanted
@@ -1348,7 +1376,7 @@ func check_if = (int n, int want, out int) {
 	}
 	const then = check_arm(n_b.at(n), want)
 	if n_c.at(n) < 0 {
-		error_node(n, "This 'if' needs an 'else' to give a value")
+		error_node(n, "if_expression_needs_else", "This 'if' needs an 'else' to give a value")
 		return n
 	}
 	const other = check_arm(n_c.at(n), want)
@@ -1407,7 +1435,11 @@ func check_pattern = (int n, int type_) {
 			n_d.set(n, found)
 			if found < 0 {
 				if type_ != 0 {
-					error_node(n, "\{type_text(type_)} has no case '\{name_text(n_a.at(n))}'")
+					error_node(
+						n,
+						"enum_no_case",
+						"\{type_text(type_)} has no case '\{name_text(n_a.at(n))}'",
+					)
 				}
 				return
 			}
@@ -1417,7 +1449,7 @@ func check_pattern = (int n, int type_) {
 			var i = n_b.at(n)
 			while i >= 0; i = n_next.at(i) {
 				if field >= end {
-					error_node(i, "This case has no more fields")
+					error_node(i, "case_binding_count", "This case has no more fields")
 					return
 				}
 				check_inner_pattern(i, field_type(field))
@@ -1443,7 +1475,11 @@ func check_pattern = (int n, int type_) {
 			while i >= 0; i = n_next.at(i) {
 				const field = find_field(type_, n_a.at(i))
 				if field == 0 {
-					error_node(i, "\{type_text(type_)} has no field '\{name_text(n_a.at(i))}'")
+					error_node(
+						i,
+						"field_not_found",
+						"\{type_text(type_)} has no field '\{name_text(n_a.at(i))}'",
+					)
 					return
 				}
 				n_v.set(i, field)
@@ -1596,7 +1632,7 @@ func check_not_copied = (int n, bool names) {
 		offer_move(i)
 		error_node(
 			i,
-			"This would copy \{type_text(type_)}, which is only moved: use 'mv', or '.copy()'",
+			"cannot_copy_owning_field", "This would copy \{type_text(type_)}, which is only moved: use 'mv', or '.copy()'",
 		)
 	}
 }
@@ -1690,7 +1726,7 @@ pub func check = (int n, int wanted, out int) {
 				return set_type(n, target)
 			}
 			if target == TY_UINT && n_v.at(n) < 0 && kind_of(n_tok.at(n)) == T_MINUS && !is_trusted() {
-				error_node(n, "\{n_v.at(n)} doesn't fit in \{type_text(target)}")
+				error_node(n, "cannot_cast", "\{n_v.at(n)} doesn't fit in \{type_text(target)}")
 			}
 			if is_whole(target) && target != TY_CHAR && fits_value(n_v.at(n), target) {
 				return set_type(n, target)
@@ -1739,7 +1775,11 @@ pub func check = (int n, int wanted, out int) {
 			n_b.set(n, check_as(n_b.at(n), TY_INT))
 			const has = n_type.at(object)
 			if n_v.at(n) == 1 && !in_library() && has != 0 {
-				error_node(n, "Only the library can use '[ ]' to read an element: use '.at(i)'")
+				error_node(
+					n,
+					"bracket_index_needs_at",
+					"Only the library can use '[ ]' to read an element: use '.at(i)'",
+				)
 				return n
 			}
 			if ty_kind.at(has) == TK_PTR {
@@ -1751,7 +1791,7 @@ pub func check = (int n, int wanted, out int) {
 			if ty_kind.at(has) == TK_VIEW {
 				return set_type(n, ty_a.at(has))
 			}
-			error_node(n, "Only a pointer can be indexed with '[ ]'")
+			error_node(n, "not_indexable", "Only a pointer can be indexed with '[ ]'")
 			return n
 		}
 		case N_NOT {
@@ -1770,7 +1810,11 @@ pub func check = (int n, int wanted, out int) {
 				n_kind.set(n, N_INT)
 				n_v.set(n, 0 - n_v.at(inner))
 				if n_v.at(n) != 0 && (type_ == TY_UINT || type_ == TY_UINT8 || type_ == TY_UINT16 || type_ == TY_UINT32) && is_written_number(inner) && !is_trusted() {
-					error_node(n, "\{n_v.at(n)} doesn't fit in \{type_text(type_)}")
+					error_node(
+						n,
+						"type_mismatch",
+						"\{n_v.at(n)} doesn't fit in \{type_text(type_)}",
+					)
 				}
 			}
 			return set_type(n, type_)
@@ -1798,7 +1842,7 @@ pub func check = (int n, int wanted, out int) {
 			var type_ = n_type.at(left)
 			const inner = not_null(type_)
 			if !is_nullable(type_) && type_ != 0 && type_ != TY_NULL {
-				error_node(n, "This can't be null: '??' has nothing to do")
+				error_node(n, "coalesce_not_nullable", "This can't be null: '??' has nothing to do")
 			}
 			const right = check(n_b.at(n), inner)
 			type_ = if is_nullable(n_type.at(right)) || n_type.at(right) == TY_NULL -> type_ else -> inner
@@ -1813,7 +1857,7 @@ pub func check = (int n, int wanted, out int) {
 			n_a.set(n, left)
 			if !is_result(n_type.at(left)) {
 				if n_type.at(left) != 0 {
-					error_node(n, "'!!' needs a result that can fail")
+					error_node(n, "result_coalesce_not_result", "'!!' needs a result that can fail")
 				}
 				return n
 			}
@@ -1827,7 +1871,11 @@ pub func check = (int n, int wanted, out int) {
 			n_a.set(n, left)
 			if !is_result(n_type.at(left)) || !is_result(returns) {
 				if n_type.at(left) != 0 {
-					error_node(n, "'!' needs a result that can fail, in a function that can")
+					error_node(
+						n,
+						"propagate_needs_result_return",
+						"'!' needs a result that can fail, in a function that can",
+					)
 				}
 				return n
 			}
@@ -1859,7 +1907,7 @@ pub func check = (int n, int wanted, out int) {
 			if !is_trusted() && is_array(want) && !zeros_fit(arg_of(want, 0), 0) {
 				error_node(
 					n,
-					"The items of this start as zeros, which breaks a constraint of \{type_text(arg_of(want, 0))}: give it a value",
+					"constraint_not_satisfied", "The items of this start as zeros, which breaks a constraint of \{type_text(arg_of(want, 0))}: give it a value",
 				)
 			}
 			return set_type(n, want)
@@ -1880,7 +1928,7 @@ pub func check = (int n, int wanted, out int) {
 				offer_word_out(n_tok.at(n))
 				error_node(
 					n,
-					"\{type_text(n_type.at(inner))} is copied, not moved: leave out the 'mv'",
+					"mv_not_allowed_for_type", "\{type_text(n_type.at(inner))} is copied, not moved: leave out the 'mv'",
 				)
 			}
 			return set_type(n, n_type.at(inner))
@@ -1921,7 +1969,11 @@ pub func check = (int n, int wanted, out int) {
 					}
 				} else {
 					if returns == TY_VOID && n_type.at(value) != TY_VOID {
-						error_node(n, "This function doesn't return anything")
+						error_node(
+							n,
+							"function_returns_value",
+							"This function doesn't return anything",
+						)
 					}
 				}
 				if !infers_return && is_result(returns) && ty_a.at(returns) == unit_result_decl && n_kind.at(value) == N_TRY && !is_result(n_type.at(value)) && n_type.at(value) > 0 && n_type.at(value) != TY_VOID && n_type.at(value) != TY_NEVER {
@@ -1941,7 +1993,7 @@ pub func check = (int n, int wanted, out int) {
 				if depth == 0 && !infers_return && !is_trusted() && now_checked > 0 && fi_lends.at(now_checked) != 0 && is_new(value) && owns(n_type.at(value)) && !is_nullable(returns) {
 					error_node(
 						value,
-						"This is a new value, and 'ref out' gives one that something else keeps: declare the result with 'out'",
+						"ref_out_returns_unowned", "This is a new value, and 'ref out' gives one that something else keeps: declare the result with 'out'",
 					)
 				}
 				if n_kind.at(value) == N_INT && n_v.at(value) == 0 && is_nullable(returns) && in_library() && d_name.at(fi_decl.at(now_checked)) == name_of("get") {
@@ -1981,7 +2033,7 @@ pub func check = (int n, int wanted, out int) {
 			return n
 		}
 		case _ {
-			error_node(n, "This isn't supported here yet")
+			error_node(n, "not_supported_yet", "This isn't supported here yet")
 			return n
 		}
 	}
@@ -2048,7 +2100,7 @@ func format_call = (int value, int spec, out int) {
 	if !is_trusted() {
 		const fault = format_fault(start, end, type_)
 		if fault != "" {
-			error_tok(spec, "This isn't a format: \{fault}")
+			error_tok(spec, fault_code, "This isn't a format: \{fault}")
 			return value
 		}
 	}
@@ -2100,7 +2152,7 @@ func format_call = (int value, int spec, out int) {
 		at += 1
 	}
 	if at != end || (places >= 0 && !float_) || (is_zero && !float_ && !whole) || (mode != 0 && !float_ && !whole) {
-		error_tok(spec, "This format doesn't suit \{type_text(type_)}")
+		error_tok(spec, "invalid_format_spec", "This format doesn't suit \{type_text(type_)}")
 		return value
 	}
 	const is_grouped = mode == 110 || mode == 78
@@ -2381,7 +2433,11 @@ func check_name = (int n, int want, out int) {
 			return n
 		}
 		is_about_name = true
-		error_node(n, "Unknown name: \{name_text(name)}")
+		error_node(
+			n,
+			if kind_of(n_tok.at(n) + 1) == T_LPAREN -> "function_not_found" else -> "unknown_value",
+			"Unknown name: \{name_text(name)}",
+		)
 		return n
 	}
 	note_access(n_tok.at(n), cx_file.at(cx), decl)
@@ -2401,7 +2457,7 @@ func check_name = (int n, int want, out int) {
 				n_d.set(n, inst)
 				return set_type(n, func_type(inst))
 			}
-			error_node(n, "Expected \{type_text(want)}, not a function")
+			error_node(n, "type_mismatch", "Expected \{type_text(want)}, not a function")
 			return n
 		}
 		case _ {
@@ -2602,7 +2658,7 @@ func check_dot_case = (int n, int want, out int) {
 	if found < 0 {
 		error_node(
 			n,
-			if want == 0 -> "There is no telling which enum this is of" else -> "\{type_text(type_)} has no case '\{name_text(n_a.at(n))}'",
+			if want == 0 -> "enum_case_needs_type" else -> "enum_no_case", if want == 0 -> "There is no telling which enum this is of" else -> "\{type_text(type_)} has no case '\{name_text(n_a.at(n))}'",
 		)
 		return n
 	}
@@ -2613,7 +2669,7 @@ func check_dot_case = (int n, int want, out int) {
 func make_case = (int n, int type_, int found, out int) {
 	note_name(n_tok.at(n), c_name.at(found), case_at(type_, found), whole_enum(type_))
 	if c_count.at(found) > 0 {
-		error_node(n, "This case has fields: give them in '( )'")
+		error_node(n, "enum_case_argument_count", "This case has fields: give them in '( )'")
 	}
 	n_kind.set(n, N_NAME)
 	n_x.set(n, R_CASE)
@@ -2685,7 +2741,11 @@ func check_field = (int n, int want, out int) {
 				return set_type(n, made)
 			}
 		}
-		error_node(n, "\{type_text(type_)} has no '\{name_text(name)}' without a value of it")
+		error_node(
+			n,
+			"instance_field_on_type",
+			"\{type_text(type_)} has no '\{name_text(name)}' without a value of it",
+		)
 		return n
 	}
 	object = open_up(object, name, false)
@@ -2713,7 +2773,7 @@ func check_field = (int n, int want, out int) {
 	) else -> 0
 	if field == 0 {
 		is_about_name = ty_kind.at(type_) == TK_STRUCT
-		error_node(n, "\{type_text(type_)} has no field '\{name_text(name)}'")
+		error_node(n, "field_not_found", "\{type_text(type_)} has no field '\{name_text(name)}'")
 		return n
 	}
 	n_d.set(n, field)
@@ -2770,7 +2830,7 @@ func check_null_field = (int n, int first, out int) {
 	const object = check(n_a.at(n), 0)
 	if !is_nullable(n_type.at(object)) {
 		if n_type.at(object) != 0 {
-			error_node(n, "This can't be null: use '.'")
+			error_node(n, "null_access_not_nullable", "This can't be null: use '.'")
 		}
 		return n
 	}
@@ -2819,7 +2879,11 @@ func cast_method = (int from, int to, out int) {
 func cast_case = (int n, int value, int to, out int) {
 	const tok = n_tok.at(n)
 	if ty_case.at(to) != 0 && n_kind.at(value) != N_NAME {
-		error_node(n, "Give this a name before the cast: it is looked at twice")
+		error_node(
+			n,
+			"needs_named_binding",
+			"Give this a name before the cast: it is looked at twice",
+		)
 		return set_type(n, to)
 	}
 	var again = value
@@ -2846,7 +2910,11 @@ func cast_case = (int n, int value, int to, out int) {
 	const type_ = n_type.at(value)
 	const found = find_case(type_, ty_case.at(to))
 	if found < 0 {
-		error_node(n, "\{type_text(whole_enum(to))} has no case '\{name_text(ty_case.at(to))}'")
+		error_node(
+			n,
+			"enum_no_case",
+			"\{type_text(whole_enum(to))} has no case '\{name_text(ty_case.at(to))}'",
+		)
 		return set_type(n, to)
 	}
 	const pattern = node(N_P_CASE, tok, ty_case.at(to), -1, 0)
@@ -2957,7 +3025,7 @@ func check_array = (int n, int wanted, out int) {
 		}
 	}
 	if inferred && elem == TY_NULL {
-		error_node(n, "This needs a type: null alone has none")
+		error_node(n, "null_needs_type", "This needs a type: null alone has none")
 		return set_type(n, TY_NONE)
 	}
 	if inferred && is_mixed(n_a.at(n)) {
@@ -2980,14 +3048,14 @@ func check_tuple = (int n, int type_, out int) {
 	// (Its parts can hold calls, with arguments of their own.)
 	while i >= 0; i = n_next.at(i) {
 		if field >= end {
-			error_node(i, "This has more parts than \{type_text(type_)}")
+			error_node(i, "type_mismatch", "This has more parts than \{type_text(type_)}")
 			return n
 		}
 		n_a.set(i, check_as(n_a.at(i), field_type(field)))
 		field += 1
 	}
 	if field < end {
-		error_node(n, "\{type_text(type_)} has more parts than this")
+		error_node(n, "type_mismatch", "\{type_text(type_)} has more parts than this")
 		return n
 	}
 	const start = args.length
@@ -3010,13 +3078,13 @@ func check_anon = (int n, int wanted, out int) {
 		return check_nameless(n)
 	}
 	if ty_kind.at(type_) != TK_STRUCT {
-		error_node(n, "There is no telling which struct this is")
+		error_node(n, "cannot_infer_type_arguments", "There is no telling which struct this is")
 		return n
 	}
 	if is_array(type_) {
 		error_node(
 			n,
-			"'..' takes the fields of a struct, and this is \{type_text(type_)}: use '+' to join arrays",
+			"struct_update_needs_struct", "'..' takes the fields of a struct, and this is \{type_text(type_)}: use '+' to join arrays",
 		)
 		return n
 	}
@@ -3064,7 +3132,7 @@ func check_assign = (int n, out int) {
 	if op == 0 && !is_trusted() && n_kind.at(left) == N_CALL && n_x.at(left) == C_FUNC && fi_lends.at(n_d.at(left)) != 0 && (d_flags.at(fi_decl.at(n_d.at(left))) & DF_LIBRARY) == 0 {
 		error_node(
 			n,
-			"'\{name_text(d_name.at(fi_decl.at(n_d.at(left))))}' lends what it gives, and something else can't be put there: change a part of it, or add a 'set'",
+			"cannot_assign_returns", "'\{name_text(d_name.at(fi_decl.at(n_d.at(left))))}' lends what it gives, and something else can't be put there: change a part of it, or add a 'set'",
 		)
 	}
 	n_a.set(n, left)
@@ -3096,7 +3164,7 @@ func check_assign = (int n, out int) {
 	makes_text = false
 	n_b.set(n, right)
 	if n_kind.at(left) == N_NAME && n_x.at(left) != R_LOCAL && n_x.at(left) != R_GLOBAL {
-		error_node(left, "This can't be assigned to")
+		error_node(left, "cannot_assign_value", "This can't be assigned to")
 	}
 	return n
 }
@@ -3115,7 +3183,7 @@ func check_is_kept = (int n) {
 	}
 	error_node(
 		i,
-		if n_kind.at(i) == N_CALL -> "This call gives a new value, so changing it is lost" else -> "This can't be assigned to",
+		if n_kind.at(i) == N_CALL -> "cannot_assign_returns" else -> "cannot_assign_value", if n_kind.at(i) == N_CALL -> "This call gives a new value, so changing it is lost" else -> "This can't be assigned to",
 	)
 }
 
@@ -3137,10 +3205,16 @@ func readonly_fault = (int n, out string) {
 	}
 	const at = find_field(owner, n_b.at(n))
 	if at != 0 && f_decl.at(at) > 0 && (fd_flags.at(f_decl.at(at)) & DF_CONST) != 0 {
-		return "'\{name_text(n_b.at(n))}' is a const field: it can't be changed"
+		return fault_of(
+			"cannot_assign_const",
+			"'\{name_text(n_b.at(n))}' is a const field: it can't be changed",
+		)
 	}
 	if at != 0 && f_decl.at(at) > 0 && (fd_flags.at(f_decl.at(at)) & DF_READONLY) != 0 {
-		return "'\{name_text(n_b.at(n))}' is readonly: only \{type_text(owner)} can change it"
+		return fault_of(
+			"cannot_assign_readonly",
+			"'\{name_text(n_b.at(n))}' is readonly: only \{type_text(owner)} can change it",
+		)
 	}
 	return ""
 }
@@ -3152,7 +3226,7 @@ pub func check_can_change = (int n) {
 	}
 	const fault = change_fault(n)
 	if fault != "" {
-		error_node(fault_at, fault)
+		error_node(fault_at, fault_code, fault)
 	}
 }
 
@@ -3201,7 +3275,10 @@ func change_fault = (int n, out string) {
 				const named = fi_decl.at(n_d.at(i))
 				if (d_flags.at(named) & DF_LIBRARY) != 0 && may_give_other(d_name.at(named)) {
 					fault_at = i
-					return "'\{name_text(d_name.at(named))}' may give a value that isn't stored, and then this change is lost: use '\{if d_name.at(named) == name_of("at_or") -> "at_or_panic" else -> "get_or_panic"}'"
+					return fault_of(
+						"cannot_assign_returns",
+						"'\{name_text(d_name.at(named))}' may give a value that isn't stored, and then this change is lost: use '\{if d_name.at(named) == name_of("at_or") -> "at_or_panic" else -> "get_or_panic"}'",
+					)
 				}
 				i = args.at(n_b.at(i))
 			}
@@ -3215,10 +3292,16 @@ func change_fault = (int n, out string) {
 	}
 	fault_at = i
 	if n_x.at(i) == R_CONST {
-		return "'\{name_text(n_a.at(i))}' is a const: it can't be changed"
+		return fault_of(
+			"assign_to_const",
+			"'\{name_text(n_a.at(i))}' is a const: it can't be changed",
+		)
 	}
 	if n_x.at(i) == R_GLOBAL && (d_flags.at(n_d.at(i)) & DF_CONST) != 0 {
-		return "'\{name_text(d_name.at(n_d.at(i)))}' is a const: it can't be changed"
+		return fault_of(
+			"update_const",
+			"'\{name_text(d_name.at(n_d.at(i)))}' is a const: it can't be changed",
+		)
 	}
 	if n_x.at(i) != R_LOCAL {
 		return ""
@@ -3227,28 +3310,49 @@ func change_fault = (int n, out string) {
 	const flags = l_flags.at(local)
 	const name = name_text(l_name.at(local)).copy()
 	if l_depth.at(local) != depth && owns(l_type.at(local)) && !is_box(not_null(l_type.at(local))) {
-		return "A closure has its own '\{name}', so changing it here is lost: give it to the closure with 'ref'"
+		return fault_of(
+			"closure_change_lost",
+			"A closure has its own '\{name}', so changing it here is lost: give it to the closure with 'ref'",
+		)
 	}
 	if l_word.at(local) == K_view && (flags & LF_CONST) != 0 && i == n && is_assigned {
-		return "'\{name}' is a const: it can't be assigned to, unless it is declared with 'var view'"
+		return fault_of(
+			"assign_to_const",
+			"'\{name}' is a const: it can't be assigned to, unless it is declared with 'var view'",
+		)
 	}
 	if (flags & LF_FIXED) != 0 {
-		return "'\{name}' is a part of something that can't be changed here: a const, or a parameter without 'ref'"
+		return fault_of(
+			"cannot_mutate_field",
+			"'\{name}' is a part of something that can't be changed here: a const, or a parameter without 'ref'",
+		)
 	}
 	if (flags & LF_LENT) != 0 && !(i == n && is_assigned) {
-		return "'\{name}' is only a name for something that is kept elsewhere, so this would change that too: declare it with 'ref' to do so, or use '.copy()'"
+		return fault_of(
+			"cannot_mutate_through",
+			"'\{name}' is only a name for something that is kept elsewhere, so this would change that too: declare it with 'ref' to do so, or use '.copy()'",
+		)
 	}
 	if l_word.at(local) == K_const && (flags & LF_CONST) != 0 {
-		return "'\{name}' is a const: it can't be \{if i == n -> "assigned to" else -> "changed"}"
+		return fault_of(
+			if i == n -> "update_const" else -> "cannot_mutate_field",
+			"'\{name}' is a const: it can't be \{if i == n -> "assigned to" else -> "changed"}",
+		)
 	}
 	if (flags & LF_REST) != 0 && is_array(l_type.at(local)) && is_trait(arg_of(
 			l_type.at(local),
 			0,
 		)) {
-		return "What '\{name}' has are copies of what was given, so changing one here is lost: take a 'ref' parameter instead"
+		return fault_of(
+			"cannot_call_mutating_method",
+			"What '\{name}' has are copies of what was given, so changing one here is lost: take a 'ref' parameter instead",
+		)
 	}
 	if (flags & LF_PARAM) != 0 && (flags & (LF_REF | LF_TAKEN | LF_REST)) == 0 {
-		return "'\{name}' is only lent here, so it can't be changed: declare it with 'ref'"
+		return fault_of(
+			if name == "self" -> "cannot_mutate_self" else -> "cannot_mutate_field",
+			"'\{name}' is only lent here, so it can't be changed: declare it with 'ref'",
+		)
 	}
 	return ""
 }
@@ -3361,7 +3465,11 @@ func check_binary = (int n, int want, out int) {
 			n_a.set(n, if a == TY_NULL -> right else -> left)
 			n_d.set(n, 1)
 			if !is_nullable(n_type.at(n_a.at(n))) {
-				error_node(n, "\{type_text(n_type.at(n_a.at(n)))} can't be null")
+				error_node(
+					n,
+					"null_compare_not_nullable",
+					"\{type_text(n_type.at(n_a.at(n)))} can't be null",
+				)
 			}
 			return set_type(n, TY_BOOL)
 		}
@@ -3422,7 +3530,11 @@ func check_binary = (int n, int want, out int) {
 					n_d.set(n, 2)
 				}
 				case _ {
-					error_node(n, "These differ: \{type_text(a)} and \{type_text(b)}")
+					error_node(
+						n,
+						"type_mismatch",
+						"These differ: \{type_text(a)} and \{type_text(b)}",
+					)
 				}
 			}
 		}
@@ -3452,11 +3564,15 @@ func check_operator = (int n, int op, out int) {
 	}
 	if op == T_EQ || op == T_NE {
 		if a != n_type.at(right) && !(a == TY_STRING && n_type.at(right) == TY_TEXT) && !(a == TY_TEXT && n_type.at(right) == TY_STRING) {
-			error_node(n, "Can't compare \{type_text(a)} and \{type_text(n_type.at(right))}")
+			error_node(
+				n,
+				"type_mismatch",
+				"Can't compare \{type_text(a)} and \{type_text(n_type.at(right))}",
+			)
 			return n
 		}
 		if !has_equals(a) {
-			error_node(n, "\{type_text(a)} has no '=='")
+			error_node(n, "no_operator_for_type", "\{type_text(a)} has no '=='")
 		}
 		return set_type(n, TY_BOOL)
 	}
@@ -3468,7 +3584,7 @@ func check_operator = (int n, int op, out int) {
 	const arg = node(N_ARG, tok, right, 0, 0)
 	if is_compare(op) {
 		if find_method(a, K_op_cmp) == 0 {
-			error_node(n, "\{type_text(a)} has no '#op_cmp'")
+			error_node(n, "no_operator_for_type", "\{type_text(a)} has no '#op_cmp'")
 			return n
 		}
 		const call = check(method_call(tok, left, K_op_cmp, arg), 0)
@@ -3477,7 +3593,7 @@ func check_operator = (int n, int op, out int) {
 		if n_type.at(call) != TY_INT && n_type.at(call) != 0 {
 			error_node(
 				n,
-				"'#op_cmp' has to give an int (below, at or above zero), and that of \{type_text(a)} gives \{type_text(n_type.at(call))}",
+				"op_cmp_return_int", "'#op_cmp' has to give an int (below, at or above zero), and that of \{type_text(a)} gives \{type_text(n_type.at(call))}",
 			)
 			return n
 		}
@@ -3500,7 +3616,11 @@ func check_operator = (int n, int op, out int) {
 			// (What is on the right is what is wrong.)
 			return n
 		}
-		error_node(n, "\{type_text(a)} has no such operator")
+		error_node(
+			n,
+			if a == TY_STRING -> "no_operator_for_string" else -> "no_operator_for_type",
+			"\{type_text(a)} has no such operator",
+		)
 		return n
 	}
 	return check(method_call(tok, left, name, arg), 0)
@@ -3511,7 +3631,7 @@ func fold = (int n, out int) {
 	const left = n_a.at(n)
 	const right = n_b.at(n)
 	if (n_x.at(n) == T_SLASH || n_x.at(n) == T_PERCENT) && is_fixed(right) && is_whole(n_type.at(right)) && n_v.at(right) == 0 {
-		error_node(n, "Division by zero")
+		error_node(n, "parameter_constraint_not_satisfied", "Division by zero")
 		return n
 	}
 	if !is_fixed(left) || !is_fixed(right) || is_float(n_type.at(left)) || is_float(n_type.at(right)) || n_d.at(n) == 2 {
@@ -3561,7 +3681,7 @@ func fold = (int n, out int) {
 		}
 	}
 	if narrow(made, type_) != made && is_written_number(left) && is_written_number(right) {
-		error_node(n, "\{made} doesn't fit in \{type_text(type_)}")
+		error_node(n, "type_mismatch", "\{made} doesn't fit in \{type_text(type_)}")
 	}
 	n_kind.set(n, N_INT)
 	n_v.set(n, narrow(made, type_))
@@ -3611,7 +3731,7 @@ func check_lambda = (int n, int wanted, out int) {
 			how = lists.at(list + 2 + at)
 		}
 		if type_ == 0 {
-			error_node(i, "This parameter needs a type")
+			error_node(i, "lambda_needs_parameter_types", "This parameter needs a type")
 		}
 		n_type.set(i, bare(type_))
 		n_x.set(i, how)
@@ -3654,7 +3774,7 @@ func check_lambda = (int n, int wanted, out int) {
 		if n_c.at(n) == 0 && returns != TY_VOID && returns != TY_NEVER && !is_trusted() && says_all(n_a.at(n)) {
 			error_node(
 				n,
-				"This gives a value, so it has to say what: 'func (…, out \{type_text(returns)})'",
+				"lambda_needs_return_type", "This gives a value, so it has to say what: 'func (…, out \{type_text(returns)})'",
 			)
 		}
 	} else {
@@ -3717,7 +3837,7 @@ pub func check_body = (int inst, out int) {
 		body = parse_block()
 	}
 	if skipped_raw && trusts_library {
-		error_plain("not here: \{inst_name(inst)}")
+		error_plain("internal_backend_error", "not here: \{inst_name(inst)}")
 	}
 	const from = fi_params.at(inst)
 	var i = 0

@@ -89,17 +89,18 @@ pub func offer_without = (string title, int tok, bool is_safe) {
 pub var keeps_reports = false
 pub var reports = List<Report>()
 
-pub func error_plain = (string message) {
+pub func error_plain = (string code, string message) {
 	if is_quiet {
 		return
 	}
 	error_count += 1
 	wrong_count += 1
 	if keeps_reports {
-		reports.push(Report(message.copy(), "", -1, true, 0))
+		reports.push(Report(message.copy(), code.copy(), -1, true, 0))
 		return
 	}
 	Console.write_line("Error: \{message}")
+	Console.write_line(" See: https://nomenlang.dev/errors#\{code}")
 }
 
 /** For each file: the last place whose line was asked for, and that line. **/
@@ -135,7 +136,7 @@ pub var only_names = false
 pub var is_about_name = false
 
 /** Report what is wrong at a place in the text. **/
-pub func error_at = (int at, string message) {
+pub func error_at = (int at, string code, string message) {
 	const fix = take_offered()
 	const says = !only_names || is_about_name
 	is_about_name = false
@@ -152,7 +153,7 @@ pub func error_at = (int at, string message) {
 		return
 	}
 	if keeps_reports {
-		reports.push(Report(message.copy(), "", at, true, fix))
+		reports.push(Report(message.copy(), code.copy(), at, true, fix))
 		return
 	}
 	const file = file_of(at)
@@ -172,10 +173,20 @@ pub func error_at = (int at, string message) {
 	Console.write_line("Error: \{message}")
 	Console.write_line(" File: \{path}:\{line}:\{at - line_start + 1}")
 	Console.write_line("  | \{text_between(line_start, line_end)}")
+	Console.write_line(" See: https://nomenlang.dev/errors#\{code}")
 }
 
-pub func error_tok = (int tok, string message) {
-	error_at(start_of(tok), message)
+/** The code of what is wrong, beside what a function gave as the text for it. **/
+pub var fault_code = ""
+
+/** Give what is wrong, and keep its code. **/
+pub func fault_of = (string code, string message, out string) {
+	fault_code = code.copy()
+	return message.copy()
+}
+
+pub func error_tok = (int tok, string code, string message) {
+	error_at(start_of(tok), code, message)
 }
 
 /** Where a token is: its file, line and column, and what the line says. **/
