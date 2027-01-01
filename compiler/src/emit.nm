@@ -5444,6 +5444,12 @@ pub func is_ended = (
 	out bool
 ) => g_type.at(decl) > 0 && owns(g_type.at(decl)) && (for_audit || (d_flags.at(decl) & DF_LIBRARY) == 0 && is_loud(g_type.at(decl)))
 
+/** Whether the arguments that `main` gets are freed after it: those that it doesn't take. **/
+pub func ends_init = (
+	int main_,
+	out bool
+) => fi_count.at(main_) > 0 && p_how.at(fi_params.at(main_)) != BY_MOVE
+
 pub func is_used_global = (int decl, out bool) => decl < g_place.length && g_place.at(decl) != 0
 
 pub func global_place = (int decl, out int) {
@@ -5564,6 +5570,14 @@ pub func write_start = (int inst, int main_, int init, Vec in_order, Vec g_inst)
 	}
 	if for_audit {
 		write_call(rt_audit_done)
+	}
+	if ends_init(main_) {
+		if !is_kept {
+			move_reg(count, 0)
+			is_kept = true
+		}
+		add_int(0, SP, given)
+		call_drop(p_type.at(fi_params.at(main_)))
 	}
 	if is_kept {
 		move_reg(0, count)

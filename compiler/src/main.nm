@@ -665,6 +665,9 @@ func compile = (string path) {
 	}
 	need(main_)
 	need(init)
+	if main_decl != 0 && ends_init(main_) && error_count == 0 {
+		need(glue_of(G_DROP, p_type.at(fi_params.at(main_))))
+	}
 	note_working()
 	var i = 0
 	var g = 0
