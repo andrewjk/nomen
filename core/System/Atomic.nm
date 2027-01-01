@@ -1,4 +1,4 @@
-// Atomic<T> (STRUCT_PLAN_3 N4) — a lock-free protected slot for 64-bit
+// Atomic<T> — a lock-free protected slot for 64-bit
 // integer state shared across tasks.
 //
 // A type may be mutated through a cross-worker borrowed capture iff the

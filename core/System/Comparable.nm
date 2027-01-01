@@ -1,4 +1,4 @@
-// A bound the compiler DERIVES (src/check/utils/derived_bounds.ts): whatever `<`
+// A bound the compiler derives: whatever `<`
 // orders satisfies it, as for `List.sort`, whether or not the type declares it.
 /**
  * A trait for values that `<`, `<=`, `>` and `>=` put in order: numbers, `char`,

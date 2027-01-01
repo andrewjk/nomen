@@ -1,5 +1,8 @@
 # Core library raw blocks — inventory and plain-Nomen rewrite analysis
 
+> **About 0.19 and before.** This describes the compiler that was written in TypeScript. The reasoning may still be of use, but the
+> files and tests that it names are gone. The compiler is in [`compiler/`](../compiler/README.md) now.
+
 The core library (`core/System/*.nm`) implements most functions as raw
 block pairs selected by `#if META.arch`: a C arm for the C backend and an
 assembly arm for the aarch64 backend (stage 5 unified target selection
@@ -72,7 +75,7 @@ inexpressible.
 | `Mutex.nm`                                                                                                            | all                                                                               | pthread mutexes                                                                                                                                                                                                                |
 | `Task.nm`                                                                                                             | all                                                                               | thread pool, cancellation state                                                                                                                                                                                                |
 | `Channel.nm`                                                                                                          | all                                                                               | pthread mutex/cond + malloc'd intrusive nodes held in uint64 fields                                                                                                                                                            |
-| `IO/File.nm`, `IO/Directory.nm`, `Net/Http.nm`                                                             | all `raw_*`                                                                       | fopen/opendir/socket layer                                                                                                                                                                                                     |
+| `IO/File.nm`, `IO/Directory.nm`, `Net/Http.nm`                                                                        | all `raw_*`                                                                       | fopen/opendir/socket layer                                                                                                                                                                                                     |
 | `int.nm`                                                                                                              | parse                                                                             | atoi (whitespace/sign/nondigit semantics; not worth re-deriving in Nomen)                                                                                                                                                      |
 | all numeric types (`int8`–`int64`, `uint8`–`uint64`, `int`, `uint`, `float`, `float32`, `float64`, `ufloat*`, `char`) | to_string                                                                         | snprintf                                                                                                                                                                                                                       |
 | `Math.nm`                                                                                                             | sqrt (inline raw fsqrt splice — see below), log (foreign)                         | libm (aarch64: `fsqrt` is single-instruction)                                                                                                                                                                                  |
@@ -163,7 +166,7 @@ foreign func atoi = (string s, out int)
   `slp_pair_nested_call` regression test. An foreign `sqrt` is correct,
   just slower.)
 - **Retires when fully rolled out:** Console, Time, Mutex, Task,
-  IO/*, Net/*, the `snprintf` to_strings. This is the larger half of the
+  IO/_, Net/_, the `snprintf` to_strings. This is the larger half of the
   remaining block count, and the low-risk half: both backends already
   emit calls to these exact symbols from raw blocks today.
 
@@ -174,7 +177,7 @@ unsafe-declared functions):
 
 - **Status: implemented.** `ptr T` values, `p[i]` indexing (load and
   store, scalar/string/struct widths), integer↔pointer casts, `string →
-ptr char`, struct-pointer→`uint64`, and the generic constants `T_SIZE` /
+  ptr char`, struct-pointer→`uint64`, and the generic constants `T_SIZE` /
   `T_NEEDS_STRDUP` / `T_FAT` as real Nomen expressions (the monomorphizer
   substitutes them with literals and folds the dead arm of any `if` they
   guard — replacing the raw `#if T_NEEDS_STRDUP` preprocessor idiom).

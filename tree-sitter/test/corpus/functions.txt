@@ -511,3 +511,34 @@ func pick = (List<int> l, func (int a, int b, out bool) before) { }
             (type_identifier)))
         (identifier)))
     (block)))
+
+================================================================================
+More than one length effect
+================================================================================
+
+func f = (ref self { a, b }, out: self.a += 0 && self.b += 1) {
+}
+
+--------------------------------------------------------------------------------
+
+(source_file
+  (function_declaration
+    (identifier)
+    (parameter_list
+      (self_parameter
+        (field_set
+          (identifier)
+          (identifier)))
+      (return_parameter
+        (effect_constraint
+          (length_effect
+            (member_expression
+              (self)
+              (field_identifier))
+            (binary_expression
+              (number)
+              (member_expression
+                (self)
+                (field_identifier)))
+            (number)))))
+    (block)))

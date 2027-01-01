@@ -30,8 +30,8 @@ interface Diagnostic {
 }
 
 /**
- * The Nomen playground: compile on the server, run the emitted browser script
- * in a Worker (so a runaway loop can be terminated), and stream Console output.
+ * The Nomen playground: compile in the page, run the program in a Worker (so a
+ * runaway loop can be terminated), and stream Console output.
  */
 export default function PlaygroundPage($props?: { embed?: boolean; data?: { source?: string } }) {
 	let $state = $watch({
@@ -55,7 +55,6 @@ export default function PlaygroundPage($props?: { embed?: boolean; data?: { sour
 		},
 	});
 
-	let worker: Worker | undefined;
 	let stop_program: (() => void) | undefined;
 	let timer: ReturnType<typeof setTimeout> | undefined;
 	let highlight_timer: ReturnType<typeof setTimeout> | undefined;
@@ -115,8 +114,6 @@ export default function PlaygroundPage($props?: { embed?: boolean; data?: { sour
 	function stop_worker() {
 		if (timer) clearTimeout(timer);
 		timer = undefined;
-		worker?.terminate();
-		worker = undefined;
 		stop_program?.();
 		stop_program = undefined;
 	}
@@ -140,14 +137,7 @@ export default function PlaygroundPage($props?: { embed?: boolean; data?: { sour
 		$state.output = "";
 		$state.output_source = "";
 
-		const compiled = NOMEN_FAST
-			? compile($state.source)
-			: fetch("/api/compile", {
-					method: "POST",
-					headers: { "content-type": "application/json" },
-					body: JSON.stringify({ source: $state.source }),
-				}).then((response) => response.json());
-		void compiled
+		void compile($state.source)
 			.then((result) => {
 				if (!result.ok) {
 					// Diagnostics belong to the program: bring it back into
@@ -160,8 +150,7 @@ export default function PlaygroundPage($props?: { embed?: boolean; data?: { sour
 				}
 				$state.warnings = result.warnings ?? [];
 				$state.output_source = $state.source;
-				if (NOMEN_FAST) execute_here(result);
-				else execute(result.js);
+				execute(result);
 				if (show_output && is_narrow()) $state.view = "output";
 			})
 			.catch((error) => {
@@ -176,7 +165,7 @@ export default function PlaygroundPage($props?: { embed?: boolean; data?: { sour
 	}
 
 	/** Run what the compiler in the page made, and show what it writes. */
-	function execute_here(program: Compiled) {
+	function execute(program: Compiled) {
 		timer = setTimeout(() => {
 			stop_worker();
 			$state.runtime_error = `Stopped after ${TIMEOUT_MS / 1000}s (infinite loop?)`;
@@ -192,51 +181,6 @@ export default function PlaygroundPage($props?: { embed?: boolean; data?: { sour
 			},
 			done: stop_worker,
 		});
-	}
-
-	/** Run the compiled program in a classic Worker. The script is
-	 *  self-contained (no imports) and reports output through
-	 *  `globalThis.__nomen_write`. */
-	function execute(js: string) {
-		const program = `
-self.__nomen_write = (text) => self.postMessage({ type: "out", text: String(text) });
-try {
-${js}
-} catch (error) {
-	const message = String(error && error.message ? error.message : error);
-	if (!message.startsWith("__nomen_exit:")) {
-		self.postMessage({ type: "error", message });
-	}
-}
-self.postMessage({ type: "done" });
-`;
-		const url = URL.createObjectURL(new Blob([program], { type: "text/javascript" }));
-		worker = new Worker(url);
-
-		timer = setTimeout(() => {
-			stop_worker();
-			$state.runtime_error = `Stopped after ${TIMEOUT_MS / 1000}s (infinite loop?)`;
-			$state.view = "output";
-		}, TIMEOUT_MS);
-
-		worker.onmessage = (event: MessageEvent) => {
-			const message = event.data;
-			if (message?.type === "out") {
-				$state.output += message.text;
-			} else if (message?.type === "error") {
-				$state.runtime_error = String(message.message);
-				$state.view = "output";
-			} else if (message?.type === "done") {
-				stop_worker();
-				URL.revokeObjectURL(url);
-			}
-		};
-		worker.onerror = (event: ErrorEvent) => {
-			$state.runtime_error = event.message || "The program crashed";
-			$state.view = "output";
-			stop_worker();
-			URL.revokeObjectURL(url);
-		};
 	}
 
 	/** Copy a self-contained share link: the program is the URL, and the
@@ -314,7 +258,7 @@ self.postMessage({ type: "done" });
 				// The first run and highlight happen once; later ones are
 				// user-driven, so don't subscribe to the state they read
 				$peek(() => {
-					if (NOMEN_FAST) prepare();
+					prepare();
 					run(false);
 					schedule_highlight(0);
 				});

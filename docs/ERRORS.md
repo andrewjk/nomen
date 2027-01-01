@@ -1,5 +1,8 @@
 # Errors: `T ! E` results
 
+> **The design, as it was made for 0.19.** The files and tests that this names were those of a compiler in TypeScript, and are
+> gone. [SPEC.md](../SPEC.md) says what the language does now, and the compiler is in [`compiler/`](../compiler/README.md).
+
 Fallible functions declare `out T ! E`; callers handle, pass on, or discard at
 the point of encounter. No throwing, no handling "somewhere up the chain."
 The semantics are exactly the checked-enum machinery Nomen already ships —
@@ -69,7 +72,7 @@ A function declared with `!` **lifts** bare returns:
 
 - `return expr` where `expr : T` → `Result.ok(expr)`
 - `return expr` where `expr : E` → `Result.fail(expr)` — so `return
-.notfound` works; the shorthand resolves against the error enum
+  .notfound` works; the shorthand resolves against the error enum
 - `return expr` where `expr` is already a `Result` (explicit `.ok(...)` /
   `.fail(...)`) passes through unchanged
 

@@ -1,8 +1,7 @@
 // SHA-256 (FIPS 180-4), in pure Nomen.
 //
 // Every 32-bit word is held in an `int` and masked back to 32 bits after
-// each addition, so the arithmetic is the same on every backend (the JS
-// backend's integers are bigints, the native ones 64-bit registers).
+// each addition, so the arithmetic is the same on every target.
 //
 // Whole 64-byte blocks are compressed straight from the input; only a
 // trailing partial block is buffered between updates.

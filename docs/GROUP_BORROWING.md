@@ -1,5 +1,8 @@
 # Nomen vs. Valen's Group Borrowing
 
+> **The design, as it was made for 0.19.** The files and tests that this names were those of a compiler in TypeScript, and are
+> gone. [SPEC.md](../SPEC.md) says what the language does now, and the compiler is in [`compiler/`](../compiler/README.md).
+
 A comparison against Valen's "flexible borrow checker" —
 [Valen's Memory Safety: A New Kind of Borrow Checking](https://verdagon.dev/blog/valen-group-borrowing)
 (2026-10-11) — and the group-borrowing proposal it builds on, as discussed

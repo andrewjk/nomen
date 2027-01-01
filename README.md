@@ -1,6 +1,6 @@
 # The Nomen Programming Language
 
-Nomen is a statically typed, memory-managed language that compiles to C, AArch64 assembly (macOS, with experimental Linux support), and JavaScript (run with Node).
+Nomen is a statically typed, memory-managed language that compiles to native programs for macOS and Linux, and to JavaScript. Most programs compile in a few milliseconds.
 
 The goal is to make memory-safe programming easier. Ownership moves only where you can see it, and the compiler's error messages tell you what to do when it has to.
 
@@ -57,12 +57,11 @@ nomen run
 nomen run --in path/to/program.nm
 ```
 
-Pick a backend with `--arch`:
+Nomen makes programs for 64-bit ARM itself. `--arch` picks another way:
 
 ```bash
-nomen run --arch c         # emit C
-nomen run --arch aarch64   # emit AArch64 assembly (default)
-nomen run --arch js        # emit a JavaScript module and run it with Node
+nomen run --arch c         # through C, with your C compiler (always so on x64)
+nomen run --arch js        # a JavaScript module, run with Node
 ```
 
 ### Hello, World!
@@ -84,7 +83,7 @@ The `nomen` CLI creates, runs, checks, formats, tests and documents projects.
 | `init <name>` | creates a new project folder for a program with the supplied name                                    |
 | `run`         | runs the program that is in the current folder, or the `.nm` file specified with `--in`              |
 | `build`       | builds the program into an executable file                                                           |
-| `check`       | parses and compiles the program and reports warnings and errors                                      |
+| `check`       | reports the program's errors and warnings, without building it                                       |
 | `debug`       | builds the program with debug info and launches `lldb` on it (see [DEBUGGING.md](docs/DEBUGGING.md)) |
 | `format`      | formats the code (defaults to tabs, 100 chars wide, sorted imports, implicit types, trailing commas) |
 | `test`        | runs any `.test.nm` files in the current folder                                                      |
@@ -95,24 +94,18 @@ The `nomen` CLI creates, runs, checks, formats, tests and documents projects.
 
 Options:
 
-| Option               | Alias | Description                                                                          |
-| -------------------- | ----- | ------------------------------------------------------------------------------------ |
-| `--in <path>`        | `-i`  | Input `.nm` file or folder (auto-discovered if omitted).                             |
-| `--out <path>`       | `-o`  | Where to write the executable (default: `<root>/build/`).                            |
-| `--config <path>`    | `-c`  | Path to a JSON build config file.                                                    |
-| `--watch`            | `-w`  | Re-run the pipeline on file changes.                                                 |
-| `--arch <a>`         | `-a`  | Backend: `aarch64` (default), `c`, or `js`.                                          |
-| `--platform <p>`     | `-p`  | Target: `macos`, `ios`, `linux`, `android`, `windows`, `web` (host-derived default). |
-| `--lib <path>`       | `-l`  | Path to the `System` library directory.                                              |
-| `--audit`            |       | Enable memory auditing of the generated program.                                     |
-| `--audit-runtime`    |       | Path to `audit_runtime.c` (used with `--audit`).                                     |
-| `--trace[=<report>]` |       | Time each function and count its allocations (see `docs/CLI.md`).                    |
-| `--release`          | `-r`  | Build with optimizations (also affects `test` benchmark numbers).                    |
-| `--debug`            | `-g`  | Emit source-level debug info (on unless `--release`; `--no-debug` turns it off).     |
-| `--fast-math`        |       | Opt in to floating-point reassociation and FMA contraction (native backends).        |
-| `--check`            |       | `format` dry-run: report changes without writing.                                    |
-| `--filter <re>`      | `-f`  | `test`: only run files whose path matches.                                           |
-| `--jobs <n>`         | `-j`  | `test`: how many files to run at once.                                               |
+| Option               | Alias | Description                                               |
+| -------------------- | ----- | --------------------------------------------------------- |
+| `--in <path>`        | `-i`  | Input `.nm` file or folder (found by itself if omitted).  |
+| `--out <path>`       | `-o`  | Where to write the executable (default: `<root>/build/`). |
+| `--watch`            | `-w`  | Run again when a file changes.                            |
+| `--arch <a>`         | `-a`  | `aarch64`, `c` or `js`.                                   |
+| `--platform <p>`     | `-p`  | `macos` or `linux` (default: the one you're on).          |
+| `--audit`            |       | Report memory that the program doesn't free.              |
+| `--trace[=<report>]` |       | Time each function and count its allocations.             |
+| `--release`          | `-r`  | Optimize the program, which takes longer.                 |
+| `--filter <re>`      | `-f`  | `test`: only run files whose path matches.                |
+| `--jobs <n>`         | `-j`  | `test`: how many files to run at once.                    |
 
 See [CLI.md](docs/CLI.md) for the full reference (input resolution, build output, config files, and examples).
 
@@ -217,8 +210,9 @@ var func (int, out int) doubler = (x, out int) => x * 2
 Console.write("\{apply(doubler, 21)}")   // 42
 ```
 
-Lambdas capture the locals around them. Scalars are copied when the lambda is
-created. Owned values (strings, `mv` structs) move into it, and the original
+Lambdas capture the locals around them. One that you pass to a function that only
+calls it, such as `map`, borrows what it uses. One that is kept copies scalars when it
+is created. Owned values (strings, `mv` structs) move into it, and the original
 can no longer be used:
 
 ```nomen
@@ -501,7 +495,7 @@ var c2 = mv c   // c is invalid afterwards
 ### Pattern Matching
 
 `match` tests a value against cases and binds the data they carry. Matching an
-enum must be exhaustive: cover every case or add an `else`.
+enum must be exhaustive: cover every case or add a `case _`.
 
 ```nomen
 const message = match shape {
@@ -746,8 +740,8 @@ mv struct Pair<T> {
 const sizes = Pair<int>(3, 4).map((int n, out int) => n * 10)
 ```
 
-Generics are monomorphized: the compiler emits a separate copy for each set of
-types (`Slot<int>` becomes `Slot_int`). See [GENERICS.md](docs/GENERICS.md) for
+Generics are monomorphized: the compiler makes a separate copy for each set of
+types. See [GENERICS.md](docs/GENERICS.md) for
 the design.
 
 A function can also take a type as a parameter, written `type T`. You pass the
@@ -795,7 +789,7 @@ Console.write_line("\{b.next == null}")   // true (the pointee's next slot)
 ### Compile-Time Metaprogramming
 
 `#if` chooses code for the target before anything is type checked. `META.arch`
-is `"c"`, `"aarch64"` or `"js"`:
+is `"aarch64"`, `"c"` or `"js"`:
 
 ```nomen
 #if META.arch == "c" {
@@ -1236,10 +1230,10 @@ See [MEMORY.md](docs/MEMORY.md) for the full model.
 
 ## Ownership & Borrows
 
-An `mv struct` has one owner, and a plain `struct` is copied. Strings are owned
-too: to pass one to a second binding, either move it with `mv` or duplicate it
-with `.copy()` (including when you `return self.name.copy()`). To borrow without
-copying, use a `view string`.
+An `mv struct` has one owner, and a plain `struct` is copied. Strings, lists and
+arrays are owned too. `const b = a` only gives one another name, which you can use
+until `a` changes. For a second owner, either move it with `mv` or duplicate it
+with `.copy()`.
 
 ```nomen
 mv struct Crate {
@@ -1327,7 +1321,7 @@ I don't think anyone has found yet.
 
 **Was AI used to build it?** Yes. At the start of 2026, Nomen was a much smaller
 hand-written language with a half-finished C backend. Since then it has gained
-complete C and AArch64 backends and many features, all produced by AI under
+a compiler written in Nomen and many features, all produced by AI under
 human guidance.
 
 ## Benchmarks

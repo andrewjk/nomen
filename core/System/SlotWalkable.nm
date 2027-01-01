@@ -1,8 +1,7 @@
 // Trait for System's hash tables, whose entries sit in a slab with gaps: an
 // index can't count through them as `Enumerable` does. `for x of set` and
 // `for [k, v] of map` step from one filled slot to the next with `next_slot`,
-// `length` times, and bind what the slot holds by its address
-// (src/check/check_for_loop_node.ts). Slot numbers mean nothing outside the
+// `length` times, and bind what the slot holds by its address. Slot numbers mean nothing outside the
 // table, so the trait is internal to System.
 /**
  * A trait for hash tables whose filled slots can be walked in order

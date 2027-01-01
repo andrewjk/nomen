@@ -186,7 +186,7 @@ pub func native_frame = (uint64 handle, out string) {
 // unbounded-content size. The handle-based `add` API and the SoA engine are
 // unchanged — the trait methods are thin entry points over the existing math,
 // so a `Container` can also be driven polymorphically as a `Control` (passed to
-// a `Control`-taking function, stored in a `HandleBuffer<Control>`, etc.).
+// a function that takes a `Control`, for one).
 pub mv struct Container: Control {
 	/**
 	 * Each node's kind (internal).
@@ -511,8 +511,6 @@ pub mv struct Container: Control {
 	// so the leaf helpers set them after this returns. `grow` is the flex
 	// weight (surplus on the main axis is shared weighted by it); `shrink` is
 	// the deficit weight; `align` is the cross-axis alignment (ALIGN_*).
-	// (The aarch64 backend now spills args past the 8-register ABI limit, so
-	// this signature no longer has to stay within 8 register params.)
 	internal func append_node = (
 		ref self {
 			aligns,
@@ -2388,8 +2386,7 @@ pub mv struct Container: Control {
 	// including sub-full-width grid cells that autoresizing masks can't
 	// express, sized and positioned live. Call once after the first layout().
 	// The callback calls nomen_layout_thunk (a free function) rather than the
-	// layout method directly: free functions are exported for C linkage on
-	// both backends, methods are not.
+	// layout method directly: C can only call functions.
 	pub func set_resize_callback = (
 		ref self {
 			aligns,
@@ -2752,8 +2749,8 @@ pub mv struct Container: Control {
 }
 
 // Free-function wrapper around Container.layout so the C delegate callback
-// (nomen_window_did_resize) can trigger a live relayout: free functions are
-// exported for C linkage on both backends, methods are not.
+// (nomen_window_did_resize) can trigger a live relayout: C can only call
+// functions, not methods.
 /**
  * Entry point the layout engine calls to lay out a Container's tree
  **/
@@ -2779,16 +2776,8 @@ pub func nomen_scroll_measure = (ref Container grid, int max_w, out [int, int]) 
  * Internal plumbing for scrollable layout, called from native code on each relayout: lays
  * out the grid inside a scroll view's document view.
  **/
-// The per-pair document dance, called from nomen_scroll_relayout_all (the
-// registration's C walker — see set_document above): measure the grid
-// unbounded-height at the window's content width, size the document view,
-// lay the grid out into the document, and — once, on the framework's first
-// post-show pass — scroll to the top. Pointer/handle params: free functions
-// are exported for C linkage on both backends, and the walker holds raw
-// addresses + the scroll's handles (scalars). FULLY RAW bodies: an
-// aarch64_use_c function routes to the C companion using only its raw
-// blocks, so any Nomen statement here would be silently dropped
-// (FOLLOWUP.md) — the measure goes through nomen_scroll_measure instead.
+// Called for each scroll view that has a document: measure the grid at the width of the window's content and with any height, size the
+// document, lay the grid out in it, and the first time scroll to the top.
 pub func nomen_scroll_thunk = (
 	ref Container grid,
 	uint64 sv,

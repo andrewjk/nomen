@@ -141,9 +141,7 @@ pub struct Math {
 	/**
 	 * The square root of `x`.
 	 **/
-	// Square root — stays an inline raw body for speed (see CORE_RAW.md):
-	// the single-fsqrt splice keeps `advance`'s inner loop call-free so it
-	// holds the SLP vector shapes; a real call scalarizes the loop.
+	// One instruction, where a call would keep the loop around it from using vectors.
 	pub inline func sqrt = (float x, out float) {
 		return asm_sqrt(x)
 	}

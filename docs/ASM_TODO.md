@@ -1,5 +1,8 @@
 # ASM TODO — outstanding aarch64 performance work
 
+> **About 0.19 and before.** This describes the compiler that was written in TypeScript. The reasoning may still be of use, but the
+> files and tests that it names are gone. The compiler is in [`compiler/`](../compiler/README.md) now.
+
 The ASM_PLAN arc is **closed**: `ASM_PLAN.md` through `ASM_PLAN_7.md` (and
 `ASM_STRING_PLAN.md`) are all discharged and were removed from the tree.
 Code comments still cite them ("ASM_PLAN_5 tranche 3"); read them from git

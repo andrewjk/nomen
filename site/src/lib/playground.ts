@@ -1,6 +1,6 @@
 /**
  * Compiling a program in the page, and running one: the compiler is WebAssembly in a worker of its own
- * (`/compiler/worker.mjs`, made by `compiler/fast/dev/web.sh`), so nothing is sent to the server.
+ * (`/compiler/worker.mjs`, made by `compiler/dev/web.sh`), so nothing is sent to the server.
  */
 
 export interface Diagnostic {

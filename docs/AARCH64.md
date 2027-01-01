@@ -1,5 +1,8 @@
 # AARCH64 Backend Notes
 
+> **About 0.19 and before.** This describes the compiler that was written in TypeScript. The reasoning may still be of use, but the
+> files and tests that it names are gone. The compiler is in [`compiler/`](../compiler/README.md) now.
+
 ## Overview
 
 This document captures lessons learned, gotchas, and strategies discovered while building and converting the Nomen compiler's aarch64 backend.

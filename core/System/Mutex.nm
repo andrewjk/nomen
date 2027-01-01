@@ -10,8 +10,7 @@
 // observes the cancel flag at its next checkpoint after acquiring — so a
 // matching unlock is always sound.
 
-// Mutex is an OWNING STRUCT (STRUCT_PLAN_3 Phase R, tranche 3 — the shape
-// menu): the single field is an opaque handle, so the value is movable and
+// Mutex is an OWNING STRUCT: the single field is an opaque handle, so the value is movable and
 // its `#destroy` closes what the handle names. Moving a Mutex transfers the
 // handle; there is no aliasing copy to misuse. Sharing one across tasks
 // rides the checked region borrows (`async { }`) — the lock/unlock methods

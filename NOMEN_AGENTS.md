@@ -19,9 +19,9 @@ nomen docs                # generate markdown docs into docs/
 Useful flags:
 
 - `--in <path>` use a different entry file or folder
-- `--arch c` emit C instead of AArch64 assembly
-- `--arch js` emit a JavaScript module and run it with Node
-- `--platform macos|ios|linux|android|windows|web` set the target platform
+- `--arch c` make the program through C (always so on x64)
+- `--arch js` make a JavaScript module and run it with Node
+- `--platform macos|linux` say which system the program is for
 - `--watch` rebuild on change
 - `--trace` print the slowest and most allocating functions after a `run`
 - `-f <regex>` run only test files whose project-relative path matches
@@ -44,14 +44,14 @@ Newcomers and LLMs often get these wrong. Follow them.
 
 Don't write a type that Nomen can infer from an initializer or return value,
 unless inference would get it wrong or the annotation helps readers of a public
-API. This includes generic types: `split_lines(text)` already says
-`List<Line>`.
+API. This includes generic types: `list_words(text)` already says
+`List<string>`.
 
 ```nomen
-const x = 5                        // good — inferred int
-const int x = 5                    // avoid
-const lines = split_lines(text)     // good — inferred List<Line>
-const List<Line> lines = split_lines(text)  // avoid
+const x = 5                         // good — inferred int
+const int y = 5                     // avoid
+const words = list_words(text)      // good — inferred List<string>
+const List<string> more = list_words(text)  // avoid
 const msg = "hi"                   // good
 const items = [1, 2, 3]              // good — int[]
 ```
@@ -65,7 +65,7 @@ Use `as` to turn a signed value (`int`, `int32`, …) into an unsigned one. This
 applies to assignments, arguments, returns, and arithmetic and bitwise
 operands. Comparisons are the exception: `i < size` with `int i` and
 `uint64 size` compares the values without `as` (a negative `i` is below every
-size). If both sides are calls, you need a variable or an `as`. Literals and
+size). Literals and
 all-literal constant expressions (`1 << 40`, `4294967295 - 1000`) convert
 wherever their value fits. `var n = 0` is an `int`: declare `var uint64 n = 0`
 for an unsigned counter. A shift count may be any integer type.
@@ -76,8 +76,13 @@ for an unsigned counter. A shift count may be any integer type.
 Put the update there, not at the end of the body.
 
 ```nomen
-while i < n; i += 1 { ... }   // good — update in the header
-while i < n { ...; i += 1 }   // avoid
+while i < n; i += 1 {   // good — update in the header
+	total += i
+}
+while i < n {           // avoid
+	total += i
+	i += 1
+}
 ```
 
 Move only updates that run on every iteration. If a `continue` (or an early
@@ -92,9 +97,16 @@ first true one.
 
 ```nomen
 switch {
-	case moved { ... }
-	case is_ins { ... }
-	case _ { ... }
+	case moved {
+		y += 1
+	}
+	case is_ins {
+		x += 1
+	}
+	case _ {
+		x += 1
+		y += 1
+	}
 }
 ```
 
@@ -119,7 +131,8 @@ needs nothing more for an `lo` that is at least 0. Writing `lo` checks that too,
 that stays valid, or replace the value: `r = Range(a, b)`.
 
 A constraint can use comparisons, `&&`, `||`, `!`, parentheses, `+ - * /` and
-fields. `%`, bitwise operators, calls and `null` tests are errors in one.
+fields. Calls and `null` tests are errors in one. `%` and `&` are allowed, but only a
+known number can be passed then.
 
 ```nomen
 func div = (int a, int b: b != 0, out int) => a / b
@@ -181,9 +194,9 @@ string's chars. You can't pass a `const` to `ref`; declare it with `var`.
 
 On a local binding, these keywords say how it relates to its initializer:
 
-- `ref Box q = p` is an alias of a mv struct. A plain `var Box q = p` copy of
-  a mv value, including a `string`, is an error: write `ref`, `mv` or
-  `.copy()`.
+- `const b = a` of a value that owns memory (a `string`, list, array, `mv struct`) is another
+  name for it. You can't use `b` once `a` changes, moves or ends.
+- `var b = a` of one is an error: write `mv`, `.copy()`, or `ref` to change `a` through `b`.
 - `.copy()` is the last resort, not the first fix: a deep copy allocates. Pass `xs`
   to a plain parameter as it is, bind a list or map element with `ref e = xs.at(i)`,
   or hand the value over with `mv`. `nomen check` warns about a copy that is only
@@ -191,9 +204,9 @@ On a local binding, these keywords say how it relates to its initializer:
 - `mv` transfers ownership.
 - `view` is a slice.
 
-Reassigning a `ref` alias re-points it: it stops aliasing and takes the new
-value. Mutating through it needs a `var` source, and you can't move anything
-through it.
+Setting a `ref` name sets what it names (`e = Item()` replaces the element). The one
+exception is a `ref` to a `Box`, which then names the new box instead. Changing
+something through a `ref` needs a `var` source, and you can't move anything through it.
 
 ### Return types are `out` at the end
 
@@ -201,10 +214,10 @@ Write the return type as a final, unnamed `out T` parameter:
 
 ```nomen
 func add = (int a, int b, out int) => a + b
-func greet = (string name, out void) { Console.write("hi \{name}\n") }
+func greet = (string name) { Console.write("hi \{name}\n") }
 ```
 
-You may omit `out void`.
+A function without a result has no `out`.
 
 The return slot says who owns the result:
 
@@ -226,7 +239,7 @@ variable that is currently `null` is a **compile error**, not a runtime one.
 
 ```nomen
 var int? x = null
-const y = x + 1     // Error: 'x' is null
+const y = x + 1     // Error: Variable 'x' may be null
 ```
 
 A nullable value returned by a call (or `?.`) may be null too. Before using
@@ -248,8 +261,7 @@ program, the System library, or one dependency):
 - `internal`: usable wherever reachable inside the declaring package (siblings
   share internals by import). Other packages see only `pub`.
 - unmarked: usable only from its own namespace and descendants, not from
-  parents, siblings or imports. `private` is not a keyword; writing it is an
-  error that points you to the unmarked form.
+  parents, siblings or imports. There is no `private`.
 - Each namespace has its own names, so different namespaces may declare the
   same type or function name. A bare name resolves nearest-first (own
   namespace, parents, imports); `Neon::Pair` picks `Neon`'s. Qualify a name
@@ -283,8 +295,9 @@ declarations, so never import a sibling. Only references across namespaces
 
 ### No exceptions
 
-There is no `throw`/`try`/`catch`. Report failures through return values:
-nullable results, status structs, or a boolean plus an out-parameter.
+Nothing is thrown. Report failures through return values: a nullable result, or
+`out T ! E` with an `error` enum `E`. At the call, `f()!` passes the error on, `f() !! x`
+replaces it, and `try f() catch { case .e -> … }` handles it.
 
 `Result<T, E>` is declared `checked`: you must bind or match the value of a
 call that returns it. A bare `f.close()` statement is a compile error; write
@@ -351,7 +364,7 @@ const rows = Csv.parse(text) !! List<List<string>>()        // System::Text; to_
 const packed = Gzip.compress(text)                          // System::IO; Zlib, Deflate
 const data = Gzip.decompress(upload, limit = 10000000) !! ""   // limit: untrusted data
 const url = Url.parse_or_null(link) ?? Url()                // System::Net; host, path, …
-const next = url.resolve_or_null("../c") ?? url
+const next = url.resolve_or_null("../c") ?? url.copy()
 ```
 
 Print errors and progress with `Console.write_error_line`, not `write_line`.
@@ -393,9 +406,8 @@ pub func bench_add = (ref Tester t) {
 const x = 5                          // immutable
 var y = 10                           // mutable
 const nums = [1, 2, 3]
-const int[10] buf = [0, 0, 0, 0, 0, 0, 0, 0, 0, 0]  // fixed-length — annotation is load-bearing
 var int? maybe = null                // nullable — annotation required (null infers nothing)
-ref Box q = p                        // mv-struct alias — must be spelled (no plain copies)
+ref n = y                            // another name for y, to change it by
 ```
 
 You can't use a keyword (`out`, `match`, `if`, `of`, `as`, `swap`, …) to name a
@@ -410,12 +422,18 @@ func add = (int a, int b, out int) => a + b   // expression body
 func greet = (string name) {                  // block body; out void omitted
 	Console.write("hi \{name}\n")
 }
-func pad = (string s, int width = 8, char fill = ' ', out string) { ... }
-pad("x", fill = '.')                          // named args: after positional ones, any order
+func pad = (string s, int width = 8, char fill = ' ', out string) {
+	return s + "\{fill}".repeat(width)
+}
+func dots = (out string) => pad("x", fill = '.')  // named args: after positional ones, any order
 
-pub func main = (Init init) { ... }           // program entry point
-pub func main = (Init init, out ! E) { ... }  // may fail: prints the error, exits 1
+pub func main = (Init init) {                 // program entry point
+	greet(dots())
+}
 ```
+
+`main` may fail (`pub func main = (Init init, out ! E)`): an error is printed, and the
+program exits with 1.
 
 Special function names are `#init` (constructor), `#destroy` (auto-raii
 destructor) and the operator functions `#op_add` (`+`), `#op_sub`, `#op_mul`,
@@ -447,20 +465,20 @@ mv struct Pair<T> {
 ### Control flow
 
 ```nomen
-if cond { ... }
+if cond {}
 switch {
-	case x == 0 { ... }
-	case x == 1 { ... }
-	case _ { ... }              // catch-all (there is no `else` arm)
+	case x == 0 {}
+	case x == 1 {}
+	case _ {}                // catch-all (there is no `else` arm)
 }
-for i of 0 .. 10 { ... }       // exclusive range
-for item of array { ... }      // item is const
-for ref item of array { ... }  // writes to item change the element
-for mv item of list { ... }    // takes the list; the body owns each item
-for x of set { ... }           // a Set's values, in no set order
-for [key, value] of map { ... } // `_` skips one; `for x of map` is an error
-while cond { ... }
-while cond; update { ... }     // post-statement (e.g. while i < n; i += 1)
+for i of 0 .. 10 {}        // exclusive range
+for item of array {}       // item is const
+for ref item of array {}   // writes to item change the element
+for mv item of list {}     // takes the list (or array); the body owns each item
+for x of set {}            // a Set's values, in no set order
+for [key, value] of map {} // `_` skips one; `for x of map` is an error
+while cond {}
+while i < n; i += 1 {}     // with an update after each turn
 ```
 
 `match` compares one value against patterns, top to bottom. `->` gives a
@@ -530,7 +548,7 @@ pub struct Point {              // copyable value type
 	pub var int x
 	pub var int y
 	pub func add = (self, Point other, out Point) {
-		Point(self.x + other.x, self.y + other.y)
+		return Point(self.x + other.x, self.y + other.y)
 	}
 }
 
@@ -560,7 +578,8 @@ It can't be an array element, nullable or a closure capture yet.
 block that declares `x`, for types without a `#destroy` (or in a finisher).
 
 To share a mv instance, say how: `ref` (alias), `Box<T>` (owned heap slot) or
-`WeakHandle<T>` (checked back-pointer).
+`WeakHandle<T>` (checked back-pointer: what `get()` gives is only lent, so check it for
+`null` and use it there).
 
 ### Strings
 
@@ -572,11 +591,15 @@ Console.write_line("with newline")
 
 `string` is **mv**, so copies are explicit:
 
-- `var b = a` (two string variables) needs `mv b = a` or `a.copy()`.
-- `var s = obj.field` needs `.copy()`. To only read it, borrow: `view s = obj.field`.
+- `const b = a` is another name for it; `var b = a` needs `mv` or `.copy()`.
+- `const s = obj.field` borrows the field, as `view s = obj.field` does. To keep it, `.copy()`.
 - `return self.field` from an `out string` function copies it for you.
 - Storing a bare `string` parameter in a string field needs `.copy()`.
-- `xs.push(s)` / `m.set(k, v)` need `mv` or `.copy()`.
+- `xs.push(s)` / `m.set(k, v)` need `mv` or `.copy()`, and so does a constructor's field
+  (`Config(mv name)`).
+
+A lambda that is kept takes what it uses along: a `string` or list moves in, and can't be used
+outside afterwards. One that is only called by the function you pass it to borrows.
 
 Literals are fresh values. `view string` is the cheap read-only borrow.
 
@@ -603,10 +626,10 @@ pub struct Circle {
 ### Arrays
 
 ```nomen
-const nums = [1, 2, 3]
-nums.length                    // 3
-nums.at(0)                     // 1
-nums.set(0, 99)
+var nums = [1, 2, 3]
+const count = nums.length      // 3
+const first = nums.at(0)       // 1
+nums.set(0, 99)                // (a `const` array can't be changed)
 const typed = Array<int>(1, 2, 3)
 for n of nums { Console.write("\{n}\n") }
 ```

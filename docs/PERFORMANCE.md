@@ -1,5 +1,8 @@
 # PERFORMANCE.md — Nomen vs Go, Rust and Zig
 
+> **About 0.19 and before.** This describes the compiler that was written in TypeScript. The reasoning may still be of use, but the
+> files and tests that it names are gone. The compiler is in [`compiler/`](../compiler/README.md) now.
+
 _Scoreboard (§1): re-measured 2026-11-30, compiler at `f2bd4413`, after the
 fairness pass in §6 and the aarch64 loop work in §4. Apple M2 (4 performance +
 4 efficiency cores, 16 GB), macOS 27.2._

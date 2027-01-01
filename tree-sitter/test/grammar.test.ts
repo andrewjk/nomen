@@ -8,7 +8,7 @@ import { expect, test } from "vite-plus/test";
 
 // Keeps the tree-sitter grammar (tree-sitter/) in step with the language:
 // the committed parser is generated from grammar.js, the corpus passes,
-// every .nm file under core/, demos/ and bench/ (and of compiler/fast, with its docs) and every README/SPEC code
+// every .nm file under core/, demos/ and bench/ (and of compiler, with its docs) and every README/SPEC code
 // block parses with no ERROR/MISSING node or value-statement misparse, and
 // the editor queries only name nodes the grammar has. A language change
 // that the grammar doesn't follow fails here.

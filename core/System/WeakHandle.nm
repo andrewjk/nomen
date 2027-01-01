@@ -1,4 +1,4 @@
-// WeakHandle<T> (STRUCT_PLAN_3 N3) — a checked back-pointer / OS-retained
+// WeakHandle<T> — a checked back-pointer / OS-retained
 // handle. The residue of OS/AppKit retention and child→parent edges: a
 // handle to a registry slot, not a reference — no refcounts, no cycles.
 //

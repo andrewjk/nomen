@@ -84,8 +84,6 @@ pub mv struct Map<TK: Hashable + Equatable, TV>: Copyable, KeyBorrowable<TK, TV>
 		// test (0 >= 0) passes, and rehash allocates the empty
 		// table. Keeping the alloc out of line keeps it (and the registers it
 		// needs) out of every insert's prologue.
-		// `new_cap` is annotated: a generic mono body is not re-checked, so an
-		// inferred `cap * 2` would reach the C backend untyped.
 		if self.length >= cap - cap / 4 {
 			var int new_cap = cap * 2
 			if new_cap == 0 {
@@ -713,9 +711,6 @@ pub mv struct Map<TK: Hashable + Equatable, TV>: Copyable, KeyBorrowable<TK, TV>
 	 * A deep copy: a new map with an independent copy of every key and value. Not available
 	 * for class or trait keys or values.
 	 **/
-	// `Buffer.copy` copies each key and value deeply; the tags are plain words.
-	// Class/trait members route to HandleBuffer, which has no copy — the checker
-	// rejects the call; see the copy gate in check_access_node.
 	pub func copy = (self, out Map<TK, TV>) {
 		var dst = Map<TK, TV>()
 		const cap = self.keys.cap

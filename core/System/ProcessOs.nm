@@ -2,14 +2,10 @@
 //
 // Everything platform-specific about starting and talking to a child process
 // lives here. It is written once in plain Nomen over `foreign func` libc calls
-// and `unsafe` pointer work, so the same body serves the C and aarch64
-// backends; only the few calls that differ by platform (errno, environ, the
+// and `unsafe` pointer work; only the few calls that differ by platform (errno, environ, the
 // close-on-exec setup, the deprecated chdir spelling) are small per-target
-// raw helpers. Signatures are scalar- and string-only on purpose: the JS
-// backend maps each primitive onto Node's `child_process` in its runtime
-// prelude (`__proc_*` in src/build_js/runtime.ts), and lowers
-// `Process`/`ChildProcess` from their Nomen bodies like any other library
-// code.
+// raw helpers. Signatures are scalar- and string-only on purpose: in
+// JavaScript each of these is Node's `child_process`.
 //
 // Conventions:
 // - Results are errnos: 0 is success, a positive value is the OS error, and

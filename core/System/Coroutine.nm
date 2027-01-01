@@ -26,8 +26,7 @@
 // scheduler. The runtime (scheduler, context switch) lives in the build's
 // emitted companion C — see build_fiber_spawn.
 //
-// Coroutine is an OWNING STRUCT (STRUCT_PLAN_3 Phase R, tranche 2 — the shape
-// menu), exactly like Thread: handle fields only, movable, `#destroy`
+// Coroutine is an OWNING STRUCT, exactly like Thread: handle fields only, movable, `#destroy`
 // enforces must-start.
 
 // The launch surface's return type (ASYNC.md: the dependency is

@@ -43,7 +43,7 @@
 				"configurationSnippets": [
 					{
 						"label": "Nomen: Debug (CodeLLDB)",
-						"description": "Debug a Nomen program built with debug info (native backends)",
+						"description": "Debug a Nomen program built with debug info",
 						"body": {
 							"name": "Debug Nomen (native)",
 							"type": "lldb",
@@ -52,23 +52,6 @@
 							"program": "^\"\\${workspaceFolder}/build/${1:main}\"",
 							"args": [],
 							"cwd": "^\"\\${workspaceFolder}\""
-						}
-					}
-				]
-			},
-			{
-				"type": "node",
-				"configurationSnippets": [
-					{
-						"label": "Nomen: Debug (JS backend)",
-						"description": "Debug a Nomen program built with --arch js, via its source map",
-						"body": {
-							"name": "Debug Nomen (JS)",
-							"type": "node",
-							"request": "launch",
-							"preLaunchTask": "nomen: build js",
-							"program": "^\"\\${workspaceFolder}/build/${1:main}.mjs\"",
-							"sourceMaps": true
 						}
 					}
 				]

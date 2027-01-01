@@ -4,7 +4,7 @@
 // method when it copies the struct (`Array.copy()` copying each element, a
 // field or payload copy). A `copy` on a struct that doesn't declare it is an
 // ordinary method.
-// As a bound (`func dup<T: Copyable>`) it is DERIVED (src/check/utils/copyable_bound.ts):
+// As a bound (`func dup<T: Copyable>`) it is derived:
 // met by anything that can be copied, declared or not.
 /**
  * A trait for structs that can make an independent deep copy of themselves. As a bound,

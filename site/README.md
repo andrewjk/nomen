@@ -9,8 +9,8 @@ The Nomen website:
   code blocks and a contents sidebar.
 - `/docs` — the System library API reference: an index, one page per
   namespace (`/docs/System/Text`) and one per type (`/docs/System/Text/Json`).
-- `/playground` — a Nomen program editor that compiles on the server and runs
-  the emitted JavaScript in a sandboxed Worker.
+- `/playground` — a Nomen program editor that compiles and runs programs in
+  the page, each in a Worker of its own.
 
 The first three are **prerendered at build time**. `scripts/render-docs.ts`
 (`pnpm docs`; `dev`/`build` run it automatically) turns the Markdown into HTML
@@ -22,8 +22,8 @@ between the two docs stay on the site; links to other repository files go to
 GitHub.
 
 The API reference is prerendered too. `scripts/render-api.ts` (`pnpm api`;
-`dev`/`build` run it automatically) reads `core/` through `nomen docs`'s
-structured model (`collect_docs` in `cli/src/docs.ts`), so it documents
+`dev`/`build` run it automatically) reads `core/` with
+`nomen docs --json`, so it documents
 whatever the library contains: each `pub` type's doc comment, fields, cases,
 constructors, methods and conformances. Doc comments are Markdown (Allmark);
 signatures and code blocks are highlighted with `nomen-shiki`, and type names
@@ -35,28 +35,19 @@ splat can't carry a server endpoint, so `src/routes/docs/[a]`, `[a]/[b]` and
 nests deeper than that.
 
 It is a [Torpor](https://torpor.dev) site deployed to **Cloudflare Workers**
-(with static assets). Compilation happens inside the Worker; the System library
-is embedded at build time, so the Worker needs no filesystem and no Node
-built-ins:
+(with static assets). The scripts use the compiler in `../compiler/build`, so
+build it first (`npm run build` in the repository's root):
 
-- `site/scripts/bundle-core.ts` serializes `../core`'s type map into
-  `src/lib/core-library.generated.ts` (`pnpm bundle:core`; `dev`/`build` run it
-  automatically). GUI namespaces (`System::Controls`, native AppKit) are
-  excluded — they cannot run in a browser and are half the library's source, so
-  referencing one is a compile-time "unknown type".
-- `src/lib/fs-stub.ts` / `src/lib/path-shim.ts` replace `node:fs` / `node:path`
-  for the compiler's Node-only code (library loading, `#embed_file`). The
-  playground rejects `#embed_file` and uses the embedded library, so neither is
-  reached.
-- `site.config.ts` wires those aliases and neutralizes `process.env` (compiler
-  debug switches) via Vite.
+- `site/scripts/bundle-compiler.ts` makes the compiler as WebAssembly, with the
+  library, into `src/public/compiler` (`pnpm bundle`; `dev`/`build` run it
+  automatically). `System::Controls` is left out, as it only works on macOS.
+  `src/lib/playground.ts` uses it.
 - Editor highlighting comes from [`nomen-shiki`](../shiki), a workspace package
   around Shiki using the VS Code extension's TextMate grammar. It is loaded
   lazily on the client (Shiki's JavaScript regex engine, no WASM), so it never
   enters the Worker bundle.
 
-User programs never run on the server: the compiled browser script runs in the
-page's Worker, so a runaway loop is terminated by the page's 5s watchdog.
+Programs are never sent to the server. A runaway loop is ended after 5 seconds.
 
 Share-card images are the exception: they are rendered by **Cloudflare Browser
 Run** (`env.BROWSER.quickAction("screenshot", …)`) so the card can use a real
@@ -139,7 +130,7 @@ Regenerating the images: `og.png` is a 2x screenshot of `/playground` at
 ## Build, preview, deploy
 
 ```bash
-pnpm build          # regenerates the embedded library, builds dist/cloudflare
+pnpm build          # makes the compiler for the page, builds dist/cloudflare
 pnpm preview        # builds, then serves the built worker with the real config
 pnpm deploy         # builds, then `wrangler deploy`
 ```
@@ -153,12 +144,7 @@ cards fall back to the bitmap renderer.
 `dist/cloudflare` as the static-assets directory. Change `name` there to deploy
 under a different Worker name.
 
-Compiling is CPU-bound (roughly 10–40 ms per run locally; the first request is
-slower because the Worker starts cold), so pick a Workers plan whose CPU limit
-comfortably covers a compile. The built Worker is ~410 kB gzipped (about
-1.9 MB including static assets) and has no Node built-ins. The server bundle
-only imports the JavaScript backend — `build_js` directly, not the C/AArch64
-backends — which is what keeps the compiler small. The card renderer adds a
+The compiler is 820 KB compressed and is only loaded by the playground. The card renderer adds a
 few kB (the bitmap fallback) and the Fira Code asset (~28 kB, served from
 assets) instead of a text-shaping/image stack. Browser Run does the rendering
 for share cards (`env.BROWSER`, free/paid plans; expect ~1–3 s for the first

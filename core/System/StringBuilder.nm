@@ -399,11 +399,6 @@ pub mv struct StringBuilder {
 		self.append_char(c)
 	}
 
-	// both backends: the fat pair's pointer half feeds memcpy directly, and
-	// the tracked length replaces the strlen the old C body paid.
-	// `internal`: a library-implementation append — user code appends with
-	// `append_char` / `append_string_view`; the library's own structs (Json,
-	// Regex) are on the trusted side of the boundary.
 	internal func append_string = (ref self {}, string s) {
 		unsafe {
 			var int sl = s.length

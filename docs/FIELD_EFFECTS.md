@@ -1,5 +1,8 @@
 # Field-Scoped Borrow Invalidation by Declared Effect Sets
 
+> **The design, as it was made for 0.19.** The files and tests that this names were those of a compiler in TypeScript, and are
+> gone. [SPEC.md](../SPEC.md) says what the language does now, and the compiler is in [`compiler/`](../compiler/README.md).
+
 Written 2026-10-23. **Implemented 2026-11-07.** Tests:
 `test/field.test.ts`, `test/field.test.ts`,
 `test/spec/types_and_data.test.ts` ("spec: declared field effects").

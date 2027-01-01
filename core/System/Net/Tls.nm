@@ -21,9 +21,8 @@
 // server handle holds the certificate chain and key; each accepted connection
 // gets a session that handshakes on first use.
 //
-// The method bodies are C (compiled directly on the C backend, and via the
-// linked companion on aarch64) — OS interop, like Tcp. The JS backend has no
-// sockets, so there is no JS arm.
+// The method bodies are C (compiler/library/native.c). There is none of this in JavaScript, which has no
+// sockets.
 
 /**
  * A TLS client connection. `Tls.connect` opens it (checking the server's certificate

@@ -46,6 +46,6 @@ skipped, so a single root cause reports as a single failure. Check
 - `func assert = (ref self {}, bool? value, string message)` — Assert that `value` is not null, failing the test with `message` otherwise.
 - `func assert = (ref self {}, char? value, string message)` — Assert that `value` is not null, failing the test with `message` otherwise.
 - `func assert = (ref self {}, string? value, string message)` — Assert that `value` is not null, failing the test with `message` otherwise.
-- `func bench = (ref self { bench_label }, string label, func() body)` — Register a benchmark. The timing itself is run by the `nomen test` harness — Nomen cannot call a function pointer from a parameter (the C backend has no way to emit it), so `bench` only *captures* the function and the harness measures it and reports the result via `record_bench`.
+- `func bench = (ref self { bench_label }, string label, func() body)` — Register a benchmark. `nomen test` runs and times it once the test function has ended.
 - `func bench_n = (ref self { bench_label }, string label, func() body, int samples)` — Like `bench`, but the harness runs exactly `samples` iterations. Use it for slow functions (where the default 1000 would dominate the suite) or for reproducible sample counts.
 - `func record_bench = (ref self {}, string label, int n, int min, int median, int max, float mean, float stddev)` — Emit a benchmark record. Called by the `nomen test` harness after it has measured `bench_fn` itself — durations are nanoseconds and the harness passes the summary statistics it computed.

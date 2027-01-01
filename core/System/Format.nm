@@ -28,7 +28,7 @@ pub struct Format {
 	/**
 	 * Append `value` to `sb`, formatted by a printf float directive, as `float_fixed` does.
 	 **/
-	// `sb.append("\{x:.2}")` becomes a call of this (check/utils/split_append.ts): the
+	// `sb.append("\{x:.2}")` becomes a call of this: the
 	// digits go straight into the builder. The same goes for the two below.
 	pub func append_fixed = (ref StringBuilder sb, float value, view string spec) {
 		var zero = false
@@ -865,12 +865,6 @@ pub struct Format {
 		if Format.pat_has_percent(pattern) {
 			mag = mag * 100
 		}
-		// The digit string stays a named local on purpose: a plain `string`
-		// parameter is a borrow, so this local must free at scope exit, and
-		// the per-function ownership sets must isolate it from the
-		// same-named `const string digits` locals in int_base/uint_base
-		// (name-keyed marks bleeding across library methods suppressed this
-		// free — FOLLOWUP receipt; displaced_field_move.test.ts pins the class).
 		var string digits = Format.pat_digits10(mag)
 		var string rendered = Format.pat_render_all(pattern, neg, digits, "")
 		return rendered

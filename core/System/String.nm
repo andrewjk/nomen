@@ -3,12 +3,7 @@
 // result is re-wrapped with its length.
 foreign func strdup = (string s, mv out string)
 
-// Raw memory externs — the allocation primitives every `unsafe` Nomen body
-// across core (Buffer, StringBuilder, Array, ...) is built on. This file is
-// part of the always-linked base types, so the declarations are visible to
-// every core file regardless of pull order. Free externs emit under an
-// `extern_<name>` label that wraps the identically-named C symbol, so these
-// can never collide with it (docs/CORE_RAW.md roadmap items 1+2).
+// C's own functions for memory, which every `unsafe` body of the library is built on.
 foreign func calloc = (int count, int size, out uint64)
 foreign func malloc = (int bytes, out uint64)
 foreign func realloc = (uint64 address, int bytes, out uint64)
@@ -31,7 +26,7 @@ foreign func nomen_is_static_lit = (uint64 address, out bool)
  * new string (`substring`, `trim`, `replace_all`, …) always return a fresh copy and leave the
  * receiver unchanged.
  **/
-// STRUCT_PLAN_3 D3: `string` is OWNING — the fat (ptr, len) pair owns its
+// `string` is OWNING — the fat (ptr, len) pair owns its
 // bytes, so bindings mv unless a copy is spelled.
 pub mv struct string: Stringable, Hashable, Equatable {
 	/**
@@ -95,9 +90,6 @@ pub mv struct string: Stringable, Hashable, Equatable {
 	 * The byte at `index`. The index must be provably within `[0, length)`; use `at_or`,
 	 * `at_or_null` or `at_or_panic` when it can't be proven at compile time.
 	 **/
-	// The indexing primitive everything string code builds on — `unsafe` Nomen,
-	// single-sourced for both backends. `self as ptr char` is the fat value's backing
-	// bytes (the thin `char*` the raw blocks used to poke).
 	pub func at = (self, int index: index >= 0 && index < self.length, out char) {
 		unsafe {
 			return (self as ptr char)[index]
@@ -155,7 +147,7 @@ pub mv struct string: Stringable, Hashable, Equatable {
 	 **/
 	pub func set = (ref self, int index: index >= 0 && index < self.length, char value) {
 		// A literal returned through a plain `out` shares read-only bytes
-		// (build.ts C_STATIC_LIT_RUNTIME): copy it before the first write.
+		//: copy it before the first write.
 		var shared = false
 		unsafe {
 			const bytes = self as ptr char
@@ -584,8 +576,7 @@ func find_byte = (view string text, char byte, int from, out int) {
 }
 
 // The first byte offset at or after `from` where `needle` (at least one byte)
-// occurs in `text`, or -1; `from` is in [0, text.length]. (The JS backend maps
-// the string search methods natively, so it never calls this.)
+// occurs in `text`, or -1; `from` is in [0, text.length].
 unsafe func find_bytes = (
 	view string text,
 	view string needle: needle.length > 0,

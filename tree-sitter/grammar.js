@@ -279,7 +279,9 @@ module.exports = grammar({
 
 		// An `out` contract holding a length effect (`self.length += 1`,
 		// `self.length = n`); condition terms joined to it by `&&` stay in
-		// the left/right expressions.
+		// the left/right expressions. So with more than one effect, as in
+		// `a += 0 && b += 0`, each operator after the first follows the
+		// expression that its left side is the end of.
 		effect_constraint: ($) => seq(":", field("effect", $.length_effect)),
 
 		length_effect: ($) =>
@@ -288,6 +290,7 @@ module.exports = grammar({
 					field("left", $._expression),
 					field("operator", choice("=", "+=", "-=")),
 					field("right", $._expression),
+					repeat(seq(field("operator", choice("=", "+=", "-=")), field("right", $._expression))),
 				),
 			),
 

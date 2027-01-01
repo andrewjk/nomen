@@ -2,8 +2,7 @@
  * Renders the System library's API reference (`core/System/**\/*.nm`) to HTML
  * at build time: an index at `/docs`, one page per namespace
  * (`/docs/System/Text`) and one per type (`/docs/System/Text/Json`). The
- * declarations come from `nomen docs`'s structured model (`collect_docs` in
- * cli/src/docs.ts), so whatever `core/` contains is documented. Doc comments
+ * declarations come from `nomen docs`'s structured model (`docs --json`), so whatever `core/` contains is documented. Doc comments
  * are Markdown, parsed with Allmark; signatures and code blocks are
  * highlighted by Shiki, and type names in them link to their pages. Run via
  * `pnpm api`; `dev` and `build` regenerate it automatically.
@@ -20,9 +19,8 @@ import { fileURLToPath } from "node:url";
 import { gfm, htmlRenderers, type MarkdownNode, parse, render as render_html } from "allmark";
 import { codeToHtml } from "nomen-shiki";
 
-import { collect_docs, type DocEntry, type DocMember } from "../../cli/src/docs.ts";
 import type { ApiNavNamespace, ApiPage } from "../src/lib/api.ts";
-import { is_fast, library_docs } from "./fast.ts";
+import { type DocEntry, type DocMember, library_docs } from "./compiler.ts";
 
 const here = path.dirname(fileURLToPath(import.meta.url));
 const repo = path.resolve(here, "../..");
@@ -72,7 +70,7 @@ async function highlight(code: string, lang: string, extra_class = ""): Promise<
 
 // --- Pages and links -----------------------------------------------------------
 
-const model = is_fast ? library_docs(core) : collect_docs(core);
+const model = library_docs(core);
 const entries = model.entries;
 
 const ns_path = (namespace: string): string => namespace.split("::").join("/");

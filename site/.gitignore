@@ -13,5 +13,5 @@ src/public/llms-full.txt
 src/public/agents.md
 src/public/readme.md
 src/public/spec.md
-# The compiler for the playground (scripts/fast.ts)
+# The compiler for the playground (scripts/compiler.ts)
 src/public/compiler/

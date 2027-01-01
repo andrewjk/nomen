@@ -2,9 +2,9 @@
 
 ## Overview
 
-Nomen is a statically typed, compiled language. It compiles to C, AArch64
-assembly, or JavaScript, and supports imperative, object-oriented, and
-functional styles.
+Nomen is a statically typed, compiled language. It compiles to native programs,
+directly or through C, and to JavaScript with WebAssembly. It supports
+imperative, object-oriented, and functional styles.
 
 ## Comments
 
@@ -41,7 +41,7 @@ pub func add = (int a, int b, out int) {
 
 The following words are reserved. You can't use them as variable, parameter,
 field, type, or enum case names, apart from the exceptions below. `class` is
-reserved only so the compiler can point you to its replacement.
+reserved, but there is nothing to use it for.
 
 `as` `async` `bitset` `break` `case` `class` `const` `continue` `else`
 `enum` `error` `foreign` `extend` `for` `func` `if` `import` `internal` `let`
@@ -57,15 +57,8 @@ var out = StringBuilder()
 // Error: 'out' is a reserved word and cannot be used as a name
 ```
 
-There are no classes. Writing `class` produces an error that names what to use
-instead:
-
-```
-class Box { var int value }
-// Error: 'class' has retired — declare `mv struct` (single-owner, move-only)
-//   and spell sharing where it happens (`ref`, `Box<T>`, `Locked<T>`,
-//   `WeakHandle<T>`)
-```
+There are no classes. Use an `mv struct`, and say how something is shared where you share it:
+with `ref`, a `Box<T>`, a `Locked<T>` or a `WeakHandle<T>`.
 
 Function and method names are exempt. The name after `func` is unambiguous, and
 calls always use `.name(...)`, so library methods can use reserved words (e.g.
@@ -204,21 +197,22 @@ const grid = [[1, 2], [3, 4]]
 var grid2 = grid.copy()             // new rows too
 ```
 
-Binding or storing an existing heap array creates a second owner, so you must
-say what you mean: `mv` transfers the buffer, and `.copy()` duplicates it. A
-bare binding would share the buffer, so it is an error. An array a function
-returned (`var q = make()`, whether it returns `Array<T>` or `T[]`) is a heap
-array too:
+A `const` binding of an existing array is another name for it, and copies nothing. It
+can't be used once the array changes, moves or is freed. To own one, say what you
+mean: `mv` transfers the array, and `.copy()` duplicates it. Storing an array, or
+binding it with `var`, needs one of them:
 
 ```
 var Array<int> q = [1, 2]
-const w = q            // Error: Binding 'q' to 'w' would share its buffer
+const w = q            // OK: another name for `q`
+var v = q              // Error: This would copy Array<int>, which owns memory
 var c = q.copy()       // OK: an independent copy
-const m = mv q         // OK: q can no longer be used
+const m = mv q         // OK: neither q nor w can be used any more
 ```
 
 A fixed-size array, such as a `T[N]` or a literal bound without `Array<T>`, is
-different: binding it to a new name copies it.
+different: assigning it, storing it or returning it copies it. To change a `var` that
+was bound to one, copy it first with `.copy()`.
 
 `Array<T>` and `T[]` are the same type. Casts, indexing (`.at`/`.set`), and
 `.length` behave identically. This document uses `Array<T>` wherever a typed
@@ -237,9 +231,9 @@ can declare one. A plain struct is copyable, and a copy would share the buffer.
 - A literal default builds a fresh buffer and copies string literals into it, so
   the struct owns every element.
 
-Only `T[N]` is stored inline. An `mv struct`'s `string[N]` field still owns its
-elements the same way: they are copied in, freed by `set` and on destroy, and
-copied by `copy()`.
+A `T[N]` field keeps its length, so you can only assign it an array of that length. A
+plain struct can have one. An `mv struct`'s `string[N]` field owns its elements like
+any other array.
 
 ```
 mv struct Blocks {
@@ -267,7 +261,7 @@ func clone_names = (Names src, mv out Names) {
 
 ```
 struct Plain {
-    var Array<int> xs    // Error: 'Plain' cannot be copyable — field 'xs' owns heap memory
+    var Array<int> xs    // Error: 'Plain' can't be copied, as its field 'xs' owns memory
 }
 ```
 
@@ -283,7 +277,7 @@ var string? name = null
 A nullable variable holds either a value of the base type or `null`. Assigning `null` to a non-nullable type is a compile error:
 
 ```
-const int x = null      // Error: cannot assign null to non-nullable int
+const int x = null      // Error: Expected int, not null
 var int? y = null        // OK
 ```
 
@@ -334,14 +328,13 @@ func find = (int id, out int?) {
     return null
 }
 
-const e = find(1) + 1           // Error: '+' needs a value, but the call may be null
+const e = find(1) + 1           // Error: This may be null
 const f = (find(1) ?? 0) + 1    // OK
 const g = find(2) == 10         // OK, g = false
 ```
 
 `??` groups to the right, so a chain tries each nullable in turn: `a ?? b ?? 0`
-is `a ?? (b ?? 0)`. Because the result is non-null, the final fallback can't be
-null:
+is `a ?? (b ?? 0)`. If the final fallback may be null, so may the result:
 
 ```
 func find = (int id, out int?) {
@@ -352,11 +345,12 @@ func find = (int id, out int?) {
 }
 
 const e = find(2) ?? find(1) ?? 0   // 10
-const f = find(2) ?? find(1)        // Error: the '??' fallback may be null
+const f = find(2) ?? find(1)        // an int?
+const g = f + 1                     // Error: Variable 'f' may be null
 ```
 
-A `mv struct` has one owner, so a variable on either side of `??` needs `mv`
-when the result is kept:
+A `mv struct` has one owner. A plain `??` borrows from the variables on either side.
+To own the result, use `mv`, or `.copy()` what it gives:
 
 ```
 mv struct Name {
@@ -371,7 +365,7 @@ func name_of = (int id, out Name?) {
 const a = name_of(1)
 const b = mv a ?? Name("nobody")
 const c = name_of(2)
-const d = c ?? Name("nobody")   // Error: cannot copy 'Name' by value
+const d = c ?? Name("nobody")   // another name for what is in `c`, or a new one
 ```
 
 A heap array can be nullable too. An `Array<int>?` is an array that may be
@@ -429,7 +423,7 @@ holds only `null`, or that puts `null` beside values more complex than literals
 and names:
 
 ```
-const a = [null, null]   // Error: Can't infer the element type of an array literal holding null
+const a = [null, null]   // Error: This needs a type: null alone has none
 ```
 
 A `List` of nullable elements converts the same way:
@@ -506,9 +500,7 @@ Edge cases:
   run.
 - A chain whose path contains a call evaluates the base only once, however many
   hops are tested.
-- A nullable chain can't be a `??` fallback: `x ?? a?.b` is rejected, because
-  the fallback can't pass along the chain's nullness. Coalesce the chain first:
-  `x ?? (a?.b ?? fb)`.
+- A nullable chain can be a `??` fallback: `x ?? a?.b` is null if both are.
 
 ### Constraints
 
@@ -563,7 +555,7 @@ func show = (Meter m, out int) {
     if m.count > 0 {
         return m.average()
     }
-    return m.average()     // Error: Parameter constraint cannot be verified: self
+    return m.average()     // Error: Parameter constraint not satisfied: self
 }
 ```
 
@@ -578,7 +570,7 @@ struct Bounded {
 }
 
 const b = Bounded(5, 50)     // OK
-const b2 = Bounded(-1, 50)   // Error: Parameter constraint not satisfied: x
+const b2 = Bounded(-1, 50)   // Error: Constraint not satisfied: x
 ```
 
 A field with a default value is checked where it is declared:
@@ -726,7 +718,7 @@ before anything reads it:
 ```
 struct Meter {
     var int count: count > 0
-    func #init = (ref self, int n) {   // Error: some path doesn't assign it
+    func #init = (ref self, int n) {   // Error: Field 'count' is not assigned by '#init'
         if n > 0 {
             self.count = n
         }
@@ -848,7 +840,7 @@ func half = (int[] xs, out int: out >= 0 && out <= xs.length) {
 
 func middle = (int[] xs, out int) {
     const m = half(xs)
-    return xs.at(m)    // Error: Parameter constraint not satisfied: index
+    return xs.at(m)    // Error: Parameter constraint cannot be verified: index
 }
 ```
 
@@ -1205,14 +1197,22 @@ Constraint expressions support:
 - Fields, such as an array's `.length`
 - Other parameters or fields, by name
 
-The compiler has no way to check anything else, such as `%`, a bitwise operator,
-a function call or a test for `null`, so using it in a constraint is an error:
+A constraint can also use `%`, `&` and a minus sign. The compiler has no proofs for
+those, so only a number that is known can be passed:
 
 ```
-func half = (int x: x % 2 == 0, out int) {   // Error: Constraint can't be checked
+func half = (int x: x % 2 == 0, out int) {
     return x / 2
 }
+
+const two = half(4)
+
+func run = (int n) {
+    Console.write("\{half(n)}")   // Error: Parameter constraint cannot be verified
+}
 ```
+
+Nothing else can be in a constraint, such as a function call or a test for `null`.
 
 A constraint can use arithmetic that a guard can't prove. `x * 2 < 10` is
 checked for a constant, but an unknown `n` can't be passed even inside
@@ -1249,8 +1249,7 @@ constraints (`i < self.extent`) survive the call.
 A `const` field never changes after construction, so no call affects what is
 known about it. A `readonly` field changes only through a function that declares
 the change. So a call that declares no effect on it keeps the caller's facts
-about it. This covers the receiver's or parameter's own `readonly` fields, not
-ones nested deeper, like `self.items.cap`. A function that changes a `readonly`
+about it. A function that changes a `readonly`
 field without declaring it is an error. So if you make a counter `readonly`,
 only the methods that declare a change to it affect what the caller knows:
 
@@ -1270,13 +1269,14 @@ mv struct Pool {
     }
 }
 
-func run = () {
-    var p = Pool()
+func run = (ref Pool p, out: p.size = 0) {
     if p.size > 0 {
         p.touch()
         Console.write("\{p.get(0)}")   // OK — touch declares no change to size
         p.reset()
         Console.write("\{p.get(0)}")   // Error: Parameter constraint not satisfied
+    } else {
+        p.reset()
     }
 }
 ```
@@ -1315,7 +1315,7 @@ mv struct Bag {
         if a > 0 {
             self.items.push(a)
         }
-    }   // Error: Length effect not met — only grows by 1 on some path
+    }   // Error: Length effect not met: 'self.items.length' isn't so on every path
 }
 ```
 
@@ -1378,7 +1378,7 @@ make_five(ref num)
 Leaving out `ref` at the call site is a compile error:
 
 ```
-make_five(num)  // Error: Missing 'ref' keyword for ref parameter 'x'
+make_five(num)  // Error: 'x' can be changed there: say 'ref'
 ```
 
 So is using `ref` for a parameter that isn't `ref`:
@@ -1387,7 +1387,7 @@ So is using `ref` for a parameter that isn't `ref`:
 func print = (int x) {
     Console.write("\{x}")
 }
-print(ref 5)   // Error: Unexpected 'ref' keyword for non-ref parameter 'x'
+print(ref 5)   // Error: 'x' isn't changed there: leave out the 'ref'
 ```
 
 You can't pass a `const` value to a `ref` parameter, because the function may
@@ -1395,7 +1395,7 @@ change it. Declare the variable with `var`:
 
 ```
 const fixed = 1
-make_five(ref fixed)   // Error: Cannot pass const 'fixed' to ref parameter 'x'
+make_five(ref fixed)   // Error: 'fixed' is a const: it can't be changed
 
 var mutable = 1
 make_five(ref mutable) // OK — mutable is now 5
@@ -1413,7 +1413,7 @@ var int? maybe = 5
 clear(ref maybe)       // OK — maybe is now null
 
 var count = 5
-clear(ref count)       // Error: Cannot pass 'count' to ref parameter 'x': it can be set to null, so it needs to be declared nullable
+clear(ref count)       // Error: This can be set to null there, so it has to be declared as int?
 ```
 
 A `ref` array parameter reaches the caller's elements, not the variable holding
@@ -1424,7 +1424,7 @@ func reset = (ref int[] xs) {
     for i of 0..xs.length {
         xs.set(i, 0)   // OK — the caller sees it
     }
-    xs = [0, 0]        // Error: 'xs' can't be given a whole new array
+    xs = [0, 0]        // Error: 'reset' changes 'xs.length', which callers take to stay as it is
 }
 ```
 
@@ -1457,7 +1457,7 @@ var item = Item(1, mv Box<Stats>(mv Stats(2)))
 var s = item.stats        // borrow rooted at item, via stats
 item.touch(1)                        // declared: {} — s stays live
 item.rebalance()                     // declared: { stats }
-Console.write("\{s.hits}")          // Error: borrow 's' was invalidated
+Console.write("\{s.hits}")          // Error: Borrow 's' was invalidated
 ```
 
 List the fields inside the braces (`{ stats, cache }`). The empty set `{}` means
@@ -1477,7 +1477,7 @@ func adjust = (ref Item item) {
 var item = Item(1, mv Box<Stats>(mv Stats(2)))
 var s = item.stats
 adjust(ref item)
-Console.write("\{s.hits}")          // Error: borrow 's' was invalidated
+Console.write("\{s.hits}")          // Error: Borrow 's' was invalidated
 ```
 
 A function that only reads its argument doesn't need `ref`. A plain parameter
@@ -1496,6 +1496,10 @@ The method body is checked against three rules:
    which may replace anything.
 
 ```
+mv struct Stats {
+    var int hits
+}
+
 mv struct Shelf {
     mv Box<Stats> stats
 
@@ -1503,7 +1507,7 @@ mv struct Shelf {
         self.stats = mv Box<Stats>(mv Stats(0))
     }
 }
-// Error: 'bad' declares an empty field set, but the body writes self.stats
+// Error: 'bad' says which fields it changes, and 'self.stats' isn't one
 ```
 
 A trait method's declaration carries its set, and calls through the trait type
@@ -1551,7 +1555,7 @@ var xs = List<int>()
 var ys = List<int>()
 grow(ref xs, ys.slice(0, 0))
 grow(ref xs, xs.slice(0, 0))
-// Error: Aliasing: 'part' points into 'xs', which 'list' may change or free
+// Error: This points into 'xs', which the call may change: pass a copy
 ```
 
 ### Range Types
@@ -1623,11 +1627,14 @@ struct Counter {
 
 var c = Counter()
 c.count = 5
-// Error: Cannot assign to readonly field 'count' from outside Counter
+// Error: 'count' is readonly: only Counter can change it
 ```
 
 A container's `length` or `count` is `readonly`, since an index is checked
 against it: use `push`, `pop` or `clear` instead of `xs.length = 0`.
+
+An `extend` block in another package, such as one of yours for a `List`, is outside
+its type.
 
 This covers the field's whole value. From outside the declaring type, you can't
 assign a field nested inside a `readonly` one (`s.tally.n = 0`) or call a
@@ -1655,7 +1662,7 @@ var s = Scores()
 s.record()
 Console.write("\{s.tally.n}")   // 1
 s.tally.add()
-// Error: Cannot call mutating method 'add' on readonly field 'tally' from outside Scores
+// Error: 'tally' is readonly: only Scores can change it
 ```
 
 A `const` field, by contrast, can't be changed anywhere, even inside its own
@@ -1732,7 +1739,7 @@ mv struct Logger {
 
     func #destroy = (self) {
         Console.write_line("closing \{self.name}")
-        // Error: '#destroy' reads the view field 'name'
+        // Error: '#destroy' uses the view 'name', but what it shows may be gone by then
     }
 }
 ```
@@ -1830,7 +1837,7 @@ compile error:
 ```
 func forget = () {
     const t = Transaction(2)
-}   // Error: 't' must be finished with commit() or rollback() before it goes out of scope
+}   // Error: 't' has to be finished with commit() or rollback()
 ```
 
 So is reading a field of such a value, or calling a method on it, right where a call
@@ -1888,8 +1895,9 @@ mv struct Config {
 
 var c = Config("x")
 mv c2 = c        // transfer: c is invalid afterwards
-var c3 = c.copy()  // deep copy: c stays valid
-var c4 = c         // Error: cannot copy 'Config' by value — use 'mv' or .copy()
+var c3 = c2.copy() // deep copy: c2 stays valid
+const c4 = c3      // another name for c3, until that changes
+var c5 = c3        // Error: This would copy Config, which owns memory
 ```
 
 An `mv struct` has a `copy()` when each of its fields can be copied. One whose
@@ -1910,8 +1918,8 @@ A `mv string` parameter takes ownership of the buffer:
 - A plain `string` parameter is only borrowed, so there is nothing to transfer
   from it. Pass `s.copy()`.
 
-Constructors are the exception: their `mv string` parameters copy the string
-into the owning field.
+A constructor's parameters for fields that own memory work the same way: `Config(mv name)`
+moves the string into the field, and `Config(name.copy())` keeps yours.
 
 To share a value within a scope, say so at the binding. For a heap value, that
 means aliasing its `Box`:
@@ -1928,9 +1936,10 @@ q.value = 99           // p.value is now also 99 — one instance, two names
 
 A `ref` binding is an alias, not an owner. To change the value through it, the
 source must be a `var`. You can't transfer ownership through it, so move the
-owner instead. Assigning to the alias re-points it: after
+owner instead. Assigning to an alias of a `Box` re-points it: after
 `q = Box<Node>(...)`, `q` stops being an alias and owns the new value, while
-`p` still owns the old one. Making a plain `var` copy of an aliased source is a
+`p` still owns the old one. Assigning to any other `ref` name sets what it names, so
+with `ref e = xs.at(0)`, `e = 5` changes the element. Making a plain `var` copy of an aliased source is a
 compile error. Use `ref` to share, `mv` to transfer, or `.copy()` for an
 independent copy.
 
@@ -1943,10 +1952,13 @@ There are two rules.
 
 - **Reads are free.** A bare argument, an element or field read, or a capture
   from a temporary needs no decision from you, and the source stays valid.
-- **Creating a new owner from an existing value is spelled out.** For a binding,
-  an assignment, a store into an owning field, or a `mv` parameter, write `mv`
+- **Creating a new owner from an existing value is spelled out.** For a `var` or `mv`
+  binding, an assignment, a store into an owning field, or a `mv` parameter, write `mv`
   to transfer or `.copy()` to duplicate. After `mv`, using the source again is a
   "used after mv" error.
+
+A `const` binding of an existing value is a read, and so is a `var` binding of a list, an array or a `Box` that is a field: it's another name for the value. It
+can't be used once that value changes, moves or is freed.
 
 A fresh temporary (a constructor call, a literal, or a call result) moves in
 automatically, since it exists only to initialize something. For an owning type,
@@ -1958,46 +1970,44 @@ The table shows what each operation does for each kind of type, including which
 types can be copied at all. When the compiler rejects a silent copy of an owning
 value, the error message names the fix.
 
-| Type                                                | Binding / assignment — creates an owner                                                                      | Argument pass — a read unless the parameter spells `mv`                                                  | Lambda capture — taken once, at creation                    | Destructure / element read                                                                                                                                                                     |
-| --------------------------------------------------- | ------------------------------------------------------------------------------------------------------------ | -------------------------------------------------------------------------------------------------------- | ----------------------------------------------------------- | ---------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------- |
-| Scalars (`int`, `float`, `bool`, `char`)            | copy                                                                                                         | copy                                                                                                     | copied at capture — a later write to the source is not seen | copies out                                                                                                                                                                                     |
-| `string`                                            | move only: `mv t = s`, or `t = s.copy()`                                                                     | bare copies; a `mv string` parameter + `mv s` takes ownership                                            | moved — the donor is invalidated                            | needs `mv` / `.copy()` when the source outlives the read, or `view` to borrow; `.at(i)` lends the element (`ref out`)                                                                          |
-| copyable `struct` (value-only tuples, anon structs) | copies the fields                                                                                            | copy                                                                                                     | copied at capture                                           | binds views into the source                                                                                                                                                                    |
-| `mv struct`, `mv enum`, owning tuple                | move only: `mv`, or `.copy()` where the type has one                                                         | bare is a read-only borrow; `mv` transfers and invalidates the donor                                     | moved — the donor is invalidated                            | owning fields need `mv` (or `.copy()` the base first); a temporary right-hand side moves implicitly; an element read (`a.at(i)`, `list.at(i)`, `map.get_or_panic(k)`) needs `.copy()` or `ref` |
-| `Box<T>`                                            | move only: `mv t = b`                                                                                        | no bare form — the parameter itself spells `mv` (transfer) or `ref` (alias)                              | moved — the donor is invalidated                            | — (field access is transparent through the box)                                                                                                                                                |
-| Array (`T[]`)                                       | fixed-size: copy; `Array<T>` or built at run time: move only, `mv b = a` or `b = a.copy()`                   | passes (the parameter is const — mutation needs `ref`); a `mv` parameter + `mv xs` hands the buffer over | banned — arrays are heap-backed                             | `.at(i)` copies the element out                                                                                                                                                                |
-| `ref` (an alias to a heap instance)                 | aliases a `Box<T>` held in a `var` — both names see writes; no ownership through it (`mv` the owner instead) | only into a `ref` parameter, `ref` spelled at the call site — writes land in the caller's variable       | banned — borrowed references are not owned                  | —                                                                                                                                                                                              |
-| `view` (a borrowed slice)                           | re-binds the borrow                                                                                          | only into a `view T` parameter — `.to_string()` materializes an owned copy for `T`                       | banned — views are borrowed slices                          | —                                                                                                                                                                                              |
-| Closure / func value                                | moves implicitly — the donor is invalidated; no `mv` spelling                                                | passes (the donor keeps it)                                                                              | moved — the donor is invalidated                            | —                                                                                                                                                                                              |
+| Type                                                | `const` binding                            | `var` binding, assignment, field — creates an owner | Argument pass — a read unless the parameter spells `mv`                  | Lambda that is kept                             | Element or field read                                    |
+| --------------------------------------------------- | ------------------------------------------ | --------------------------------------------------- | ------------------------------------------------------------------------ | ----------------------------------------------- | -------------------------------------------------------- |
+| Scalars (`int`, `float`, `bool`, `char`)            | copy                                       | copy                                                | copy                                                                     | copied: a later write to the source is not seen | copy                                                     |
+| `string`                                            | another name                               | `mv s` or `s.copy()`                                | borrows; a `mv string` parameter + `mv s` takes ownership                | moved in                                        | borrows                                                  |
+| copyable `struct` (value-only tuples, anon structs) | copy                                       | copy                                                | borrows                                                                  | copied                                          | borrows                                                  |
+| `mv struct`, `mv enum`, owning tuple, trait value   | another name                               | `mv s`, or `s.copy()` where the type has one        | borrows; `mv` transfers                                                  | moved in                                        | borrows; taking it out needs `mv … swap …`, or `.copy()` |
+| `Box<T>`                                            | another name                               | `mv b`                                              | borrows; `mv` transfers, `ref` can change it                             | moved in                                        | borrows (field access is transparent through the box)    |
+| Array (`T[]`)                                       | another name                               | fixed-size: copy; otherwise `mv a` or `a.copy()`    | borrows (mutation needs `ref`); a `mv` parameter + `mv xs` hands it over | moved in                                        | borrows                                                  |
+| `ref` (another name to change something by)         | —                                          | —                                                   | only into a `ref` parameter, with `ref` at the call                      | can't be                                        | —                                                        |
+| `view` (a borrowed slice)                           | the same slice                             | re-binds the borrow                                 | into a `view T` parameter; `.to_string()` makes an owned copy            | can't be                                        | —                                                        |
+| Closure / func value                                | moves, without `mv`; `f.copy()` keeps both | moves, without `mv`                                 | borrows                                                                  | moved in                                        | borrows                                                  |
 
 - **A bare argument is a read.** It never changes who owns the value, so the
   caller's variable stays valid. A plain parameter acts like a `const` inside
   the function: it is read-only and never takes the caller's value. That's why
-  you have nothing to decide at a bare call site. A `const` or `var` binding, on
+  you have nothing to decide at a bare call site. A `var` binding, on
   the other hand, declares an owner, which frees or replaces its value. `ref`
   and `view` bindings borrow, just like the matching parameter forms. So
   `f(config)`, `c.name`, and `xs.at(i)` never copy or invalidate anything.
-  `Box<T>` is the deliberate exception: a bare `Box` parameter wouldn't say who
-  owns the value inside, so you must write `mv` or `ref`.
 - **Destructuring without `mv` binds views** of value fields. Owning fields need
   `mv`, or a read from a `.copy()`. Named structs, anonymous structs, and tuples
   all follow this rule (see [Destructuring](#destructuring) and
   [Move Destructuring](#move-destructuring-and-literal-transfers)).
-- **Closures capture once, when they are created** (see
+- **A closure that is kept captures once, when it is created** (see
   [Anonymous Functions (Lambdas)](#anonymous-functions-lambdas)). Owning values
-  move in, and the original can't be used afterwards. Arrays and views can't be
-  captured at all.
+  move in, and the original can't be used afterwards. A closure that is only called
+  by the function it is given to borrows what it uses.
 
 #### Returned Ownership (`out`, `mv out`, `ref out`)
 
 A function's return slot says who owns what it returns, just as a parameter's
 mode does for what it receives. Callers only need the signature, never the body:
 
-| Return slot | The caller gets                     | The body may return                                                                                                  |
-| ----------- | ----------------------------------- | -------------------------------------------------------------------------------------------------------------------- |
-| `out T`     | an owned value (it frees it)        | anything — a borrowed string or literal is copied on the way out; an owning struct needs `.copy()`, as anywhere else |
-| `mv out T`  | an owned value moved out of storage | a value it owns                                                                                                      |
-| `ref out T` | a borrow of `self` or a parameter   | storage reached from `self` or a parameter, a `ref out` call on it, or a literal                                     |
+| Return slot | The caller gets                     | The body may return                                                                                                              |
+| ----------- | ----------------------------------- | -------------------------------------------------------------------------------------------------------------------------------- |
+| `out T`     | an owned value (it frees it)        | anything — a borrowed string or literal is copied on the way out; an array or an owning struct needs `.copy()`, as anywhere else |
+| `mv out T`  | an owned value moved out of storage | a value it owns                                                                                                                  |
+| `ref out T` | a borrow of `self` or a parameter   | storage reached from `self` or a parameter, a `ref out` call on it, or a literal                                                 |
 
 The container accessors (`at`, `at_or`, `first`, `get`, `get_or`, …) return
 `ref out`, so reading an element lends the slot instead of copying it. Storing
@@ -2027,12 +2037,11 @@ invalidates it, so fetch it again, or `.copy()` it to keep it:
 func first_then_add = (ref Shelf s, out string) {
     const first = s.first()
     s.titles.push("more")
-    return first        // Error: Borrow 'first' was invalidated by a mutation of its owner of 's'
+    return first        // Error: Borrow 'first' was invalidated
 }
 ```
 
-When every `return` in the method gives the same field of `self`, only a change to that
-field ends the borrow. Changing another field doesn't.
+It borrows from the whole of `self`, so changing any other field ends it too.
 
 A `ref out` body that returns a new value is an error, since nothing would free
 it:
@@ -2042,7 +2051,7 @@ mv struct Shelf {
     mv titles = List<string>()
 
     func joined = (self, ref out string) {
-        return self.titles.at_or(0, "") + "!"   // Error: 'joined' is declared 'ref out' but returns a new value here
+        return self.titles.at_or(0, "") + "!"   // Error: This is a new value, and 'ref out' gives one that something else keeps
     }
 }
 ```
@@ -2141,7 +2150,7 @@ func to_screen = (Point<World> p, out Point<Screen>) {
 const world = Point<World>(1.0, 2.0)
 const screen = to_screen(world)
 const again = to_screen(screen)
-// Error: Type mismatch in param: Point<Screen> (expected Point<World>)
+// Error: Expected Point<World>, not Point<Screen>
 ```
 
 Inside a generic body, `T()` **constructs** the type bound to `T`. A struct gets
@@ -2200,7 +2209,7 @@ mv struct Bag {
 }
 
 func add<T> = (ref List<T> xs, T value) {
-    xs.push(value)             // Error: for Bag, missing 'mv' keyword for mv parameter
+    xs.push(value)             // Error: This would copy Bag, which owns memory
 }
 
 func run = () {
@@ -2251,7 +2260,7 @@ struct Maker {
 }
 
 const m = Maker()
-m.make()    // Error: Cannot infer 'V' for generic method Maker.make
+m.make()    // Error: There is no telling what 'V' is here
 ```
 
 ### Trait Bounds
@@ -2271,7 +2280,7 @@ struct Point {
 
 const five = describe(5)
 const p = describe(Point(1))
-// Error: Type argument 'Point' does not conform to bound 'Stringable' for type parameter 'T' of describe
+// Error: Point isn't Stringable, which 'describe' asks of 'T'
 ```
 
 Structs, functions and methods can have bounds, and a type parameter without one
@@ -2288,7 +2297,7 @@ func same<T: Equatable> = (T a, T b, out bool) {
 }
 
 func before<T: Equatable> = (T a, T b, out bool) {
-    return a < b    // Error: No operator < defined for type T ('T' is only known to be Equatable)
+    return a < b    // Error: T has no '#op_cmp' ('T' is only known to be Equatable)
 }
 ```
 
@@ -2313,7 +2322,7 @@ func either<T: Comparable> = (mv T a, mv T b, out T) {
 }
 
 func first<T: Comparable> = (T a, T b, out T) {
-    return a    // Error: cannot transfer ownership out of parameter 'a'
+    return a    // Error: This would copy T, which owns memory
 }
 ```
 
@@ -2321,7 +2330,7 @@ Bounds are joined with `+`. A comma starts the next type parameter, so
 `<T: Comparable, Copyable>` is an error.
 
 The body of a function with no bounds is checked for each type it is called
-with instead. A `pub` one that orders values of an unbounded type parameter
+with instead. If nothing calls it, only the names in it are checked. A `pub` one that orders values of an unbounded type parameter
 (`a < b`) gets a warning, because its callers can't see that it needs an order:
 declare `T: Comparable`.
 
@@ -2638,7 +2647,7 @@ compile-time constant. Destructuring more values than the array holds is a
 compile error:
 
 ```
-var [a, b, c] = [1, 2]  // error: cannot destructure index 2 of an array with length 2
+var [a, b, c] = [1, 2]  // Error: Parameter constraint not satisfied: index
 ```
 
 Destructuring an array whose length isn't known at compile time, such as an
@@ -2657,7 +2666,7 @@ Console.write("\{a} \{b}")  // "11 hello"
 Binding more names than the tuple has elements is a compile error:
 
 ```
-var [a, b, c] = [1, "two"]  // error: cannot destructure index 2 of a tuple with 2 elements
+var [a, b, c] = [1, "two"]  // Error: There are more names than parts
 ```
 
 #### Struct Destructuring
@@ -2854,7 +2863,8 @@ const m = p.manhattan()
 
 An `extend` block can come before or after its target type, and can target a type from another module, including standard library types. Redeclaring a method name with the same parameter types is a duplicate error. Overloads with different parameter types are allowed. A method in an `extend` block can call one in the struct body, and the reverse.
 
-To extend a generic type, name its type parameters as it declares them:
+To extend a generic type, name its type parameters as it declares them. Like any
+generic function, such a method is checked for the types it is used with:
 
 ```
 import System
@@ -2884,9 +2894,12 @@ import System
 extend struct List<T> {
     func forget = (ref self) {
         self.length = 0
-        // Error: Cannot assign to readonly field 'length' from outside List
+        // Error: 'length' is readonly: only List<int> can change it
     }
 }
+
+var numbers = List<int>()
+numbers.forget()
 ```
 
 An `extend` can also make an existing type implement traits: list them after `:`. The required methods can be in this `extend` block, another one, or the struct body:
@@ -3005,7 +3018,7 @@ const shape = Shape.rect(10, 20)
 Console.write("\{shape.area()} \{shape.to_string()}")
 ```
 
-Enum methods take `self` by value. An enum is a value, so there is no `ref self`. Generic enums can't declare methods or traits yet.
+Enum methods take `self` by value. An enum is a value, so there is no `ref self`. A generic enum can have methods and traits too.
 
 The compiler derives some methods, so you don't have to write them. If you write one yourself, yours replaces the derived one.
 
@@ -3031,7 +3044,7 @@ Like a `mv` struct, a `mv` enum can be a `mv` parameter or field.
 
 ### Generic Enums
 
-Enums can declare type parameters, and case data may use them. Each concrete set of type arguments produces its own type (`Result<int, string>` becomes `Result_int_string`):
+Enums can declare type parameters, and case data may use them. Each concrete set of type arguments produces its own type:
 
 ```
 pub enum Result<T, E> {
@@ -3094,7 +3107,7 @@ match try_it() {
 A bare call statement discards the value and is rejected:
 
 ```
-try_it()  // error: value of checked enum Attempt is discarded
+try_it()  // Error: This Attempt has to be looked at
 ```
 
 You can combine `checked` with visibility and generics (`pub checked enum Result<T, E>`). It applies to every concrete type made from the enum, so `Result<int, string>` is checked too.
@@ -3317,8 +3330,8 @@ func sum = (out int) {
 ```
 
 The exit form can also appear inside a statement: in an assignment, an argument,
-a return value, or an operand. It runs first, as if you had bound it just before
-the statement, and the statement then reads the value. An owning value moves into
+a return value, or an operand. It runs when it is its turn: what is to the left of
+it has run by then, and what is to the right hasn't. An owning value moves into
 an assignment's target.
 
 ```
@@ -3353,16 +3366,6 @@ func pick = (int a, int b, out string) {
     return name + "!"
 }
 ```
-
-Running the exit first must not change what else runs. So the form inside a
-statement is an error in these places, and the message tells you to use a
-binding:
-
-- after another call in the same statement (string interpolation counts as a
-  call)
-- anywhere that is only evaluated sometimes: the right side of `&&`, `||`, or
-  another `??` outside a binding's chain, and after `?.`
-- in a loop header
 
 The left operand follows the operator's usual rule: `??` needs a nullable, and
 `!!` needs a `T ! E` result with a success value. A `??` binding keeps the
@@ -3471,7 +3474,7 @@ match result {
 }
 ```
 
-Only `error` enums can be listed in a set. If a member owns heap memory (a `mv error` with string data), ownership moves into the set:
+Any enum can be listed in a set. If a member owns heap memory (a `mv error` with string data), ownership moves into the set:
 
 - A bare local moves, and you can't use it afterwards.
 - A freshly constructed value is taken as is.
@@ -3504,7 +3507,7 @@ match result {
 }
 ```
 
-The inline enum is the function's error enum, so bare returns and `try/catch` arms work just as they do with a named `error` enum. It can't be part of a list of several error enums; declare a named enum for that. The success side can also be an anonymous enum (`out [.ok, .redirect] ! E`). You match it through `.ok(value)`, because `.ok` is still the case of the `Result`.
+The inline enum is the function's error enum, so bare returns and `try/catch` arms work just as they do with a named `error` enum. The success side can also be an anonymous enum (`out [.ok, .redirect] ! E`). You match it through `.ok(value)`, because `.ok` is still the case of the `Result`.
 
 ### Handling the Error Side: `try / catch`
 
@@ -3697,7 +3700,7 @@ func first = (out string) {
 func first_again = (out string) {
     if names.length > 0 {
         clear_names()
-        return names.at(0).copy()   // Error: constraint cannot be verified: i
+        return names.at(0).copy()   // Error: Parameter constraint cannot be verified: i
     }
     return ""
 }
@@ -3724,7 +3727,7 @@ func show_first = () {
     if names.length > 0 {
         view name = names.at(0)
         Coroutine.yield()
-        Console.write_line(name)   // Error: another task may have changed 'names'
+        Console.write_line(name)   // Error: Borrow 'name' was invalidated
     }
 }
 
@@ -3910,8 +3913,7 @@ mv struct Hero {
 func rest = (Hero hero) {
     Console.write("\{hero.items.length}")  // reading is fine
     hero.items.push("tent")
-    // Error: Update to const: hero — declare the parameter 'ref' to change
-    // the caller's value
+    // Error: 'hero' is only lent here, so it can't be changed: declare it with 'ref'
 }
 ```
 
@@ -3935,8 +3937,8 @@ var func (int) log = func (int x) { Console.write("\{x}") }
 
 A `func` type can also appear inside another signature, as a parameter type or a
 return type. A function that returns a `func` (`out func (...)`) builds
-closures. The caller owns the returned closure. Like any value that captures, a
-capturing closure can only be moved.
+closures. The caller owns the returned closure. Binding a function value to another name
+moves it. `f.copy()` makes another closure, with copies of what it captured.
 
 ```
 func twice = (func (out int) f, out int) { return f() + f() }
@@ -4052,7 +4054,7 @@ name. Parameter and return types must be scalars or `string`.
 - A NULL result reads as `""`.
 
 Foreign functions run native code, which the compiler's memory checks don't
-cover. The `js` backend can't call them; a call fails at run time.
+cover. With `--arch js` most of them aren't there, and calling one of those fails at run time.
 
 ```
 foreign func getenv = (string name, out string)
@@ -4144,22 +4146,23 @@ a block body, use the `func` keyword and explicit `return` statements. Both
 `(x, out int) => { ... }` and a bare `(x, out int) { ... }` block are syntax
 errors.
 
-A lambda can capture locals and parameters of the enclosing function. It
-captures them once, when the lambda value is created:
+A lambda can use locals and parameters of the enclosing function. If you write it
+as an argument, and the function you pass it to only calls it, it borrows them like
+any other code in the block. It can use all of them, and nothing moves.
 
-- Scalars and value structs that aren't `mv` are **copied**. The lambda doesn't
+A lambda that is kept (in a variable, a field or a container, by a task, or because the
+function it's passed to keeps it) captures them once, when it is created:
+
+- Scalars and structs that aren't `mv` are **copied**. The lambda doesn't
   see later writes to the original.
-- Strings are **moved** into the closure. The lambda holds the value from the
-  time of capture, and you can't use the original local again (that is a
-  use-after-move error). To keep using the local, capture a copy (`tag.copy()`).
-- Value structs that own memory, trait-typed values (whatever kind of type is
-  behind them), and other closures are **moved** into the closure. You can't use
-  the original local again (that is a use-after-move error). A capturing closure
-  can only be moved: initializing or assigning a function-typed variable from one
-  transfers it.
-- `ref`/`var` borrows, views, arrays, and raw pointers can't be captured.
-- A lambda inside another lambda can capture copied values and strings from outside
-  both, but not the moved ones: the outer lambda may run more than once.
+- Strings, arrays, structs that own memory, trait-typed values and other closures are
+  **moved** into the closure. You can't use the original local again (that is a
+  use-after-move error). To keep using the local, capture a copy
+  (`const mine = tag.copy()`).
+- What is only borrowed can't be captured: a plain parameter that owns memory, a `ref`
+  name, a view, or a struct with a view. Capture a copy.
+- A lambda may run more than once, so it can't move what it captured on, and it can't
+  change a captured list or struct, as the change would be lost.
 
 ```
 pub func main = () {
@@ -4341,9 +4344,9 @@ mv struct Config {
 }
 
 var c = Config("x")
-mv c2 = c        // transfer: c is invalid afterwards
-var c3 = c.copy()  // explicit deep copy, c stays valid
-var c4 = c         // Error: cannot copy 'Config' by value — use 'mv' or .copy()
+mv c2 = c          // transfer: c is invalid afterwards
+var c3 = c2.copy() // explicit deep copy, c2 stays valid
+var c4 = c3        // Error: This would copy Config, which owns memory
 ```
 
 ```
@@ -4351,7 +4354,7 @@ mv struct Config {
     mv string name
 }
 
-struct Wrapper {          // Error: 'Wrapper' cannot be copyable — field 'c'
+struct Wrapper {          // Error: 'Wrapper' can't be copied, as its field 'c' owns memory
     var Config c          //   owns heap memory --> mark the struct
 }                         //   `mv struct Wrapper` and declare the field
                           //   `mv Config c`, or remove the field
@@ -4392,7 +4395,7 @@ plain `struct`, `copy` is an ordinary method:
 mv struct Label {
     mv string text
 
-    func copy = (self, out Label) {   // Error: 'Label' writes its own copy() but doesn't declare 'Copyable'
+    func copy = (self, out Label) {   // Error: 'Label' has a 'copy()' of its own, so it has to say so
         return Label(self.text.copy())
     }
 }
@@ -4431,6 +4434,7 @@ can own a value of any type that conforms to the trait.
   struct.
 - Reading the field (`var Speaker p = h.pet`) borrows the value. To take it out,
   write `mv h.pet swap <replacement>`.
+- A plain struct that is stored this way is copied, so you can still use it.
 - A plain `struct` can't have a trait-typed field, because the field owns heap
   memory. `Box<Trait>` is rejected too: declare the trait field itself.
 
@@ -4473,7 +4477,7 @@ between types or to give a value a stable address.
 - Creating a box moves the value into it, and the box owns it.
 - Destroying the box frees the value.
 - You access fields and methods through the box directly: `box.f` means the
-  boxed value's `f`.
+  boxed value's `f`. A `Box<int>` can be used where an `int` is wanted.
 
 ```
 mv struct Node {
@@ -4493,8 +4497,8 @@ compile error. The error names the fix:
 ```
 mv struct Node {
     var int value
-    var Node next     // Error: field 'next' closes an inline containment
-                      //   cycle — declare it `Box<Node>`
+    var Node next     // Error: Node would have another Node in it
+                      //   without end: use a 'Box<Node>'
 }
 ```
 
@@ -4715,7 +4719,7 @@ var next = Pane.tab(Tab())
 match next {
     case .tab(tab) {
         next = Pane.count(1)
-        tab.visits += 1    // Error: Borrow 'tab' was invalidated by a mutation of its owner of 'next'
+        tab.visits += 1    // Error: Borrow 'tab' was invalidated
     }
     case _ -> Console.write("")
 }
@@ -4786,7 +4790,7 @@ func small = (int n, out bool) {
 
 ```
 match shape {
-    case .circle(n), .rect(w, h) -> 1    // Error: the alternatives bind different names
+    case .circle(n), .rect(w, h) -> 1    // Error: The patterns of a 'case' have to give the same names
     case .dot -> 0
 }
 ```
@@ -4980,8 +4984,8 @@ for mv name of names {
 }
 ```
 
-It works with a `List`: a variable you own, a call's result, or a field you may
-move out.
+It works with a `List` or an array: a variable you own, a call's result, or a field
+you may move out.
 
 A loop can have an update clause:
 
@@ -5274,7 +5278,7 @@ other bases convert to any integer type whose range they fit (see
 
 ```
 const uint8 byte = 0xFF         // Valid: 255 fits in uint8
-const uint8 overflow = 0x100    // Error: 256 out of range
+const uint8 overflow = 0x100    // Error: 256 doesn't fit in uint8
 ```
 
 ### Compile-time Embedding
@@ -5489,7 +5493,7 @@ struct Point {
     var int x
 }
 
-const lt = Point(1) < Point(2)   // Error: No operator < defined for type Point — declare '#op_cmp' (a negative, zero or positive int) to order it
+const lt = Point(1) < Point(2)   // Error: Point has no '#op_cmp'
 ```
 
 ### Division and Modulo by Zero
@@ -5636,10 +5640,9 @@ var back = ok as Res
   panics if it doesn't match (`base to case conversion: the value carries
   a different variant`). You have to ask for this check, like with the
   `_or_panic` methods. A base value never converts to a case type implicitly.
-- Both directions **copy**. The result is an independent value, and the source
-  keeps ownership.
-- If an enum's payloads can't be deep-copied (a trait or `mv` struct payload),
-  the cast is rejected. Use `match` to move the payload out.
+- The result borrows from the value it was cast from, which has to be a variable. Read
+  what the case holds with a `match`.
+- To move the payload out, use `match`.
 
 #### Custom Struct Casting
 
@@ -5782,7 +5785,7 @@ with no width, or a precision combined with a base:
 ```
 var n = 5
 Console.write("\{n:.2}")
-// Error: format spec ':.2': precision requires a float, but the value is int
+// Error: This isn't a format: places after the point are for a float, and this is int
 ```
 
 ### Indexing
@@ -5887,7 +5890,7 @@ Console.write("\{t.at(1)}")           // 2
 Binding a view without `view` is an error:
 
 ```
-var v = str.slice(0, 5)   // Error: binding a view requires the 'view' keyword
+var v = str.slice(0, 5)   // Error: This is a view of something: declare it with 'view'
 ```
 
 You can also write the type out. `view string v` and `const view string v` are
@@ -5929,7 +5932,7 @@ the source ends the borrow:
 var page = Page()
 view title = page.title
 page.title = "new"
-Console.write_line(title)   // Error: Borrow 'title' was invalidated by a mutation of its owner
+Console.write_line(title)   // Error: Borrow 'title' was invalidated
 ```
 
 #### User-defined sliceable containers
@@ -5984,7 +5987,7 @@ func bad = (int[] a: a.length >= 2, out view int) {
 var arr = [1, 2, 3]
 view v = arr.slice(0, 2)
 arr = [9, 9, 9]
-Console.write("\{v.length}")  // Error: borrow invalidated by source reassignment
+Console.write("\{v.length}")  // Error: Borrow 'v' was invalidated
 ```
 
 ```
@@ -5997,7 +6000,7 @@ for i of 0..3 {
 }
 view v = s.slice(0, 0)
 for i of 0..3 {
-    Console.write("\{v.length}")  // Error: invalidated later in this loop
+    Console.write("\{v.length}")  // Error: Borrow 'v' was invalidated
     s = "pass \{i}"
 }
 ```
@@ -6008,7 +6011,7 @@ func same = (view string s, out view string) => s
 var name = "ada".copy()
 view v = same(name)
 name = "grace".copy()
-Console.write("\{v.length}")  // Error: v may point into the old name
+Console.write("\{v.length}")  // Error: Borrow 'v' was invalidated
 ```
 
 #### Views in structs
@@ -6030,9 +6033,9 @@ var first = Line(doc.slice(0, 4))
 first.text.to_string()   // "name" — no heap copy of the slice was made
 ```
 
-A struct with `view` fields is a **scope-local bundle**. It borrows storage from
-the scope that built it, so nothing may keep it for longer. A function can read
-one through a plain parameter, because the call ends before that scope does:
+A struct with `view` fields borrows what they show, and the borrow goes wherever the
+struct goes. You can pass it to a function, return it, and keep it in a list, a tuple,
+an enum or a nullable. Using it after what it shows has changed or is gone is an error:
 
 ```
 func render = (Line l) {
@@ -6040,20 +6043,26 @@ func render = (Line l) {
 }
 
 render(first)   // 0: name
+
+var lines = List<Line>()
+lines.push(Line(doc.slice(0, 4)))
+doc = "another"
+for line of lines {   // Error: Borrow 'lines' was invalidated
+    render(line)
+}
 ```
 
-These are all compile errors:
+These are compile errors:
 
-- passing it to a `ref`, `mv`, nullable or variadic parameter, to a constructor
-  or a container, or to a task
-- returning it when a view borrows from the function's own variables, or inside
-  an array, a tuple or a nullable
-- assigning it to an outer scope, or capturing it in a closure
-- passing it to a call that takes its source by `ref`
+- keeping it, or one of its views, somewhere that lasts longer than what it shows, such
+  as a variable of an outer block, or a struct that belongs to the caller
+- returning it when a view borrows from the function's own variables
+- capturing it in a closure that is kept
+- passing it to a task, unless an `async` block waits for the task and what it shows
+  stays as it is until then
 
-A function can return one whose views borrow from `self` or from its `view`
-parameters, since those outlive the call. The caller's result then borrows from
-what it passed:
+A function can return one whose views borrow from its arguments. The result then
+borrows from what it was given:
 
 ```
 func first_word = (view string text, out Line) {
@@ -6065,25 +6074,28 @@ const word = first_word(doc)   // borrows from `doc`
 ```
 
 You can also call methods on it, read its fields, and point them elsewhere while
-it lives. A function or method can't store a `view` it was passed in a struct
-that belongs to its caller, because the view may not live as long. Set the field
-where the source is in scope. A constructor can: its `view` parameters are
-checked where it is called.
+it lives. A method can also keep a `view` it was passed. The struct then borrows from
+that argument, which is checked at each call:
 
 ```
 struct Cursor {
     var view string text
 
     func reset = (ref self, view string text) {
-        self.text = text   // Error: borrow escapes its scope
+        self.text = text
     }
+}
+
+func run = (ref Cursor c) {
+    const made = "line \{c.text.length}"
+    c.reset(made)   // Error: 'c' would keep a borrow of 'made'
 }
 ```
 
 ```
 func make_line = (out Line) {
     var doc = "hi"
-    return Line(doc.slice(0, 2))   // Error: its 'view' field(s) borrow from this scope
+    return Line(doc.slice(0, 2))   // Error: This would return a borrow of 'doc', which is gone after it
 }
 ```
 
@@ -6125,7 +6137,7 @@ struct Circle {
 
 const pi = Circle.pi()
 const sides = Circle.sides
-// Error: 'sides' is a field of each 'Circle' value
+// Error: Circle has no 'sides' without a value of it
 ```
 
 ### Method Calls
@@ -6211,7 +6223,7 @@ A numeric literal converts to the target type if its value fits:
 ```
 const int8 x = 42      // Valid
 const uint8 y = 255    // Valid
-const int8 z = 256     // Error: value out of range
+const int8 z = 256     // Error: 256 doesn't fit in int8
 ```
 
 Integer constant expressions convert the same way. A constant expression uses
@@ -6233,8 +6245,8 @@ A constant that doesn't fit is an error. A negative constant never fits an
 unsigned type:
 
 ```
-const uint8 big = 200 + 100   // Error: 300 does not fit in uint8
-const uint64 all = -1         // Error: negative
+const uint8 big = 200 + 100   // Error: 300 doesn't fit in uint8
+const uint64 all = -1         // Error: -1 doesn't fit in uint
 ```
 
 Constants are computed with the same 64-bit arithmetic used at run time. Every
@@ -6294,15 +6306,15 @@ func add_small = (int count, uint32 small, out int) {
 
 ```
 func add_count = (uint64 total, int count, out uint64) {
-    return total + count   // Error: cannot implicitly convert signed int to unsigned uint64; use 'as uint64'
+    return total + count   // Error: These differ: uint and int
 }
 
 func mask = (uint64 bits, int keep, out uint64) {
-    return bits & keep     // Error: signed int into unsigned uint64
+    return bits & keep     // Error: These differ
 }
 
 func add_back = (int count, uint64 total, out int) {
-    return count + total   // Error: unsigned uint64 may not fit in int
+    return count + total   // Error: These differ
 }
 ```
 
@@ -6326,19 +6338,7 @@ func past_end = (uint64 size, int i, out bool) {
 }
 ```
 
-When the unsigned operand is a 64-bit `uint` or `uint64`, the compiler has to read
-one operand twice to get this right. So one side must contain no calls: a
-variable, a field, or arithmetic on them. Comparing two call results is an error
-that asks you to use a variable or `as`:
-
-```
-func id = (int x, out int) => x
-func size = (out uint64) => 10
-
-func check = (out bool) {
-    return id(-1) < size()   // Error: bind one side to a variable first, or use 'as'
-}
-```
+Each side is worked out once, so both can be calls.
 
 A constant on either side still follows the coercion rules above. So `size < -1`
 is an error, because a negative constant never fits an unsigned type. It is not a
@@ -6385,22 +6385,20 @@ See [MEMORY.md](docs/MEMORY.md) for the full memory model.
 
 `unsafe` is a small set of typed pointer features reserved for the **System
 library**. It lets the library write low-level code such as `Buffer`, inline
-`Array` storage, `StringBuilder` and `BigInt` once in plain Nomen, instead of
-writing raw blocks under `#if META.arch` for each target (see
-[CORE_RAW.md](docs/CORE_RAW.md)). Using it in your own code is a compile error:
+`Array` storage, `StringBuilder` and `BigInt` in plain Nomen. Using it in your own
+code is a compile error:
 
 ```
 unsafe {
     var p = 0
 }
-// Error: 'unsafe' is reserved for the System library — raw pointer
-// manipulation is not available to user code
+// Error: Only the library can use 'unsafe'
 ```
 
 All of these are reserved for System library source: `unsafe` declarations and
 blocks, `ptr` types (for locals, fields, parameters and return types), pointer
-casts and indexing, the per-instantiation constants, **and raw code blocks**,
-which can do everything `unsafe` can. No expression you can write has a pointer
+casts and indexing, the per-instantiation constants, **and raw code blocks**
+(`#raw`). No expression you can write has a pointer
 type, so your code can't hold or dereference a pointer.
 
 In the library, `unsafe func` makes the whole function body an unsafe context,
@@ -6421,7 +6419,7 @@ An unsafe context allows three extra things:
 
 - **`ptr T` values:** a machine word that holds the address of a `T`. You declare
   it like any other type (`var ptr uint64 p = ...`). It is passed as a scalar and
-  is 8 bytes on both backends.
+  is 8 bytes.
 - **Indexing:** `p[i]` loads a `T` from `p + i * sizeof(T)`, and `p[i] = v` stores
   one. `T` can be a scalar, a `string` (the two-word pointer and length pair) or
   a value struct. Indexing a heap `Array<T>` reaches its inline element storage.
@@ -6441,8 +6439,8 @@ literals and removes the dead branch of any `if` they control.
 ## Compile-Time Conditionals
 
 Compile-time conditionals choose code for each compilation target **before any
-checking happens**. They work on ordinary Nomen code, use the language's own
-keywords, and also select a target's raw code block. Conditions read the `META`
+checking happens**. They work on ordinary Nomen code and use the language's own
+keywords. Conditions read the `META`
 namespace and must be compile-time constants.
 
 For several arms, use `#switch`. You write it exactly like the runtime switch:
@@ -6469,12 +6467,8 @@ For a single either-or choice, use `#if` with a bare `else`, like the runtime
 }
 ```
 
-`META.arch` is the compilation target: `"c"`, `"aarch64"` or `"js"`. The
-raw-block dialect is a separate choice. `#raw` is the target's default, which
-is assembly on aarch64 and C on the C backend. `#raw("c")` marks C source that
-is compiled as a companion file (see "Unsafe Code"). `META.platform` is the
-target platform: `"macos"`, `"linux"` or `"windows"` by default, or whatever
-`--platform` passes.
+`META.arch` says how the program is made: `"aarch64"`, `"c"` with `--arch c` (and always
+on x64), or `"js"`. `META.platform` is the system it is for: `"macos"` or `"linux"`.
 
 Conditions combine with `==`, `!=`, `<`, `<=`, `>`, `>=`, `&&`, `||`, `!`,
 parentheses and arithmetic (`+ - * / %`). Arithmetic works on integers only,
@@ -6488,16 +6482,11 @@ ints. A bare `META` value is an error. A condition must be a bool, so compare:
 }
 ```
 
-When a **raw** arm is meant for one target, name that target: `#if META.arch ==
-"aarch64" { #raw { ... } }`. Don't use `else` for it. The `else` arm means
-"every other target", which includes `"js"`, and a raw body means nothing
-there. The JS backend ignores raw blocks entirely, so an explicit arm just
-adds nothing to a JS build.
+A condition has to compare:
 
 ```
 #if META.arch { }
-// Error: #if condition must be a bool — compare META values with
-// == / != (e.g. META.arch == "c")
+// Error: This condition isn't known when compiling
 ```
 
 Arms hold ordinary Nomen:
@@ -7006,14 +6995,13 @@ type (reflect over a concrete instantiation instead) or a binding used without
 #for field of META.info(Nope).fields {
     var x = 1
 }
-// Error: META.info: unknown type 'Nope' — reflection is over struct types
+// Error: Unknown type: Nope
 ```
 
 ### Layout Introspection (`META.size_of` / `META.align_of` / `META.offset_of`)
 
-Sizes and offsets are compile-time ints, taken from the same layout the backends
-emit. Every struct value starts with an 8-byte vtable word. The fields follow,
-packed in order of descending alignment, each at its natural alignment. The
+Sizes and offsets are compile-time ints, taken from the layout the program has. A
+struct is its fields in the order you declare them, each at its natural alignment. The
 total is padded at the end to a multiple of 8.
 
 ```
@@ -7025,7 +7013,7 @@ struct Pair {
 const PAIR_BYTES = META.size_of(Pair)
 
 func probe = () {
-    if META.offset_of(Pair, "b") == 16 {
+    if META.offset_of(Pair, "b") == 8 {
         Console.write_line("b follows a")
     }
 }
@@ -7033,11 +7021,11 @@ func probe = () {
 
 - `META.size_of(T)` is the size in bytes. A `string` is 16 bytes (pointer and
   length), an enum is its tag word plus its widest payload, and a `Box<T>` is
-  the heap pointer.
+  the heap pointer, also when it is nullable.
 - `META.align_of(T)` is the natural alignment: 1 for `bool`, 4 for `int32` and 8
   for every composite type.
 - `META.offset_of(T, "field")` is the field's offset in bytes from the start of
-  the value, including the vtable word.
+  the value.
 
 Scalars and built-ins work like structs: `META.size_of(int)` is 8 and
 `META.size_of(bool)` is 1.
@@ -7056,10 +7044,7 @@ func dump = () {
 }
 ```
 
-Sizes are for the compile target. Native and C builds differ in one case: a
-fixed-size stack-array field (`uint64[4] slots`). The native backend stores a
-length header before the elements, while the C target uses an inline C array.
-`META.size_of` follows the target being checked.
+Sizes are the same for every target.
 
 Errors point you to the spelling that works. A generic type has no layout, so
 use a concrete one, and a missing field names the type:
@@ -7068,7 +7053,7 @@ use a concrete one, and a missing field names the type:
 func probe = () {
     var a = META.offset_of(Point, "z")
 }
-// Error: META.offset_of: type 'Point' has no field 'z'
+// Error: META.offset_of: Point has no field 'z'
 ```
 
 ### Type Parameters (`type T`)
@@ -7137,7 +7122,7 @@ func f = (type T, out int) {
     return 0
 }
 const int bad = f("Point")
-// Error: a 'type' parameter takes a bare type name — f(type T)
+// Error: A 'type' parameter takes a type's name
 ```
 
 An instantiation argument becomes the specialized type's name, so reflection
@@ -7325,7 +7310,7 @@ In a test file, a function that looks like a test but can't run as one is an
 error, so that no test is skipped silently:
 
 ```
-pub func test_sum = (ref Tester t, int n) {   // Error: it takes other parameters
+pub func test_sum = (ref Tester t, int n) {   // Error: 'test_sum' won't run as a test, because it takes more than a Tester
     t.expect(n > 0, "positive")
 }
 ```
@@ -7942,7 +7927,7 @@ because that would leave the lock empty:
 with(jobs) (ref q) {
     q = List<int>()      // replaces the locked list
     var stolen = mv q
-    // Error: 'q' is a ref — mv the owner instead
+    // Error: 'q' is only a name for something else, so it can't be moved
 }
 ```
 
@@ -8160,7 +8145,7 @@ async {
 
 ```
 var ch = Channel<int>()
-ch.send("hello")   // error: type mismatch (expected int)
+ch.send("hello")   // Error: Expected int, not string
 ```
 
 ### ChannelSet
@@ -8337,7 +8322,7 @@ thread, they block. If the task is cancelled while waiting, the call fails with
 `cancelled`. `output` and `status` kill and reap their child first, but a child
 started with `spawn` keeps running.
 
-On the JS backend, processes run through Node's `child_process`. A child runs
+With `--arch js`, processes run through Node's `child_process`. A child runs
 when you first need its output or exit code, and everything written to it up to
 then becomes its stdin. Writing and then reading works, but a back-and-forth
 conversation does not. In a browser, every start fails with `unsupported`.
@@ -8441,8 +8426,7 @@ single name. `join` puts the second path under the first even when it starts wit
 `/`. `normalize` can't see symlinks, so `"link/.."` becomes `"."` wherever the
 link leads.
 
-The JS backend has `Path`, but no files or directories: it skips those calls with
-a warning.
+With `--arch js`, files are read and written through Node.
 
 ### Uuid
 
@@ -8607,12 +8591,12 @@ What crosses a task boundary:
   mv struct moves and the original is invalidated: the caller gives up its
   access. As with every transfer, you always write `mv` to hand over ownership.
 - **Copied** arguments. This is the default for value types. Primitives,
-  strings and plain-data (non-mv) structs passed bare are copied at the
+  strings (also as a `view string`) and plain-data (non-mv) structs passed bare are copied at the
   boundary, so the task and the caller hold independent values. A `mv s`
   argument to a `mv string` parameter transfers instead.
 - **Borrowed** arguments. This is the default for owning types: the same
   read-only borrow an ordinary call takes. A mv struct passed bare inside an
-  `async` block, or a `view`-typed argument, aliases the original, and the
+  `async` block, or a view of an array, aliases the original, and the
   lifetime rules below limit that alias. You write it the same way as in any
   call. What differs for a task is how long the borrow lasts: until the block's
   join. The original is frozen (read-only) until the block exits, and a
@@ -8629,7 +8613,7 @@ Four lifetime rules apply on top of it:
 
 - **Inside an `async` block, a borrowed argument must outlive the join.** Two
   argument shapes borrow: a mv struct passed bare (the task gets a pointer to
-  the original, with no deep copy), and a `view`-typed argument. The root
+  the original, with no deep copy), and a view of an array. The root
   variable of either must be declared in the block's own scope or outside it. A
   local declared in a nested block, such as an `if` body or a loop iteration,
   dies before the join and leaves the task with a dangling alias. A fresh
@@ -8654,7 +8638,8 @@ Four lifetime rules apply on top of it:
   block can't lend the same root on every pass either. Different fields of one
   struct can go to different tasks. Types that synchronise themselves (`Atomic`,
   `Locked`, `Mutex`, `Channel`, `Task`, `Nursery`, and structs made only of them)
-  can be lent to any number of tasks.
+  can be lent to any number of tasks. A struct made of `Atomic`s that is lent this way
+  can't be used in the block itself until it ends: give the tasks the `Atomic`s.
 - **Two tasks writing the same global is a warning.** A global isn't passed to a
   task, so no lend stops this. The compiler follows the functions each task calls
   and warns when two that can run at once write the same global, or when a loop
@@ -8719,11 +8704,18 @@ if live != null {
   be a heap-resident instance (`Box<T>`, or any `mv struct`). The object must be
   owned elsewhere: a fresh temporary is rejected, because a handle owns nothing
   and the instance needs a real owner.
-- **A handle binds once, at its declaration.** You cannot re-point it, the same
-  const-pointer rule as `ref`.
+- **A handle is a value like any other.** A `var` can be set to another handle, and a
+  struct, a list or a function's result can be one.
 - **`.get()` makes you check for nil where you use the value.** The owner may
   have destroyed the object at any time, so only a runtime check can be correct.
-  Bind the result to `T?` and check it.
+  Give the result a name with `const`, and check it.
+- **What `.get()` gives is only lent.** You can read it, but not change it, return it or
+  keep it. It ends at anything that could free or change the object. The compiler doesn't
+  know who owns that, so it goes by the type: setting, moving or passing by `ref`
+  something that can hold a `T`, a variable that can hold one reaching its end, or a call
+  of one of your functions if a global can hold one.
+- **Tasks can't have handles.** You can't give one to a task, or anything that can hold
+  an object that handles are used for.
 - Moves never invalidate a handle, since handles own nothing.
 
 ### Atomic
@@ -8806,9 +8798,8 @@ async {
 
 A construction can also take a zero-argument function value. This is a lambda
 whose captures are the arguments, evaluated immediately. Every capture must be
-Sendable, and mv captures move into the task. If you pass a func-typed binding
-to a construction, it is moved: the task owns and frees the closure, and using
-the binding afterwards is a use-after-move error. `.detach()` and a nursery's
+Sendable, and mv captures move into the task. A func-typed variable can be given to
+more than one task, as long as an `async` block waits for them. `.detach()` and a nursery's
 `.start(...)` accept this form too:
 
 ```
@@ -9134,7 +9125,7 @@ pub func main = () {
     var Task<uint64>? kept = null
     async {
         var t = Thread(compute(1)).start()
-        kept = mv t        // Error: 'kept' outlives the 'async' block
+        kept = mv t        // Error: This task belongs to the 'async' block here
     }
 }
 ```
@@ -9326,7 +9317,7 @@ func save = (int n, out ! SaveError) {
 
 pub func main = () {
     async {
-        Thread(save(0)).start()           // Error: the task's result is discarded
+        Thread(save(0)).start()           // Error: What this task gives can be an error, which has to be looked at
         var _ = Thread(save(1)).start()   // deliberate discard
     }
 }
@@ -9356,17 +9347,8 @@ the next spawn.
 
 ## Calling Conventions
 
-### C Backend
-
-- Standard C calling convention
-- Values are returned in registers, or on the stack for structs
-
-### AArch64 Backend
-
-- Parameters: x0-x7 (instance methods pass `self` in x0, parameters start at x1)
-- Return value: x0
-- Static methods: params in x0, x1, x2, ...
-- Instance methods: self in x0, params in x1, x2, ...
+A [foreign function](#foreign-functions) is called as C would call it. How Nomen functions
+call each other isn't fixed, and can change from one version to the next.
 
 ## Code Style
 

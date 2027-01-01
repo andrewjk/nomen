@@ -1,5 +1,8 @@
 # STRUCTS — the struct/move refactor, after the fact
 
+> **The design, as it was made for 0.19.** The files and tests that this names were those of a compiler in TypeScript, and are
+> gone. [SPEC.md](../SPEC.md) says what the language does now, and the compiler is in [`compiler/`](../compiler/README.md).
+
 This document consolidates the three struct/class design plans
 (`STRUCT_PLAN.md`, `STRUCT_PLAN_2.md`, `STRUCT_PLAN_3.md`), which are now
 deleted: **the refactor they proposed has landed.** The plans' remaining

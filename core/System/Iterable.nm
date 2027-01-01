@@ -3,7 +3,7 @@
 // each one out when it's asked for, so it needn't keep them anywhere: a loop
 // over `text.split(",")` binds views of `text` and makes no strings.
 //
-// The checker rewrites the loop (check_for_loop_node.ts):
+// The loop becomes:
 //
 //   for x of it { ... }   →   while it.has_next() { const x = it.next() ... }
 /**

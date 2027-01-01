@@ -1,5 +1,8 @@
 # Arrays in Nomen: `Array<T>` vs `T[]`
 
+> **The design, as it was made for 0.19.** The files and tests that this names were those of a compiler in TypeScript, and are
+> gone. [SPEC.md](../SPEC.md) says what the language does now, and the compiler is in [`compiler/`](../compiler/README.md).
+
 This document describes how array types are represented and lowered, the
 `is_array_heap` design that makes `Array<T>` a deterministic heap struct, and
 the machinery that materialises `T[]` values into `Array<T>` params. It is the

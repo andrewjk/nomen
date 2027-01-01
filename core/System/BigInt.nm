@@ -117,13 +117,8 @@ pub mv struct BigInt {
 	/**
 	 * Internal: limb `i`.
 	 **/
-	// Per-limb get/set stay raw: they are `inline` and splice into the limb
-	// loops, where the raw bodies are 1-2 instructions with no param
-	// marshalling. The unsafe-Nomen forms measured a 3x pidigits regression
-	// on aarch64 (the inline-method ABI parks self and spills locals per
-	// splice); the C backend (single TU, -O2) showed no difference either
-	// way, so the raw blocks win on single-sourcing grounds being equal.
-	// See docs/CORE_RAW.md "unsafe outcomes".
+	// These are instructions rather than Nomen because they are in every inner loop. In Nomen, pidigits took 3 times
+	// as long.
 	internal inline func get = (self, int i, out uint64) {
 		unsafe {
 			var ptr uint64 limbs = self.digits.data as ptr uint64
@@ -144,14 +139,7 @@ pub mv struct BigInt {
 	/**
 	 * Internal: the address of the limb storage.
 	 **/
-	// Raw data-pointer accessors. The limb loops below hoist `digits.data`
-	// into a local once (before the loop) and index through it via get_at /
-	// set_at, so each limb access is a single strided load/store instead of
-	// re-reading self->digits.data every iteration. ptr is held in a uint64.
-	// All five stay raw: measured on aarch64, even the loop-hoisted
-	// data_ptr as Nomen cost pidigits ~30% (the inline splice perturbs the
-	// whole-function asm plan); the C backend was identical either way.
-	// See docs/CORE_RAW.md "unsafe outcomes".
+	// The loops below get the address of the limbs once, and read and write through it.
 	internal inline func data_ptr = (self, out uint64) {
 		return self.digits.data
 	}
@@ -1647,8 +1635,7 @@ pub mv struct BigInt {
 		// all do). Skip Algorithm D's shift passes: estimate q_hat from the
 		// normalized top three limbs (Knuth D3, so it is q or q+1), subtract
 		// q_hat * b from a copy of a, and add b back once if that went
-		// negative. Saturated estimates fall through to the full algorithm. Native
-		// targets only: the JS backend has no raw limb pointers.
+		// negative. Saturated estimates fall through to the full algorithm.
 		if a.len == b.len && b.len >= 3 {
 			const int fn = b.len
 			const uint64 bt = b.get(fn - 1)

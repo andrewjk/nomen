@@ -1,5 +1,8 @@
 # Handlers: owner-dispatched callbacks (design)
 
+> **The design, as it was made for 0.19.** The files and tests that this names were those of a compiler in TypeScript, and are
+> gone. [SPEC.md](../SPEC.md) says what the language does now, and the compiler is in [`compiler/`](../compiler/README.md).
+
 Documents the design for unifying event handling — click handlers first, but
 the mechanism is Nomen's general callback story. For what ships today, see
 GUI.md's "Click events"; for the closure machinery this builds on (capture

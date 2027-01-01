@@ -1,5 +1,8 @@
 # Loop facts: checking a loop body for every pass
 
+> **The design, as it was made for 0.19.** The files and tests that this names were those of a compiler in TypeScript, and are
+> gone. [SPEC.md](../SPEC.md) says what the language does now, and the compiler is in [`compiler/`](../compiler/README.md).
+
 A loop body is checked once but runs many times, so a fact from before the
 loop may be used in the body only if every pass keeps it. Otherwise an index
 can be proved from a value that holds on the first pass alone:

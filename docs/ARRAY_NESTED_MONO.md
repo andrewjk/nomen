@@ -1,5 +1,8 @@
 # Plan: monomorphize nested arrays on their real element type
 
+> **About 0.19 and before.** This describes the compiler that was written in TypeScript. The reasoning may still be of use, but the
+> files and tests that it names are gone. The compiler is in [`compiler/`](../compiler/README.md) now.
+
 Status: steps 1, 3 and 4 started — `first` / `at_end` / `at_or` /
 `at_or_null` / `at_or_panic` on nested receivers
 dispatch to the row-keyed mono (any `Array` method whose return type is

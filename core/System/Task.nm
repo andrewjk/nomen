@@ -11,8 +11,7 @@
 // on the first spawn — not in Task's own methods — so that Task can be
 // generic without duplicating the pool per instantiation.
 //
-// Task is an OWNING STRUCT (STRUCT_PLAN_3 Phase R, tranche 2 — the shape
-// menu): every field is an opaque handle (uint64/bool), so the handle value
+// Task is an OWNING STRUCT: every field is an opaque handle (uint64/bool), so the handle value
 // is movable and its `#destroy` releases the future reference it holds.
 // Moving a Task transfers that reference; there is no aliasing copy.
 //

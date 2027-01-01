@@ -48,12 +48,7 @@ pub mv struct Button: Control {
 		return fast_take_text(to)
 	}
 
-	// ── Control trait conformance ──
-	// A button sizes to its native intrinsic content size (title + chrome);
-	// `measure` clamps that to the box constraints. The native query goes
-	// through the shared `native_intrinsic` FFI (see Container.nm), which works
-	// on both backends — a per-control raw block couldn't return a `Size` from
-	// the aarch64 companion (struct-name mangling) nor mutate a Nomen local.
+	// A button is as large as its title and frame, within the constraints.
 
 	/**
 	 * Show or hide the control.

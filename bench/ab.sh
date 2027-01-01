@@ -1,9 +1,8 @@
 #!/usr/bin/env bash
-# Build + time the Nomen benchmarks on the C backend (and optionally aarch64),
-# best-of-N. Usage: bench/ab.sh <c|aarch64> [bench names...]
+# Build and time the Nomen benchmarks, the best of 5, as machine code or through C. NOMEN is the compiler to use.
+# Usage: bench/ab.sh <c|aarch64> [bench names...]
 set -euo pipefail
 ROOT="$(cd "$(dirname "$0")/.." && pwd)"
-ESBUILD="$ROOT/node_modules/.bin/esbuild"
 ARCH="${1:-c}"
 shift || true
 BENCHES=("$@")
@@ -13,20 +12,13 @@ fi
 OUT="${TMPDIR:-/tmp}/nomen_ab_$$"
 mkdir -p "$OUT"
 
-# Bundle the compiler ONCE, untimed — the benchmark.sh warm-up treatment. The
-# old tsx invocation re-transpiled the compiler's ~140k lines of TypeScript
-# on every benchmark compile; the bundled runner is the same entry point on a
-# prebuilt artifact (correctness tool or not, iteration is the point here).
-NOMEN_RUNNER="$OUT/compile_nomen.mjs"
-"$ESBUILD" "$ROOT/bench/compile_nomen.ts" \
-	--bundle --platform=node --format=esm \
-	--outfile="$NOMEN_RUNNER" --log-level=error
+NOMEN="${NOMEN:-$ROOT/compiler/build/nomen}"
 
 for b in "${BENCHES[@]}"; do
 	src="$ROOT/bench/nomen/$b.nm"
 	[ -f "$src" ] || { echo "missing $src"; continue; }
 	bin="$OUT/$b"
-	if ! node "$NOMEN_RUNNER" "$src" "$bin" "$ROOT/core" "$ARCH" >/dev/null 2>"$OUT/$b.err"; then
+	if ! "$NOMEN" build --release --arch "$ARCH" --in "$src" --out "$bin" >/dev/null 2>"$OUT/$b.err"; then
 		echo "$b: COMPILE FAILED"
 		head -5 "$OUT/$b.err"
 		continue

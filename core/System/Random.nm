@@ -15,8 +15,7 @@
 //	var uint64 ms = rng.range(1000, 10000)  // 1000..10000, inclusive
 //
 
-// Random is an OWNING STRUCT (STRUCT_PLAN_3 Phase R, tranche 3 — the shape
-// menu): bindings mv instead of alias. The state is a bare uint64, so the
+// Random is an OWNING STRUCT: bindings mv instead of alias. The state is a bare uint64, so the
 // value is freely movable (and trivially copyable in principle — `mv`
 // is the uniform spelling for the launch/IO primitives; a `ref Random`
 // parameter is the read-only borrow that keeps one stream per binding).

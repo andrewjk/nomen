@@ -414,18 +414,9 @@ if (benches.some((b) => b.upstream)) {
 // ── Build ───────────────────────────────────────────────────────────────────
 
 // Compile times measure each benchmark's own code, so everything shared is
-// prepared first, untimed: the Nomen compiler is bundled once (go, zig and
-// cargo are prebuilt too), Rust's dependencies are compiled, and Go's
+// prepared first, untimed: Rust's dependencies are compiled, and Go's
 // standard library goes into a build cache private to this run.
-const COMPILER = path.join(WORK, "compile_nomen.mjs");
-must(path.join(ROOT, "node_modules", ".bin", "esbuild"), [
-	path.join(BENCH, "compile_nomen.ts"),
-	"--bundle",
-	"--platform=node",
-	"--format=esm",
-	`--outfile=${COMPILER}`,
-	"--log-level=error",
-]);
+const NOMEN = process.env.NOMEN ?? path.join(ROOT, "compiler", "build", "nomen");
 const GO_ENV = { GOCACHE: path.join(WORK, "go-cache") };
 
 function go_source(b: Bench): string {
@@ -454,7 +445,7 @@ function cargo_build(b: Bench): string | null {
 function build_nomen(b: Bench, lang: Lang): string | null {
 	const arch = lang === "nomen" ? "aarch64" : "c";
 	const source = path.join(BENCH, "nomen", `${b.name}.nm`);
-	return run(process.execPath, [COMPILER, source, bin(b, lang), path.join(ROOT, "core"), arch])
+	return run(NOMEN, ["build", "--release", "--arch", arch, "--in", source, "--out", bin(b, lang)])
 		.error;
 }
 

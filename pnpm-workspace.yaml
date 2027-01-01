@@ -1,8 +1,7 @@
 packages:
-  - cli
+  - compiler/npm
   - vscode
   - grammars
-  - lsp
   - shiki
   - site
   - tree-sitter

@@ -1,5 +1,8 @@
 # Ownership & Borrows
 
+> **The design, as it was made for 0.19.** The files and tests that this names were those of a compiler in TypeScript, and are
+> gone. [SPEC.md](../SPEC.md) says what the language does now, and the compiler is in [`compiler/`](../compiler/README.md).
+
 Nomen's memory is cleaned up automatically at scope exit (see
 [MEMORY.md](MEMORY.md)). On top of that, Nomen has a small ownership system for
 **owning values** — `mv struct`s, `mv enum`s, `Box<T>` slots, and `string` —

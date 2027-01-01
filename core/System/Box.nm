@@ -1,4 +1,4 @@
-// Box<T> (STRUCT_PLAN_3 B2) — a mv pointer to a heap-allocated T: the
+// Box<T> — a mv pointer to a heap-allocated T: the
 // cycle-breaking and stable-address shape for mv structs.
 //
 //   mv struct Node {

@@ -3,41 +3,24 @@ node_modules/
 dist/
 
 build/
-!compiler/src/build/
-!src/build/
 *.cache
-*.libhash*
 *.out
 *.h
 *.m
 *.o
 *.s
-!compiler/fast/gui/**/*.m
-!compiler/fast/library/kernels.s
-!compiler/fast/library/controls.m
+!compiler/gui/**/*.m
+!compiler/library/kernels.s
+!compiler/library/controls.m
 main.js
 main.mjs
 bench/rust/target/
 
-test/out/**/run-*
-test/out/**/main.js
-test/out/**/main.mjs
-# Persistent per-test build cache (test/build_cache.ts)
-test/out/**/*.build.json
-# Warm-run cache markers / identities (test/build_cache.ts)
-test/out/**/*.ok
-test/out/neon_vector_cache/
-# The prebuilt System library and the records of what it was built from
-test/out/system_lib/
-test/out/**/failure.log
-# Shared per-file test programs (test/output_batch.ts), rebuilt as needed
-test/out/*/_batch_*/
-# Generated programs of the aarch64-vs-C differential test (test/differential)
-test/out/*/differential_*/
-# Sanitizer runs (npm run test:sanitize): instrumented objects and reports
-test/out/sanitize/
-# Programs the prover fuzzer found (npm run fuzz:prover)
-test/out/prover_fuzz/
+# What dev/package.sh puts in the npm package
+compiler/npm/bin/nomen-*
+compiler/npm/target/
+compiler/npm/NOMEN_AGENTS.md
+*.tgz
 
 # Claude Code: worktrees and personal settings stay local; shared config
 # (launch.json) is tracked.

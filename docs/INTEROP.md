@@ -1,5 +1,8 @@
 # Interop: embedding and plugins (design draft)
 
+> **The design, as it was made for 0.19.** The files and tests that this names were those of a compiler in TypeScript, and are
+> gone. [SPEC.md](../SPEC.md) says what the language does now, and the compiler is in [`compiler/`](../compiler/README.md).
+
 Status: proposal. Nothing under "Proposal" is built. The syntax and names there
 are placeholders until a stage is agreed.
 

@@ -1,5 +1,8 @@
 # RUNTIME_PLAN — moving the C runtime into Nomen
 
+> **About 0.19 and before.** This describes the compiler that was written in TypeScript. The reasoning may still be of use, but the
+> files and tests that it names are gone. The compiler is in [`compiler/`](../compiler/README.md) now.
+
 **Status: proposal, nothing started.** Written 2026-12-30.
 
 The concurrency runtime is C text inside the compiler. This plan moves it into

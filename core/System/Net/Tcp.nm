@@ -23,8 +23,7 @@
 // fill (`sockaddr_in`, `addrinfo`) and the socket constants differ between
 // macOS and Linux, so those spots pick a layout with `#if META.platform`.
 
-// Tcp is an OWNING STRUCT (STRUCT_PLAN_3 Phase R, tranche 3 — the shape
-// menu): the fields are the fd and an error code — the fd is the handle, so
+// Tcp is an OWNING STRUCT: the fields are the fd and an error code — the fd is the handle, so
 // the value is movable and `#destroy` closes it. A moved Tcp transfers the
 // socket; there is no aliasing copy to double-close.
 
@@ -540,8 +539,6 @@ internal struct TcpOs {
 	/**
 	 * The calling thread's errno.
 	 **/
-	// The C backend needs the socket headers for the calls above; every Tcp
-	// path that makes one also reaches this.
 	internal func errno = (out int) {
 		return ProcessOs.errno()
 	}

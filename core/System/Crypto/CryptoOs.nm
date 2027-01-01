@@ -17,8 +17,7 @@
 // macOS calls Security.framework (declared by hand, as in Tls, so no Apple
 // headers meet the program's own type names). Linux loads OpenSSL's
 // libcrypto at run time (dlopen; NOMEN_LIBCRYPTO overrides the name), so
-// builds need no OpenSSL. The JS backend maps `p256` onto node:crypto
-// (`__crypto_p256` and `__crypto_random` in src/build_js/runtime.ts).
+// builds need no OpenSSL. In JavaScript, `p256` is node:crypto.
 //
 // `internal`: the System library's own building block, not user surface.
 internal struct CryptoOs {

@@ -1,5 +1,8 @@
 # Async / Concurrency Design
 
+> **The design, as it was made for 0.19.** The files and tests that this names were those of a compiler in TypeScript, and are
+> gone. [SPEC.md](../SPEC.md) says what the language does now, and the compiler is in [`compiler/`](../compiler/README.md).
+
 Documents the concurrency model as shipped and the open questions remaining.
 For the user-facing contract, see SPEC.md's "Concurrency" section; for the
 closure machinery the spawn seam is built on, see [CLOSURE.md](CLOSURE.md).

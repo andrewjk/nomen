@@ -16,7 +16,7 @@ pub struct PopSize {
  * A transient popup anchored to a control. `show(handle)` anchors it to any control by its
  * native handle: it appears above that control and closes when the user clicks elsewhere.
  **/
-// An OWNING STRUCT (STRUCT_PLAN_3 Phase R, tranche 4 — the shape menu): the
+// An OWNING STRUCT: the
 // single field is a platform handle, so the value is movable and its
 // `#destroy` releases what the handle names (NSPopover). The constructor's
 // `self` is the inline instance (the `.` accessor); methods keep the pointer

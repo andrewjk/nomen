@@ -1,5 +1,8 @@
 # Generics
 
+> **The design, as it was made for 0.19.** The files and tests that this names were those of a compiler in TypeScript, and are
+> gone. [SPEC.md](../SPEC.md) says what the language does now, and the compiler is in [`compiler/`](../compiler/README.md).
+
 Nomen has three kinds of generics — generic **structs** (`struct List<T>`),
 generic **traits** (`trait Viewable<T>`), and generic **free functions**
 (`func unwrap<T>`) — all resolved at compile time. There are no virtual
@@ -59,7 +62,7 @@ Parsing is split across `src/parse/`:
 | Struct `<T: Bound>`    | `src/parse/parse_struct.ts`   | `:` then `+`-separated trait names. `type_params` and `type_param_bounds` stay parallel. |
 | Struct `: Trait<Args>` | `src/parse/parse_struct.ts`   | Conformance args parsed into the parallel `trait_args` array.                            |
 | Trait `<T>`            | `src/parse/parse_trait.ts`    | No bounds supported on trait type params.                                                |
-| Function `<T: Bound>`  | `src/parse/parse_function.ts` | The same helper as structs (`parse/utils/parse_type_params.ts`).                          |
+| Function `<T: Bound>`  | `src/parse/parse_function.ts` | The same helper as structs (`parse/utils/parse_type_params.ts`).                         |
 | Type-args at use sites | `src/parse/parse_type.ts`     | `List<int>`, `Map<string, int>`. `Array<T>` is rewritten to the internal array form.     |
 
 ### The `>>` tokenizer problem

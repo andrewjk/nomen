@@ -41,16 +41,7 @@ pub mv struct List<T>: Viewable, Enumerable<T>, Indexable<T>, Appendable<T>, Cop
 		self.length += 1
 	}
 
-	// Capacity for `extra` more elements without reallocation: the exact
-	// growth policy `push` uses (double from 4, so repeated single pushes
-	// amortize). Returns the resulting capacity. Splitting it out of `push`
-	// is what makes the compiler's in-place push lowering possible: the
-	// destination slot for a `push(parse(line))` argument must exist before
-	// the argument call runs, so the backend reserves first and constructs
-	// the callee's result directly into `items.data[length]` (the in-place
-	// #4). Sound for extra=1 by the same proof as push's old inline growth:
-	// length + 1 > cap grows to exactly the capacity push would have grown
-	// to.
+	// Make room for `extra` more, and give the capacity. It doubles from 4, so adding one at a time stays cheap.
 	internal func reserve = (
 		ref self { items },
 		int extra: extra >= 0,
@@ -558,11 +549,6 @@ pub mv struct List<T>: Viewable, Enumerable<T>, Indexable<T>, Appendable<T>, Cop
 	 * A deep copy: a new list holding an independent copy of every element. Not available
 	 * for class or trait element types.
 	 **/
-	// For mv element types (strings, mv value structs) each slot in the copy owns its own heap
-	// data (Buffer deep-copies on store), so the source and the copy share nothing. The checker
-	// rejects class/trait element types (the copy would share the stored instances). The element
-	// is bound to a local before push — the monomorphized body is never re-checked, so it can't
-	// rely on check-time call-arg hoisting for struct element types.
 	pub func copy = (self, out List<T>) {
 		var dst = List<T>()
 		var i = 0

@@ -1,6 +1,6 @@
 // Copy into your project's .vscode/tasks.json (docs/DEBUGGING.md). Debug
 // info is on by default for non-release builds; add "--arch", "c" to debug
-// the C backend instead of AArch64.
+// the program made through C.
 {
 	"version": "2.0.0",
 	"tasks": [
@@ -9,13 +9,6 @@
 			"type": "shell",
 			"command": "nomen",
 			"args": ["build"],
-			"problemMatcher": []
-		},
-		{
-			"label": "nomen: build js",
-			"type": "shell",
-			"command": "nomen",
-			"args": ["build", "--arch", "js"],
 			"problemMatcher": []
 		}
 	]

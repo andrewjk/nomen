@@ -30,8 +30,7 @@
 // (and nursery.start) transfer ownership of the packed task out of the
 // value, so a started Thread destroys as a no-op.
 //
-// Thread is an OWNING STRUCT (STRUCT_PLAN_3 Phase R, tranche 2 — the shape
-// menu): every field is an opaque handle (uint64/bool), so the value is
+// Thread is an OWNING STRUCT: every field is an opaque handle (uint64/bool), so the value is
 // movable and its `#destroy` closes what the handles name. Moving a Thread
 // transfers the handles; there is no aliasing copy to misuse.
 //

@@ -2,11 +2,11 @@
 
 The `nomen` command creates, checks, builds, runs, formats, tests and documents Nomen programs.
 
-Install it with `npm i -g nomen-lang`. `run`, `build` and `test` link with `clang`, so you need `clang` on your `PATH`. The JavaScript backend needs only Node.
+Install it with `npm i -g nomen-lang`. It writes programs itself, so you don't need a C compiler or a linker. `--arch c` needs `clang`, and running what `--arch js` makes needs Node. It runs on macOS and Linux, on arm64 and x64. On x64 programs are made through C, so there you need `clang` for every build.
 
 ## Synopsis
 
-```
+```text
 nomen <command> [options]
 nomen <command> --in <file|folder> [options]
 ```
@@ -38,7 +38,7 @@ A missing or unknown command prints the help and exits with code `1`.
 nomen run --in app/main.nm
 ```
 
-Checks, builds and links the program, then runs it. The program shares your terminal, and a `Completed in <ms>` line follows.
+Checks and builds the program, then runs it. The program shares your terminal, and a `Completed in <ms>` line follows.
 
 **Passing arguments to your program.** Everything after a bare `--` goes to the program, where a `main` that takes `(Init init)` reads it through `init.argv` (the program name is at index 0):
 
@@ -51,16 +51,18 @@ Arguments are passed through exactly, with no shell in between: `--arch` after t
 ### `build`
 
 ```bash
-nomen build --in app/main.nm --arch c
+nomen build --in app/main.nm
 ```
 
-Like `run`, but stops after linking. The executable goes in the build folder (see [Build Output](#build-output)), or wherever `--out` says, and a `Built <path> in <ms>` line is printed.
+Like `run`, but doesn't run the program. The executable goes in the build folder (see [Build Output](#build-output)), or wherever `--out` says, and a `Built <path> in <ms>` line is printed.
 
-`NOMEN_CC` replaces `clang` as the C compiler, assembler and linker. Use it to cross-compile, for example to AArch64 Linux from macOS:
+`--platform` makes a program for the other system. This needs no other tools:
 
 ```bash
-NOMEN_CC="zig cc -target aarch64-linux-gnu.2.36" nomen build --in app/main.nm --arch aarch64 --platform linux
+nomen build --in app/main.nm --platform linux
 ```
+
+With `--arch c`, `NOMEN_CC` replaces `clang` as the C compiler.
 
 ### `debug`
 
@@ -68,7 +70,7 @@ NOMEN_CC="zig cc -target aarch64-linux-gnu.2.36" nomen build --in app/main.nm --
 nomen debug --in app/main.nm -- arg1 arg2
 ```
 
-Builds like `build` (always with debug info), then starts `lldb -- <binary> [args]` with the terminal attached. Set `NOMEN_DEBUGGER=gdb` to use gdb instead. With `--arch js` it runs `node --inspect-brk --enable-source-maps` on the emitted module. See [DEBUGGING.md](DEBUGGING.md).
+Builds like `build` (always with debug info), then starts `lldb -- <binary> [args]` with the terminal attached. Set `NOMEN_DEBUGGER=gdb` to use gdb instead. With `--arch js` it runs `node --inspect-brk` on the module. There are no source maps. See [DEBUGGING.md](DEBUGGING.md).
 
 ### `check`
 
@@ -138,7 +140,7 @@ nomen format --in src              # rewrite every .nm file under src/
 nomen format --check               # report what *would* change, write nothing
 ```
 
-Tidies every `.nm` file under the target folder, skipping fetched dependencies. It also applies the compiler's fixes for how ownership is spelled. Options come from the `format` block of the nearest `package.jsonc` (see [Format Options](#format-options)). A file that can't be formatted safely is left alone, and the reason is printed. `--check` reports what would change without writing anything.
+Tidies every `.nm` file under the target folder, skipping fetched dependencies. Options come from the `format` block of the nearest `package.jsonc` (see [Format Options](#format-options)). A file that can't be formatted safely is left alone, and the reason is printed. `--check` reports what would change without writing anything.
 
 ### `docs`
 
@@ -147,7 +149,7 @@ nomen docs --in app/main.nm
 nomen docs                         # document the current package
 ```
 
-Writes a Markdown file for each source file into `<root>/docs/`, mirroring the source tree. It covers each top-level `pub` item (struct, trait, enum, bitset, function or constant) with its doc comment and `pub` members, and warns about any `pub` item without a comment. `--json` also writes the same information to `docs/api.json`.
+Writes a Markdown file for each source file into `<root>/docs/`, mirroring the source tree. It covers each top-level `pub` item (struct, trait, enum, bitset, function or constant) with its doc comment and `pub` members, and warns about any `pub` item without a comment. `--json` also writes the same information to `docs/api.json`. `--out FOLDER` writes them to another folder.
 
 Which files are documented depends on what you point it at:
 
@@ -165,7 +167,7 @@ nomen init myapp                 # scaffold ./myapp
 
 Creates a project that's ready to run:
 
-```
+```text
 myapp/
 ├── .gitignore       # ignores build/ and .nomen/
 ├── package.jsonc    # entry: src/main.nm
@@ -185,7 +187,7 @@ A name must start with a letter and contain only letters, digits, `-` and `_`. N
 nomen test                         # run every *.test.nm under the cwd
 nomen test --in src                # run every *.test.nm under src/
 nomen test --filter list           # only files whose path matches /list/
-nomen test --arch c                # use the C backend instead of AArch64
+nomen test --arch c                # make the tests through C
 nomen test --release               # optimized builds — meaningful t.bench numbers
 ```
 
@@ -223,41 +225,41 @@ Like `install`, but ignores the lock for every dependency, or just the one you n
 
 ## Options
 
-| Option               | Short | Commands                        | Description                                                                             |
-| -------------------- | ----- | ------------------------------- | --------------------------------------------------------------------------------------- |
-| `--in <path>`        | `-i`  | most                            | The `.nm` file or folder to work on. For `test`, the folder to search.                  |
-| `--out <path>`       | `-o`  | `run`, `build`                  | Where to write the executable. Default: `<build_root>/build/<name>`.                    |
-| `--arch <a>`         | `-a`  | `run`, `build`, `check`, `test` | `aarch64` (default), `c` or `js`.                                                       |
-| `--platform <p>`     | `-p`  | `run`, `build`, `check`         | `macos`, `ios`, `linux`, `android`, `windows` or `web`. Default: the machine you're on. |
-| `--release`          | `-r`  | `run`, `build`, `test`          | Optimize. Use it for meaningful benchmark numbers.                                      |
-| `--debug`            | `-g`  | `run`, `build`, `debug`, `test` | Emit [debug info](DEBUGGING.md). On unless `--release`, off for `test`.                 |
-| `--fast-math`        |       | `run`, `build`                  | Allow floating-point results to be reordered for speed.                                 |
-| `--watch`            | `-w`  | `run`, `build`, `check`         | Start again whenever the input changes.                                                 |
-| `--config <path>`    | `-c`  | `run`, `build`, `check`         | A JSON [config file](#config-file).                                                     |
-| `--lib <path>`       | `-l`  | `run`, `build`, `check`         | The `System` library folder (the one with its `package.jsonc`).                         |
-| `--audit`            |       | `run`, `build`, `test`          | Check the running program for memory problems.                                          |
-| `--audit-runtime`    |       | `run`, `build`, `test`          | Path to `audit_runtime.c`. Rarely needed: a copy ships with the CLI.                    |
-| `--trace[=<report>]` |       | `run`, `build`                  | Time each function and count its allocations. See [Tracing](#tracing).                  |
-| `--filter <re>`      | `-f`  | `test`                          | Only run test files whose path matches this regular expression.                         |
-| `--jobs <n>`         | `-j`  | `test`                          | How many test files to run at once. Default: the number of CPUs.                        |
-| `--check`            |       | `format`                        | Report what would change without writing. (Not the same as the `check` command.)        |
-| `--json`             |       | `check`, `docs`                 | `check`: print the diagnostics as JSON. `docs`: also write `docs/api.json`.             |
-| `--fix`              |       | `check`                         | Apply the safe fixes, then check again.                                                 |
-| `--help`             | `-h`  | all                             | Show the help.                                                                          |
+| Option               | Short | Commands                        | Description                                                                      |
+| -------------------- | ----- | ------------------------------- | -------------------------------------------------------------------------------- |
+| `--in <path>`        | `-i`  | most                            | The `.nm` file or folder to work on. For `test`, the folder to search.           |
+| `--out <path>`       | `-o`  | `run`, `build`                  | Where to write the executable. Default: `<build_root>/build/<name>`.             |
+| `--arch <a>`         | `-a`  | `run`, `build`, `check`, `test` | `aarch64` (the default on arm64), `c` (the default on x64) or `js`.              |
+| `--platform <p>`     | `-p`  | `run`, `build`, `check`         | `macos` or `linux`. Default: the machine you're on.                              |
+| `--release`          | `-r`  | `run`, `build`, `test`          | Optimize. Use it for meaningful benchmark numbers.                               |
+| `--debug`            | `-g`  | `run`, `build`, `debug`, `test` | Add [debug info](DEBUGGING.md). On unless `--release`, off for `test`.           |
+| `--no-debug`         |       | `run`, `build`                  | Leave the debug info out.                                                        |
+| `--fast-math`        |       | `run`, `build`                  | Allow floating-point results to be reordered for speed.                          |
+| `--watch`            | `-w`  | `run`, `build`, `check`         | Start again whenever the input changes.                                          |
+| `--config <path>`    | `-c`  | `run`, `build`, `check`         | A JSON [config file](#config-file).                                              |
+| `--lib <path>`       | `-l`  | `run`, `build`, `check`         | The `System` library folder (the one with its `package.jsonc`).                  |
+| `--audit`            |       | `run`, `build`, `test`          | Check the running program for memory problems.                                   |
+| `--trace[=<report>]` |       | `run`, `build`                  | Time each function and count its allocations. See [Tracing](#tracing).           |
+| `--filter <re>`      | `-f`  | `test`                          | Only run test files whose path matches this regular expression.                  |
+| `--jobs <n>`         | `-j`  | `test`                          | How many test files to run at once. Default: 8.                                  |
+| `--check`            |       | `format`                        | Report what would change without writing. (Not the same as the `check` command.) |
+| `--json`             |       | `check`, `docs`                 | `check`: print the diagnostics as JSON. `docs`: also write `docs/api.json`.      |
+| `--fix`              |       | `check`                         | Apply the safe fixes, then check again.                                          |
+| `--help`             | `-h`  | all                             | Show the help.                                                                   |
 
 ### Targets
 
 `--arch` picks the backend:
 
-- `aarch64` writes AArch64 assembly (`.s`). See [AARCH64.md](AARCH64.md).
-- `c` writes C (`.m` on macOS and iOS, `.c` elsewhere).
-- `js` writes a JavaScript module (`.mjs`), which `run` executes with Node. Set the `NODE` environment variable to use a different `node`. See [JS.md](JS.md).
+- `aarch64` writes the program's instructions straight to an executable.
+- `c` writes C and compiles it with `clang`. It takes longer to build, and is the only way on x64.
+- `js` writes a JavaScript module (`.mjs`) with WebAssembly in it, which `run` executes with Node. Set the `NODE` environment variable to use a different `node`. Numbers and text behave as in a native program. Sockets, TLS and terminals aren't there, and a program in which one task waits for another needs Node 25 or later.
 
-Targeting `macos` or `ios` links the Apple frameworks.
+Code can ask which it is for with [`META.arch`](../SPEC.md#compile-time-conditionals).
 
 ### Optimization
 
-`--release` compiles C with `clang -O3`, and runs the compiler's own optimization passes over AArch64 assembly. See [PERF.md](PERF.md).
+`--release` makes a faster program without debug info, and takes longer to build. With `--arch c` it uses `clang -O3`.
 
 `--fast-math` lets float loops like `acc += …` vectorize, and fuses `a*b ± c` into one instruction. Results can differ in the last digit. Without it, vectorized code gives exactly the same results as scalar code.
 
@@ -269,7 +271,7 @@ Targeting `macos` or `ios` links the Apple frameworks.
 nomen run --in app/main.nm --release --trace
 ```
 
-```
+```text
 Time by function (27.7 ms in all)
 
  self %       self      total        calls  self/call  function
@@ -294,7 +296,7 @@ After `nomen build --trace`, choose the report when you run the program: `NOMEN_
 - Only your own functions are listed. Time and allocations in the `System` library count towards the function that called it.
 - Every thread and coroutine gets its own row on the timeline. While a coroutine is parked its functions' clocks stop, and the timeline shows the gap as `(parked)`. A thread that waits is still counted.
 - Tables go to stderr when the program exits. A program killed by a signal prints nothing.
-- Tracing costs roughly 50 ns per call, so a function that does very little looks slower than it is. Functions marked `inline` on AArch64 are counted as part of their caller.
+- Tracing costs roughly 50 ns per call, so a function that does very little looks slower than it is. Functions marked `inline` are counted as part of their caller.
 - The timeline keeps the last million calls. Set `NOMEN_TRACE_EVENTS` to keep more.
 - `--trace` needs a native build. For `--arch js`, run the generated module with `node --cpu-prof`.
 
@@ -313,16 +315,11 @@ The build root is the nearest folder at or above the input that contains a `pack
 
 Build files go in `<build_root>/build/`, and test builds in `<build_root>/build/test/`:
 
-| File                            | What it is                                       |
-| ------------------------------- | ------------------------------------------------ |
-| `main.h`                        | Generated header (native backends).              |
-| `<basename>.s`                  | Assembly (`--arch aarch64`).                     |
-| `<basename>.m` or `.c`          | C source (`--arch c`).                           |
-| `<basename>.mjs`                | JavaScript module (`--arch js`).                 |
-| `<basename>`                    | The executable, unless `--out` says otherwise.   |
-| `<basename>_companion.m` / `.c` | Extra C for UI and runtime support, when needed. |
-| `audit_runtime.o`               | Memory auditing support (`--audit`, `--trace`).  |
-| `trace_runtime.o`               | Tracing support (`--trace`).                     |
+| File              | What it is                                     |
+| ----------------- | ---------------------------------------------- |
+| `<basename>`      | The executable, unless `--out` says otherwise. |
+| `<basename>.dSYM` | Its debug info, on macOS with `--arch c`.      |
+| `<basename>.mjs`  | The JavaScript module (`--arch js`).           |
 
 `<basename>` is the input file's name without `.nm`.
 
@@ -336,8 +333,8 @@ Build files go in `<build_root>/build/`, and test builds in `<build_root>/build/
 	"platform": "macos",
 	"lib": "../core",
 	"audit": false,
-	"audit_runtime": "../src/audit_runtime.c",
 	"trace": false,
+	"fast_math": false,
 	"release": true
 }
 ```
@@ -426,16 +423,16 @@ Give at most one of `branch`, `tag` or `commit`. With none, the `main` branch is
 
 ## Examples
 
-Run the default backend (AArch64) and execute:
+Build and run a program:
 
 ```bash
 nomen run --in app/main.nm
 ```
 
-Build for the C backend on macOS without running:
+Build for Linux without running:
 
 ```bash
-nomen build --in app/main.nm --arch c --platform macos
+nomen build --in app/main.nm --platform linux
 ```
 
 Type-check only, watching for changes:

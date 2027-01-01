@@ -3,9 +3,8 @@
 // A ChannelSet is a notifier (mutex, condvar, coroutine wait list, signalled
 // flag) plus the list of channels it watches. `wait` scans the channels,
 // links itself into each open, empty one (a send or close there signals
-// it), parks or blocks until signalled, and rescans. The runtime is shared
-// C (src/build_common/channel_set_runtime.ts), which reads this struct's fields
-// by position — keep their order.
+// it), parks or blocks until signalled, and rescans. The runtime reads
+// this struct's fields by their place, so keep their order.
 
 /**
  * Waits on several channels at once. Add each channel with `ch.add_to(set)` (any element

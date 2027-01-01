@@ -67,8 +67,6 @@ pub mv struct Set<T: Hashable + Equatable>: Copyable, SlotWalkable {
 		var idx = probed
 		// The first insert allocates through rehash: an empty set's load
 		// test (0 >= 0) passes, and rehash allocates the empty table.
-		// `new_cap` is annotated: a generic mono body is not re-checked, so an
-		// inferred `cap * 2` would reach the C backend untyped.
 		if self.length >= cap - cap / 4 {
 			var int new_cap = cap * 2
 			if new_cap == 0 {
@@ -321,10 +319,6 @@ pub mv struct Set<T: Hashable + Equatable>: Copyable, SlotWalkable {
 	/**
 	 * A deep copy: a new set with an independent copy of every value.
 	 **/
-	// `Buffer.copy` copies each value deeply; the tags are plain words. Class/trait
-	// elements route to HandleBuffer, which has no copy — the checker rejects the
-	// call (the shape is also unreachable today since `T: Hashable + Equatable`
-	// cannot be a trait without trait-conformance syntax).
 	pub func copy = (self, out Set<T>) {
 		var dst = Set<T>()
 

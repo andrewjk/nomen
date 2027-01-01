@@ -115,15 +115,7 @@ pub mv struct StableList<T>: Enumerable<T>, Indexable<T>, StableIndexable, Appen
 		return i - slots
 	}
 
-	// Capacity for `extra` more appends: allocates chunk 0, grows the
-	// directory, and pre-callocs the target slab (the raw `ensure_chunk`'s
-	// zero-check keeps push's own calloc idempotent). Splitting it
-	// out of `push` is what makes the compiler's in-place push lowering
-	// possible: the destination slot for a `push(parse(x))` argument must
-	// exist before the argument call runs, so the backend reserves first
-	// and constructs the callee's result directly into the append slot
-	// (the in-place push contract). Byte-identical policy for extra=1: the same
-	// alloc/dir-grow/first-touch sequence push's inline branches performed.
+	// Make room for `extra` more: the first chunk, the directory and the chunk that the last of them goes in.
 	internal func reserve = (
 		ref self { chunks, items },
 		int extra: extra >= 0,
@@ -167,11 +159,7 @@ pub mv struct StableList<T>: Enumerable<T>, Indexable<T>, StableIndexable, Appen
 		return self.load_tail(i)
 	}
 
-	// The directory-chunk half of `at`: a slot borrow exactly like `load`,
-	// routed through the chunk directory, delegating to the mono'd
-	// `load_from` through a stack view over the foreign slab. Named in the
-	// borrow-accessor family (string_return_analysis.ts) so a two-branch
-	// `at` classifies as a borrow on both branches.
+	// What `at` does for an element that isn't in the first chunk: a borrow, like `load`.
 	internal func load_tail = (self, int i, ref out T) {
 		const c = asm_clz(self.items.cap as uint64) - asm_clz(i as uint64)
 		const slots = self.items.cap << c
@@ -212,18 +200,7 @@ pub mv struct StableList<T>: Enumerable<T>, Indexable<T>, StableIndexable, Appen
 	 * Replace the existing element at index `i` with `value`, freeing the old one. No
 	 * element moves, so references to other elements stay valid.
 	 **/
-	// Overwrite an EXISTING element in place (i must be < length — the
-	// refill contract): the displaced element is reclaimed, `value` is
-	// installed, and no slot moves — element addresses are untouched, so
-	// borrows into other slots stay valid (a `ref self` call, so borrows
-	// INTO this list's element i die, like any mutator). Chunk 0 and tail
-	// slots go through Buffer/HandleBuffer `replace` (the displaced-reclaim
-	// write; `set` cannot: HandleBuffer — the class-element mono of
-	// `items`/`stage` — has no `set`, only `replace`), tail slots through
-	// a `stage` view over the chunk slab, cleared before its scope ends so
-	// its destroy reclaims nothing. This is the write counterpart of `at`
-	// for refill-style callers (json_decode_into's storage reuse); the
-	// append path is `push`, which owns the fresh slot.
+	// `i` has to be there already; `push` adds one. No other element moves, so borrows of those can still be used.
 	pub func set = (
 		ref self { chunks, items },
 		int i: i >= 0 && i < self.length,
@@ -312,9 +289,7 @@ pub mv struct StableList<T>: Enumerable<T>, Indexable<T>, StableIndexable, Appen
 		ref self { chunks, items },
 		int n: n >= 0 && n < self.length
 	) {
-		// The guard folds the body away for every element that owns
-		// something (truncate never calls this for them; HandleBuffer-backed
-		// lists have no zero_range).
+		// Only for elements that own nothing.
 		if T_IS_PLAIN {
 			var lo = n
 			const hi = self.length
@@ -365,10 +340,6 @@ pub mv struct StableList<T>: Enumerable<T>, Indexable<T>, StableIndexable, Appen
 	 * A deep copy: a new list holding an independent copy of every element. Not available
 	 * for class or trait element types.
 	 **/
-	// For mv element types (strings, mv value structs) each slot in the copy owns
-	// its own heap data (Buffer deep-copies on store). The element is bound to a
-	// local before push — the monomorphized body is never re-checked, so it can't
-	// rely on check-time call-arg hoisting for struct element types.
 	pub func copy = (self, out StableList<T>) {
 		var dst = StableList<T>()
 		if self.length > 0 {

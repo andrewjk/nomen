@@ -1,5 +1,8 @@
 # Nomen Language & Docs Review
 
+> **About 0.19 and before.** This describes the compiler that was written in TypeScript. The reasoning may still be of use, but the
+> files and tests that it names are gone. The compiler is in [`compiler/`](../compiler/README.md) now.
+
 Review date: 2026-11-24. Scope: `README.md`, `SPEC.md` (both rendered on the
 site at `/readme` and `/spec`), with cross-checks against `NOMEN_AGENTS.md`,
 `AGENTS.md`, `docs/` and the repo compiler.

@@ -23,8 +23,7 @@ internal struct FileOs {
 	foreign func flock = (int32 fd, int32 operation, out int32)
 	foreign func fdopendir = (int32 fd, out uint64)
 	foreign func readdir = (uint64 dir, out uint64)
-	// `struct stat` differs between Linux's architectures, and nothing here can
-	// tell them apart on the C backend; `struct statx` is the same on all.
+	// `struct stat` differs between Linux's architectures; `struct statx` is the same on all.
 	#if META.platform == "linux" {
 		foreign func statx = (
 			int32 dir_fd,
@@ -55,7 +54,7 @@ internal struct FileOs {
 	 * `follow` looks through a symlink rather than at it. 1 on success, otherwise the errno
 	 * negated (0 when the target has no file system).
 	 **/
-	// 0 is what the JS backend's stand-in for this function returns.
+	// 0 is what a target without files gives.
 	internal unsafe func read_info = (
 		int dir_fd,
 		string name,

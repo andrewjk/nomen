@@ -3,7 +3,7 @@
  * Parses every Nomen source in the repository with the tree-sitter grammar
  * and reports any ERROR / MISSING nodes:
  *
- *   - every `.nm` file under core/, demos/ and bench/, and of the new compiler (compiler/fast)
+ *   - every `.nm` file under core/, demos/ and bench/, and of the compiler
  *   - every ```nomen (or unlabelled) fenced code block in README.md and
  *     SPEC.md
  *
@@ -43,24 +43,20 @@ const libdir =
  * block, where LINE is the fence's opening line).
  */
 const KNOWN_GAPS = {
-	"compiler/fast/test/fast/turns.test.nm":
+	"compiler/test/fast/turns.test.nm": "a field without `var`, which looks like two names in a row",
+	"compiler/test/right/closure_shares.test.nm":
 		"a field without `var`, which looks like two names in a row",
-	"compiler/fast/test/right/closure_shares.test.nm":
+	"compiler/test/right/global_handler.test.nm":
 		"a field without `var`, which looks like two names in a row",
-	"compiler/fast/test/right/global_handler.test.nm":
-		"a field without `var`, which looks like two names in a row",
-	"compiler/fast/test/right/small.test.nm":
-		"a field without `var`, which looks like two names in a row",
-	"compiler/fast/test/right/h1.test.nm":
-		"a field without `var`, which looks like two names in a row",
-	"compiler/fast/test/right/h9.test.nm":
-		"a field without `var`, which looks like two names in a row",
-	"compiler/fast/test/right/k3.test.nm":
-		"a field without `var`, which looks like two names in a row",
-	"compiler/fast/test/right/w2.test.nm": "fields on one line, with a comma between",
-	"compiler/fast/test/spawn.test.nm": "`mv` before `pub` or `private` in front of a type",
-	"compiler/fast/test/with_locked.test.nm": "a function named `with`",
-	"compiler/fast/test/flow_operands.test.nm": "a tail call in brackets, as a statement",
+	"compiler/test/right/small.test.nm": "a field without `var`, which looks like two names in a row",
+	"compiler/test/right/h1.test.nm": "a field without `var`, which looks like two names in a row",
+	"compiler/test/right/h9.test.nm": "a field without `var`, which looks like two names in a row",
+	"compiler/test/right/k3.test.nm": "a field without `var`, which looks like two names in a row",
+	"compiler/test/right/w2.test.nm": "fields on one line, with a comma between",
+	"compiler/test/spawn.test.nm": "`mv` before `pub` or `private` in front of a type",
+	"compiler/test/visibility.test.nm": "a field as a statement, which is what it tests",
+	"compiler/test/with_locked.test.nm": "a function named `with`",
+	"compiler/test/flow_operands.test.nm": "a tail call in brackets, as a statement",
 };
 
 /** @returns {string[]} */
@@ -103,15 +99,16 @@ function extract_blocks(markdown) {
 
 const inputs = []; // { name, file, line_offset }
 const places = ["core", "demos", "bench"];
-const documents = ["README.md", "SPEC.md"];
-// The new compiler: its sources and tests, and its documents.
-const fast = "compiler/fast";
-if (fs.existsSync(path.join(repo_root, fast))) {
-	places.push(`${fast}/src`, `${fast}/core`, `${fast}/test`);
-	for (const name of fs.readdirSync(path.join(repo_root, fast, "docs"))) {
-		if (name.endsWith(".md")) documents.push(`${fast}/docs/${name}`);
-	}
-}
+const documents = [
+	"README.md",
+	"SPEC.md",
+	"NOMEN_AGENTS.md",
+	"docs/MEMORY.md",
+	"docs/CLI.md",
+	"docs/UPGRADING.md",
+];
+// The compiler: its sources and tests, and its documents.
+places.push("compiler/src", "compiler/test");
 for (const dir of places) {
 	for (const file of find_nm(path.join(repo_root, dir)).sort()) {
 		inputs.push({ name: path.relative(repo_root, file), file, line_offset: 0 });

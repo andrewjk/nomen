@@ -1,5 +1,8 @@
 # Layout & Compositor
 
+> **The design, as it was made for 0.19.** The files and tests that this names were those of a compiler in TypeScript, and are
+> gone. [SPEC.md](../SPEC.md) says what the language does now, and the compiler is in [`compiler/`](../compiler/README.md).
+
 A layout engine and compositor for the Nomen `core/System/Controls` UI layer.
 
 ## Overview
@@ -508,7 +511,7 @@ implements two hooks:
   been moved into its final storage but before the window is shown.
   Register layout roots here: `win.set_content(ref grid)` for the window's
   root container, `todos_grid.set_document(scroll.handle,
-scroll.doc_handle())` to give a Scrollable its document grid, and
+  scroll.doc_handle())` to give a Scrollable its document grid, and
   `pane_grid.set_pane(pane_window.handle)` for a pane root (a grid laid
   into a Tabs page or SplitView pane). The
   registration stores ADDRESSES, which is why it happens in `start` and not
@@ -517,7 +520,7 @@ scroll.doc_handle())` to give a Scrollable its document grid, and
 - **`frame(ref self, ref Window win, FrameEvents ev)`** — every iteration.
   `ev.click` is 1 (left) / 2 (right) on the frame that pumped a mouse-down
   with `ev.click_x/y` in window coordinates; `ev.resized` + `ev.width/
-height` report content-rect changes. Value polling (slider → progress
+  height` report content-rect changes. Value polling (slider → progress
   mirrors) and click hit-testing (`Container.contains`) live here —
   registered handlers (`on_click` and family, docs/HANDLERS.md) dispatch
   before `frame`, and pane relayouts are framework work (registered pane
@@ -1281,7 +1284,7 @@ UI infrastructure):
     **Done**.
 
   - **(a) Trait bounds on struct type params — done.** `struct Container<T:
-Bound>` (and multiple bounds `T: A + B`) now parse, are stored, and are
+    Bound>` (and multiple bounds `T: A + B`) now parse, are stored, and are
     validated. `StructNode` gained a parallel `type_param_bounds: string[][]`
     (`src/nodes/StructNode.ts`), populated by `parse_optional_type_param_bound`
     in `parse_struct.ts` (each param may carry `: Bound` / `: A + B`), and
@@ -1290,7 +1293,7 @@ Bound>` (and multiple bounds `T: A + B`) now parse, are stored, and are
     (`check_function_call_node.ts`) enforces each bound at instantiation: a
     concrete type arg must be a struct/class whose `traits` include the bound
     (primitives and non-conforming types error with `Type argument 'X' does
-not conform to bound 'B' for type parameter 'T' of C`). Verified on both
+    not conform to bound 'B' for type parameter 'T' of C`). Verified on both
     backends in `test/trait_1.test.ts` (conforming build, `+`-multi-bound
     build, mixed bounded/unbounded parse, non-conforming-arg and
     unknown-bound errors). Calling bound methods on `T` _inside the struct
@@ -1318,7 +1321,7 @@ not conform to bound 'B' for type parameter 'T' of C`). Verified on both
   - **(b) Generic trait default-method bodies that reference `T` — done.**
     The motivating case is a generic trait with a default method returning /
     operating on `T` (e.g. `trait Box<T> { var T item; func get = (self, out
-T) { return self.item } }`) inherited unmodified by a conformer. It is now
+    T) { return self.item } }`) inherited unmodified by a conformer. It is now
     implemented via per-conformer monomorphization: the checker clones the
     trait default body, substitutes the trait's `type_params` for the
     conformer's concrete `trait_args`, retypes `self` to the conforming struct,
@@ -1487,7 +1490,7 @@ Both backends now implement this end-to-end and are exercised by
   (free-function calls, method calls via `build_access_node`, and constructor
   calls in declarations) now implement AAPCS64 stack-arg passing. Incoming
   overflow args (slot 8+k) are loaded from `[x29, #(16 + 16*callee_saved_pushes
-\+ STACK_SIZE + k*8)]` via text placeholders patched once the local frame
+  \+ STACK_SIZE + k*8)]` via text placeholders patched once the local frame
   size is known (`src/build_aarch64/utils/stack_args.ts`); outgoing overflow
   args are spilled to a temporary outgoing area below `sp`, freed immediately
   after the `bl`. The variadic-tuple + overflow combination is the remaining
@@ -1515,7 +1518,7 @@ Both backends now implement this end-to-end and are exercised by
   the struct has a field with that name, the local shadows the parameter and
   the field self-assigns (`b.b = b;`). Surfaces for any struct whose name's
   first letter (lowercased) matches one of its field names (e.g. `struct Big {
-var int b }`). Workaround: rename either the struct or the field. A real fix
+  var int b }`). Workaround: rename either the struct or the field. A real fix
   should use a non-colliding local name (e.g. `_self` or `__self`).~~ ✅
   **Fixed.** The auto-generated `#init` now uses `_self` as the local instance
   variable name (matching the convention already used by the method-build
@@ -1529,7 +1532,7 @@ var int b }`). Workaround: rename either the struct or the field. A real fix
   without skipping the implicit `self` slot, so a method call that omitted a
   defaulted param pushed one default too many and the per-arg pass read past the
   end of `func.params`. The loop now bounds against `func.params.length -
-self_offset` and indexes with `+ self_offset`. Runtime-tested in
+  self_offset` and indexes with `+ self_offset`. Runtime-tested in
   `test/structs_2.test.ts` ("struct method with default param").
 - ~~**Tuple return from a struct method doesn't propagate its type** to the
   caller (`returns_value` doesn't flag tuple returns for forward inference, so
@@ -1673,9 +1676,9 @@ Enums:
   (`enum_field_default`).
 - ~~**Named-field struct literal with an enum shorthand value, and field
   assignment of an enum-with-data, break on aarch64.** `[ width = .fixed(50),
-grow = 1 ]` and `p.width = Len.fixed(50)` both misbehave: the override/field
+  grow = 1 ]` and `p.width = Len.fixed(50)` both misbehave: the override/field
   value reaches the build pass with the enum shorthand unresolved (`adr x0,
-.auto`, an illegal text relocation), and the field assignment stores the RHS
+  .auto`, an illegal text relocation), and the field assignment stores the RHS
   temp's _address_ instead of struct-copying the 16-byte value, so matching the
   field reads a garbage tag. Two coupled root causes: (a) the `field_overrides`
   of a named-field struct literal are never run through `check_node`, so
@@ -1709,7 +1712,7 @@ Two compiler fixes were needed to ship the geometry types themselves (over
 and above the enum blockers above):
 
 - **`const` name collision with C `math.h` macros.** A Nomen `const int
-INFINITY = 2147483647` lowered to `foreign long INFINITY;` and
+  INFINITY = 2147483647` lowered to `foreign long INFINITY;` and
   `long INFINITY = …;`, which the C preprocessor expanded to
   `__builtin_huge_valf` (a macro from `<math.h>`) and rejected. The geometry
   module renamed its private sentinel to `MAX_DIM`.
@@ -1824,7 +1827,7 @@ below ship on the existing handle-based v1 (no object-tree needed).
   that previously blocked this is fixed (see [Smaller compiler
   bugs](#smaller-compiler-bugs-hit-while-building-v1)).
 - ~~**Trait-typed retrieval from a `HandleBuffer<Trait>`** — `var Speaker p =
-pets.at(0)` (where the local's initializer is a method-call return rather
+  pets.at(0)` (where the local's initializer is a method-call return rather
   than a constructor) still falls through the trait-typed-local path today
   (only constructor initializers are handled). Once that local-init path is
   generalised the round-trip will work — the slot already stores a correct
@@ -1836,7 +1839,7 @@ pets.at(0)` (where the local's initializer is a method-call return rather
   vtable-bearing class pointer as `void *` / an 8-byte slot, registers it
   in `class_vars` + `trait_class_locals` (so dispatch routes through the
   trait vtable), and follows the callee's ownership convention — a `mov
-out T` method (`owned_return`, e.g. `list.pop()`) transfers ownership
+  out T` method (`owned_return`, e.g. `list.pop()`) transfers ownership
   (destroy + free at scope exit via the trait's `<Trait>_destroy` shim),
   while a plain borrow (e.g. `.at(i)`) does not (the container still owns
   the element). Also fixed a latent aarch64 bug this surfaced: trait-typed

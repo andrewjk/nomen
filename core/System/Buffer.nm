@@ -1,13 +1,7 @@
-// Buffer<T>: a flat buffer of value slots of type T. The value counterpart to
-// HandleBuffer<T>: no per-element freeing, store_int unconstrained. When T is a
-// class, the monomorphizer rewrites a x.
+// Buffer<T>: a flat buffer of slots of type T.
 //
-// Public API is the size-aware family (`alloc`/`grow`/`load`/`replace`/
-// `mv`/`modify`/`shift`/`slice` plus the readonly `cap`). `replace` is the
-// public write — it reclaims the displaced element, so it is correct on both
-// fresh and occupied slots. `store` (which assumes a fresh slot and leaks on
-// overwrite), `zero`, the fixed-width `*_u32`/`*_int`/`*_float` primitives,
-// and the raw `data` pointer are `internal` and reserved for the System
+// `replace` is the public way to write: it frees what the slot had, so it is right for an empty slot and a used one. `store` (for an
+// empty slot only), `zero`, the fixed-width `*_u32`/`*_int`/`*_float` and the raw `data` pointer are `internal`, for the library's
 // containers.
 
 /**
@@ -28,20 +22,9 @@ pub mv struct Buffer<T>: Copyable, SlotBorrowable<T>, SlotStorable<T> {
 	/**
 	 * The number of slots. Read-only: only the buffer's own methods change it.
 	 **/
-	// Publicly readable capacity (`i < self.cap` guards every accessor), but
-	// only Buffer's own methods may grow it — `readonly`. Invariant: `cap >= 0`.
-	// Every write below keeps it — the alloc family panics on a negative
-	// size, grow only exits with `new_cap >= needed > cap`, init_view
-	// requires `fill >= 0`, and the rest store 0. The aarch64 backend relies
-	// on it to fold `i >= 0 && i < buf.cap` into one unsigned compare for
-	// scalar-element buffers (emit_bounds_cond_branch; owning elements take
-	// compiler-specialized alloc bodies instead), so keep it in any new writer.
+	// Always `cap >= 0`: every way to get a buffer checks the size, growing only ends with more than there was, and the rest set 0.
 	readonly int cap: cap >= 0 = 0
 
-	// Allocation / sizing primitives are `unsafe` Nomen single-sourced for
-	// both backends. They run once per container op (never per element), so
-	// the aarch64 inline-method ABI cost that keeps the per-limb load/store
-	// primitives raw (see BigInt.nm) doesn't apply here.
 	internal func alloc_u32 = (ref self {}, int size, out int: out >= size && self.cap = size) {
 		if size < 0 {
 			panic("Buffer: negative size")
@@ -279,11 +262,7 @@ pub mv struct Buffer<T>: Copyable, SlotBorrowable<T>, SlotStorable<T> {
 		memset(self.data, 0, len * 8)
 	}
 
-	// T_SIZE-aware primitives for value-struct elements. Slab is sized in
-	// multiples of T_SIZE; multi-word slots copy as one word pair at
-	// T_SIZE <= 16 (ldp/stp — no call) and via memcpy above that, so
-	// structs of any width work correctly. Classes route to HandleBuffer<T> (per-element destroy), so T
-	// reaching here is always a value type (primitive or struct).
+	// For slots of any width: one or two words are copied as such, and more with memcpy.
 
 	/**
 	 * Allocate `size` zeroed slots, replacing the current storage, and return the new
@@ -350,10 +329,6 @@ pub mv struct Buffer<T>: Copyable, SlotBorrowable<T>, SlotStorable<T> {
 	/**
 	 * The value in slot `i` (a copy for strings and other owning values).
 	 **/
-	// `inline` splices the (width-folded at monomorphization) raw body at
-	// call sites — the load/store pair behind every container `.at`/`set` is
-	// the hottest path in data-heavy code, and the naked-inline path keeps it
-	// to a handful of instructions with no call overhead.
 	inline func load = (self, int i: i >= 0 && i < self.cap, ref out T) {
 		return slot_ref(self.data as ptr T, i)
 	}
@@ -376,17 +351,7 @@ pub mv struct Buffer<T>: Copyable, SlotBorrowable<T>, SlotStorable<T> {
 		slot_put(self.data as ptr T, i, mv val)
 	}
 
-	// TAKE a value into slot `i`. The caller's storage (`val`'s source — on
-	// both backends a value-struct parameter arrives as a POINTER to the
-	// caller's value) is byte-copied into the fresh slot and then ZEROED, so
-	// the buffer becomes the sole owner and the caller's own teardown frees
-	// nothing. The ownership-taking counterpart of `store` (which deep-copies
-	// a borrowed value): the `add`/`alloc` family's bodies use it when
-	// `T_IS_VALUE_STRUCT` folds true, eliding the per-slot deep copy.
-	// INTERNAL: only valid for a value-struct `T` (the only shape whose
-	// parameter is a pointer to the caller's storage — a `string`'s fat pair
-	// arrives by value, so take-store would zero the callee's copy and leave
-	// the caller's buffer shared).
+	// Take a value into slot `i`, which has to be empty. The caller's own is zeroed, so the buffer is its only owner. (`store` copies.)
 	internal inline func store_take = (ref self {}, int i: i >= 0 && i < self.cap, mv T val) {
 		slot_put(self.data as ptr T, i, mv val)
 	}
@@ -395,11 +360,7 @@ pub mv struct Buffer<T>: Copyable, SlotBorrowable<T>, SlotStorable<T> {
 	 * Move the value out of slot `i` and return it, leaving the slot zeroed. The caller now
 	 * owns the value.
 	 **/
-	// Move a value out of a T_SIZE-sized slot: return it and zero the slot so the
-	// buffer no longer holds a (possibly mv) copy. Declared `mv out T` so
-	// the result is treated as OWNED by the borrow checker — the slot is
-	// relinquished, so the caller is the sole remaining owner. The value
-	// counterpart of HandleBuffer.move_int — used by List.pop for any value T.
+	// The result is `mv out`, as the slot has given the value up.
 	inline func move = (ref self {}, int i: i >= 0 && i < self.cap, mv out T) {
 		return slot_take(self.data as ptr T, i)
 	}
@@ -408,20 +369,7 @@ pub mv struct Buffer<T>: Copyable, SlotBorrowable<T>, SlotStorable<T> {
 	 * Replace the value in slot `i` with `f(old value)`, freeing the old value. Safe even
 	 * when the new value is derived from the old one.
 	 **/
-	// Apply `f` to slot `i` in place: the safe way to do a load→modify→store
-	// round-trip on a live slot. `f` receives the current value as a borrow
-	// (by value) and returns the replacement; the primitive itself handles
-	// ownership — the displaced value is freed, and a returned field that
-	// aliases the slot's own copy (the round-trip case) is kept, not freed or
-	// re-copied. Unlike store this never leaks on overwrite, and unlike
-	// replace it is safe to derive the new value from the old one. The
-	// returned struct's mv fields must be fresh, null, or identical to
-	// the corresponding input fields (no cross-field aliasing). For mv
-	// elements (string / structs with string fields) the build phase replaces
-	// this body with a specialized one (see owning_buffer_specialize.ts);
-	// this raw form is correct for trivially-copyable elements only. NOT
-	// `inline`: the body calls through the fn pointer, so splicing the raw
-	// block into a caller would bypass the per-element specializations.
+	// `f` gets the value as a borrow and gives the new one. What the slot had is freed after that, unless the new value still has it.
 	func modify = (ref self {}, int i: i >= 0 && i < self.cap, func(T, out T) f) {
 		const next = f(slot_ref(self.data as ptr T, i))
 		slot_drop(self.data as ptr T, i)
@@ -432,13 +380,6 @@ pub mv struct Buffer<T>: Copyable, SlotBorrowable<T>, SlotStorable<T> {
 	 * Store `val` in slot `i`, freeing the value it replaces. Correct for both empty and
 	 * occupied slots.
 	 **/
-	// Store into a T_SIZE-sized slot, overwriting the previous value. For
-	// trivially-destructible value structs this is a plain overwrite. For
-	// mv value structs (with string fields), the build phase replaces this
-	// body with a specialised version that calls T_destroy on the old slot
-	// value, then deep-copies (strdup per string field). See
-	// owning_buffer_specialize.ts (both backends). HandleBuffer.replace
-	// destroys+frees class slots soundly.
 	inline func replace = (ref self {}, int i: i >= 0 && i < self.cap, mv T val) {
 		slot_drop(self.data as ptr T, i)
 		slot_put(self.data as ptr T, i, mv val)
@@ -459,17 +400,7 @@ pub mv struct Buffer<T>: Copyable, SlotBorrowable<T>, SlotStorable<T> {
 		self.replace(i, mv value)
 	}
 
-	// Reclaim slot i's owned heap state WITHOUT writing the slot (the raw
-	// no-op below is correct for trivially-destructible elements; for
-	// `string` and mv value-struct elements both backends specialize this
-	// body — free the displaced pointer / guarded T_destroy — the same
-	// dispatch replace_T gets). This is the DESTROY half of replace,
-	// separated from the copy so the in-place store lowering can reclaim
-	// the displaced value and then CONSTRUCT the new one straight into the
-	// slot (no donor, no deep copy). Contract: the slot must be
-	// overwritten before it is read or destroyed again — Map.set_slot_ptr
-	// (the probe-then-construct primitive) and the in-place `set` splice
-	// are the callers, and both overwrite immediately.
+	// Free what slot `i` has without writing to the slot. It has to be written before it is read or freed again.
 	internal func destroy_at = (ref self {}, int i: i >= 0 && i < self.cap) {
 		slot_drop(self.data as ptr T, i)
 	}
@@ -491,16 +422,7 @@ pub mv struct Buffer<T>: Copyable, SlotBorrowable<T>, SlotStorable<T> {
 	 * Move the value in slot `src` into slot `dst` (freeing what `dst` held) and zero
 	 * `src`, so exactly one slot owns it.
 	 **/
-	// Move slot src into slot dst: overwrite dst with src's bytes and zero
-	// src, so exactly ONE slot owns the value afterwards. The
-	// ownership-transferring primitive behind backward-shift deletion
-	// (Map/Set.remove) — unlike store, which gives the slot its own deep
-	// copy and leaves the source slot intact, a shift transfers the source's
-	// heap pointers wholesale. For mv elements (string / value structs
-	// with string fields) the build replaces this body with a specialized
-	// version that also reclaims dst's previous value first (see
-	// owning_buffer_specialize.ts); this raw form is correct for
-	// trivially-destructible elements only.
+	// Removing from a map or a set moves the entries after it back with this.
 	inline func shift = (
 		ref self {},
 		int dst: dst >= 0 && dst < self.cap,
@@ -510,20 +432,8 @@ pub mv struct Buffer<T>: Copyable, SlotBorrowable<T>, SlotStorable<T> {
 		slot_put(self.data as ptr T, dst, slot_take(self.data as ptr T, src))
 	}
 
-	// Bulk transfer for backward-shift deletion: move the `count` slots at
-	// `src` down to `dst` (src >= dst) as ONE block move, then zero the
-	// source slots the destination never covers — for the contiguous
-	// deletion shape (src = dst + 1) that is exactly one tail slot, so a
-	// whole range shift costs one memmove + one memset instead of
-	// count × (memcpy + memset) per-element `shift` calls. PROOF
-	// OBLIGATION on the caller (INTERNAL, byte-level like `shift`): every
-	// slot in [dst, dst + count) must be DEAD — zeroed by a move-out or
-	// otherwise unowned — because the block move overwrites them without
-	// reclaiming (the ownership proof is why the deletion algorithms zero
-	// and relocate in lockstep; a live displaced value belongs in `shift`,
-	// which reclaims dst first). The bytes transfer wholesale, so the move
-	// carries mv elements' heap pointers with them — correct for every
-	// element kind, raw for both backends (never names T).
+	// Move `count` slots at `src` down to `dst` (`src >= dst`) at once, and zero those that are left over. What is in the slots from
+	// `dst` up to `dst + count` isn't freed, so they have to be empty.
 	internal inline func move_range = (
 		ref self {},
 		int dst: dst >= 0,
@@ -599,12 +509,6 @@ pub mv struct Buffer<T>: Copyable, SlotBorrowable<T>, SlotStorable<T> {
 	 * A deep copy: a new buffer of the same capacity with an independent copy of every
 	 * slot.
 	 **/
-	// An independent copy: fresh slab, per-element deep copies. Each slot
-	// round-trips load→replace through a local, so mv element types get
-	// the same treatment a List<T>.copy slot does (the load materializes an
-	// owned copy, replace gives the destination its own). Class elements
-	// never reach this body (a `Buffer<T>` with T a class monomorphizes to
-	// `HandleBuffer<T>`, which has no copy).
 	pub func copy = (self, out Buffer<T>: out.cap == self.cap) {
 		var dst = Buffer<T>()
 		if self.cap > 0 {

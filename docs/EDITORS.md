@@ -7,7 +7,7 @@ npm i -g nomen-lang
 nomen lsp        # speaks LSP (JSON-RPC) over stdin/stdout
 ```
 
-It also accepts (and ignores) `--stdio`, which some editors add. The server's source is in [`lsp/`](../lsp).
+It also accepts (and ignores) `--stdio`, which some editors add.
 
 ## Features
 

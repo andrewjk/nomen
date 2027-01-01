@@ -1,17 +1,7 @@
-// ConsoleOs — the terminal primitive under `Console.read_password`.
+// ConsoleOs: what is under `Console.read_password`.
 //
-// Its own struct so that its file-scope C reaches only programs that read a
-// password: companion C in `Console` itself would give every program a
-// companion file (and with it the Apple headers, whose `Point`, `Rect`, …
-// collide with the program's own type names).
-//
-// `read_hidden_line(prompt)` prints the prompt, reads one line from stdin
-// with echo off when stdin is a terminal (restored afterwards, and by a
-// handler on SIGINT/SIGTERM/SIGQUIT/SIGHUP), and returns "1" + the line,
-// or "" at end of input. The JS backend maps `Console.read_password`
-// straight onto `Console_read_password` in src/build_js/runtime.ts.
-//
-// `internal`: the System library's own building block, not user surface.
+// `read_hidden_line(prompt)` prints the prompt and reads a line. If input is a terminal, it isn't shown while it is typed, and a signal
+// that ends the program puts that back. Gives "1" and the line, or "" at the end of input.
 internal struct ConsoleOs {
 	// Behind `Console.write_line` and its readers. `Console.write` and
 	// `unbuffered` stay raw: they need the `stdout` global,

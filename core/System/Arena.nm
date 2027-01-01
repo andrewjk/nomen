@@ -45,9 +45,6 @@ pub mv struct Arena<T> {
 	/**
 	 * Slot values (internal storage).
 	 **/
-	// Slot payloads. T = value struct/primitive routes to Buffer<T>; T =
-	// class/trait routes to HandleBuffer<T> (monomorphize rewrites the field),
-	// so slot ownership follows the usual element rules.
 	internal var values = Buffer<T>()
 	/**
 	 * Per-slot generations (internal storage).
@@ -58,9 +55,7 @@ pub mv struct Arena<T> {
 	/**
 	 * Freed slots available for reuse (internal storage).
 	 **/
-	// Freed slot indices available for reuse (LIFO free list). A raw Buffer
-	// plus an explicit count: a `List<int>` field would need its own
-	// monomorphization from inside a generic struct body.
+	// Used last in, first out.
 	internal mv free_indices = Buffer<int>()
 	/**
 	 * The number of freed slots available for reuse.

@@ -1,5 +1,8 @@
 # Compile-Time Features (Comptime)
 
+> **The design, as it was made for 0.19.** The files and tests that this names were those of a compiler in TypeScript, and are
+> gone. [SPEC.md](../SPEC.md) says what the language does now, and the compiler is in [`compiler/`](../compiler/README.md).
+
 Nomen's compile-time surface is the `#`-directive family plus the `META`
 namespace. It has two jobs: **selecting** code per compilation target
 (`#if` / `#switch`) and **generating** code from the program's own shape

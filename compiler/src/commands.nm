@@ -1,0 +1,569 @@
+import System
+import System::IO
+import System::Text
+
+// The commands: `nomen run`, `build`, `check` and the others
+
+/** What was asked for. **/
+var cmd = ""
+var cmd_name = ""
+var cmd_in = ""
+var cmd_out = ""
+var cmd_lib = ""
+var cmd_filter = ""
+var cmd_config = ""
+var cmd_jobs = 0
+var cmd_watches = false
+var cmd_json = false
+var cmd_has_arch = false
+var cmd_has_platform = false
+/** What to say of a program made with `--trace`, or "". **/
+var cmd_trace = ""
+var cmd_fixes = false
+var cmd_only_looks = false
+var bool? cmd_debug = null
+/** The arguments after `--`, which are the program's. **/
+var cmd_rest = List<string>()
+/** How this was started, to start it again. **/
+var own_path = ""
+
+const COMMANDS = "run build check debug format docs test test-one init install update lib-path lsp help --help -h"
+
+pub func is_command = (
+	string word,
+	out bool
+) => " \{COMMANDS} ".contains(" \{word} ") || (word.starts_with("-") && word.length > 1)
+
+func print_help = () {
+	Console.write_line("Usage:
+"  nomen run --in [file/folder]     Check, build and run a program
+"                                   (what comes after a bare -- goes to the program)
+"  nomen build --in [file/folder]   Check and build (no run)
+"  nomen check --in [file/folder]   Check only
+"  nomen debug --in [file/folder]   Build with debug information and start lldb
+"  nomen format [--in folder]       Reformat every .nm file
+"  nomen docs [--in file]           Write Markdown documentation
+"  nomen test [--in folder]         Run the tests in *.test.nm files, from that folder
+"  nomen init <name>                Make a new project in ./<name>
+"  nomen install                    Fetch dependencies at their locked commits (writes package.lock.jsonc)
+"  nomen update [name]              Move every (or the named) dependency to its branch's latest commit
+"  nomen lib-path                   Print where the System library is
+"  nomen lsp                        Start the language server\n
+"Options:
+"  --in, -i <path>        Input file or folder
+"  --out, -o <path>       Output file
+"  --config, -c <path>    A JSON file of settings
+"  --arch, -a <arch>      What to make: aarch64, c (through C, the default on x64), or js (JavaScript with WebAssembly)
+"  --platform, -p <name>  What to make it for: macos or linux (default: this one)
+"  --watch, -w            Start again when a file changes
+"  --filter, -f <regex>   Only run test files whose path in the project matches
+"  --lib, -l <path>       Folder of the System library
+"  --jobs, -j <n>         For test: how many files to run at once (default: 8)
+"  --audit                Say at the end of the program what memory it didn't free, or freed twice
+"  --trace[=<report>]     For run and build: time each function and count what it allocates
+"  --fast-math            Floats may differ in the last digit, to be faster
+"  --release, -r          Make a faster program, which takes longer to build
+"  --debug, -g            Debug information (default: on, but not with --release or for test; --no-debug turns it off)
+"  --check                For format: list the files that would change
+"  --fix                  For check: apply the fixes that are safe, then check again
+"  --json                 For check: print what was found as JSON. For docs: write docs/api.json too
+		"  -h, --help             Show this help")
+}
+
+func stop_with = (string message) {
+	Console.write_error_line(message)
+	Process.exit(1)
+}
+
+func set_arch = (string value) {
+	cmd_has_arch = true
+	for_js = value == "js"
+	// (What is made for JavaScript starts as what C is made from.)
+	for_c = value == "c" || for_js
+	if value != "aarch64" && !for_c {
+		stop_with("Unknown target: '\{value}'. It can be aarch64, c or js")
+	}
+}
+
+func set_platform = (string value) {
+	cmd_has_platform = true
+	for_linux = value == "linux"
+	if value != "macos" && !for_linux {
+		stop_with("This compiler doesn't make programs for '\{value}' yet, only for macos and linux")
+	}
+}
+
+func set_trace = (string value) {
+	for_trace = true
+	cmd_trace = value.copy()
+	const is_known = " summary time alloc ".contains(" \{value} ") || (value.ends_with(".json") && value.length > 5) || (value.ends_with(".folded") && value.length > 7)
+	if !is_known {
+		stop_with("Unknown trace report: \{value} (expected summary, time, alloc, <name>.json or <name>.folded)")
+	}
+}
+
+/** Whether a file of settings has something, and turns it on. **/
+func setting_on = (JsonTree tree, int root, string name, out bool) {
+	const at = json_member(tree, root, name)
+	return at >= 0 && tree.get_kind(at) == 1
+}
+
+/** Read the command line. **/
+func read_arguments = (Init init) {
+	var i = 1
+	while i < init.argc; i += 1 {
+		const whole = init.argv.at_or_panic(i).copy()
+		if whole == "--" {
+			while i + 1 < init.argc; i += 1 {
+				cmd_rest.push(init.argv.at_or_panic(i + 1).copy())
+			}
+			return
+		}
+		if !whole.starts_with("-") || whole.length < 2 {
+			if cmd == "" {
+				cmd = whole.copy()
+			} else {
+				cmd_name = whole.copy()
+			}
+			continue
+		}
+		const equals = if whole.starts_with("--") -> whole.index_of("=") else -> -1
+		const option = if equals > 0 -> whole.substring(0, equals) else -> whole.copy()
+		var string? given = if equals > 0 -> whole.substring(equals + 1, whole.length) else -> null
+		const takes = " --in -i --out -o --config -c --filter -f --lib -l --jobs -j --arch -a --platform -p --audit-runtime ".contains(" \{option} ")
+		if takes && given == null {
+			if i + 1 >= init.argc {
+				stop_with("Option \{option} requires a value")
+			}
+			i += 1
+			given = init.argv.at_or_panic(i).copy()
+		}
+		const value = given ?? ""
+		const is_on = value != "false"
+		match option {
+			case "--in", "-i" {
+				cmd_in = value.copy()
+			}
+			case "--out", "-o" {
+				cmd_out = value.copy()
+			}
+			case "--config", "-c" {
+				cmd_config = value.copy()
+			}
+			case "--filter", "-f" {
+				cmd_filter = value.copy()
+			}
+			case "--lib", "-l" {
+				cmd_lib = value.copy()
+			}
+			case "--jobs", "-j" {
+				cmd_jobs = int.parse(value)
+			}
+			case "--arch", "-a" {
+				set_arch(value)
+			}
+			case "--platform", "-p" {
+				set_platform(value)
+			}
+			case "--watch", "-w" {
+				cmd_watches = is_on
+			}
+			case "--release", "-r" {
+				for_release = is_on
+			}
+			case "--debug", "-g" {
+				cmd_debug = is_on
+			}
+			case "--no-debug" {
+				cmd_debug = false
+			}
+			case "--check" {
+				cmd_only_looks = is_on
+			}
+			case "--json" {
+				cmd_json = is_on
+			}
+			case "--fix" {
+				cmd_fixes = is_on
+			}
+			case "--stdio" {}
+			case "-h", "--help" {
+				print_help()
+				Process.exit(0)
+			}
+			case "--audit" {
+				for_audit = is_on
+			}
+			case "--audit-runtime" {}
+			case "--fast-math" {
+				for_fast_math = is_on
+			}
+			case "--trace" {
+				// (Only `=` can give the report: `--trace main.nm` stays a program.)
+				for_trace = is_on
+				if equals > 0 && value != "true" && is_on {
+					set_trace(value)
+				}
+			}
+			case _ -> stop_with("Unknown option: \{option}")
+		}
+	}
+}
+
+/** What a file of settings says, where the command line doesn't. **/
+func read_settings = () {
+	if cmd_config == "" {
+		return
+	}
+	var tree = JsonTree()
+	const root = read_json(cmd_config, ref tree)
+	if root < 0 {
+		stop_with("Can't read \{cmd_config}")
+	}
+	if cmd_lib == "" {
+		cmd_lib = json_text(tree, root, "lib")
+	}
+	if cmd_out == "" {
+		cmd_out = json_text(tree, root, "out")
+	}
+	const arch = json_text(tree, root, "arch")
+	if arch != "" && !cmd_has_arch {
+		set_arch(arch)
+	}
+	const platform = json_text(tree, root, "platform")
+	if platform != "" && !cmd_has_platform {
+		set_platform(platform)
+	}
+	if setting_on(tree, root, "release") {
+		for_release = true
+	}
+	if setting_on(tree, root, "audit") {
+		for_audit = true
+	}
+	if setting_on(tree, root, "fast_math") {
+		for_fast_math = true
+	}
+	if !for_trace {
+		const trace = json_text(tree, root, "trace")
+		if trace != "" {
+			set_trace(trace)
+		}
+		if setting_on(tree, root, "trace") {
+			for_trace = true
+		}
+	}
+	const debug = json_member(tree, root, "debug")
+	if debug >= 0 && cmd_debug == null {
+		cmd_debug = tree.get_kind(debug) == 1
+	}
+}
+
+/** Where this program is. **/
+func find_own = (string started, out string) {
+	if started.contains("/") {
+		return full_path(started)
+	}
+	for folder of (Env.get("PATH") ?? "").split(":") {
+		const path = "\{folder}/\{started}"
+		if File.exists(path) {
+			return full_path(path)
+		}
+	}
+	return started.copy()
+}
+
+/** The library: the one asked for, the project's, or the one that comes with this. **/
+func find_library = (string input, out string) {
+	if cmd_lib != "" {
+		if !File.exists("\{cmd_lib}/runtime.bin") {
+			stop_with("'\{cmd_lib}' has no library that this compiler can use (compiler/library.sh makes one)")
+		}
+		return cmd_lib.copy()
+	}
+	const root = project_of(input)
+	if root != "" {
+		var tree = JsonTree()
+		const json = read_json("\{root}/package.jsonc", ref tree)
+		const own = json_text(tree, json_member(tree, json, "imports"), "System")
+		if own != "" {
+			const folder = if own.starts_with("/") -> own.copy() else -> "\{root}/\{own}"
+			if File.exists("\{folder}/runtime.bin") {
+				return folder
+			}
+		}
+	}
+	return bundled("target")
+}
+
+/** Something that comes with this program: beside it, or in the folder above. **/
+pub func bundled = (string name, out string) {
+	const beside = folder_of(own_path)
+	if File.exists("\{beside}\{name}") || Directory.exists("\{beside}\{name}") {
+		return "\{beside}\{name}"
+	}
+	const above = "\{folder_above(beside)}\{name}"
+	if File.exists(above) || Directory.exists(above) {
+		return above
+	}
+	return ""
+}
+
+pub func run_command = (Init init) {
+	keeps_reports = true
+	read_arguments(init)
+	own_path = find_own(init.argv.at_or_panic(0))
+	read_settings()
+	// (What a test says is wrong is for arm64 everywhere: nothing is made to see that.)
+	if on_x64() && !for_c && !(cmd == "test-one" && cmd_filter != "") {
+		if !cmd_has_arch {
+			for_c = true
+		}
+		if cmd_has_arch && " run test test-one debug ".contains(" \{cmd} ") {
+			stop_with("This computer can't run programs made with --arch aarch64: leave that out, or use --arch c")
+		}
+	}
+	match cmd {
+		case "run", "build", "check", "debug" -> run_program_command()
+		case "init" -> make_project(cmd_name)
+		case "install" -> install_command(false)
+		case "update" -> install_command(true)
+		case "test" -> run_tests()
+		case "test-one" -> run_test_file(cmd_in.copy())
+		case "lib-path" {
+			const folder = find_library(".")
+			if folder == "" {
+				stop_with("No System library was found beside this program.")
+			}
+			Console.write_line(folder)
+		}
+		case "help" -> print_help()
+		case "format" -> format_command(cmd_in, cmd_only_looks)
+		case "docs" -> docs_command(cmd_in, cmd_out, cmd_json)
+		case "lsp" -> serve_editor()
+		case _ {
+			print_help()
+			Process.exit(1)
+		}
+	}
+}
+
+/** Get ready to read the program that starts at a file. **/
+pub func open_project = (string input) {
+	library_folder = find_library(input)
+	if library_folder == "" {
+		stop_with("No System library was found beside this program.")
+	}
+	looks_above = true
+	find_packages(project_of(input))
+}
+
+/** The file to start at. A folder is a program too: the file in it that has a `main`, or else any. **/
+func input_file = (string given, out string) {
+	if !Directory.exists(given) {
+		if !File.exists(given) {
+			stop_with("Path not found: \{given}")
+		}
+		if !given.ends_with(".nm") {
+			stop_with("Unsupported file type: \{Path.extension(given)}")
+		}
+		return given.copy()
+	}
+	var tree = JsonTree()
+	const entry = json_text(
+		tree,
+		read_json("\{bare_folder(given)}/package.jsonc", ref tree),
+		"entry",
+	)
+	if entry != "" {
+		return Path.normalize("\{bare_folder(given)}/\{entry}")
+	}
+	var found = ""
+	var others = List<string>()
+	for path of files_in(given) {
+		if path.ends_with(".test.nm") {
+			continue
+		}
+		if mentions_main(path) {
+			others.push(path.copy())
+		}
+		if found == "" || others.length == 1 && mentions_main(path) {
+			found = path.copy()
+		}
+	}
+	if found == "" {
+		stop_with("There are no .nm files in \{given}")
+	}
+	if others.length > 1 {
+		Console.write_error_line("There is more than one program in \{given}. Specify which to use with --in:")
+		for path of others {
+			Console.write_error_line("  \{path}")
+		}
+		Process.exit(1)
+	}
+	return found
+}
+
+/** Whether a file has a `main`, at the start of a line. **/
+func mentions_main = (string path, out bool) {
+	match File.read_all(path) {
+		case .ok(source) {
+			return "\n\{source}".contains("\npub func main = ") || "\n\{source}".contains("\nfunc main = ")
+		}
+		case .fail(_) -> false
+	}
+	return false
+}
+
+func spent = (int from, out string) {
+	const ns = Time.now_ns() as int - from
+	return "\{ns / 1000000}.\{two_digits(ns % 1000000 / 10000)}ms"
+}
+
+func run_program_command = () {
+	if cmd_fixes && cmd != "check" {
+		stop_with("--fix is only for `nomen check`")
+	}
+	if cmd_watches && cmd_fixes {
+		stop_with("--watch can't be combined with --fix")
+	}
+	if cmd_watches && cmd_json {
+		stop_with("--watch can't be combined with --json")
+	}
+	const given = if cmd_in != "" -> cmd_in.copy() else -> default_input()
+	if given == "" {
+		return
+	}
+	const input = input_file(given)
+	if !ready_packages(project_of(input)) {
+		Process.exit(1)
+	}
+	if cmd_watches {
+		watch_program(input)
+		return
+	}
+	const from = Time.now_ns() as int
+	only_checks = cmd == "check"
+	if for_js && for_audit {
+		stop_with("--audit isn't for --arch js: use it with the other targets")
+	}
+	if for_js && for_trace {
+		stop_with("--trace isn't for --arch js: run the program that is made with 'node --cpu-prof'")
+	}
+	for_debug = cmd == "debug" || (cmd_debug ?? !for_release)
+	if cmd_fixes {
+		fix_program(input, cmd_json)
+	}
+	open_project(input)
+	const made = if cmd_out != "" -> cmd_out.copy() else -> "\{build_folder(input)}/\{Path.stem(input)}\{if for_js -> ".mjs" else -> ""}"
+	if !only_checks {
+		var _ = Directory.create_all(folder_of(made))
+	}
+	compile_program(input, made)
+	if cmd_json {
+		Console.write_line(reports_json(1))
+		Process.exit(if error_count > 0 -> 1 else -> 0)
+	}
+	print_reports()
+	if cmd_fixes {
+		say_left_to_fix()
+	}
+	if error_count > 0 {
+		Process.exit(1)
+	}
+	if only_checks {
+		Console.write_line("Checked in \{spent(from)}")
+		return
+	}
+	if cmd == "build" {
+		Console.write_line("Built \{shown_path(made)} in \{spent(from)}")
+		return
+	}
+	var line = shell_word(if made.contains("/") -> made else -> "./\{made}")
+	if for_js {
+		line = "\{shell_word(Env.get("NODE") ?? "node")} \{if cmd == "debug" -> "--inspect-brk " else -> ""}\{line}"
+	}
+	if cmd == "debug" && !for_js {
+		const debugger = Env.get("NOMEN_DEBUGGER") ?? "lldb"
+		line = "\{debugger} \{if Path.file_name(debugger).starts_with("gdb") -> "--args" else -> "--"} \{line}"
+	}
+	const all_cmd_rest_1 = cmd_rest.copy()
+	for word of all_cmd_rest_1 {
+		line += " \{shell_word(word)}"
+	}
+	if cmd_trace != "" {
+		line = "env NOMEN_TRACE=\{shell_word(cmd_trace)} \{line}"
+	}
+	const ended = run_here("exec \{line}")
+	if ended != 0 {
+		if ended > 128 {
+			Console.write_error_line("Program terminated by \{signal_name(ended - 128)}")
+		}
+		Process.exit(ended)
+	}
+	if cmd == "run" {
+		Console.write_line("\n\nCompleted in \{spent(from)}")
+	}
+}
+
+/** When the files of a program last changed, as one number. **/
+func changed_at = (string folder, out uint) {
+	var uint sum = 0
+	for path of files_under(folder, ".nm") {
+		match File.info(path) {
+			case .ok(info) {
+				sum = sum * 31 + info.modified.to_unix_ns() as uint + info.size as uint + path.hash()
+			}
+			case .fail(_) {}
+		}
+	}
+	return sum
+}
+
+/** Do the command again whenever a file changes. **/
+func watch_program = (string input) {
+	const root = project_of(input)
+	const folder = if root != "" -> root else -> folder_of(full_path(input))
+	var line = "\{shell_word(own_path)} \{cmd} --in \{shell_word(input)}"
+	if cmd_out != "" {
+		line += " --out \{shell_word(cmd_out)}"
+	}
+	if cmd_lib != "" {
+		line += " --lib \{shell_word(cmd_lib)}"
+	}
+	if for_c {
+		line += if for_js -> " --arch js" else -> " --arch c"
+	}
+	if for_release {
+		line += " --release"
+	}
+	if for_audit {
+		line += " --audit"
+	}
+	if for_trace {
+		line += if cmd_trace != "" -> " --trace=\{shell_word(cmd_trace)}" else -> " --trace"
+	}
+	if for_fast_math {
+		line += " --fast-math"
+	}
+	if cmd_has_platform {
+		line += if for_linux -> " --platform linux" else -> " --platform macos"
+	}
+	if cmd_debug != null {
+		line += if cmd_debug ?? false -> " --debug" else -> " --no-debug"
+	}
+	if cmd_rest.length > 0 {
+		line += " --"
+		const all_cmd_rest_2 = cmd_rest.copy()
+		for word of all_cmd_rest_2 {
+			line += " \{shell_word(word)}"
+		}
+	}
+	while true {
+		const was = changed_at(folder)
+		var _ = run_here(line)
+		Console.write_line("Waiting for a change in \{shown_path(folder)}")
+		while changed_at(folder) == was {
+			Time.sleep(Duration.milliseconds(200))
+		}
+	}
+}

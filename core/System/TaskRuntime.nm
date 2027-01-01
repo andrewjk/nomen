@@ -68,8 +68,7 @@ pub struct TaskRuntime {
 		TaskRuntime.__nomen_future_release(future)
 	}
 
-	// The task runtime (src/build_c/build_spawn_node.ts and its aarch64
-	// twin), which these calls pull in.
+	// The task runtime (compiler/library/tasks.c), which these calls pull in.
 	foreign func __nomen_pool_submit = (uint64 closure)
 	foreign func __nomen_future_wait = (uint64 future)
 	foreign func __nomen_future_release = (uint64 future)

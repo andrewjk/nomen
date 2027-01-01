@@ -1,5 +1,8 @@
 # PERF_TODO — open runtime, library and compiler performance work
 
+> **About 0.19 and before.** This describes the compiler that was written in TypeScript. The reasoning may still be of use, but the
+> files and tests that it names are gone. The compiler is in [`compiler/`](../compiler/README.md) now.
+
 What's left from the two performance plans (`PERF_PLAN.md`, Oct–Nov 2026, and
 `PERF_PLAN_2.md`, ideas from the .NET performance series, Dec 2026). Their
 landed items are recorded in [PERF.md](PERF.md) and

@@ -21,7 +21,7 @@ match Process.run("no-such-tool", []) {
 working directory set with `cwd` doesn't exist. `closed` — a write or read on a pipe that
 was already closed (the child exited, or `close_stdin` was called). `not_running` — the
 child has already been waited on or killed. `unsupported` — the target can't start
-processes (the JS backend in a browser). `cancelled` — the task waiting on the child was
+processes (JavaScript in a browser). `cancelled` — the task waiting on the child was
 cancelled. `other(code)` — any other OS error, with its
 errno.
 
@@ -32,6 +32,6 @@ errno.
 - `case invalid_directory` — The working directory set with `cwd` doesn't exist.
 - `case closed` — The pipe is closed: the child exited, or its stdin was already closed.
 - `case not_running` — The child has already been waited on or killed.
-- `case unsupported` — This target can't start processes (the JS backend running in a browser).
+- `case unsupported` — This target can't start processes (JavaScript in a browser).
 - `case cancelled` — The task waiting on the child was cancelled. A child started by `output` or `status` is killed and reaped first; one from `spawn` keeps running.
 - `case other(int code)` — Any other failure, carrying the OS error number.

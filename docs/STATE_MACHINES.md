@@ -1,5 +1,8 @@
 # Implicit State Machines
 
+> **About 0.19 and before.** This describes the compiler that was written in TypeScript. The reasoning may still be of use, but the
+> files and tests that it names are gone. The compiler is in [`compiler/`](../compiler/README.md) now.
+
 An inventory of subsystems whose behavior is driven by state that is really one
 machine, but which is spread across loose sentinels, booleans, optional fields,
 and sometimes a native object's truth — with the transition function duplicated

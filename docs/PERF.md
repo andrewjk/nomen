@@ -1,5 +1,8 @@
 # PERF.md — Release Optimizations
 
+> **About 0.19 and before.** This describes the compiler that was written in TypeScript. The reasoning may still be of use, but the
+> files and tests that it names are gone. The compiler is in [`compiler/`](../compiler/README.md) now.
+
 What `--release` (`nomen run|build|test --release`, `-r`, or `"release": true`
 in the config file) does, which optimizations exist, and where the aarch64
 backend's performance actually comes from. Measured numbers are best-of-3+

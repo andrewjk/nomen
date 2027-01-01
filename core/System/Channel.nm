@@ -1,48 +1,11 @@
-// Channel<T> — typed, thread-safe single-direction queue for passing values
-// between tasks. FIFO, blocking receive, unbounded or bounded (a full
-// bounded channel's send waits); close() ends the stream.
+// Channel<T>: a queue for passing values between tasks, first in, first out. `receive` waits for a value, and `send` on a channel
+// with a limit waits for room. `close` ends the stream.
 //
-// The queue node is `{ next, payload }` with a T-sized payload (at least
-// two words): a scalar T (an integer, float, bool, char or payload-less
-// enum) fills the first word, a `string` fills two with its fat (ptr, len)
-// pair, and a struct or an enum with payloads (`T_IS_AGGREGATE`) is
-// byte-copied whole. A `Box<T>` is its one owning pointer: it moves in,
-// moves out, and an undelivered one is destroyed with its pointee
-// (`T_BOX_OWNS`). What the payload is, is a compile-time fact of the
-// instantiation (`T_NEEDS_STRDUP` / `T_FAT` / `T_IS_AGGREGATE` /
-// `T_IS_FLOAT` / `T_TAKES_OWNERSHIP` / `T_ENUM_OWNS`), so there is no
-// per-message tag: `#destroy` frees an undelivered string, destroys an
-// undelivered `mv` struct (`T_drop`) and frees an undelivered `mv enum`'s
-// payloads (`T_enum_free`). A non-`mv` struct or enum owns nothing, so a
-// byte copy is a full copy; a `mv` struct MOVES in — `send` takes `mv T` and
-// zeroes the sender's storage once the node holds the bytes; a `mv enum`
-// keeps the enum copy convention — the node deep-copies its payloads
-// (`T_enum_copy`) and the sender frees its own. A tuple holding strings
-// (`T_TUPLE_OWNS`) does the same through `T_tuple_copy` / `T_tuple_free`.
+// What is sent is in a node of its own: `{ next, payload }`. Text is copied into it, as the sender keeps its own, and moves out to the
+// receiver. An `mv` struct and a `Box` move in and out. An `mv enum` is copied in. Whatever was never received is freed by `#destroy`.
 //
-// String payloads are copied in and moved out: `send` duplicates a string
-// value into the node (the sender keeps its own string), and `receive`
-// moves that copy out to the receiver (zeroing the node's payload). A
-// message that is never received is freed by #destroy's drain. This keeps
-// literals (rodata), heap strings freed at the sender's scope exit, and
-// messages crossing task boundaries all sound.
-//
-// The raw bodies are shared by every instantiation, so the aarch64 arms use
-// numeric local labels (`1:` / `b 1f`) — a program holding both a
-// Channel<int> and a Channel<string> emits each body twice, and named
-// `.L` labels would collide.
-//
-// Channel is an OWNING STRUCT (STRUCT_PLAN_3 Phase R, tranche 3 — the shape
-// menu): every field is an opaque handle/counter word, so the value is
-// movable and its `#destroy` closes what the handles name. Sharing one
-// across tasks rides the checked region borrows (`async { }` — the join
-// bounds the borrow) or a transfer (`mv ch` — the receiver owns the
-// queue). The send/receive methods take the receiver bare (struct receivers
-// travel by address), so queue mutations land in the one shared instance,
-// never in a copy.
-//
-// Default stance in Nomen is "no shared mutable state" — channels are the
-// preferred way for tasks to communicate. See ASYNC.md.
+// The fields are numbers that stand for what the runtime made, so a channel can be moved. Tasks share one by borrowing it in an
+// `async` block, or one task gets it with `mv ch`. See ASYNC.md.
 
 /**
  * A typed, thread-safe queue for passing values between tasks: first in, first out.
@@ -107,9 +70,8 @@ pub mv struct Channel<T: ChannelElement> : Drainable {
 	/**
 	 * Runtime handle (internal).
 	 **/
-	// ChannelSets waiting on this channel (guarded by mu): a send or close signals
-	// each one. The layout through here is read by the ChannelSet runtime
-	// (src/build_common/channel_set_runtime.ts) — keep the field order.
+	// The ChannelSets that wait for this channel: a send or a close wakes each. The runtime reads the fields up to here by their place,
+	// so they have to stay in this order.
 	internal var uint64 selects = 0
 	/**
 	 * Runtime handle (internal).
@@ -122,10 +84,6 @@ pub mv struct Channel<T: ChannelElement> : Drainable {
 	/**
 	 * An empty, unbounded channel.
 	 **/
-	// A generic struct's raw-only #init is never cloned for an instantiation
-	// (the monomorphizer synthesizes a field-default constructor in its
-	// place), so the constructor is Nomen and the runtime setup lives in a
-	// raw method.
 	pub func #init = (ref self {}) {
 		self.open()
 	}
@@ -197,7 +155,7 @@ pub mv struct Channel<T: ChannelElement> : Drainable {
 	}
 
 	// take with a deadline: the node, or 0 (closed and drained), 1 (cancelled)
-	// or 2 (timed out). The runtime lives in src/build_common/channel_set_runtime.ts.
+	// or 2 (timed out).
 	internal func take_for = (self, int ms, out uint64) {
 		return fast_channel_take_for(asm_address(self), ms)
 	}

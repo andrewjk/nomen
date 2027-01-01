@@ -17,25 +17,15 @@
 //	\nomen|done|<test>|<passed>|<failed>|<ns>
 //	\nomen|bench|<label>|<n>|<min>|<median>|<max>|<mean>|<stddev>
 //
-// A leading backslash was chosen over a control character because the C and
-// aarch64 backends both mis-parse a "\x1f" escape that is immediately followed
-// by an ASCII letter. "|" can still appear inside a <message>, but the CLI
+// "|" can still appear inside a <message>, but the CLI
 // only splits fields up to the fixed arity of each record kind, so the
 // message is taken verbatim from the remainder. Anything a test prints that
 // does not start with "\nomen|" is forwarded verbatim and shown beneath the
 // file when it fails.
 //
-// Escaping note: Nomen string escapes pass through to the target language
-// (the C compiler / assembler), which then interpret them. So to emit a
-// LITERAL backslash at runtime the source must write a doubled "\\": a single
-// "\" would have "\n" read as a newline. The record strings below therefore
-// use "\\nomen|", which the backend emits as "\\nomen|" and the C/assembler
-// collapses to the runtime "\nomen|".
-//
 // See TESTING.md for the full design.
 
-// Tester is an OWNING STRUCT (STRUCT_PLAN_3 Phase R, tranche 3 — the shape
-// menu): the harness builds exactly one per run, so the single-owner rule
+// Tester is an OWNING STRUCT: the harness builds exactly one per run, so the single-owner rule
 // costs nothing and the record state moves with the value. The string
 // fields (current/bench_label) are normalized heap-owned by the compiler's
 // struct string machinery, so `#destroy` reclaims them cleanly.
@@ -384,10 +374,7 @@ pub mv struct Tester {
 	}
 
 	/**
-	 * Register a benchmark. The timing itself is run by the `nomen test`
-	 * harness — Nomen cannot call a function pointer from a parameter (the C
-	 * backend has no way to emit it), so `bench` only *captures* the function
-	 * and the harness measures it and reports the result via `record_bench`.
+	 * Register a benchmark. `nomen test` runs and times it once the test function has ended.
 	 *
 	 *	func add_once = () {
 	 *		const _ = add(1, 1)

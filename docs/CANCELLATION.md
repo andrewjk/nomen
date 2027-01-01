@@ -1,5 +1,8 @@
 # Explicit cancellation (design draft)
 
+> **The design, as it was made for 0.19.** The files and tests that this names were those of a compiler in TypeScript, and are
+> gone. [SPEC.md](../SPEC.md) says what the language does now, and the compiler is in [`compiler/`](../compiler/README.md).
+
 Status: built (proposals 1–4 below; option (b) for proposal 2). Replaces the
 implicit unwind (built in `4f77e3e6`, reverted in `d6e36604`):
 compiler-inserted checks that made a cancelled task's functions return zero
@@ -75,7 +78,7 @@ Nomen takes the first model, with checked errors in place of exceptions.
 
 3. **A warning for loops that can't be cancelled.** **Built**
    (`src/check/utils/cancel_loops.ts`). As built, counted `while cond;
-update` loops are skipped like `for` loops, and only the outermost
+   update` loops are skipped like `for` loops, and only the outermost
    unchecked loop of a nest is reported. A call counts as a check by its
    result type, not its name: its error can be a cancellation (see
    "Result" below), or it is the `current_cancelled()` poll. A loop around
