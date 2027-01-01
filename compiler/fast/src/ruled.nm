@@ -276,9 +276,9 @@ pub func zeros_fit = (int type_, int deep, out bool) {
 			field_type(i),
 			deep + 1,
 		) || (rule_of(f_decl.at(i)) != 0 && (d_flags.at(ty_a.at(type_)) & DF_LIBRARY) == 0 && !rule_takes_zero(rule_of_field(
-			i,
-			type_,
-		))) {
+					i,
+					type_,
+				))) {
 			return false
 		}
 	}

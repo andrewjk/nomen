@@ -400,7 +400,20 @@ func look_at_copy = (int e) {
 		case from_part -> "read it in place"
 		case _ -> "read '\{name_text(l_name.at(from_root))}' itself"
 	}
-	warn(n_tok.at(n) - 1, "needless_copy", "This copy is only read\{what} — \{instead}")
+	const copy_at = n_tok.at(n) - 1
+	if (decl < 0 || from_root < 0) && kind_of(copy_at - 1) == T_DOT && text_between(
+		start_of(copy_at - 1),
+		start_of(copy_at - 1) + 7,
+	) == ".copy()" {
+		offer_fix(
+			"Drop the needless '.copy()'",
+			start_of(copy_at - 1),
+			start_of(copy_at - 1) + 7,
+			"",
+			true,
+		)
+	}
+	warn(copy_at, "needless_copy", "This copy is only read\{what} — \{instead}")
 }
 
 /** The statement that something is in. **/

@@ -689,6 +689,28 @@ func import_root = (int file, out int) {
 	return if ns > NS_SYSTEM -> ns else -> NS_ROOT
 }
 
+/** The files that were imported by name, and the namespace of each. **/
+var files_wanted = List<string>()
+var files_wanted_ns = Vec()
+var wanted_done = 0
+
+/** Read the files that were imported by name, and that weren't read with the rest of their folder. **/
+func load_wanted = () {
+	while wanted_done < files_wanted_ns.length {
+		const i = wanted_done
+		wanted_done += 1
+		const path = files_wanted.at_or(i, "").copy()
+		if !file_paths.contains(path) && !(path.starts_with("./") && file_paths.contains(path.substring(
+			2,
+			path.length,
+		))) {
+			drops_main = true
+			load_file(path, files_wanted_ns.at(i), false)
+			drops_main = false
+		}
+	}
+}
+
 /** The namespace a folder in `parent` makes, noted for loading. **/
 func open_ns = (int parent, int tok, out int) {
 	const name = value_of(tok)
@@ -716,7 +738,16 @@ func open_ns = (int parent, int tok, out int) {
 		folder = "\{tests_folder}/\{word}"
 	}
 	if !Directory.exists(folder) {
+		if parent != NS_SYSTEM && File.exists("\{folder}.nm") {
+			// (A file beside this one: its names are in the namespace that this one is in.)
+			files_wanted.push("\{folder}.nm")
+			files_wanted_ns.push(parent)
+			return parent
+		}
 		error_tok(tok, "There is no folder to import here")
+		const missing = add_ns(parent, name, folder)
+		ns_loaded.set(missing, 1)
+		return missing
 	}
 	return add_ns(parent, name, folder)
 }
@@ -1096,11 +1127,13 @@ pub func load_program = (string path) {
 	}
 	ns_loaded.set(NS_SYSTEM, 1)
 	load_folder(NS_SYSTEM, "")
+	load_wanted()
 	var ns = 2
 	while ns < ns_parent.length; ns += 1 {
 		if ns_loaded.at(ns) == 0 {
 			ns_loaded.set(ns, 1)
 			load_folder(ns, "")
+			load_wanted()
 		}
 	}
 	if open_comment >= 0 {

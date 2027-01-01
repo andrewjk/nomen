@@ -255,11 +255,13 @@ pub func root_local = (int n, out int) {
 var found_at = Vec()
 var found_code = List<string>()
 var found_text = List<string>()
+var found_fix = Vec()
 
 func warn = (int tok, string code, string message) {
 	found_at.push(start_of(tok))
 	found_code.push(code.copy())
 	found_text.push(message.copy())
+	found_fix.push(take_offered())
 }
 
 /** For each name: the last stretch of tokens that it is in. **/
@@ -360,6 +362,10 @@ func look_at_name = (int tok, int marks) {
 		return
 	}
 	if (marks & W_VAR) != 0 {
+		const var_at = word_before(tok, K_var)
+		if var_at > 0 && !(kind_of(var_at + 1) == T_NAME && (value_of(var_at + 1) == K_mv || value_of(var_at + 1) == K_ref || value_of(var_at + 1) == K_view)) {
+			offer_word("Use `const`", tok, K_var, "const", true)
+		}
 		warn(
 			tok,
 			"variable_never_changed",
@@ -423,6 +429,7 @@ func look_at_type = (int at, int file) {
 	if same {
 		const type_ = text_between(start_of(at), start_of(tok)).trim().to_string()
 		const text = name_text(value_of(tok)).copy()
+		offer_fix("Drop redundant type", start_of(at), start_of(tok), "", true)
 		warn(
 			at,
 			"type_annotation_redundant",
@@ -566,6 +573,13 @@ func look_at_self = (int decl, int from, int tok, int marks) {
 		if is_asked_for(decl) {
 			return
 		}
+		offer_fix(
+			"Use bare `self`",
+			start_of(from),
+			if has_set -> start_of(value_of(tok + 1)) + 1 else -> name_end(tok),
+			"self",
+			false,
+		)
 		warn(
 			from,
 			"receiver_never_mutated",
@@ -742,6 +756,7 @@ func say_found = () {
 			found_at.at(which),
 			found_code.at_or_panic(which),
 			found_text.at_or_panic(which),
+			found_fix.at(which),
 		)
 	}
 }

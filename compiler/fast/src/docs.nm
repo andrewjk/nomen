@@ -420,16 +420,16 @@ func doc_members = (int from, int end, ref List<DocMember> slots, ref List<DocMe
 				const word_ = name_text(value_of(start + 1)).copy()
 				if !hides && (!is_hook || is_made || word_.starts_with("op_")) && signature != "" {
 					const name = if is_made -> "#init" else -> (if is_hook -> word_.substring(
-						3,
-						word_.length,
-					) else -> word_)
+							3,
+							word_.length,
+						) else -> word_)
 					methods.push(
 						DocMember(
 							if is_made -> "constructor" else -> (if has_word(
-								open + 1,
-								open + 4,
-								K_self,
-							) -> "method" else -> "static"),
+									open + 1,
+									open + 4,
+									K_self,
+								) -> "method" else -> "static"),
 							name.copy(),
 							signature.copy(),
 							doc_before(first, start),

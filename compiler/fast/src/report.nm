@@ -109,6 +109,22 @@ func print_kind = (bool is_error, string word) {
 	}
 }
 
+/** What `--fix` has put right, as JSON. **/
+pub var fixed_json = ""
+
+func fix_json = (int which, out string) {
+	const from = line_place(fixes.at_or_panic(which).from)
+	const to = line_place(fixes.at_or_panic(which).to)
+	const file = shown_path(file_paths.at_or(file_of(fixes.at_or_panic(which).from), ""))
+	var said = StringBuilder()
+	said.append("      \"fix\": {\n        \"title\": \{Json.serialize(fixes.at_or_panic(which).title)},\n")
+	said.append("        \"safe\": \{fixes.at_or_panic(which).is_safe},\n        \"edits\": [\n          {\n")
+	said.append("            \"file\": \{Json.serialize(file)},\n            \"line\": \{from.line},\n            \"column\": \{from.column},\n")
+	said.append("            \"end_line\": \{to.line},\n            \"end_column\": \{to.column},\n")
+	said.append("            \"text\": \{Json.serialize(fixes.at_or_panic(which).new_text)}\n          }\n        ]\n      }")
+	return said.to_string()
+}
+
 /** All of it as JSON, as `check --json` gives it. **/
 pub func reports_json = (int files, out string) {
 	var said = StringBuilder()
@@ -136,9 +152,13 @@ pub func reports_json = (int files, out string) {
 			said.append("      \"file\": \{Json.serialize(shown_path(file_paths.at_or(file_of(it.at), "")))},\n")
 			said.append("      \"line\": \{place.line},\n      \"column\": \{place.column},\n")
 		}
-		said.append("      \"message\": \{Json.serialize(it.message)}\n    }")
+		said.append("      \"message\": \{Json.serialize(it.message)}")
+		if it.fix > 0 {
+			said.append(",\n\{fix_json(it.fix - 1)}")
+		}
+		said.append("\n    }")
 	}
 	said.append(if is_first -> "],\n" else -> "\n  ],\n")
-	said.append("  \"fixed\": []\n}")
+	said.append("  \"fixed\": [\{fixed_json}]\n}")
 	return said.to_string()
 }

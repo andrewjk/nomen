@@ -177,14 +177,16 @@ pub func check_type_decl = (int decl) {
 				break
 			}
 			if (flags & DF_MV) != 0 && !is_library_ns(file_ns.at(d_file.at(decl))) && is_only_copied(field) {
+				offer_word("Use `var`", fd_at.at(from + i), K_mv, "var", true)
 				error_tok(
-					d_tok.at(decl),
+					field_tok(decl, from + i),
 					"The field '\{name_text(fd_name.at(from + i))}' of '\{name_text(d_name.at(decl))}' is a \{type_text(field)}, which is copied: leave out the 'mv'",
 				)
 			}
 			if (flags & DF_MV) == 0 && d_name.at(decl) != K_struct && needs_mv(field) && !is_plain_struct(field) && !is_made(decl) {
+				offer_word("Declare it with 'mv'", fd_at.at(from + i), K_var, "mv", true)
 				error_tok(
-					d_tok.at(decl),
+					field_tok(decl, from + i),
 					"The field '\{name_text(fd_name.at(from + i))}' of '\{name_text(d_name.at(decl))}' owns memory: declare it with 'mv'",
 				)
 			}
@@ -347,3 +349,9 @@ func fits_result = (
 	int as_trait,
 	out bool
 ) => mine == theirs || (theirs == as_trait && mine == type_) || (mine == as_trait && theirs == type_)
+
+/** The name of a field, if the type it is in says it; or else where that type's members start. **/
+func field_tok = (int decl, int field, out int) {
+	const at = fd_at.at(field)
+	return if at > d_tok.at(decl) && at < value_of(d_tok.at(decl)) -> at else -> d_tok.at(decl)
+}

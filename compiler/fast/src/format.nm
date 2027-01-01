@@ -1002,7 +1002,11 @@ func write_layout = (Layout it, Vec order, FormatOptions options, bool strips, o
 						it,
 						row,
 						0,
-					) == SY_ARROW || code_in(it, row, 0) == -K_else)) || is_rest(it, previous, row) {
+					) == SY_ARROW || code_in(
+						it,
+						row,
+						0,
+					) == -K_else)) || is_rest(it, previous, row) {
 				level += 1
 			}
 		}

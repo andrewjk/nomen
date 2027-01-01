@@ -136,18 +136,22 @@ func bytes_text = (Bytes bytes, int from, int to, out string) {
 func answer_all = (int from, int to, int which, string job) {
 	var inbox = Inbox(from)
 	const path = open_paths.at_or(which, "").copy()
-	if job != "format" {
-		look_at_program(path, open_uris.at_or(which, ""), job == "far")
+	if job == "fix" {
+		check_to_fix(path)
+	}
+	if job == "look" || job == "far" {
+		look_at_program(path, open_uris.at_or(which, "").copy(), job == "far")
 	}
 	while true {
 		const question = take_line(ref inbox, -1)
 		if question == null {
 			return
 		}
-		const said = if job == "format" -> formatted_text(
-			path,
-			open_texts.at_or(which, ""),
-		) else -> answer_for(question)
+		const said = match job {
+			case "format" -> formatted_text(path, open_texts.at_or(which, ""))
+			case "fix" -> found_to_fix()
+			case _ -> answer_for(question)
+		}
 		if !write_to(to, "\{said.length}\n\{said}") {
 			return
 		}
@@ -232,7 +236,7 @@ func ask = (int which, string question, out string?) {
 }
 
 /** Ask something of a process of its own, which is stopped again: about a text that the file could have, or something slow. **/
-func ask_apart = (int which, string job, string question, string source, out string?) {
+pub func ask_apart = (int which, string job, string question, string source, out string?) {
 	const was_pid = open_pid.at(which)
 	const was_to = open_to.at(which)
 	const was_back = open_back.at(which)
@@ -306,8 +310,13 @@ func path_of_uri = (string uri, out string) {
 
 func open_file = (string uri, string source, int version) {
 	close_file(uri)
+	open_path(uri, path_of_uri(uri), source, version)
+}
+
+/** Use a text for a file, rather than what is on disk. **/
+pub func open_path = (string uri, string path, string source, int version) {
 	open_uris.push(uri.copy())
-	open_paths.push(path_of_uri(uri))
+	open_paths.push(path.copy())
 	open_texts.push(source.copy())
 	open_folders.push("")
 	open_versions.push(version)
@@ -440,9 +449,9 @@ func publish_all = () {
 	}
 }
 
-func is_true = (JsonTree tree, int at, out bool) => at >= 0 && tree.get_kind(at) == 1
+pub func is_true = (JsonTree tree, int at, out bool) => at >= 0 && tree.get_kind(at) == 1
 
-func number_in = (JsonTree tree, int from, string name, out int) {
+pub func number_in = (JsonTree tree, int from, string name, out int) {
 	const at = json_member(tree, from, name)
 	return if at >= 0 && tree.get_kind(at) == 2 -> tree.get_int(at) else -> 0
 }
@@ -560,9 +569,9 @@ func complete = (int which, int line, int column, out string) {
 	var dot = at
 	while dot > 0 && is_word_byte(source.at_or(dot - 1, ' ') as int); dot -= 1 {}
 	while dot > 0 && (source.at_or(
-		dot - 1,
-		'x',
-	) == ' ' || source.at_or(dot - 1, 'x') == '\t'); dot -= 1 {}
+			dot - 1,
+			'x',
+		) == ' ' || source.at_or(dot - 1, 'x') == '\t'); dot -= 1 {}
 	if dot == 0 || source.at_or(dot - 1, ' ') != '.' {
 		return "[]"
 	}
@@ -663,7 +672,12 @@ func answer_request = (JsonTree tree, string method, int params, out string) {
 			return lenses(which)
 		}
 		case "textDocument/codeAction" {
-			return "[]"
+			const range = json_member(tree, params, "range")
+			const start = json_member(tree, range, "start")
+			const end = json_member(tree, range, "end")
+			const from = "\{number_in(tree, start, "line")} \{number_in(tree, start, "character")}"
+			const to = "\{number_in(tree, end, "line")} \{number_in(tree, end, "character")}"
+			return ask(which, "fixes \{from} \{to}") ?? "[]"
 		}
 		case _ {}
 	}

@@ -176,9 +176,9 @@ pub func check_stricter = (int mine, int theirs, int trait_) {
 			rule,
 			true,
 		) && !((d_flags.at(trait_) & DF_LIBRARY) != 0 && open_name(
-			trait_,
-			fi_decl.at(theirs),
-		) > 0) {
+				trait_,
+				fi_decl.at(theirs),
+			) > 0) {
 			error_tok(
 				d_tok.at(fi_decl.at(mine)),
 				"'\{name_text(d_name.at(fi_decl.at(mine)))}' constrains '\{name_text(p_name.at(from + i))}' (\{param_rule_text(from + i)}), but the trait '\{name_text(d_name.at(trait_))}' doesn't, so a call through the trait wouldn't be checked: add the constraint to the trait's method, or handle every value here",
@@ -207,7 +207,10 @@ pub func check_field_rules = (int type_, int trait_type) {
 		) == full_at(
 			f_full,
 			ty_first.at(trait_type) + i,
-		) && rule_of(mine) == rule_of(theirs) || full_at(f_full, found) == full_at(f_full, ty_first.at(trait_type) + i) && (rule_of(mine) != 0 && rule_of(theirs) != 0 && rule_source(rule_of(mine)) == rule_source(rule_of(theirs))) {
+		) && rule_of(mine) == rule_of(theirs) || full_at(
+			f_full,
+			found,
+		) == full_at(f_full, ty_first.at(trait_type) + i) && (rule_of(mine) != 0 && rule_of(theirs) != 0 && rule_source(rule_of(mine)) == rule_source(rule_of(theirs))) {
 			continue
 		}
 		const trait_name = name_text(d_name.at(ty_a.at(trait_type)))
@@ -2100,9 +2103,9 @@ func change_given = (int inst, int i, int first) {
 				type_,
 				name_,
 			) && !(type_ == TY_STRING && name_ == K_length) && (name_ < 0 || in_set(
-				fields,
-				name_,
-			) || !can_displace(pl_type.at(part))) {
+					fields,
+					name_,
+				) || !can_displace(pl_type.at(part))) {
 				forget_value(part)
 			}
 		}

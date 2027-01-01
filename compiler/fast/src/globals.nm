@@ -860,10 +860,10 @@ func receiver_of = (int i, int decl, out int) {
 			where,
 			false,
 		) else -> (if fd_value.at(field) >= 0 -> said_struct(
-			fd_value.at(field),
-			where,
-			true,
-		) else -> 0)
+				fd_value.at(field),
+				where,
+				true,
+			) else -> 0)
 	}
 	return type_
 }

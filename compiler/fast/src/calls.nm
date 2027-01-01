@@ -165,6 +165,7 @@ func bind_args = (int n, int inst, int object, int first, bool is_checked) {
 			)
 		}
 		if n_c.at(arg) == BY_MOVE && p_how.at(from + place) == BY_LOAN && !is_trusted() && cx_func_list.at(cx) == 0 && cx_list.at(cx) == 0 {
+			offer_word_out(n_tok.at(arg))
 			error_tok(
 				n_tok.at(arg),
 				"'\{name_text(p_name.at(from + place))}' only borrows what it is given: leave out the 'mv'",
@@ -193,6 +194,7 @@ func bind_args = (int n, int inst, int object, int first, bool is_checked) {
 				)
 			}
 			if p_how.at(from + place) == BY_MOVE && must_say_move(value) {
+				offer_move(value)
 				error_node(
 					value,
 					"'\{name_text(p_name.at(from + place))}' takes what it is given: say 'mv', or use '.copy()'",
@@ -1194,6 +1196,7 @@ func call_value = (int n, int callee, int first, out int) {
 				error_tok(n_tok.at(arg), "This isn't changed there: leave out the 'ref'")
 			}
 			if n_c.at(arg) == BY_MOVE && how == BY_LOAN && !is_generic_here() {
+				offer_word_out(n_tok.at(arg))
 				error_tok(n_tok.at(arg), "This is only borrowed there: leave out the 'mv'")
 			}
 			if how == BY_REF && n_c.at(arg) == BY_REF {
@@ -1206,6 +1209,7 @@ func call_value = (int n, int callee, int first, out int) {
 					error_node(value, "This can be changed there: say 'ref'")
 				}
 				if how == BY_MOVE && must_say_move(value) {
+					offer_move(value)
 					error_node(value, "This is taken there: say 'mv', or use '.copy()'")
 				}
 			}
@@ -1639,4 +1643,22 @@ func is_param_used = (int decl, int i, out bool) {
 		}
 	}
 	return false
+}
+
+/** Offer to say that a value is moved. **/
+pub func offer_move = (int n) {
+	var i = n
+	while n_kind.at(i) == N_AS; i = n_a.at(i) {}
+	if n_kind.at(i) == N_NAME && kind_of(n_tok.at(i)) == T_NAME {
+		const at = start_of(n_tok.at(i))
+		offer_fix("Insert 'mv'", at, at, "mv ", true, name_text(value_of(n_tok.at(i))))
+	}
+}
+
+/** Offer to leave out the `mv` at a token, or right before it. **/
+pub func offer_word_out = (int tok) {
+	const at = if kind_of(tok) == T_NAME && value_of(tok) == K_mv -> tok else -> tok - 1
+	if kind_of(at) == T_NAME && value_of(at) == K_mv {
+		offer_without("Leave out the 'mv'", at, true)
+	}
 }

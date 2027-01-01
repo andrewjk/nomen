@@ -15,6 +15,7 @@ var cmd_config = ""
 var cmd_jobs = 0
 var cmd_watches = false
 var cmd_json = false
+var cmd_fixes = false
 var cmd_only_looks = false
 var bool? cmd_debug = null
 /** The arguments after `--`, which are the program's. **/
@@ -55,6 +56,7 @@ func print_help = () {
 "  --release, -r          Make a faster program, which takes longer to build
 "  --debug, -g            Debug information (default: on, but not with --release or for test; --no-debug turns it off)
 "  --check                For format: list the files that would change
+"  --fix                  For check: apply the fixes that are safe, then check again
 "  --json                 For check: print what was found as JSON. For docs: write docs/api.json too
 	"  -h, --help             Show this help")
 }
@@ -143,12 +145,15 @@ func read_arguments = (Init init) {
 			case "--json" {
 				cmd_json = is_on
 			}
+			case "--fix" {
+				cmd_fixes = is_on
+			}
 			case "--stdio" {}
 			case "-h", "--help" {
 				print_help()
 				Process.exit(0)
 			}
-			case "--audit", "--audit-runtime", "--trace", "--fast-math", "--fix" -> stop_with("This compiler doesn't have \{option} yet")
+			case "--audit", "--audit-runtime", "--trace", "--fast-math" -> stop_with("This compiler doesn't have \{option} yet")
 			case _ -> stop_with("Unknown option: \{option}")
 		}
 	}
@@ -330,6 +335,12 @@ func spent = (int from, out string) {
 }
 
 func run_program_command = () {
+	if cmd_fixes && cmd != "check" {
+		stop_with("--fix is only for `nomen check`")
+	}
+	if cmd_watches && cmd_fixes {
+		stop_with("--watch can't be combined with --fix")
+	}
 	if cmd_watches && cmd_json {
 		stop_with("--watch can't be combined with --json")
 	}
@@ -348,6 +359,9 @@ func run_program_command = () {
 	const from = Time.now_ns() as int
 	only_checks = cmd == "check"
 	for_debug = cmd == "debug" || (cmd_debug ?? !for_release)
+	if cmd_fixes {
+		fix_program(input, cmd_json)
+	}
 	open_project(input)
 	const made = if cmd_out != "" -> cmd_out.copy() else -> "\{build_folder(input)}/\{Path.stem(input)}"
 	if !only_checks {
@@ -359,6 +373,9 @@ func run_program_command = () {
 		Process.exit(if error_count > 0 -> 1 else -> 0)
 	}
 	print_reports()
+	if cmd_fixes {
+		say_left_to_fix()
+	}
 	if error_count > 0 {
 		Process.exit(1)
 	}

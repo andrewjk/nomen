@@ -11,6 +11,8 @@ import { afterAll, expect, test } from "vite-plus/test";
 
 const cli = path.resolve(path.dirname(fileURLToPath(import.meta.url)), "..");
 const tsx = path.join(cli, "node_modules", ".bin", "tsx");
+// `NOMEN_CLI=<path>` checks another compiler's command line instead.
+const other = process.env.NOMEN_CLI;
 const root = fs.realpathSync(fs.mkdtempSync(path.join(os.tmpdir(), "nomen-check-")));
 afterAll(() => fs.rmSync(root, { recursive: true, force: true }));
 
@@ -25,7 +27,8 @@ function project(files: Record<string, string>): string {
 }
 
 function check(dir: string, ...args: string[]) {
-	const run = spawnSync(tsx, [path.join(cli, "src", "index.ts"), "check", ...args], {
+	const command = other ? [] : [path.join(cli, "src", "index.ts")];
+	const run = spawnSync(other ?? tsx, [...command, "check", ...args], {
 		cwd: dir,
 		encoding: "utf8",
 	});

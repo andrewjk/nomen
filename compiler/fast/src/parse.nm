@@ -996,7 +996,10 @@ func parse_cases = (out int) {
 pub func parse_block = (out int) {
 	const at = p
 	if !at_kind(T_LBRACE) {
-		error_tok(p, "Expected '{'")
+		// (It is 0 for what has no body, which was told where that should have been.)
+		if p > 0 || wrong_count == 0 {
+			error_tok(p, "Expected '{'")
+		}
 		return node(N_BLOCK, at, -1, 0, 0)
 	}
 	return parse_statements(false)
@@ -1007,7 +1010,10 @@ var block_start = 0
 func parse_statements = (bool is_open, out int) {
 	const at = p
 	if !at_kind(T_LBRACE) {
-		error_tok(p, "Expected '{'")
+		// (It is 0 for what has no body, which was told where that should have been.)
+		if p > 0 || wrong_count == 0 {
+			error_tok(p, "Expected '{'")
+		}
 		return node(N_BLOCK, at, -1, 0, 0)
 	}
 	const end = end_here()

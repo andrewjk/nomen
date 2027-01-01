@@ -683,6 +683,17 @@ pub func look_at_bounds = (int decl) {
 		const param = param_names.at(d_params.at(decl) + i)
 		const at = ordered_at(decl, param)
 		if at > 0 {
+			var k = d_at.at(decl) + 1
+			while k < d_tok.at(decl) && !(kind_of(k) == T_NAME && value_of(k) == param); k += 1 {}
+			if k < d_tok.at(decl) {
+				offer_fix(
+					"Declare '\{name_text(param)}: Comparable'",
+					name_end(k),
+					name_end(k),
+					": Comparable",
+					false,
+				)
+			}
 			warn(
 				at,
 				"generic_needs_bound",

@@ -379,19 +379,50 @@ func diagnostics_json = (out string) {
 		if it.at < 0 || file_of(it.at) != look_file {
 			continue
 		}
-		var to = it.at
-		while is_word_byte(byte_at(to)); to += 1 {}
-		if to == it.at && byte_at(to) != 10 && byte_at(to) != 0 {
-			to += 1
+		if said.length() > 1 {
+			said.append(",")
+		}
+		said.append("\{diagnostic_json(it)}")
+	}
+	said.append("]")
+	return said.to_string()
+}
+
+func diagnostic_json = (Report it, out string) {
+	var said = StringBuilder()
+	var to = it.at
+	while is_word_byte(byte_at(to)); to += 1 {}
+	if to == it.at && byte_at(to) != 10 && byte_at(to) != 0 {
+		to += 1
+	}
+	said.append("{\"range\":\{range_json(it.at, to)},\"message\":\{Json.serialize(it.message)},")
+	if it.code != "" {
+		said.append("\"code\":\{Json.serialize(it.code)},\"codeDescription\":{\"href\":\{Json.serialize("https://nomenlang.dev/errors#\{it.code}")}},")
+	}
+	said.append("\"severity\":\{if it.is_error -> 1 else -> 2},\"source\":\"nomen\"}")
+	return said.to_string()
+}
+
+/** The ways to put right what is wrong between two places. **/
+func fixes_json = (int from, int to, out string) {
+	var said = StringBuilder()
+	said.append("[")
+	const all = reports.copy()
+	for it of all {
+		if it.fix == 0 || it.at < 0 || file_of(it.at) != look_file || it.at > to {
+			continue
+		}
+		var end = it.at
+		while is_word_byte(byte_at(end)); end += 1 {}
+		if end < from {
+			continue
 		}
 		if said.length() > 1 {
 			said.append(",")
 		}
-		said.append("{\"range\":\{range_json(it.at, to)},\"message\":\{Json.serialize(it.message)},")
-		if it.code != "" {
-			said.append("\"code\":\{Json.serialize(it.code)},\"codeDescription\":{\"href\":\{Json.serialize("https://nomenlang.dev/errors#\{it.code}")}},")
-		}
-		said.append("\"severity\":\{if it.is_error -> 1 else -> 2},\"source\":\"nomen\"}")
+		const which = it.fix - 1
+		said.append("{\"title\":\{Json.serialize(fixes.at_or_panic(which).title)},\"kind\":\"quickfix\",\"isPreferred\":true,\"diagnostics\":[\{diagnostic_json(it)}],")
+		said.append("\"edit\":{\"changes\":{\{Json.serialize(look_uri)}:[{\"range\":\{range_json(fixes.at_or_panic(which).from, fixes.at_or_panic(which).to)},\"newText\":\{Json.serialize(fixes.at_or_panic(which).new_text)}}]}}}")
 	}
 	said.append("]")
 	return said.to_string()
@@ -597,7 +628,7 @@ pub func answer_for = (string question, out string) {
 			numbers.push(int.parse(word.to_string()))
 		}
 	}
-	while numbers.length < 3 {
+	while numbers.length < 4 {
 		numbers.push(0)
 	}
 	if look_file < 0 {
@@ -615,6 +646,7 @@ pub func answer_for = (string question, out string) {
 		}
 		case "members" -> members_json(at, more)
 		case "diagnostics" -> diagnostics_json()
+		case "fixes" -> fixes_json(at, spot_at(numbers.at(2), numbers.at(3)))
 		case "folders" -> folders_text()
 		case _ -> "null"
 	}

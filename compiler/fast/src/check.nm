@@ -782,9 +782,11 @@ func check_decl_word = (int n, int value, int word, bool has_type, bool is_plain
 	if word == K_mv && !takes_apart && cx_func_list.at(cx) == 0 && cx_list.at(cx) == 0 {
 		switch {
 			case is_only_copied(type_) {
+				offer_word("Use `var`", n_tok.at(n), K_mv, "var", true)
 				error_node(n, "\{type_text(type_)} is copied, not moved: leave out the 'mv'")
 			}
 			case is_plain_call || kind == N_STR || kind == N_ARRAY {
+				offer_word("Use `var`", n_tok.at(n), K_mv, "var", true)
 				error_node(
 					n,
 					"This is a new value, so there is nothing to move it from: use 'var' or 'const' instead of 'mv'",
@@ -1591,6 +1593,7 @@ func check_not_copied = (int n, bool names) {
 		i = n_a.at(i)
 	}
 	if (n_kind.at(i) == N_FIELD && !is_new(n_a.at(i))) || (n_kind.at(i) == N_NAME && n_x.at(i) == R_LOCAL && (names || (l_flags.at(n_d.at(i)) & LF_REF) != 0)) {
+		offer_move(i)
 		error_node(
 			i,
 			"This would copy \{type_text(type_)}, which is only moved: use 'mv', or '.copy()'",
@@ -1874,6 +1877,7 @@ pub func check = (int n, int wanted, out int) {
 			const inner = check(n_a.at(n), want)
 			n_a.set(n, inner)
 			if n_v.at(n) == 1 && !is_trusted() && cx_func_list.at(cx) == 0 && (cx_decl.at(cx) == 0 || cx_list.at(cx) == 0) && n_type.at(inner) > 0 && !owns(n_type.at(inner)) && n_type.at(inner) != TY_NEVER && !has_mv_word(n_type.at(inner)) {
+				offer_word_out(n_tok.at(n))
 				error_node(
 					n,
 					"\{type_text(n_type.at(inner))} is copied, not moved: leave out the 'mv'",

@@ -835,6 +835,7 @@ func check_copy = (int n, int type_) {
 		return
 	}
 	if shows_copies || (fn_is_ours && must_say_copy(n, type_)) {
+		offer_move(n)
 		error_tok(
 			n_tok.at(n),
 			"This would copy \{type_text(type_)}, which owns memory: use 'mv', or '.copy()'",

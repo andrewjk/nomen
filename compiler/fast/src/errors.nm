@@ -16,6 +16,73 @@ pub mv struct Report {
 	pub mv string code
 	pub var int at
 	pub var bool is_error
+	/** The place after it in `fixes`, or 0. **/
+	pub var int fix
+}
+
+/** A change to the text that puts something right. **/
+pub mv struct Fix {
+	pub mv string title
+	pub mv string new_text
+	pub var int from
+	pub var int to
+	/** Whether it can be made without asking: not if it changes what a function promises to those that call it. **/
+	pub var bool is_safe
+	/** The name that it moves, or "": errors about it afterwards are the fault of this. **/
+	pub mv string moves
+}
+
+pub var fixes = List<Fix>()
+/** The fix of what is reported next, as the place after it in `fixes`, or 0. **/
+var offered = 0
+
+/** Say how what is reported next can be put right: with other text between two places. **/
+pub func offer_fix = (
+	string title,
+	int from,
+	int to,
+	string new_text,
+	bool is_safe,
+	string moves = ""
+) {
+	if is_quiet || from < 0 || to < from {
+		return
+	}
+	fixes.push(Fix(title.copy(), new_text.copy(), from, to, is_safe, moves.copy()))
+	offered = fixes.length
+}
+
+pub func take_offered = (out int) {
+	const had = offered
+	offered = 0
+	return had
+}
+
+/** The word right before a token, or some tokens before it in the same statement; or -1. **/
+pub func word_before = (int tok, int word, out int) {
+	var i = tok
+	while i > 0; i -= 1 {
+		if i < tok && kind_of(i) == T_NAME && value_of(i) == word {
+			return i
+		}
+		if begins(i) || kind_of(i) == T_LPAREN || kind_of(i) == T_LBRACE || kind_of(i) == T_SEMI {
+			return -1
+		}
+	}
+	return -1
+}
+
+/** Offer another word in the place of the one that a declaration starts with. **/
+pub func offer_word = (string title, int tok, int word, string new_word, bool is_safe) {
+	const at = word_before(tok, word)
+	if at > 0 {
+		offer_fix(title, start_of(at), start_of(at) + name_text(word).length, new_word, is_safe)
+	}
+}
+
+/** Offer to leave out a word at a token, and the space after it. **/
+pub func offer_without = (string title, int tok, bool is_safe) {
+	offer_fix(title, start_of(tok), start_of(tok + 1), "", is_safe)
 }
 
 /** Whether what there is to tell is kept for the command, rather than printed. **/
@@ -29,7 +96,7 @@ pub func error_plain = (string message) {
 	error_count += 1
 	wrong_count += 1
 	if keeps_reports {
-		reports.push(Report(message.copy(), "", -1, true))
+		reports.push(Report(message.copy(), "", -1, true, 0))
 		return
 	}
 	Console.write_line("Error: \{message}")
@@ -69,6 +136,7 @@ pub var is_about_name = false
 
 /** Report what is wrong at a place in the text. **/
 pub func error_at = (int at, string message) {
+	const fix = take_offered()
 	const says = !only_names || is_about_name
 	is_about_name = false
 	if is_quiet || !says {
@@ -84,7 +152,7 @@ pub func error_at = (int at, string message) {
 		return
 	}
 	if keeps_reports {
-		reports.push(Report(message.copy(), "", at, true))
+		reports.push(Report(message.copy(), "", at, true, fix))
 		return
 	}
 	const file = file_of(at)
@@ -130,9 +198,9 @@ pub func position_text = (int tok, out string) {
 }
 
 /** Say what probably isn't what was meant. **/
-pub func say_warning = (int at, string code, string message) {
+pub func say_warning = (int at, string code, string message, int fix = 0) {
 	if keeps_reports {
-		reports.push(Report(message.copy(), code.copy(), at, false))
+		reports.push(Report(message.copy(), code.copy(), at, false, fix))
 		return
 	}
 	const file = file_of(at)

@@ -1,0 +1,331 @@
+import System
+import System::IO
+import System::Text
+
+// `nomen check --fix`: make the changes that the checker offers and that are safe, and check again after each lot.
+// Each check is a process of its own (server.nm), which reads the changed texts in place of what is on disk.
+
+/** The most checks that one run may make, so that two fixes can't undo each other forever. **/
+const MOST_CHECKS = 100
+
+// ---- In the process that checks
+
+pub func check_to_fix = (string path) {
+	keeps_reports = true
+	only_checks = true
+	open_project(path)
+	compile_program(path, "")
+}
+
+/** What was found: the fixes that can be made without asking, and the errors that none of them is for. **/
+pub func found_to_fix = (out string) {
+	var said = StringBuilder()
+	var stuck = StringBuilder()
+	var fixable = StringBuilder()
+	const all = reports.copy()
+	for it of all {
+		const path = if it.at >= 0 -> file_paths.at_or(file_of(it.at), "") else -> ""
+		const is_safe = it.fix > 0 && fixes.at_or_panic(it.fix - 1).is_safe
+		if it.is_error && !is_safe {
+			stuck.append(if stuck.length() > 0 -> "," else -> "")
+			stuck.append("{\"path\":\{Json.serialize(path)},\"message\":\{Json.serialize(it.message)}}")
+		}
+		if !is_safe || !can_edit(path) {
+			continue
+		}
+		const which = it.fix - 1
+		const place = line_place(it.at)
+		const start = file_starts.at(file_of(fixes.at_or_panic(which).from))
+		fixable.append(if fixable.length() > 0 -> "," else -> "")
+		fixable.append("{\"path\":\{Json.serialize(path)},\"from\":\{fixes.at_or_panic(which).from - start},\"to\":\{fixes.at_or_panic(which).to - start},")
+		fixable.append("\"text\":\{Json.serialize(fixes.at_or_panic(which).new_text)},\"title\":\{Json.serialize(fixes.at_or_panic(which).title)},")
+		fixable.append("\"name\":\{Json.serialize(fixes.at_or_panic(which).moves)},\"error\":\{it.is_error},\"code\":\{Json.serialize(it.code)},")
+		fixable.append("\"line\":\{place.line},\"column\":\{place.column},\"message\":\{Json.serialize(it.message)}}")
+	}
+	said.append("{\"stuck\":[")
+	said.append(stuck.to_string())
+	said.append("],\"fixes\":[")
+	said.append(fixable.to_string())
+	said.append("]}")
+	return said.to_string()
+}
+
+/** Whether a file is the user's: not the library's, or a package's. **/
+func can_edit = (
+	string path,
+	out bool
+) => path != "" && !path.starts_with(library_folder) && !"/\{path}".contains("/.nomen/")
+
+// ---- In the one that asks
+
+var fixed_lines = List<string>()
+
+func check_again = (out string?) => ask_apart(0, "fix", "", open_texts.at_or(0, "").copy())
+
+/** Which of `open_paths` a file is, which is read if it isn't there. Gives -1 if it can't be. **/
+func opened = (string path, out int) {
+	const had = open_paths.index_of(path)
+	if had >= 0 {
+		return had
+	}
+	match File.read_all(path) {
+		case .ok(source) {
+			open_path(path, path, source, 0)
+			return open_paths.length - 1
+		}
+		case .fail(_) {
+			return -1
+		}
+	}
+	return -1
+}
+
+/** Make the safe changes, and write the files that they are in. **/
+pub func fix_program = (string input, bool as_json) {
+	if opened(input) < 0 {
+		return
+	}
+	var refused = List<string>()
+	var undone = List<string>()
+	var json = StringBuilder()
+	var found = check_again() ?? ""
+	var most = MOST_CHECKS * 1000
+	var checks = 1
+	while checks < MOST_CHECKS && found != ""; checks += 1 {
+		var tree = JsonTree()
+		const root = Json.parse(found, ref tree)
+		const batch = next_batch(tree, root, refused, most)
+		if batch.length == 0 {
+			break
+		}
+		const had = open_texts.copy()
+		make_changes(tree, batch)
+		const next = check_again() ?? ""
+		const blamed = if next == "" -> batch.length - 1 else -> find_blamed(
+			tree,
+			root,
+			batch,
+			next,
+		)
+		if blamed >= 0 {
+			var i = 0
+			while i < had.length; i += 1 {
+				open_texts.set_or_panic(i, had.at_or(i, "").copy())
+			}
+			// (An error about a name says which it was. For others, they are tried a few at a time.)
+			if batch.length == 1 || (next != "" && json_text(
+				tree,
+				batch.at(blamed),
+				"name",
+			) != "") {
+				refused.push(change_key(tree, batch.at(blamed)))
+				undone.push("Undid \{change_line(tree, batch.at(blamed))} (it led to another error)")
+				most = MOST_CHECKS * 1000
+			} else {
+				most = (batch.length + 1) / 2
+			}
+			continue
+		}
+		var i = 0
+		while i < batch.length; i += 1 {
+			fixed_lines.push("Fixed \{change_line(tree, batch.at(i))}")
+			json.append(if json.length() > 0 -> ",\n" else -> "\n")
+			json.append("\{fixed_as_json(tree, batch.at(i))}")
+		}
+		found = next.copy()
+		most = MOST_CHECKS * 1000
+	}
+	write_changed()
+	if json.length() > 0 {
+		json.append("\n  ")
+	}
+	fixed_json = json.to_string()
+	if as_json {
+		return
+	}
+	const lines = fixed_lines.copy()
+	for line of lines {
+		Console.write_line(line)
+	}
+	for line of undone {
+		Console.write_line(line)
+	}
+}
+
+/** The changes to make next, from the last to the first in each file: none that overlap. **/
+func next_batch = (JsonTree tree, int root, List<string> refused, int most, mv out Vec) {
+	var all = Vec()
+	const list = json_member(tree, root, "fixes")
+	var at = if list >= 0 -> tree.get_child(list) else -> -1
+	while at >= 0; at = tree.get_next(at) {
+		if refused.index_of(change_key(tree, at)) >= 0 || opened(json_text(tree, at, "path")) < 0 {
+			continue
+		}
+		var i = all.length
+		all.push(at)
+		while i > 0 && is_before(tree, at, all.at(i - 1)); i -= 1 {
+			all.set(i, all.at(i - 1))
+		}
+		all.set(i, at)
+	}
+	// What moves something is for last: until the other errors are gone, it can't be seen whether that is wrong.
+	var moves_only = true
+	var k = 0
+	while k < all.length; k += 1 {
+		moves_only = moves_only && json_text(tree, all.at(k), "name") != ""
+	}
+	var made = Vec()
+	k = 0
+	while k < all.length && made.length < most; k += 1 {
+		if !moves_only && json_text(tree, all.at(k), "name") != "" {
+			continue
+		}
+		if made.length > 0 {
+			const last = made.top()
+			const from = number_in(tree, all.at(k), "from")
+			if json_text(
+				tree,
+				last,
+				"path",
+			) == json_text(tree, all.at(k), "path") && (from < number_in(
+					tree,
+					last,
+					"to",
+				) || from == number_in(tree, last, "from")) {
+				continue
+			}
+		}
+		made.push(all.at(k))
+	}
+	return made
+}
+
+func is_before = (JsonTree tree, int a, int b, out bool) {
+	const a_file = open_paths.index_of(json_text(tree, a, "path"))
+	const b_file = open_paths.index_of(json_text(tree, b, "path"))
+	if a_file != b_file {
+		return a_file < b_file
+	}
+	return number_in(tree, a, "from") < number_in(tree, b, "from")
+}
+
+/** Change the texts, from the end, so that the places of the others stay right. **/
+func make_changes = (JsonTree tree, Vec batch) {
+	var i = batch.length - 1
+	while i >= 0; i -= 1 {
+		const at = batch.at(i)
+		const which = opened(json_text(tree, at, "path"))
+		const had = open_texts.at_or(which, "").copy()
+		const before = had.substring(0, number_in(tree, at, "from"))
+		const after = had.substring(number_in(tree, at, "to"), had.length)
+		open_texts.set_or_panic(which, "\{before}\{json_text(tree, at, "text")}\{after}")
+	}
+}
+
+/** Which change led to an error that no other change is for, or -1. An error can hide others, which aren't the fault of its fix: after that, only one about the name that it moves counts. **/
+func find_blamed = (JsonTree tree, int root, Vec batch, string next, out int) {
+	var new_tree = JsonTree()
+	const new_root = Json.parse(next, ref new_tree)
+	const now_stuck = json_member(new_tree, new_root, "stuck")
+	const was_stuck = json_member(tree, root, "stuck")
+	if now_stuck < 0 {
+		return batch.length - 1
+	}
+	var i = batch.length - 1
+	while i >= 0; i -= 1 {
+		const name = json_text(tree, batch.at(i), "name")
+		const is_for_error = is_true(tree, json_member(tree, batch.at(i), "error"))
+		if is_for_error && name == "" {
+			continue
+		}
+		const path = if is_for_error -> json_text(tree, batch.at(i), "path") else -> ""
+		const word = if is_for_error -> "'\{name}'" else -> ""
+		if count_stuck(new_tree, now_stuck, path, word) > count_stuck(tree, was_stuck, path, word) {
+			return i
+		}
+	}
+	return -1
+}
+
+func count_stuck = (JsonTree tree, int list, string path, string word, out int) {
+	var count = 0
+	var at = if list >= 0 -> tree.get_child(list) else -> -1
+	while at >= 0; at = tree.get_next(at) {
+		if (path == "" || json_text(tree, at, "path") == path) && (word == "" || json_text(
+				tree,
+				at,
+				"message",
+			).contains(word)) {
+			count += 1
+		}
+	}
+	return count
+}
+
+func change_key = (
+	JsonTree tree,
+	int at,
+	out string
+) => "\{json_text(tree, at, "path")}:\{number_in(tree, at, "line")}:\{json_text(tree, at, "message")}"
+
+func change_line = (
+	JsonTree tree,
+	int at,
+	out string
+) => "\{shown_path(json_text(tree, at, "path"))}:\{number_in(tree, at, "line")}:\{number_in(tree, at, "column")}: \{json_text(tree, at, "title")}"
+
+func fixed_as_json = (JsonTree tree, int at, out string) {
+	var said = StringBuilder()
+	said.append("    {\n")
+	const code = json_text(tree, at, "code")
+	if code != "" {
+		said.append("      \"code\": \{Json.serialize(code)},\n")
+	}
+	said.append("      \"file\": \{Json.serialize(shown_path(json_text(tree, at, "path")))},\n")
+	said.append("      \"line\": \{number_in(tree, at, "line")},\n      \"column\": \{number_in(tree, at, "column")},\n")
+	said.append("      \"title\": \{Json.serialize(json_text(tree, at, "title"))}\n    }")
+	return said.to_string()
+}
+
+func write_changed = () {
+	const paths = open_paths.copy()
+	var i = 0
+	for path of paths {
+		const text = open_texts.at_or(i, "").copy()
+		i += 1
+		if text == (read_text(path) ?? "") {
+			continue
+		}
+		match File.write_all(path, text) {
+			case .ok(_) {}
+			case .fail(_) -> stop_with("Can't write \{path}")
+		}
+	}
+}
+
+func read_text = (string path, out string?) {
+	match File.read_all(path) {
+		case .ok(source) {
+			return source
+		}
+		case .fail(_) {
+			return null
+		}
+	}
+	return null
+}
+
+/** Say how many fixes are left that change what a function promises. **/
+pub func say_left_to_fix = () {
+	var count = 0
+	const all = reports.copy()
+	for it of all {
+		if it.fix > 0 && !fixes.at_or_panic(it.fix - 1).is_safe {
+			count += 1
+		}
+	}
+	if count > 0 {
+		const what = if count == 1 -> "fix changes a signature, so apply it" else -> "fixes change a signature, so apply them"
+		Console.write_line("\{count} more \{what} yourself (see --json)")
+	}
+}
