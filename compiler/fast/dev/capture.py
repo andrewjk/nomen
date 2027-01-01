@@ -20,7 +20,7 @@ def run(r):
     if os.path.exists(d + '/o'): os.remove(d + '/o')
     return p.returncode, (p.stdout + p.stderr).strip()
 rows = [r for r in rows if only in (r.get('test') or '') + ' ' + (r.get('name') or '')]
-with ThreadPoolExecutor(4) as pool: got = list(pool.map(run, rows))
+with ThreadPoolExecutor(6) as pool: got = list(pool.map(run, rows))
 count = collections.Counter()
 for r, (code, text) in zip(rows, got):
     wrong = bool(r['errors'])

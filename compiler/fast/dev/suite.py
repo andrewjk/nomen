@@ -1,0 +1,64 @@
+#!/usr/bin/env python3
+# suite.py [filter]: the test programs with nomenf, against truth/. Results in suite.txt: ok, output, crash, refused (it should run), accepted (it shouldn't)
+# J=6 is how many at once; MODE=--release how to compile.
+import os, re, shutil, subprocess, sys
+from concurrent.futures import ThreadPoolExecutor
+os.chdir(os.path.join(os.path.dirname(os.path.abspath(__file__)), '../build'))
+here = os.getcwd()
+mode = os.environ.get('MODE', '').split()
+os.makedirs('sx', exist_ok=True)
+
+def run(command, limit, **more):
+    try:
+        return subprocess.run(command, timeout=limit, **more).returncode
+    except subprocess.TimeoutExpired:
+        return 124
+
+def one(path):
+    n = path.split('/')[-3]
+    truth = f'truth/{n}.txt'
+    if not os.path.exists(truth) or os.path.getsize(truth) == 0:
+        return None
+    want = open(truth, 'rb').read()
+    x = f'{here}/sx/{n}'
+    for end in ('bin', 'out', 'err', 'log'):
+        if os.path.exists(f'{x}.{end}'):
+            os.remove(f'{x}.{end}')
+    with open(x + '.log', 'wb') as log:
+        c = run(['./nomenf', 'target', f'tests/{n}/src/main.nm', *mode, '-o', x + '.bin', '--names'], 20, stdout=log, stderr=log)
+    if want.split(b'\n')[0] == b'ERRORS':
+        if os.path.exists(x + '.bin'):
+            os.remove(x + '.bin')
+        if c == 0:
+            rules = sorted(set(re.findall(r'#[a-z_0-9]*$', want.decode('utf8', 'replace'), re.M)))[:3]
+            return f'accepted {n} {" ".join(rules)}'
+        return f'rejected {n}' if c == 1 else f'compiler-crash {n}'
+    if c == 1:
+        said = [l for l in open(x + '.log', errors='replace') if l.startswith('Error')]
+        return f'refused {n} {said[0].strip() if said else ""}'
+    if c != 0:
+        return f'compiler-crash {n} {c}'
+    os.makedirs(x + '.d', exist_ok=True)
+    with open(x + '.out', 'wb') as out, open(x + '.err', 'wb') as err:
+        out.write(b'RUN\n')
+        out.flush()
+        c = run([x + '.bin'], 10, cwd=x + '.d', stdin=subprocess.DEVNULL, stdout=out, stderr=err)
+        out.seek(0, 2)
+        c = 128 - c if c < 0 else c
+        out.write(f'exit {c}\n'.encode())
+    shutil.rmtree(x + '.d', ignore_errors=True)
+    os.remove(x + '.bin')
+    if open(x + '.out', 'rb').read() == want:
+        return f'ok {n}'
+    return f'crash {n} exit {c}' if 130 <= c < 140 else f'output {n} exit {c}'
+
+only = sys.argv[1] if len(sys.argv) > 1 else ''
+paths = [l.strip() for l in open('tests/run.txt') if re.search(only, l)]
+with ThreadPoolExecutor(int(os.environ.get('J', 6))) as pool:
+    got = [r for r in pool.map(one, paths) if r]
+open('suite.txt', 'w').write('\n'.join(got) + '\n')
+counts = {}
+for r in got:
+    counts[r.split()[0]] = counts.get(r.split()[0], 0) + 1
+for k in sorted(counts):
+    print(f'{counts[k]:5} {k}')
