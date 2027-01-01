@@ -634,6 +634,7 @@ func needs_proof = (int inst, out bool) {
 			case N_CALL -> call_needs_proof(i)
 			case N_BINARY, N_ASSIGN -> (n_x.at(i) == T_SLASH || n_x.at(i) == T_PERCENT) && !(n_kind.at(n_b.at(i)) == N_INT && n_v.at(n_b.at(i)) != 0) && !is_float(not_null(n_type.at(n_a.at(i)))) || n_kind.at(i) == N_ASSIGN && needs_to_change(n_a.at(i))
 			case N_INDEX -> has_length(not_null(n_type.at(n_a.at(i))))
+			case N_SPREAD -> needs_to_make(not_null(n_type.at(i)))
 			case N_SWAP -> needs_to_change(n_a.at(i))
 			case N_FOR -> n_x.at(i) == 2 && n_kind.at(n_b.at(i)) != N_RANGE && needs_to_change(n_b.at(i))
 			case N_DECL -> n_x.at(i) == K_ref && n_a.at(i) >= 0 && needs_to_change(n_a.at(i)) || n_type.at(i) > 0 && is_array(not_null(n_type.at(i))) && has_size(dims_before(n_tok.at(i)))
@@ -1339,6 +1340,21 @@ func make_place = (int n) {
 	is_fresh = was
 }
 
+/** Know what a struct's own rules say of its numbers. **/
+func read_fields = (int n) {
+	const place = value_place(n)
+	const type_ = n_type.at(n)
+	if place == 0 {
+		return
+	}
+	const from = ty_first.at(type_)
+	for i of 0..ty_count.at(type_) {
+		if is_counted(f_type.at(from + i)) {
+			var _ = read_number(part_place(place, f_name.at(from + i), f_type.at(from + i)))
+		}
+	}
+}
+
 func fill_place = (int n) {
 	const type_ = n_type.at(n)
 	const made = new_root(type_, !is_new(n) && n_kind.at(n) != N_STR)
@@ -1383,6 +1399,15 @@ func fill_place = (int n) {
 				}
 			}
 			add_low(only_unknown(read_number(part_place(made, K_length, TY_INT))), least)
+		}
+		case N_SPREAD {
+			// What the base has, and then the fields that get another value.
+			const base = value_place(n_b.at(n))
+			copy_known(base, made)
+			var i = n_a.at(n)
+			while i >= 0; i = n_next.at(i) {
+				put_value(part_place(made, n_b.at(i), f_type.at(n_d.at(i))), n_a.at(i))
+			}
 		}
 		case N_BINARY {
 			const size = add_times(
@@ -4434,6 +4459,17 @@ func go_node = (int n, out int) {
 			var i = n_a.at(n)
 			while i >= 0; i = n_next.at(i) {
 				var _ = value_of_node(n_a.at(i))
+			}
+			if is_ruled(n_type.at(n)) {
+				read_fields(n_b.at(n))
+				const was = is_doubted
+				is_doubted = true
+				make_place(n)
+				i = n_a.at(n)
+				while i >= 0; i = n_next.at(i) {
+					prove_fields(n_place.at(n), n_type.at(n), n_b.at(i), n_tok.at(i))
+				}
+				is_doubted = was
 			}
 			return 0
 		}

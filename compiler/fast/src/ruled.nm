@@ -293,7 +293,7 @@ pub func zeros_fit = (int type_, int deep, out bool) {
 	return true
 }
 
-func fd_value_of = (
+pub func fd_value_of = (
 	int field,
 	out int
 ) => if f_decl.at(field) > 0 -> fd_value.at(f_decl.at(field)) else -> -1

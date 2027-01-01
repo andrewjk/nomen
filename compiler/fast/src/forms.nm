@@ -200,6 +200,18 @@ func check_spread = (int n, int base, int type_, out int) {
 			)
 			continue
 		}
+		if !is_trusted() && ty_kind.at(type_) == TK_STRUCT && cx_decl.at(cx) != ty_a.at(type_) && f_decl.at(field) > 0 && (fd_flags.at(f_decl.at(field)) & (DF_READONLY | DF_INTERNAL)) != 0 {
+			error_node(
+				arg,
+				"cannot_assign_readonly", "'\{name_text(n_b.at(arg))}' can only be set by \{type_text(type_)} itself",
+			)
+		}
+		if !is_trusted() && fd_value_of(field) < 0 && !is_nullable(f_type.at(field)) {
+			error_node(
+				arg,
+				"field_no_default", "'\{name_text(n_b.at(arg))}' has no default, so it is given where the \{type_text(type_)} is made, not after it",
+			)
+		}
 		n_d.set(arg, field)
 		n_a.set(arg, check_as(n_a.at(arg), f_type.at(field)))
 	}

@@ -664,6 +664,13 @@ func read_items = (int at, out int) {
 		const what = name_text(value_of(i + 2)).copy()
 		p = i + 4
 		if what == "types_with" {
+			if kind_of(p) != T_STR {
+				error_tok(
+					p,
+					"comptime_resolve_failed",
+					"META.types_with takes the name of an attribute, as text",
+				)
+			}
 			const attr = name_of(string_text(p))
 			var decl = 1
 			while decl < d_attr.length; decl += 1 {

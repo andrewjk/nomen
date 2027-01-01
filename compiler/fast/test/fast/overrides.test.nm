@@ -1,0 +1,398 @@
+import System
+import System::Test
+
+pub func test_override = (ref Tester t) {
+	t.expect_error(
+		"import System
+		"
+		"struct Req {
+		"	var int must
+		"	var int opt = 2
+		"}
+		"pub func main = () {
+		"	var Req r = [ .. Req(1), must = 5 ]
+		"}",
+		"field_no_default",
+		8,
+	)
+}
+
+pub func test_override_fine = (ref Tester t) {
+	struct Req {
+		var int must
+		var opt = 2
+	}
+	func run = () {
+		var Req r = [ .. Req(1), opt = 5]
+		Console.write_line("\{r.must}\{r.opt}")
+	}
+	run()
+	t.expect_output("15\n")
+}
+
+pub func test_override_rule = (ref Tester t) {
+	t.expect_error(
+		"import System
+		"
+		"struct Req {
+		"	var int opt: opt >= 1 = 2
+		"}
+		"pub func main = () {
+		"	var Req r = [ .. Req(), opt = 0 ]
+		"	Console.write_line(\"\\{10 / r.opt}\")
+		"}",
+		"constraint_not_satisfied",
+		7,
+	)
+}
+
+pub func test_override_readonly = (ref Tester t) {
+	t.expect_error(
+		"import System
+		"
+		"mv struct Pool {
+		"	readonly int size = 0
+		"	mv xs = List<int>()
+		"	func get = (self, int i: i >= 0 && i < self.size, out int) => i
+		"}
+		"pub func main = () {
+		"	const r = [ .. Pool(), size = 9 ]
+		"	Console.write_line(\"\\{r.get(3)}\")
+		"}",
+		"cannot_assign_readonly",
+		9,
+	)
+}
+
+pub func test_override_internal = (ref Tester t) {
+	t.expect_error(
+		"import System
+		"
+		"pub func main = () {
+		"	const List<int> r = [ .. List<int>(), length = 9 ]
+		"	Console.write_line(\"\\{r.at(3)}\")
+		"}",
+		"cannot_assign_readonly",
+		4,
+	)
+}
+
+pub func test_override_two = (ref Tester t) {
+	t.expect_error(
+		"import System
+		"
+		"struct R {
+		"	var int low: low >= 0 = 0
+		"	var int high: high >= low = 5
+		"	func wide = (self, out int: out >= 0) => self.high - self.low
+		"}
+		"func f = (R r, out R) {
+		"	return [ .. r, high = 9 ]
+		"}
+		"pub func main = () { }",
+		"constraint_not_verified",
+		9,
+	)
+}
+
+pub func test_override_low = (ref Tester t) {
+	t.expect_error(
+		"import System
+		"
+		"struct R {
+		"	var int low: low >= 0 = 0
+		"	var int high: high >= low = 5
+		"}
+		"pub func main = () {
+		"	const r = [ .. R(), low = 6 ]
+		"}",
+		"constraint_not_satisfied",
+		8,
+	)
+}
+
+pub func test_override_many = (ref Tester t) {
+	struct R {
+		var int low: low >= 0 = 0
+		var int high: high >= low = 5
+	}
+	func make = (
+		int low: low >= 0,
+		int high: high >= low,
+		out R
+	) => [ .. R(), low = low, high = high]
+	func f = (R r, out R) {
+		return [ .. r, high = r.high]
+	}
+	func g = (R r, int n, out R) {
+		return if n >= r.low -> [ .. r, high = n] else -> r
+	}
+	func h = (int n: n >= 1, out R) {
+		return [ .. R(), high = n]
+	}
+	func k = (R r, out R) {
+		return [ .. r, low = 0]
+	}
+	func run = () {
+		Console.write_line("\{g(R(), 7).high}\{h(3).high}\{k(make(2, 3)).low}\{f(make(2, 3)).high}")
+	}
+	run()
+	t.expect_output("7303\n")
+}
+
+pub func test_const_low = (ref Tester t) {
+	t.expect_error(
+		"import System
+		"
+		"struct R {
+		"	var int low: low >= 0 = 0
+		"	var int high: high >= low = 5
+		"}
+		"pub func main = () {
+		"	const r = R()
+		"	const s = [ .. r, low = 9 ]
+		"}",
+		"constraint_not_satisfied",
+		9,
+	)
+}
+
+pub func test_param_low = (ref Tester t) {
+	t.expect_error(
+		"import System
+		"
+		"struct R {
+		"	var int low: low >= 0 = 0
+		"	var int high: high >= low = 5
+		"}
+		"func f = (R r) {
+		"	const s = [ .. r, low = 9 ]
+		"}
+		"pub func main = () { }",
+		"constraint_not_verified",
+		8,
+	)
+}
+
+pub func test_param_neg = (ref Tester t) {
+	t.expect_error(
+		"import System
+		"
+		"struct R {
+		"	var int low: low >= 0 = 0
+		"	var int high: high >= low = 5
+		"}
+		"func f = (R r) {
+		"	const s = [ .. r, low = -1 ]
+		"}
+		"pub func main = () { }",
+		"constraint_not_satisfied",
+		8,
+	)
+}
+
+pub func test_param_n = (ref Tester t) {
+	t.expect_error(
+		"import System
+		"
+		"struct R {
+		"	var int low: low >= 0 = 0
+		"	var int high: high >= low = 5
+		"}
+		"func f = (R r, int n) {
+		"	const s = [ .. r, high = n ]
+		"}
+		"pub func main = () { }",
+		"constraint_not_verified",
+		8,
+	)
+}
+
+pub func test_param_n_used = (ref Tester t) {
+	t.expect_error(
+		"import System
+		"
+		"struct R {
+		"	var int low: low >= 0 = 0
+		"	var int high: high >= low = 5
+		"}
+		"func f = (R r, int n) {
+		"	const s = [ .. r, high = n ]
+		"	Console.write_line(\"\\{s.high}\")
+		"}
+		"pub func main = () { f(R(), 3) }",
+		"constraint_not_verified",
+		8,
+	)
+}
+
+pub func test_plain = (ref Tester t) {
+	t.expect_error(
+		"import System
+		"
+		"struct Plain {
+		"	var count = 2
+		"	func at = (self, int i: i >= 0 && i < self.count, ref out int) {
+		"		return self.count
+		"	}
+		"}
+		"pub func main = () {
+		"	const p = Plain()
+		"	for x of p { Console.write_line(\"\\{x}\") }
+		"}",
+		"for_not_iterable",
+		11,
+	)
+}
+
+pub func test_own = (ref Tester t) {
+	struct Plain: Enumerable<int> {
+		var count = 2
+		func at = (self, int i: i >= 0 && i < self.count, ref out int) {
+			return self.count
+		}
+	}
+	func run = () {
+		const p = Plain()
+		for x of p { Console.write_line("\{x}") }
+	}
+	run()
+	t.expect_output("2\n2\n")
+}
+
+pub func test_own_ref = (ref Tester t) {
+	t.expect_error(
+		"import System
+		"
+		"struct Plain: Enumerable<int> {
+		"	var count = 2
+		"	func at = (self, int i: i >= 0 && i < self.count, ref out int) {
+		"		return self.count
+		"	}
+		"}
+		"pub func main = () {
+		"	var p = Plain()
+		"	for ref x of p { x += 1 }
+		"}",
+		"ref_iteration_not_available",
+		11,
+	)
+}
+
+pub func test_other_bound = (ref Tester t) {
+	mv struct Shelf: Enumerable<string> {
+		mv books = List<string>()
+		var count = 5
+		func at = (self, int i: i >= 0 && i < self.books.length, ref out string) {
+			return self.books.at(i)
+		}
+	}
+	func run = () {
+		var s = Shelf()
+		s.books.push("a")
+		for x of s { Console.write_line(x) }
+	}
+	run()
+	t.expect_output("a\n")
+}
+
+pub func test_split_ref = (ref Tester t) {
+	t.expect_error(
+		"import System
+		"
+		"pub func main = () {
+		"	for ref f of \"a,b\".split(\",\") { Console.write_line(f.to_string()) }
+		"}",
+		"ref_iteration_not_available",
+		4,
+	)
+}
+
+pub func test_types_with = (ref Tester t) {
+	t.expect_error(
+		"import System
+		"
+		"#for t of META.types_with(42) {
+		"	pub func f_#{t.name} = (out int) { return 0 }
+		"}
+		"pub func main = () { }",
+		"comptime_resolve_failed",
+		3,
+	)
+}
+
+pub func test_list_ref = (ref Tester t) {
+	func run = () {
+		var xs = List<int>()
+		xs.push(1)
+		for ref x of xs { x += 1 }
+		for x of xs { Console.write_line("\{x}") }
+	}
+	run()
+	t.expect_output("2\n")
+}
+
+pub func test_path = (ref Tester t) {
+	mv struct Shelf: Enumerable<string> {
+		mv books = List<string>()
+		func at = (self, int i: i >= 0 && i < self.books.length, ref out string) {
+			return self.books.at(i)
+		}
+	}
+	func run = () {
+		var s = Shelf()
+		s.books.push("a")
+		s.books.push("b")
+		for x of s { Console.write_line(x) }
+	}
+	run()
+	t.expect_output("a\nb\n")
+}
+
+pub func test_no_bound = (ref Tester t) {
+	t.expect_error(
+		"import System
+		"
+		"struct Plain: Enumerable<int> {
+		"	var count = 2
+		"	func at = (self, int i, ref out int) {
+		"		return self.count
+		"	}
+		"}
+		"pub func main = () { }",
+		"enumerable_at_unbounded",
+		5,
+	)
+}
+
+pub func test_odd_bound = (ref Tester t) {
+	t.expect_error(
+		"import System
+		"
+		"struct Plain: Enumerable<int> {
+		"	var count = 2
+		"	func at = (self, int i: i >= 0 && i < self.count - 1, ref out int) {
+		"		return self.count
+		"	}
+		"}
+		"pub func main = () { }",
+		"enumerable_at_unbounded",
+		5,
+	)
+}
+
+pub func test_more_bound = (ref Tester t) {
+	t.expect_error(
+		"import System
+		"
+		"struct Plain: Enumerable<int> {
+		"	var count = 2
+		"	func at = (self, int i: i >= 0 && i < self.count && i < 1, ref out int) {
+		"		return self.count
+		"	}
+		"}
+		"pub func main = () { }",
+		"enumerable_at_unbounded",
+		5,
+	)
+}

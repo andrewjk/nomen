@@ -979,7 +979,11 @@ pub func check_make = (int n, int type_, int first, out int) {
 			while place < count && f_name.at(from + place) != name; place += 1 {}
 		}
 		if place >= count {
-			error_tok(n_tok.at(arg), "field_not_found", "\{type_text(type_)} has no such field")
+			error_tok(
+				n_tok.at(arg),
+				"field_not_found",
+				if name == 0 -> "\{type_text(type_)} has no more fields without a default: give the others by name" else -> "\{type_text(type_)} has no field '\{name_text(name)}'",
+			)
 			break
 		}
 		var value = check(n_a.at(arg), f_type.at(from + place))
