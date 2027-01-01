@@ -1,0 +1,10 @@
+import System
+mv enum E { case a(mv List<int> l)
+ case b }
+pub func main = () { var i = List<int>()
+ i.push(1)
+ i.push(2)
+ var e = E.a(mv i)
+ match e { case .a(l) { if l.length > 1 { e = E.b
+ Console.write("\{l.at(1)}") } }
+ case .b { } } }

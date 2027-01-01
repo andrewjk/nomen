@@ -1,0 +1,8 @@
+import System
+mv struct N { mv List<int> l = List<int>()
+ func all = (self, out view int[]) => self.l.slice(0, self.l.length) }
+func g = (out view int[]) { var n = N()
+ n.l.push(1)
+ return n.all() }
+pub func main = () { const view v = g()
+ if v.length > 0 { Console.write("\{v.at(0)}") } }

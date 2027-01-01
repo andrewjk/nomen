@@ -1,0 +1,6 @@
+import System
+pub func main = () { var l = List<List<int>>()
+ l.push(List<int>())
+ if l.length > 0 { ref r = l.at(0)
+ const moved = mv l
+ r.push(1) } }

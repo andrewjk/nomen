@@ -14,8 +14,9 @@ changed back on its own; the ones that need a decision come first.
      12, 13, 19, 21, 23 and 24, `nullable` 86, `readonly_field` 4, `view_whole_string` 50. The last two are holes in the
      current one.
    - The System library is trusted: its bodies aren't proven here. The current compiler checks them.
-2. **Unused generic functions aren't checked.** A generic function is checked with real types, once for each
-   way it is used. An unused function that isn't generic is still checked.
+2. **Unused generic functions are only checked for names.** A generic function is checked with real types, once for each
+   way it is used. In one that nothing uses, and in the functions of a trait, only names, fields and methods that don't
+   exist are errors. An unused function that isn't generic is checked in full.
 3. **`Array` values are copied where the current compiler asks for `mv` or `.copy()`.** Safe, but it can
    hide a cost. Strings, functions and errors are copied in the same way, as they are now.
 4. **A closure takes what it captures.** A local that owns memory moves into a closure that is kept, as now.
@@ -58,8 +59,15 @@ changed back on its own; the ones that need a decision come first.
   `async` block ends.
 - A view of a value that nothing keeps (`line = Line("a\{n}")`) can only start a new variable.
 - What a call is lent of a global can't be changed while it runs: by the function, what it calls, a closure it is given,
-  another task while it waits, or a `#destroy` (the current compiler doesn't look at those). A local with the same name as
-  that global counts as it.
+  another task while it waits, or a `#destroy` (the current compiler doesn't look at those). A `ref` name for a global, and
+  the functions the language calls itself (`next`, `op_eq`, `to_string`), count too.
+- `#init` can't call a function of its own that reads a field it hasn't set yet.
+- A trait's function whose constraint is about the trait's fields has to say so in the trait.
+- A task that can fail can't be let go with `.detach()`: nothing would see the error.
+- A task that takes a lock can't be waited for inside a `with` that holds that lock.
+- A type that contains itself without a `Box` is an error whatever is between them (tuples, generic types), and so are types
+  that nest without end (`A<List<T>>` in `A<T>`).
+- Two parameters with one name are an error.
 - A struct is made as a whole: setting one field of a variable without a value is an error.
 - A nullable result has to be checked before it is used, also where the current compiler lets it go.
 - Taking a lock that this task already holds is an error.

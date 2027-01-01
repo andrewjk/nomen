@@ -1,0 +1,6 @@
+import System
+func mk = (int n, mv out string) => "ab\{n}"
+pub func main = () { var view string v = "q"
+ for i of 0..2 { const s = mk(i)
+ Console.write(v.copy())
+ v = s } }

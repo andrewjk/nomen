@@ -172,7 +172,10 @@ export function add_copies(made) {
 				const given = /^func ?\((.*)\) (\w+)$/.exec(p);
 				if (given) {
 					func.unknown = true;
-					func.given.set(given[2], split(given[1]).map((x) => /^\s*string\b/.test(x)));
+					func.given.set(
+						given[2],
+						split(given[1]).map((x) => /^\s*string\b/.test(x)),
+					);
 				}
 				func.params.push({
 					name: /(\w+)$/.exec(p.split(" = ")[0])?.[1],
@@ -228,7 +231,8 @@ export function add_copies(made) {
 			if (strings)
 				return args.map((arg, i) => {
 					const value = arg.trimStart();
-					if (!strings[i] || !leaves(value).some((x) => borrowed_from(x, globals, lent))) return arg;
+					if (!strings[i] || !leaves(value).some((x) => borrowed_from(x, globals, lent)))
+						return arg;
 					count++;
 					return `${arg}.copy()`;
 				});

@@ -1,0 +1,5 @@
+import System
+func work = (ref List<int> l) { l.push(1) }
+pub func main = () { var l = List<int>()
+ async { Thread(work(ref l)).start()
+ Console.write("\{l.length}") } }

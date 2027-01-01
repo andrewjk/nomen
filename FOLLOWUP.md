@@ -1281,3 +1281,9 @@ callers keep what they knew of `count` (`test/readonly_field.test.ts`, case 4). 
 `func f = (out int[3]) => [1, 2]` is accepted, and its callers then read `f().at(2)` past the end: it prints
 whatever is there. The same array as a parameter or in an assignment is rejected. An array inside a tuple
 (`var [int[3], int] g = [[1, 2], 3]`) passes the checker too, and fails in `clang`. The fast compiler rejects both.
+
+## The prover fuzzer doesn't write constraints on fields
+
+`test/prover_fuzz/generate.ts` guards lists and numbers only. Constraints on a struct's fields, and on fields that may
+be null, `#init` helpers and arrays of a fixed length are only covered by programs written by hand
+(`compiler/fast/dev/unsafe/`).

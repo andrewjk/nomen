@@ -1,0 +1,4 @@
+import System
+func f = (view int[] a, int i, int m, out int) { if m <= a.length && m != 0 && i >= 0 { return a.at(i % m) }
+ return -1 }
+pub func main = () { Console.write("\{f([1, 2, 3], 11, -50)}") }

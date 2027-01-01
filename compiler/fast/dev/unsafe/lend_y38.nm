@@ -1,0 +1,6 @@
+import System
+mv struct B { mv string s }
+pub func main = () { var Box<B>? b = Box<B>(B("ab\{Time.now_ms()}"))
+ if b != null { const view v = b.s.slice(0, 1)
+ b = null
+ Console.write(v.copy()) } }

@@ -1,0 +1,8 @@
+import System
+mv struct P { mv string a
+ mv string b
+ func set = (ref self { a }) { self.b = "q" } }
+pub func main = () { var p = P("a\{1}", "b\{2}")
+ const view v = p.b.slice(0, 1)
+ p.set()
+ Console.write(v.copy()) }

@@ -1,0 +1,4 @@
+import System
+func f = (view string s, out func (out int)) { return () => s.length }
+pub func main = () { const g = f("ab\{1}")
+ Console.write("\{g()}") }

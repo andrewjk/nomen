@@ -1,0 +1,7 @@
+import System
+func pick = (view string a, view string b, out view string) => if a.length > b.length -> a else -> b
+pub func main = () { var v = "x".slice(0, 1)
+ const a = "aaa\{1}"
+ if true { const b = "b\{1}"
+ v = pick(a, b) }
+ Console.write(v.copy()) }

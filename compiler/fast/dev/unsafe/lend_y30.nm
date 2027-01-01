@@ -1,0 +1,6 @@
+import System
+struct V { view string t }
+func g = (out V) { const s = "ab\{Time.now_ms()}"
+ return V(s) }
+pub func main = () { const v = g()
+ Console.write(v.t.copy()) }

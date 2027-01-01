@@ -1,0 +1,6 @@
+import System
+func two = (ref List<int> a, ref List<int> b) { a.clear()
+ b.push(1) }
+pub func main = () { var l = List<int>()
+ two(ref l, ref l)
+ Console.write("\{l.length}") }

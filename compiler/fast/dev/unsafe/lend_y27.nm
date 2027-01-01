@@ -1,0 +1,7 @@
+import System
+func grow = (ref List<int> l, int n) { l.push(n) }
+pub func main = () { var l = List<int>()
+ l.push(1)
+ const view v = l.slice(0, 1)
+ grow(ref l, 3)
+ if v.length > 0 { Console.write("\{v.at(0)}") } }

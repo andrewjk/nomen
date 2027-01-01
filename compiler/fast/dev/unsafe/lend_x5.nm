@@ -1,0 +1,6 @@
+import System
+pub func main = () { var g = () => 1
+ if true { const s = "ab\{1}"
+ const view v = s.slice(0, 2)
+ g = () => v.length }
+ Console.write("\{g()}") }

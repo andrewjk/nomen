@@ -1,0 +1,4 @@
+import System
+func f = (int a, out int) { if a > 0 { return 10 / (a * 4611686018427387904) }
+ return 0 }
+pub func main = () { Console.write("\{f(4)}") }

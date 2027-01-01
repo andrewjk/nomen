@@ -12,16 +12,16 @@ Apple M2, 16 GB, measured 2027-01-01. The program is the port of the current com
 
 |                       | Fast compiler | With `--release` | Current compiler (ported) |
 | --------------------- | ------------- | ---------------- | ------------------------- |
-| Time                  | 0.89–1.03 s   | 3.2 s            | 201 s, before `clang`     |
-| Peak memory           | 135 MB        | 212 MB           | 6.6–7.0 GB                |
-| Itself (31,900 lines) | 0.08 s        |                  |                           |
+| Time                  | 1.01–1.02 s   | 3.4 s            | 201 s, before `clang`     |
+| Peak memory           | 144 MB        | 220 MB           | 6.6–7.0 GB                |
+| Itself (37,400 lines) | 0.10 s        |                  |                           |
 
 It uses one core. Go 1.26.3 building its own compiler from nothing (880,000 lines) takes 35.4 s on one core and
-11.5 s on all eight. Per line on one core, that is about 25,000 lines a second for Go and 460,000 here. The two
+11.5 s on all eight. Per line on one core, that is about 25,000 lines a second for Go and 420,000 here. The two
 aren't doing the same work: Go caches packages, so a small edit costs it about 0.1 s. This compiler has no cache and
 starts from nothing each time.
 
-Built by itself (`--release`) instead of through `clang -O2`, the fast compiler takes 1.0 s for the port.
+Built by itself (`--release`) instead of through `clang -O2`, the fast compiler takes 1.1 s for the port.
 
 ### Speed of the programs it makes
 
@@ -53,19 +53,23 @@ Time against the current compiler's C through `clang -O2` (best of 3; more than 
 
   | Programs | Current compiler | Here                                       |
   | -------- | ---------------- | ------------------------------------------ |
-  | 4,308    | runs             | the same output                            |
-  | 23       | runs             | other output, nearly all from rule changes |
-  | 146      | runs             | rejected (29 are only meant to be parsed)  |
-  | 2,310    | rejected         | rejected (the message isn't compared)      |
-  | 262      | rejected         | **accepted**                               |
+  | 4,349    | runs             | the same output                            |
+  | 15       | runs             | other output, nearly all from rule changes |
+  | 113      | runs             | rejected (29 have code outside a function) |
+  | 2,440    | rejected         | rejected (the message isn't compared)      |
+  | 132      | rejected         | **accepted**                               |
 
-  Of the 262, those about types, constraints and borrowed memory were read one by one. The rest haven't been.
+  The 132 and the 113 were sorted into deliberate rule changes, stronger proofs,
+  harmless copies, and a few harmless mistakes that aren't reported yet (`mv` of a number, a `try` that gives nothing).
 
-- `dev/guard.py`: the 4,308 programs that run, and the 262, under guard malloc: no use of freed memory. (Races between
+- The 2,325 programs that only the tests' own checks use (`dev/capture.py`): the same verdict for 2,089. Of the others,
+  107 are rejected here and 129 accepted.
+- `dev/guard.py`: the 4,349 programs that run, and the 132, under guard malloc: no use of freed memory. (Races between
   tasks aren't looked for.)
-- 110 programs written to break it (`dev/unsafe.sh`): it rejects 106. Of the other four, three copy or keep what they
+- 554 programs written to break it (`dev/unsafe.sh`): it rejects 551. Of the other three, two copy or keep what they
   read, and one is two tasks changing one global.
-- `dev/fuzz.sh`: a minute at a time, about 41,000 functions with guarded reads each: no wrong proof.
+- 82 small programs that once went wrong (`dev/right.sh`): all print what they should.
+- `dev/fuzz.sh`: a minute at a time, about 37,000 functions with guarded reads each: no wrong proof.
 
 ## How it works
 

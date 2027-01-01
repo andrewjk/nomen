@@ -1,0 +1,6 @@
+import System
+func mk = (int n, mv out string) => "ab\{n}"
+pub func main = () { var l = List<string>()
+ l.push(mk(1))
+ for s of l { l.clear()
+ Console.write(s.copy()) } }

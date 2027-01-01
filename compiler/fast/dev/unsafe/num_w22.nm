@@ -1,0 +1,4 @@
+import System
+func f = (view int[] a, int n, int k, out int) { if n >= 0 && k >= 0 && k < 64 && n << k < a.length { return a.at(n) }
+ return -1 }
+pub func main = () { Console.write("\{f([1, 2], 16, 60)}") }

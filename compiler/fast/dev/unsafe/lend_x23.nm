@@ -1,0 +1,7 @@
+import System
+mv struct N { mv List<int> l = List<int>() }
+func two = (ref N a, view int[] b, out int) { a.l.clear()
+ return b.length }
+pub func main = () { var n = N()
+ n.l.push(1)
+ Console.write("\{two(ref n, n.l.slice(0, 1))}") }
