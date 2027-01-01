@@ -1,0 +1,3 @@
+import System
+func f = (int a = zork) { }
+pub func main = () { Console.write("x") }

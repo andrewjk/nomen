@@ -1,0 +1,3 @@
+import System
+struct A { var int n = zork }
+pub func main = () { Console.write("x") }

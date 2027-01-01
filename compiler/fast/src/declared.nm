@@ -162,8 +162,10 @@ func check_func_words = (int decl) {
 			error_tok(open_, "A trait's function needs a 'self'")
 		}
 	}
+	const from = param_seen.length
 	var i = open_ + 1
 	while i < end {
+		check_param_name(i, end, from)
 		const word = if kind_of(i) == T_NAME -> value_of(i) else -> 0
 		const is_self = (word == K_var || word == K_ref || word == K_mv) && kind_of(i + 1) == T_NAME && value_of(i + 1) == K_self
 		if is_self && word == K_var {
@@ -190,6 +192,7 @@ func check_func_words = (int decl) {
 			error_tok(i, "A '...' parameter has to be the last")
 		}
 	}
+	param_seen.cut(from)
 	// The same function again: with the same types in the same places.
 	if d_param_count.at(decl) > 0 || (parent != 0 && d_param_count.at(parent) > 0) {
 		return
@@ -200,6 +203,33 @@ func check_func_words = (int decl) {
 			error_tok(d_tok.at(other), "'\{name}' is declared twice with these parameters")
 		}
 	}
+}
+
+var param_seen = Vec()
+
+/** Two parameters of one name. **/
+func check_param_name = (int at, int end, int from) {
+	var last = 0
+	var i = at
+	while i < end && kind_of(i) != T_COMMA && kind_of(i) != T_SET && kind_of(i) != T_COLON {
+		if kind_of(i) == T_NAME {
+			if value_of(i) == K_out {
+				return
+			}
+			last = i
+		}
+		i = skip_one(i)
+	}
+	if last == 0 || last == at {
+		return
+	}
+	i = from
+	while i < param_seen.length; i += 1 {
+		if param_seen.at(i) == value_of(last) {
+			error_tok(last, "There are two parameters with the name '\{name_text(value_of(last))}'")
+		}
+	}
+	param_seen.push(value_of(last))
 }
 
 func is_same_signature = (int a, int b, int parent, out bool) {

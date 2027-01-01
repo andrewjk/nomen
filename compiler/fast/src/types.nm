@@ -181,6 +181,19 @@ pub func init_types = () {
 }
 
 /** The type of a kind and its parts, made once. **/
+/** For each type: how many are inside each other in it. **/
+var ty_deep = Vec()
+const MOST_DEEP = 100
+
+func most_of = (int a, int b, out int) => if a > b -> a else -> b
+
+func deep_in = (int type_, out int) => switch {
+	case type_ <= 0 -> 0
+	case ty_kind.at(type_) == TK_STRUCT || ty_kind.at(type_) == TK_ENUM || ty_kind.at(type_) == TK_TUPLE || ty_kind.at(type_) == TK_FUNC -> (if type_ < ty_deep.length -> ty_deep.at(type_) else -> 0)
+	case ty_kind.at(type_) == TK_NULLABLE || ty_kind.at(type_) == TK_VIEW || ty_kind.at(type_) == TK_PTR -> deep_in(ty_a.at(type_))
+	case _ -> 0
+}
+
 pub func type_of = (int kind, int a, int b, out int) {
 	var slot = ((kind * 31 + a) * 1000003 + b * 8191) & (ty_slots.length - 1)
 	while true {
@@ -195,6 +208,21 @@ pub func type_of = (int kind, int a, int b, out int) {
 	}
 	const made = push_type(kind, a, b)
 	ty_slots.set(slot, made)
+	const own = if kind == TK_STRUCT || kind == TK_ENUM || kind == TK_TUPLE -> b else -> if kind == TK_FUNC -> a else -> 0
+	if own != 0 {
+		var deep = 0
+		var i = 0
+		while i < lists.at(own); i += 1 {
+			deep = most_of(deep, deep_in(lists.at(own + 1 + i)) + 1)
+		}
+		ty_deep.fill_to(made + 1)
+		ty_deep.set(made, deep)
+		if deep > MOST_DEEP && (kind == TK_STRUCT || kind == TK_ENUM) {
+			is_about_name = true
+			error_tok(d_tok.at(a), "This makes types of types without end: \{MOST_DEEP} are inside each other already")
+			return TY_NONE
+		}
+	}
 	if ty_kind.length * 2 > ty_slots.length {
 		panic("too many types")
 	}
@@ -405,6 +433,15 @@ pub func size_of = (int type_, out int) {
 		}
 		case _ {
 			lay_out(type_)
+			if ty_size.at(type_) < 0 {
+				// (It is being laid out right now.)
+				if ty_kind.at(type_) == TK_STRUCT || ty_kind.at(type_) == TK_ENUM {
+					is_about_name = true
+					error_tok(d_tok.at(ty_a.at(type_)), "\{type_text(type_)} would have another \{type_text(type_)} in it, without end: use a 'Box<\{type_text(type_)}>'")
+				}
+				ty_size.set(type_, 8)
+				ty_align.set(type_, 8)
+			}
 		}
 	}
 	return ty_size.at(type_)
@@ -1097,6 +1134,7 @@ func parse_type_name = (out int) {
 	}
 	const list = parse_type_args()
 	if decl == 0 || d_kind.at(decl) == D_FUNC || d_kind.at(decl) == D_GLOBAL {
+		is_about_name = true
 		error_tok(at, "Unknown type: \{name_text(name)}")
 		return TY_NONE
 	}

@@ -1,0 +1,4 @@
+import System
+struct A { var int n
+ var int n }
+pub func main = () { Console.write("x") }

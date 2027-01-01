@@ -42,9 +42,17 @@ pub func line_of = (int at, out int) {
 	return line
 }
 
+/** Something generic that nothing uses is looked at with other types in the place of its own: only what is wrong whatever
+ * those are is said, which is a name that nothing has. **/
+pub var only_names = false
+/** Whether what is reported next is that. **/
+pub var is_about_name = false
+
 /** Report what is wrong at a place in the text. **/
 pub func error_at = (int at, string message) {
-	if at == last_at || is_quiet {
+	const says = !only_names || is_about_name
+	is_about_name = false
+	if at == last_at || is_quiet || !says {
 		return
 	}
 	last_at = at

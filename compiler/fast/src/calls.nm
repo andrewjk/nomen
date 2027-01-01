@@ -1307,6 +1307,7 @@ func check_method_call = (int n, int callee, int first, int want, out int) {
 			n_a.set(callee, object)
 			return call_on_value(n, check(callee, 0), first)
 		}
+		is_about_name = ty_kind.at(type_) == TK_STRUCT || ty_kind.at(type_) == TK_ENUM
 		error_tok(n_tok.at(callee), "\{type_text(type_)} has no method '\{name_text(name)}'")
 		return n
 	}

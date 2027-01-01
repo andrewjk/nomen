@@ -1,0 +1,4 @@
+import System
+trait T { func a = (self, out int) }
+struct A : T { var int n }
+pub func main = () { Console.write("x") }

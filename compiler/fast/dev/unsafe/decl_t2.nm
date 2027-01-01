@@ -1,0 +1,6 @@
+import System
+mv struct A { var int value
+ mv B next }
+mv struct B { mv A? other = null }
+func f = (A a, out int) => a.value
+pub func main = () { Console.write("x") }

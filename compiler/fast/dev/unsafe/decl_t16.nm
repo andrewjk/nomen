@@ -1,0 +1,3 @@
+import System
+func f<T> = (T x, out int) => zork(x)
+pub func main = () { Console.write("x") }

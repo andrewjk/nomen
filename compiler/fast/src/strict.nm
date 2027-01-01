@@ -153,6 +153,19 @@ pub func check_type_decl = (int decl) {
 	if is_struct {
 		check_held_fields(d_tok.at(decl), type_)
 		check_defaults(type_)
+		check_field_defaults(type_)
+	}
+}
+
+/** What fields start with, which is only looked at where one is made without that. **/
+func check_field_defaults = (int type_) {
+	var i = 0
+	while i < ty_count.at(type_); i += 1 {
+		const at = ty_first.at(type_) + i
+		const value = if f_decl.at(at) > 0 -> fd_value.at(f_decl.at(at)) else -> -1
+		if value >= 0 {
+			const made = check_as(default_node(value, type_context(type_), field_type(at)), field_type(at))
+		}
 	}
 }
 

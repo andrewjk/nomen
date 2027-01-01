@@ -1,0 +1,4 @@
+import System
+enum E { case a
+ case a }
+pub func main = () { Console.write("x") }

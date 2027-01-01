@@ -1,0 +1,3 @@
+import System
+func f = (out int) { }
+pub func main = () { Console.write("x") }

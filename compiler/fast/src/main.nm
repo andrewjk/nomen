@@ -344,7 +344,61 @@ func check_unused = (int done) {
 			only_check(inst)
 		}
 	}
+	only_names = true
+	decl = 1
+	while decl < d_kind.length; decl += 1 {
+		const parent = d_parent.at(decl)
+		if (d_flags.at(decl) & (DF_LIBRARY | DF_FOREIGN | DF_TYPES)) == 0 && (d_param_count.at(decl) > 0 || d_kind.at(decl) == D_TRAIT || (parent != 0 && (d_param_count.at(parent) > 0 || d_kind.at(parent) == D_TRAIT))) {
+			check_names(decl)
+		}
+	}
+	only_names = false
 }
+
+/** Look for names that nothing has in something generic, or in a trait. **/
+func check_names = (int decl) {
+	const parent = d_parent.at(decl)
+	if d_kind.at(decl) != D_FUNC && d_kind.at(decl) != D_STRUCT && d_kind.at(decl) != D_ENUM && d_kind.at(decl) != D_TRAIT {
+		return
+	}
+	clear_nodes()
+	clear_locals()
+	if d_kind.at(decl) != D_FUNC {
+		const size = size_of(if d_kind.at(decl) == D_TRAIT -> type_of(TK_STRUCT, decl, stand_ins(decl)) else -> declared_type(decl, stand_ins(decl)))
+		return
+	}
+	const owner = switch {
+		case parent == 0 -> 0
+		case d_kind.at(parent) == D_TRAIT -> type_of(TK_STRUCT, parent, stand_ins(parent))
+		case _ -> declared_type(parent, stand_ins(parent))
+	}
+	const queued = queue.length
+	const inst = inst_of(decl, owner, stand_ins(decl))
+	if fi_queued.at(inst) == 0 && value_of(d_tok.at(decl)) >= 0 {
+		const body = check_body(inst)
+	}
+	// (What that uses isn't what the program does.)
+	while queue.length > queued {
+		fi_queued.set(queue.pop(), 0)
+	}
+}
+
+/** Types for a declaration's own: a trait that one has to have, or else `int`. **/
+func stand_ins = (int decl, out int) {
+	const count = d_param_count.at(decl)
+	if count == 0 {
+		return 0
+	}
+	var i = 0
+	while i < count; i += 1 {
+		const at = if d_params.at(decl) + i < param_bound.length -> param_bound.at(d_params.at(decl) + i) else -> 0
+		const trait_ = if at > 0 && kind_of(at) == T_NAME -> trait_at(decl, at) else -> 0
+		stands.push(if trait_ != 0 && d_param_count.at(trait_) == 0 && (d_flags.at(trait_) & DF_LIBRARY) == 0 -> type_of(TK_STRUCT, trait_, 0) else -> TY_INT)
+	}
+	return list_of(ref stands, count)
+}
+
+var stands = Vec()
 
 func compile = (string path) {
 	rt_join = runtime("fast_join")

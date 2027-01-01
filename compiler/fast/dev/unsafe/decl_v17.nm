@@ -1,0 +1,5 @@
+import System
+struct A<T> { var A<[T, T]>? n = null
+ var int k = 0 }
+pub func main = () { const a = A<int>()
+ Console.write("\{a.k}") }

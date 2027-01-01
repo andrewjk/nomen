@@ -2000,6 +2000,7 @@ func check_name = (int n, int want, out int) {
 		if (cx_decl.at(cx) != 0 || cx_func.at(cx) != 0) && check_type_fact(n, name) {
 			return n
 		}
+		is_about_name = true
 		error_node(n, "Unknown name: \{name_text(name)}")
 		return n
 	}
@@ -2311,6 +2312,7 @@ func check_field = (int n, int want, out int) {
 	}
 	const field = if ty_kind.at(type_) == TK_STRUCT || ty_kind.at(type_) == TK_TUPLE -> find_field(type_, name) else -> 0
 	if field == 0 {
+		is_about_name = ty_kind.at(type_) == TK_STRUCT
 		error_node(n, "\{type_text(type_)} has no field '\{name_text(name)}'")
 		return n
 	}

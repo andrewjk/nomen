@@ -1,0 +1,3 @@
+import System
+struct A { var A? n = null }
+pub func main = () { Console.write("x") }

@@ -1,0 +1,3 @@
+import System
+func f<T: Nope> = (T x) { }
+pub func main = () { Console.write("x") }
