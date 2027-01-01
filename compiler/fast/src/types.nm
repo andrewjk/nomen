@@ -201,6 +201,8 @@ pub func init_types = () {
 /** For each type: how many are inside each other in it. **/
 var ty_deep = Vec()
 const MOST_DEEP = 100
+/** Whether that was too many. **/
+var is_endless = false
 
 func most_of = (int a, int b, out int) => if a > b -> a else -> b
 
@@ -223,6 +225,10 @@ pub func type_of = (int kind, int a, int b, out int) {
 		}
 		slot = (slot + 1) & (ty_slots.length - 1)
 	}
+	if is_endless && (kind == TK_STRUCT || kind == TK_ENUM || kind == TK_TUPLE) {
+		// (What would be made from here on is about what was said already.)
+		return TY_NONE
+	}
 	const made = push_type(kind, a, b)
 	ty_slots.set(slot, made)
 	const own = if kind == TK_STRUCT || kind == TK_ENUM || kind == TK_TUPLE -> b else -> if kind == TK_FUNC -> a else -> 0
@@ -236,6 +242,7 @@ pub func type_of = (int kind, int a, int b, out int) {
 		ty_deep.set(made, deep)
 		if deep > MOST_DEEP && (kind == TK_STRUCT || kind == TK_ENUM) {
 			is_about_name = true
+			is_endless = true
 			error_tok(
 				d_tok.at(a),
 				"endless_type", "This makes types of types without end: \{MOST_DEEP} are inside each other already",
