@@ -1275,3 +1275,9 @@ callers keep what they knew of `count` (`test/readonly_field.test.ts`, case 4). 
 
 `var total = 0` beside `func total = (…)` in one program passes the checker, and then `clang` fails with
 "redefinition of 'total' as different kind of symbol". The checker should report the second declaration.
+
+## A function that gives back an array of the wrong length
+
+`func f = (out int[3]) => [1, 2]` is accepted, and its callers then read `f().at(2)` past the end: it prints
+whatever is there. The same array as a parameter or in an assignment is rejected. An array inside a tuple
+(`var [int[3], int] g = [[1, 2], 3]`) passes the checker too, and fails in `clang`. The fast compiler rejects both.

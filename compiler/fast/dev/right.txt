@@ -897,3 +897,16 @@ var g = Q(P(1, 2, 3), 4)
 func f = (P p, out int) { g.k = 5
  return p.x }
 pub func main = () { Console.write("\{f(g.p)}") }
+== u6: 1
+mv struct Tree { mv List<Tree> kids = List<Tree>()
+ mv Box<Tree>? up = null
+ mv Map<string, Tree> named = Map<string, Tree>() }
+pub func main = () { var t = Tree()
+ t.kids.push(Tree())
+ Console.write("\{t.kids.length}") }
+== u8: 3
+const int[3] g = [1, 2, 3]
+pub func main = () { Console.write("\{g.at(2)}") }
+== u10: 5
+const int[2][2] g = [[1, 2], [4, 5]]
+pub func main = () { Console.write("\{g.at(1).at(1)}") }

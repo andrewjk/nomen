@@ -1,0 +1,6 @@
+import System
+mv struct A { var int[3] x = [1, 2, 3]
+ func set = (ref self) { self.x = [1] } }
+pub func main = () { var a = A()
+ a.set()
+ Console.write("\{a.x.at(2)}") }

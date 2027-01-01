@@ -1,0 +1,3 @@
+import System
+pub func main = () { const int[3] g = [1, 2]
+ Console.write("\{g.length}") }

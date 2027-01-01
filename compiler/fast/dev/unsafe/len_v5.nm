@@ -1,0 +1,3 @@
+import System
+func f = (int[3] a = [1, 2], out int) => a.at(2)
+pub func main = () { Console.write("\{f()}") }

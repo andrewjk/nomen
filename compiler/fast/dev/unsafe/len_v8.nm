@@ -1,0 +1,5 @@
+import System
+var int[3] g = [1, 2, 3]
+func cut = () { g = [1] }
+pub func main = () { cut()
+ Console.write("\{g.at(2)}") }

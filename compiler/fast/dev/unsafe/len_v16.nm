@@ -1,0 +1,5 @@
+import System
+func f<T> = (mv List<T> l, out T: l.length > 0) => l.at(0).copy()
+pub func main = () { var List<int[3]> l = List<int[3]>()
+ l.push([1, 2])
+ if l.length > 0 { Console.write("\{l.at(0).at(2)}") } }

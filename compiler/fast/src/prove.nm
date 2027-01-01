@@ -611,7 +611,12 @@ pub var goes_over_all = false
 /** Check what a global starts with. **/
 pub func check_global_proofs = (int decl, int value) {
 	const rule = rule_of_global(decl)
-	const dims = dims_before(d_tok.at(decl))
+	var dims = 0
+	if fd_type.at(d_first.at(decl)) >= 0 {
+		p = fd_type.at(d_first.at(decl))
+		const said = parse_type()
+		dims = dims_before(p)
+	}
 	if !goes_over_all && rule <= 0 && !has_size(dims) && !needs_proof(0) {
 		return
 	}

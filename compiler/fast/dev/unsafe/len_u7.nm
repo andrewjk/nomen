@@ -1,0 +1,3 @@
+import System
+var int[3] g = [1, 2]
+pub func main = () { Console.write("\{g.at(2)}") }
