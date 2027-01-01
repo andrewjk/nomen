@@ -405,9 +405,13 @@ func close_bracket = (int kind, int at) {
 	add_token(kind, 0, at)
 }
 
+/** For each string around an interpolation: whether it is on more than one line. **/
+var long_strings = Vec()
+
 /** From after a quote or an interpolation, to after the next one. **/
 func lex_string = (int from, int at, bool is_first, out int) {
 	var i = from
+	var is_long = !is_first && long_strings.length > 0 && long_strings.pop() == 1
 	while true; i += 1 {
 		const c = byte_at(i)
 		switch {
@@ -418,6 +422,7 @@ func lex_string = (int from, int at, bool is_first, out int) {
 			case c == 92 && byte_at(i + 1) == 123 {
 				add_token(if is_first -> T_HEAD else -> T_MID, 0, at)
 				open.push(OPEN_PART)
+				long_strings.push(if is_long -> 1 else -> 0)
 				return i + 2
 			}
 			case c == 92 {
@@ -429,13 +434,22 @@ func lex_string = (int from, int at, bool is_first, out int) {
 				var next = i + 1
 				while byte_at(next) == 32 || byte_at(next) == 9; next += 1 {}
 				if byte_at(next) != 34 {
+					if !is_long {
+						error_at(
+							at,
+							"unterminated_string_close", "This string doesn't end: close it, or start the next line with '\"' to go on with it",
+						)
+					}
 					add_token(if is_first -> T_STR else -> T_TAIL, 0, at)
 					return i
 				}
+				is_long = true
 				i = next
 			}
 			case c == 0 {
-				error_at(at, "unterminated_string_close", "This string doesn't end")
+				if !is_long {
+					error_at(at, "unterminated_string_close", "This string doesn't end")
+				}
 				add_token(if is_first -> T_STR else -> T_TAIL, 0, at)
 				return i
 			}
