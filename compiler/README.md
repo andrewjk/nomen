@@ -121,6 +121,6 @@ passes that make them faster, which is why that takes less time. With `--release
 It uses one core, and has no cache: it starts from nothing each time. Go 1.26.3 building its own compiler from nothing (880,000
 lines) takes 35.4 s on one core and 11.5 s on all eight.
 
-The programs it makes with `--release` take 1.09 times as long as 0.19's did through `clang -O2`, on average over those in
-`bench/`: from 0.85 (pidigits) to 1.38 (nbody, where `clang` puts unrelated sums in one vector instruction).
-[bench/README.md](../bench/README.md) compares them with other languages.
+The programs it makes with `--release` take 1.09 times as long as 0.19's did, on average over those in `bench/`: from 0.81 (lru) to
+4 (levenshtein, where 0.19 had no branches in the loop). [bench/README.md](../bench/README.md) has the figures, and those of other
+languages.
