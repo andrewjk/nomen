@@ -73,12 +73,15 @@ func bind_args = (int n, int inst, int object, int first, bool is_checked) {
 		bound.push(-1)
 	}
 	var at = 0
+	var turns = Vec()
 	if object >= 0 && count > 0 {
+		turns.push(0)
 		bound.set(base, object)
 		if p_how.at(fi_params.at(inst)) == BY_REF {
 			// (Tasks share an Atomic, so what has one as a part needn't be there to change.)
 			if ty_kind.at(fi_result.at(inst)) != TK_PTR && !(n_kind.at(object) == N_FIELD && is_shared(n_type.at(object))) {
 				check_can_change(object)
+				note_given_ref(object)
 				mark_change(
 					object,
 					false,
@@ -186,6 +189,7 @@ func bind_args = (int n, int inst, int object, int first, bool is_checked) {
 		if p_how.at(from + place) == BY_REF && n_c.at(arg) == BY_REF && value >= 0 {
 			check_same_place(value, type_, fi_decl.at(inst), p_name.at(from + place))
 			check_can_change(value)
+			note_given_ref(value)
 			mark_change(value, false, false)
 			check_not_part(value)
 			if !is_trusted() && (n_kind.at(value) == N_INT || n_kind.at(value) == N_FLOAT || n_kind.at(value) == N_BOOL || n_kind.at(value) == N_STR) {
@@ -220,11 +224,20 @@ func bind_args = (int n, int inst, int object, int first, bool is_checked) {
 			)
 		}
 		bound.set(base + place, coerce_given(value, type_))
+		turns.push(place)
 		if name == 0 {
 			at += 1
 		}
 		arg = next
 	}
+	if given_ref.length > given_from {
+		for k of 0..count {
+			if p_how.at(from + k) == BY_LOAN {
+				bound.set(base + k, as_now(bound.at(base + k)))
+			}
+		}
+	}
+	take_turns(n, base, turns, from, fi_lends.at(inst) != 0)
 	i = 0
 	while i < count; i += 1 {
 		if bound.at(base + i) < 0 {
@@ -938,6 +951,7 @@ pub func check_make = (int n, int type_, int first, out int) {
 		bound.push(-1)
 	}
 	var at = 0
+	var turns = Vec()
 	var arg = first
 	while arg >= 0 {
 		const next = n_next.at(arg)
@@ -966,11 +980,13 @@ pub func check_make = (int n, int type_, int first, out int) {
 		}
 		check_not_copied(value, true)
 		bound.set(base + place, coerce(value, field_type(from + place)))
+		turns.push(place)
 		if name == 0 {
 			at += 1
 		}
 		arg = next
 	}
+	take_turns(n, base, turns, -1, false)
 	i = 0
 	var context = 0
 	while i < count; i += 1 {
@@ -1086,6 +1102,7 @@ func check_case_call = (int n, int type_, int found, int first, out int) {
 		bound.push(-1)
 	}
 	var at = 0
+	var turns = Vec()
 	var arg = first
 	while arg >= 0; arg = n_next.at(arg) {
 		var place = at
@@ -1104,8 +1121,10 @@ func check_case_call = (int n, int type_, int found, int first, out int) {
 			value = moved
 		}
 		bound.set(base + place, coerce(value, field_type(from + place)))
+		turns.push(place)
 		at += 1
 	}
+	take_turns(n, base, turns, -1, false)
 	n_b.set(n, args.length)
 	n_c.set(n, count)
 	i = 0
@@ -1379,7 +1398,15 @@ pub func check_call = (int n, int want, out int) {
 
 /** `Thread(f(x))`: the call isn't made here, but by another thread. **/
 func check_spawn = (int n, int decl, int type_, int first, out int) {
-	var inner = check(n_a.at(first), 0)
+	const given = n_a.at(first)
+	var inner = if n_kind.at(given) == N_CALL && n_type.at(given) == 0 && !(n_kind.at(n_a.at(given)) == N_FIELD && has_null_link(n_a.at(n_a.at(given)))) -> check_call(
+		given,
+		0,
+	) else -> check(given, 0)
+	if turned_call >= 0 && turned_call == inner {
+		// (The task gets what was found here.)
+		turned_call = n
+	}
 	if n_kind.at(inner) != N_CALL || (n_x.at(inner) != C_FUNC && n_x.at(inner) != C_VALUE && n_x.at(inner) != C_TRAIT) {
 		if ty_kind.at(n_type.at(inner)) != TK_FUNC {
 			if n_type.at(inner) != 0 {
@@ -1490,7 +1517,13 @@ func check_method_call = (int n, int callee, int first, int want, out int) {
 			return check_named_call(n, named, name, first)
 		}
 	}
+	const went_on = turns_go_on
+	turns_go_on = name == K_start || name == name_of("detach")
 	var object = check(n_a.at(callee), 0)
+	turns_go_on = went_on
+	if turned_call >= 0 && turned_call == object {
+		turned_call = n
+	}
 	if n_kind.at(object) == N_NAME && n_x.at(object) == R_TYPE {
 		var type_ = n_type.at(object)
 		if type_ == 0 && n_d.at(object) != 0 {
@@ -1583,7 +1616,12 @@ func check_method_call = (int n, int callee, int first, int want, out int) {
 	}
 	if decl == 0 && name == K_start && first >= 0 && type_ == system_type(K_Nursery, 0) {
 		// `pool.start(Thread(…))`
+		turns_go_on = true
 		const task = check(n_a.at(first), 0)
+		turns_go_on = went_on
+		if turned_call >= 0 && turned_call == task {
+			turned_call = n
+		}
 		n_a.set(first, task)
 		decl = find_method(
 			type_,

@@ -513,6 +513,16 @@ func makes_nothing = (int n, out bool) {
 }
 
 pub func check_statement = (int n) {
+	const was_from = given_from
+	given_from = given_ref.length
+	check_one(n)
+	given_from = was_from
+	if was_from == 0 {
+		given_ref.cut(0)
+	}
+}
+
+func check_one = (int n) {
 	match n_kind.at(n) {
 		case N_BLOCK {
 			check_block(n)
@@ -600,7 +610,7 @@ pub func check_statement = (int n) {
 			if n_kind.at(n) == N_CALL && n_type.at(n) == 0 && split_append(n) {
 				return
 			}
-			const made = check(n, 0)
+			const made = turned_in(check(n, 0), true)
 			const type_ = n_type.at(made)
 			if n_kind.at(made) == N_CALL && type_ > 0 && must_look_at(type_) {
 				error_node(
@@ -618,10 +628,10 @@ pub func check_statement = (int n) {
 				)
 			}
 			// (A statement keeps its number: others link to it.)
-			if made != n {
+			if made != n && n_kind.at(n) != N_BLOCK {
 				error_node(n, "statement_does_nothing", "This statement does nothing")
 			}
-			if stores_new(made) {
+			if made == n && stores_new(made) {
 				// `a.set(i, new)` of an array would copy what nothing else has: `a.at(i) = new` doesn't.
 				const first = n_b.at(n)
 				const left = check(
@@ -1764,10 +1774,10 @@ pub func check = (int n, int wanted, out int) {
 			return check_null_field(n, -1)
 		}
 		case N_CALL {
-			return if n_kind.at(n_a.at(n)) == N_FIELD && has_null_link(n_a.at(n_a.at(n))) -> check_chain(n) else -> check_call(
-				n,
-				want,
-			)
+			return after_turns(if n_kind.at(n_a.at(n)) == N_FIELD && has_null_link(n_a.at(n_a.at(n))) -> check_chain(n) else -> check_call(
+					n,
+					want,
+				))
 		}
 		case N_INDEX {
 			const object = check(n_a.at(n), 0)
@@ -3440,6 +3450,7 @@ func check_binary = (int n, int want, out int) {
 		n_b.at(n),
 		if compares -> (if branches -> 0 else -> not_null(n_type.at(left))) else -> (if op == T_SHL || op == T_SHR -> 0 else -> (if want == 0 && ty_kind.at(n_type.at(left)) == TK_ENUM -> n_type.at(left) else -> want)),
 	)
+	left = as_now(left)
 	var a = n_type.at(left)
 	var b = n_type.at(right)
 	n_a.set(n, left)

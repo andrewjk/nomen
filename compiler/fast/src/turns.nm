@@ -1,0 +1,181 @@
+import System
+
+// The parts of a call, a comparison and the like are found in the order they are written. Most of them can be looked at
+// where they are, and only when it is made: here are the few where that would show.
+
+/** What is given with `ref` in the code that was checked: a token, and the variable. **/
+var given_ref = Vec()
+
+/** Where those of the statement that is being checked start. **/
+var given_from = 0
+
+func note_given_ref = (int value) {
+	const root = root_local(value)
+	if root >= 0 && !is_trusted() {
+		given_ref.push(n_tok.at(value))
+		given_ref.push(root)
+	}
+}
+
+/** Whether a variable is given with `ref` in what comes after a token. **/
+func given_after = (int tok, int root, out bool) {
+	var i = given_ref.length - 2
+	while i >= given_from; i -= 2 {
+		if given_ref.at(i) > tok && given_ref.at(i + 1) == root {
+			return true
+		}
+	}
+	return false
+}
+
+/** A text that what follows it can change, as it is now: a copy, if so. **/
+func as_now = (int value, out int) {
+	if value < 0 || given_ref.length <= given_from || n_type.at(value) != TY_STRING || n_kind.at(value) != N_NAME && n_kind.at(value) != N_FIELD {
+		return value
+	}
+	const root = root_local(value)
+	if root < 0 || !given_after(n_tok.at(value), root) {
+		return value
+	}
+	const copied = node(N_CALL, n_tok.at(value), 0, args.length, 1)
+	n_x.set(copied, C_COPY)
+	args.push(value)
+	return set_type(copied, TY_STRING)
+}
+
+/** The call whose arguments aren't written in the order that it takes them, if it matters, and what has to be found before it. **/
+var turned_call = -1
+var turned_first = -1
+var turned_last = -1
+
+/** Whether what is found before a `Thread(…)` is left to the call that starts it. **/
+var turns_go_on = false
+
+/** Whether it makes no difference when a value is found, whatever else is. **/
+func is_still = (int value, out bool) {
+	var i = value
+	while n_kind.at(i) == N_AS {
+		i = n_a.at(i)
+	}
+	return match n_kind.at(i) {
+		case N_INT, N_FLOAT, N_CHAR, N_BOOL, N_NULL, N_STR, N_LAMBDA -> true
+		case N_NAME -> n_x.at(i) == R_LOCAL && l_word.at(n_d.at(i)) == K_const
+		case _ -> false
+	}
+}
+
+/** Find a value before the call `n`, and give what says which it was. **/
+func hold_turn = (int n, int value, out int) {
+	if n_kind.at(value) == N_AS {
+		n_a.set(value, hold_turn(n, n_a.at(value)))
+		return value
+	}
+	const type_ = n_type.at(value)
+	if is_still(value) || type_ <= 0 || type_ == TY_VOID || type_ == TY_NEVER || type_ == TY_NULL || type_ == TY_EMPTY {
+		return value
+	}
+	const has = is_new(value)
+	if !has && (owns(type_) || !is_scalar(type_)) {
+		// (It stays where it is.)
+		return as_now(value)
+	}
+	const tok = n_tok.at(value)
+	const local = add_local(0, type_, K_const, if has -> LF_OWN | LF_TAKEN else -> 0)
+	const hold = node(N_DECL, tok, value, 0, 0)
+	n_x.set(hold, K_const)
+	n_d.set(hold, local)
+	n_type.set(hold, type_)
+	if turned_call != n {
+		turned_call = n
+		turned_first = hold
+	} else {
+		n_next.set(turned_last, hold)
+	}
+	turned_last = hold
+	const name = local_node(tok, local)
+	return if owns(type_) -> set_type(node(N_MV, tok, name, 0, 0), type_) else -> name
+}
+
+/** With the arguments of `n` from `base` on in `bound`: see that they are found in the order of `turns`. `params` is the
+first of its parameters, or -1. **/
+func take_turns = (int n, int base, Vec turns, int params, bool lends) {
+	var is_turned = false
+	for i of 1..turns.length {
+		is_turned = is_turned || turns.at(i) < turns.at(i - 1)
+	}
+	if !is_turned || is_trusted() {
+		return
+	}
+	var moving = 0
+	for i of 0..turns.length {
+		const value = bound.at(base + turns.at(i))
+		if value >= 0 && !is_still(value) {
+			moving += 1
+		}
+	}
+	if moving < 2 {
+		return
+	}
+	if lends {
+		// (What it lends has to outlast this, so nothing can be kept for it here.)
+		error_tok(
+			n_tok.at(n),
+			"named_argument_mismatch", "What this lends is a part of what it is given, so its arguments have to be in the order of its parameters",
+		)
+		return
+	}
+	for i of 0..turns.length {
+		const value = bound.at(base + turns.at(i))
+		if value >= 0 && (params < 0 || p_how.at(params + turns.at(i)) != BY_REF) {
+			bound.set(base + turns.at(i), hold_turn(n, value))
+		}
+	}
+}
+
+/** A call, after what has to be found before it. **/
+func after_turns = (int n, out int) {
+	if turned_call != n || (turns_go_on && n_x.at(n) == C_SPAWN) {
+		return n
+	}
+	turned_call = -1
+	const type_ = n_type.at(n)
+	const made = node(n_kind.at(n), n_tok.at(n), n_a.at(n), n_b.at(n), n_c.at(n))
+	n_x.set(made, n_x.at(n))
+	n_d.set(made, n_d.at(n))
+	n_v.set(made, n_v.at(n))
+	n_type.set(made, type_)
+	var last = made
+	if type_ != TY_VOID && type_ != TY_NEVER {
+		last = node(N_LET, n_tok.at(n), made, 0, 0)
+	}
+	n_next.set(turned_last, last)
+	n_kind.set(n, N_BLOCK)
+	n_a.set(n, turned_first)
+	n_b.set(n, 0)
+	n_c.set(n, 0)
+	n_x.set(n, 0)
+	n_d.set(n, 0)
+	return n
+}
+
+/** The call in what `after_turns` gives. As a statement its value is dropped. **/
+func turned_in = (int n, bool drops, out int) {
+	if n_kind.at(n) != N_BLOCK {
+		return n
+	}
+	var before = -1
+	var last = n_a.at(n)
+	while n_next.at(last) >= 0 {
+		before = last
+		last = n_next.at(last)
+	}
+	if n_kind.at(last) != N_LET {
+		return last
+	}
+	const call = n_a.at(last)
+	if drops && before >= 0 {
+		n_next.set(before, call)
+		n_type.set(n, 0)
+	}
+	return call
+}
