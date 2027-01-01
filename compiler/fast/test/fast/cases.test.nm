@@ -1,0 +1,43 @@
+import System
+import System::Test
+
+pub func test_case_compare = (ref Tester t) {
+	enum Res {
+		case ok(int v)
+		case err
+	}
+	func run = () {
+		var Res.ok r = Res.ok(2)
+		var Res whole = Res.err
+		if r == Res.ok(2) {
+			Console.write_line("same")
+		}
+		if r != whole {
+			Console.write_line("other")
+		}
+		if whole == r {
+			Console.write_line("wrong")
+		}
+	}
+	run()
+	t.expect_output("same\nother\n")
+}
+
+pub func test_case_compare_owning = (ref Tester t) {
+	mv enum Res {
+		case err(string message)
+		case ok(int count)
+	}
+	func run = () {
+		var Res.err r = Res.err("a long message that is on the heap \{1}")
+		const Res whole = Res.ok(3)
+		if r == Res.ok(2) || r == whole {
+			Console.write_line("same")
+		}
+		if r == Res.err("a long message that is on the heap \{1}") {
+			Console.write_line("yes")
+		}
+	}
+	run()
+	t.expect_output("yes\n")
+}

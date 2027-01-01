@@ -3667,6 +3667,12 @@ func check_operator = (int n, int op, out int) {
 		n_a.set(n, coerce(left, not_null(a)))
 		n_b.set(n, coerce(right, not_null(n_type.at(right))))
 		return check_binary(n, 0)
+	if (op == T_EQ || op == T_NE) && ty_kind.at(a) == TK_ENUM && ty_kind.at(n_type.at(right)) == TK_ENUM && a != n_type.at(right) && whole_enum(a) == whole_enum(n_type.at(right)) {
+		// (One of them, or both, is known to be a case.)
+		n_a.set(n, wrap(left, AS_SAME, whole_enum(a)))
+		n_b.set(n, wrap(right, AS_SAME, whole_enum(a)))
+		return check_operator(n, op)
+	}
 	}
 	const arg = node(N_ARG, tok, right, 0, 0)
 	if is_compare(op) {
