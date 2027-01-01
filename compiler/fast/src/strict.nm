@@ -33,14 +33,183 @@ func take_all = (int first, out bool) {
 	return true
 }
 
+/** Whether a pattern takes what one case, or one of the two bools (-1 is false, -2 true), is: then its parts come in `to`. **/
+func part_rows = (int pattern, int which, int count, ref Vec to, out bool) {
+	if pattern < 0 || takes_all(pattern) {
+		for _ of 0..count {
+			to.push(-1)
+		}
+		return true
+	}
+	if which < 0 {
+		const value = n_a.at(pattern)
+		return n_kind.at(pattern) == N_P_VALUE && n_kind.at(value) == N_BOOL && n_v.at(value) == -1 - which
+	}
+	if n_kind.at(pattern) != N_P_CASE || n_d.at(pattern) != which {
+		return false
+	}
+	var i = n_b.at(pattern)
+	for _ of 0..count {
+		to.push(i)
+		if i >= 0 {
+			i = n_next.at(i)
+		}
+	}
+	return true
+}
+
+/** Whether rows take every value that is the case `which` in the first column. **/
+func case_covers = (Vec rows, int count, Vec types, int which, out bool) {
+	const width = types.length
+	const fields = if which > 0 -> c_count.at(which) else -> 0
+	var inner = Vec()
+	for k of 0..fields {
+		inner.push(field_type(c_first.at(which) + k))
+	}
+	for k of 1..width {
+		inner.push(types.at(k))
+	}
+	var left = Vec()
+	var some = 0
+	for row of 0..count {
+		if part_rows(rows.at(row * width), which, fields, ref left) {
+			for k of 1..width {
+				left.push(rows.at(row * width + k))
+			}
+			some += 1
+		}
+	}
+	return rows_cover(left, some, inner)
+}
+
+/** Whether rows of patterns, one for each of the types (or -1, for any value), take whatever there is. **/
+func rows_cover = (Vec rows, int count, Vec types, out bool) {
+	const width = types.length
+	if count == 0 || width == 0 {
+		return count > 0
+	}
+	const type_ = types.at(0)
+	const inner = not_null(type_)
+	var rest = Vec()
+	for k of 1..width {
+		rest.push(types.at(k))
+	}
+	// Those that take anything in the first column, and with them the ones that take null.
+	var left = Vec()
+	var some = 0
+	var nulls = Vec()
+	var null_count = 0
+	var fields = Vec()
+	for row of 0..count {
+		const pattern = rows.at(row * width)
+		const is_any = pattern < 0 || takes_all(pattern)
+		const is_null = !is_any && n_kind.at(pattern) == N_P_VALUE && n_kind.at(n_a.at(pattern)) == N_NULL
+		if is_any {
+			for k of 1..width {
+				left.push(rows.at(row * width + k))
+			}
+			some += 1
+		}
+		if is_any || is_null {
+			for k of 1..width {
+				nulls.push(rows.at(row * width + k))
+			}
+			null_count += 1
+		}
+		if !is_any && n_kind.at(pattern) == N_P_STRUCT {
+			var i = n_a.at(pattern)
+			while i >= 0; i = n_next.at(i) {
+				const field = n_v.at(i)
+				if !fields.has(field) {
+					fields.push(field)
+				}
+			}
+		}
+	}
+	if rows_cover(left, some, rest) {
+		return true
+	}
+	if is_nullable(type_) && !rows_cover(nulls, null_count, rest) {
+		return false
+	}
+	switch {
+		case inner == TY_BOOL {
+			return case_covers(rows, count, types, -1) && case_covers(rows, count, types, -2)
+		}
+		case is_cases(inner) {
+			lay_out(inner)
+			var i = ty_first.at(inner)
+			const end = i + ty_count.at(inner)
+			while i < end; i += 1 {
+				if (ty_case.at(inner) == 0 || ty_case.at(inner) == c_name.at(i)) && !case_covers(
+					rows,
+					count,
+					types,
+					i,
+				) {
+					return false
+				}
+			}
+			return true
+		}
+		case fields.length > 0 {
+			var parts = Vec()
+			var some_parts = 0
+			for row of 0..count {
+				const pattern = rows.at(row * width)
+				const is_any = pattern < 0 || takes_all(pattern)
+				if !is_any && n_kind.at(pattern) != N_P_STRUCT {
+					continue
+				}
+				for k of 0..fields.length {
+					var part = -1
+					var i = if is_any -> -1 else -> n_a.at(pattern)
+					while i >= 0; i = n_next.at(i) {
+						if n_v.at(i) == fields.at(k) {
+							part = n_b.at(i)
+						}
+					}
+					parts.push(part)
+				}
+				for k of 1..width {
+					parts.push(rows.at(row * width + k))
+				}
+				some_parts += 1
+			}
+			var inner_types = Vec()
+			for k of 0..fields.length {
+				inner_types.push(field_type(fields.at(k)))
+			}
+			for k of 1..width {
+				inner_types.push(types.at(k))
+			}
+			return rows_cover(parts, some_parts, inner_types)
+		}
+		case _ {
+			return false
+		}
+	}
+	return false
+}
+
+/** Whether a type is one of some cases, rather than some of them at once. **/
+func is_cases = (
+	int type_,
+	out bool
+) => (ty_kind.at(type_) == TK_ENUM || ty_kind.at(type_) == TK_NAMED) && (ty_kind.at(type_) != TK_ENUM || (d_flags.at(ty_a.at(type_)) & DF_BITSET) == 0)
+
 /** Check that one of the arms takes any value there is. **/
 pub func check_covers = (int n, int type_, bool is_value) {
 	if is_trusted() || type_ == 0 {
 		return
 	}
 	const inner = not_null(type_)
-	const is_cases = ty_kind.at(inner) == TK_ENUM || ty_kind.at(inner) == TK_NAMED
 	var seen = Vec()
+	// The patterns, if one of them takes only some of what has its case.
+	var rows = Vec()
+	var types = Vec()
+	types.push(type_)
+	var is_partial = false
 	var has_null = !is_nullable(type_)
 	var i = n_b.at(n)
 	while i >= 0; i = n_next.at(i) {
@@ -52,10 +221,14 @@ pub func check_covers = (int n, int type_, bool is_value) {
 			if takes_all(pattern) {
 				return
 			}
+			rows.push(pattern)
 			match n_kind.at(pattern) {
 				case N_P_CASE {
-					// (More than one arm can share what a case has, so any mention of it will do.)
 					seen.push(n_a.at(pattern))
+					is_partial = is_partial || !take_all(n_b.at(pattern))
+				}
+				case N_P_STRUCT {
+					is_partial = true
 				}
 				case N_P_VALUE {
 					const value = n_a.at(pattern)
@@ -81,12 +254,17 @@ pub func check_covers = (int n, int type_, bool is_value) {
 		missing = " null"
 	}
 	switch {
-		case is_cases && (ty_kind.at(inner) != TK_ENUM || (d_flags.at(ty_a.at(inner)) & DF_BITSET) == 0) {
+		case is_cases(inner) {
 			lay_out(inner)
 			i = ty_first.at(inner)
 			const end = i + ty_count.at(inner)
 			while i < end; i += 1 {
-				if !seen.has(c_name.at(i)) && (ty_case.at(inner) == 0 || ty_case.at(inner) == c_name.at(i)) {
+				if (!seen.has(c_name.at(i)) || is_partial && !case_covers(
+						rows,
+						rows.length,
+						types,
+						i,
+					)) && (ty_case.at(inner) == 0 || ty_case.at(inner) == c_name.at(i)) {
 					missing = "\{missing} \{name_text(c_name.at(i))}"
 				}
 			}
@@ -101,7 +279,11 @@ pub func check_covers = (int n, int type_, bool is_value) {
 		}
 		case _ {
 			// (SPEC: what is done for a text can be nothing.)
-			if is_value || inner != TY_STRING && inner != TY_TEXT {
+			if (is_value || inner != TY_STRING && inner != TY_TEXT) && !(is_partial && rows_cover(
+					rows,
+					rows.length,
+					types,
+				)) {
 				missing = "\{missing} _"
 			}
 		}
