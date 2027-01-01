@@ -1287,3 +1287,22 @@ whatever is there. The same array as a parameter or in an assignment is rejected
 `test/prover_fuzz/generate.ts` guards lists and numbers only. Constraints on a struct's fields, and on fields that may
 be null, `#init` helpers and arrays of a fixed length are only covered by programs written by hand
 (`compiler/fast/dev/unsafe/`).
+
+## A borrowed array that is returned or stored is freed twice
+
+Found while comparing with `compiler/fast`. These compile, then crash or print garbage (C backend):
+
+```
+mv struct H {
+	var Array<int> xs
+
+	func get = (self, out Array<int>) => self.xs
+}
+
+func keep = (int[] a, mv out H) => H(a)
+func same = (Array<int> a, out Array<int>) => a
+```
+
+`const g = h.xs` of an `Array<int>` field is accepted too, and `var g = h.xs` then `g.set(0, 4)` changes `h.xs`. Binding a
+variable (`const b = a`) is refused properly; `return`, an expression body, a constructor argument and a field read need the
+same check.
