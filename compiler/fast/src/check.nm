@@ -2132,6 +2132,7 @@ func check_name = (int n, int want, out int) {
 				const like = not_null(want)
 				return set_type(n, if ty_a.at(like) == decl && (ty_kind.at(like) == TK_STRUCT || ty_kind.at(like) == TK_ENUM) -> like else -> TY_NONE)
 			}
+			check_bounds(n_tok.at(n), decl, list)
 			return set_type(n, declared_type(decl, list))
 		}
 	}

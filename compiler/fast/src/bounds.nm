@@ -132,6 +132,9 @@ func meets = (int type_, int tok, int trait_, out bool) {
 			case is_called(name, "Copyable") {
 				return !is_array(type_) && !is_nullable(type_) && copies(type_)
 			}
+			case is_nullable(type_) && (is_called(name, "Hashable") || is_called(name, "Equatable")) {
+				return meets(ty_a.at(type_), tok, trait_)
+			}
 			case is_called(name, "ChannelElement") {
 				return !is_trait(type_)
 			}

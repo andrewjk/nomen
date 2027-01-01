@@ -1,0 +1,3 @@
+import System
+struct P { var int x }
+pub func main = () { var k = Set<P>() Console.write("\{k.length}") }

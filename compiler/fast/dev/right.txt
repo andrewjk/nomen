@@ -1193,3 +1193,15 @@ func matched = (string arg, int n, out Out) {
 	}
 }
 pub func main = () { Console.write(matched("x", 3).text + matched("x", -3).text) }
+== q_v63h7: x
+func f<T: Equatable> = (T a) { Console.write("x") }
+pub func main = () { const int? n = 4 f(n) }
+== q_l1: 11111
+mv struct Bag { mv xs = List<int>() }
+func call = (func () f) { f() f() }
+pub func main = () {
+	var bag = Bag()
+	bag.xs.push(4)
+	call(() => call(() => Console.write("\{bag.xs.length}")))
+	Console.write("\{bag.xs.length}")
+}
