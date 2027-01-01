@@ -1,0 +1,38 @@
+// app_run: Window.run / App > set_content root is laid out and re-laid out on resize
+import System
+import System::Controls
+
+mv struct ProbeApp: App {
+	mv Text label
+	mv Container grid
+	var frames = 0
+
+	pub func #init = (ref self, Window window) {
+		self.label = Text(window)
+		self.label.set_text("probe")
+		var Container g = VStack(0)
+		g.add(self.label.handle, 0, 24, 1)
+		self.grid = mv g
+	}
+
+	pub func start = (ref self, ref Window win) {
+		win.set_content(ref self.grid)
+	}
+
+	pub func frame = (ref self, ref Window win, FrameEvents ev) {
+		self.frames = self.frames + 1
+		if self.frames == 2 {
+			win.set_size(300, 200)
+		}
+		if self.frames == 4 {
+			Console.write_line(native_frame(self.label.handle))
+			win.quit()
+		}
+	}
+}
+
+pub func main = (Init init) {
+	var win = Window("App layout", 200, 100)
+	var app = ProbeApp(win)
+	win.run(mv app)
+}

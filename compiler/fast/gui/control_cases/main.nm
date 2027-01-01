@@ -1,0 +1,754 @@
+// controls_runtime: control runtime round trips (one program per backend)
+import System
+import System::Controls
+
+pub func main = () {
+	func case_0 = () {
+		var alert = Alert()
+		Console.write("'\{alert.title()}' \{alert.button_count()}")
+		alert.set_title("Delete todo?")
+		alert.set_message("This cannot be undone.")
+		alert.add_button("Delete")
+		alert.add_button("Cancel")
+		Console.write(" '\{alert.title()}' '\{alert.message()}' \{alert.button_count()}")
+		Console.write("\n")
+	}
+
+	func case_1 = () {
+		var win = Window("ColorPicker", 300, 200)
+		var well = ColorPicker(win)
+		well.set_rgb(255, 0, 128)
+		var Rgb first = well.rgb()
+		Console.write("\{first.red},\{first.green},\{first.blue}")
+		well.set_rgb(16, 64, 255)
+		var Rgb second = well.rgb()
+		Console.write(" \{second.red},\{second.green},\{second.blue}")
+		Console.write("\n")
+	}
+
+	func case_2 = () {
+		var win = Window("ComboBox", 260, 120)
+		var combo = ComboBox(win)
+		combo.add_item("Red")
+		combo.add_item("Green")
+		combo.add_item("Blue")
+		const string second = combo.item(1)
+		Console.write("count=\{combo.item_count()} item1=\{second} ")
+		combo.set_selected(2)
+		Console.write("sel=\{combo.selected_index()} ")
+		combo.set_text("custom")
+		const string text = combo.get_text()
+		Console.write("text=\{text} sel=\{combo.selected_index()}\n")
+	}
+
+	func case_3 = () {
+		var win = Window("ComboBox clear", 260, 120)
+		var combo = ComboBox(win)
+		combo.add_item("One")
+		combo.add_item("Two")
+		combo.remove_all()
+		Console.write("count=\{combo.item_count()}\n")
+	}
+
+	func case_4 = () {
+		var win = Window("DatePicker", 300, 200)
+		var picker = DatePicker(win)
+		picker.set_time(1000000000)
+		Console.write("\{picker.time()}")
+		picker.set_time(1234567890)
+		Console.write(" \{picker.time()}")
+		Console.write("\n")
+	}
+
+	func case_5 = () {
+		var win = Window("Form", 340, 220)
+		var form = Form(win, "Sign in")
+		const name = TextBox(win)
+		name.set_placeholder("user")
+		const agree = CheckBox(win)
+		agree.set_title("I agree")
+		var grid = Grid(1, 6)
+		grid.padding = 8
+		form.add_to(ref grid, grid.root_index(), 1)
+		form.add_row(ref grid, "Name", name.handle, 24)
+		form.add_row(ref grid, "Terms", agree.handle, 24)
+		grid.layout(win)
+		win.show()
+		Console.write("rows=\{form.rows} title=\{form.box.get_title()}\n")
+	}
+
+	func case_6 = () {
+		var win = Window("Form cap", 340, 260)
+		var form = Form(win, "Cap")
+		const boxes = CheckBox(win)
+		var grid = Grid(1, 6)
+		grid.padding = 8
+		form.add_to(ref grid, grid.root_index(), 1)
+		form.add_row(ref grid, "a", boxes.handle, 24)
+		form.add_row(ref grid, "b", boxes.handle, 24)
+		form.add_row(ref grid, "c", boxes.handle, 24)
+		form.add_row(ref grid, "d", boxes.handle, 24)
+		form.add_row(ref grid, "e", boxes.handle, 24)
+		grid.layout(win)
+		win.show()
+		Console.write("rows=\{form.rows}\n")
+	}
+
+	func case_7 = () {
+		var win = Window("ImageView", 300, 300)
+		var pic = ImageView(win)
+		if pic.has_image() { Console.write("1") } else { Console.write("0") }
+		pic.set_symbol("gearshape")
+		if pic.has_image() { Console.write("1") } else { Console.write("0") }
+		pic.set_path("/nonexistent/nomen/missing.png")
+		if pic.has_image() { Console.write("1") } else { Console.write("0") }
+		Console.write("\n")
+	}
+
+	func case_8 = () {
+		var win = Window("LevelIndicator", 300, 200)
+		var stars = LevelIndicator(win)
+		Console.write("\{stars.value()}")
+		stars.set_max(5.0)
+		stars.set_value(3.0)
+		Console.write(" \{stars.value()}/\{stars.max()}")
+		stars.set_style(2)
+		stars.set_value(7.5)
+		Console.write(" \{stars.value()}/\{stars.max()}")
+		Console.write("\n")
+	}
+
+	func case_9 = () {
+		var win = Window("List", 260, 200)
+		var list = ListView(win)
+		list.add_row("alpha")
+		list.add_row("beta")
+		list.add_row("gamma")
+		Console.write("count=\{list.row_count()} ")
+		const string second = list.row(1)
+		Console.write("r1=\{second} ")
+		list.set_row(1, "beta!")
+		const string updated = list.row(1)
+		Console.write("up=\{updated} ")
+		list.remove_row(0)
+		Console.write("after=\{list.row_count()}\n")
+	}
+
+	func case_10 = () {
+		var win = Window("List selection", 260, 200)
+		var list = ListView(win)
+		list.add_row("one")
+		list.add_row("two")
+		list.add_row("three")
+		Console.write("sel=\{list.selected_row()} ")
+		list.select_row(1)
+		Console.write("now=\{list.selected_row()} ")
+		list.clear()
+		Console.write("empty=\{list.row_count()} sel=\{list.selected_row()}\n")
+	}
+
+	func case_11 = () {
+		var win = Window("Menu", 260, 120)
+		var btn = Button(win, "Right-click me")
+		var menu = Menu()
+		menu.add_item("Cut")
+		menu.add_item("Copy")
+		menu.add_separator()
+		menu.add_item("Paste")
+		menu.attach(btn.handle)
+		// Entries include the separator; "Paste" is entry 3.
+		Console.write("items=\{menu.item_count()} clicked=\{menu.clicked_item()} ")
+		Console.write("still=\{menu.clicked_item()}\n")
+	}
+
+	func case_12 = () {
+		var win = Window("NumberInput", 300, 120)
+		var num = NumberInput(win)
+		num.set_range(0.0, 10.0, 0.5)
+		num.set_value(3.0)
+		var float v = num.value()
+		Console.write("v=\{v} text=\{num.box.get_text()} ")
+		num.set_value(2.5)
+		Console.write("half=\{num.box.get_text()}\n")
+	}
+
+	func case_13 = () {
+		var win = Window("NumberInput grid", 300, 120)
+		var num = NumberInput(win)
+		num.set_range(0.0, 10.0, 0.5)
+		num.set_value(4.0)
+		var grid = Grid(1, 6)
+		grid.padding = 8
+		num.add_to(ref grid, grid.root_index(), 1)
+		grid.layout(win)
+		win.show()
+		Console.write_line("laid out")
+	}
+
+	func case_14 = () {
+		var win = Window("OtpInput", 300, 120)
+		var otp = OtpInput(win)
+		otp.f0.set_text("1")
+		otp.f1.set_text("2")
+		otp.f2.set_text("3")
+		otp.f3.set_text("4")
+		otp.f4.set_text("5")
+		var string c = otp.code()
+		Console.write("code=\{c} ")
+		otp.clear()
+		var string empty = otp.code()
+		Console.write("after=\{empty}\n")
+	}
+
+	func case_15 = () {
+		var win = Window("OtpInput grid", 300, 120)
+		var otp = OtpInput(win)
+		var grid = Grid(1, 6)
+		grid.padding = 8
+		otp.add_to(ref grid, grid.root_index(), 1)
+		grid.layout(win)
+		win.show()
+		Console.write_line("laid out")
+	}
+
+	func case_16 = () {
+		var win = Window("OutlineView", 260, 220)
+		var outline = OutlineView(win)
+		outline.add_item("Root A", -1)
+		outline.add_item("Child 1", 0)
+		outline.add_item("Child 2", 0)
+		outline.add_item("Root B", -1)
+		outline.set_expanded(0, true)
+		Console.write("count=\{outline.count()} sel=\{outline.selected_row()}\n")
+	}
+
+	func case_17 = () {
+		var win = Window("Pagination", 300, 120)
+		var pag = Pagination(win, 3)
+		pag.select(2)
+		var int at = pag.page()
+		pag.next()
+		var int clamped = pag.page()
+		pag.prev()
+		pag.prev()
+		pag.prev()
+		var int floor = pag.page()
+		Console.write("at=\{at} clamp=\{clamped} floor=\{floor}\n")
+	}
+
+	func case_18 = () {
+		var win = Window("Pagination handles", 300, 120)
+		var pag = Pagination(win, 2)
+		var uint64 p1 = pag.page_handle(1)
+		var uint64 p4 = pag.page_handle(4)
+		Console.write("p1=\{p1 != 0} spare=\{p4 != 0} hidden=\{pag.b4.is_hidden()}\n")
+	}
+
+	func case_19 = () {
+		var win = Window("Popover", 300, 300)
+		var anchor = Button(win, "Options")
+		var pop = Popover(win)
+		var PopSize first = pop.content_size()
+		Console.write("\{first.width}x\{first.height} \{pop.is_shown()}")
+		pop.set_content_size(240, 180)
+		var PopSize now = pop.content_size()
+		Console.write(" \{now.width}x\{now.height}")
+		Console.write("\n")
+	}
+
+	func case_20 = () {
+		var win = Window("Progress", 300, 200)
+		var bar = Progress(win)
+		Console.write("\{bar.value()}")
+		bar.set_value(0.25)
+		Console.write(" \{bar.value()}")
+		if bar.is_indeterminate() { Console.write(" spin") } else { Console.write(" bar") }
+		bar.set_indeterminate(true)
+		if bar.is_indeterminate() { Console.write(" spin") } else { Console.write(" bar") }
+		bar.set_indeterminate(false)
+		bar.set_value(1.0)
+		Console.write(" \{bar.value()}")
+		Console.write("\n")
+	}
+
+	func case_21 = () {
+		var win = Window("Radio", 300, 200)
+		var left = Radio(win, "Left")
+		var right = Radio(win, "Right")
+		left.set_checked(true)
+		if left.is_checked() { Console.write("1") } else { Console.write("0") }
+		if right.is_checked() { Console.write("1") } else { Console.write("0") }
+		Console.write(" ")
+		// First-selected-wins: the group check flips the new one on and the old
+		// one off (the control has no native exclusivity).
+		right.set_checked(true)
+		left.set_checked(false)
+		if left.is_checked() { Console.write("1") } else { Console.write("0") }
+		if right.is_checked() { Console.write("1") } else { Console.write("0") }
+		Console.write("\n")
+	}
+
+	func case_22 = () {
+		var win = Window("Scrollable", 300, 200)
+		var scroll = Scrollable(win)
+		const Window content = scroll.content_window()
+		var grid = Grid(1, 6)
+		grid.padding = 8
+		var row_a = Text(content)
+		row_a.set_text("Row A")
+		var row_b = Text(content)
+		row_b.set_text("Row B")
+		var row_c = Text(content)
+		row_c.set_text("Row C")
+		var row_d = Text(content)
+		row_d.set_text("Row D")
+		var row_e = Text(content)
+		row_e.set_text("Row E")
+		var row_f = Text(content)
+		row_f.set_text("Row F")
+		var row_g = Text(content)
+		row_g.set_text("Row G")
+		var row_h = Text(content)
+		row_h.set_text("Row H")
+		grid.add(row_a.handle, 0, 24, 1)
+		grid.add(row_b.handle, 0, 24, 1)
+		grid.add(row_c.handle, 0, 24, 1)
+		grid.add(row_d.handle, 0, 24, 1)
+		grid.add(row_e.handle, 0, 24, 1)
+		grid.add(row_f.handle, 0, 24, 1)
+		grid.add(row_g.handle, 0, 24, 1)
+		grid.add(row_h.handle, 0, 24, 1)
+		var bc = BoxConstraints()
+		bc.max_width = 240
+		const Size cs = grid.measure(bc)
+		scroll.set_content_size(cs.width, cs.height)
+		grid.layout(content)
+		scroll.scroll_to_top()
+		Console.write("scroll y=\{scroll.scroll_offset_y()}\n")
+	}
+
+	func case_23 = () {
+		var win = Window("Scrollable short", 300, 200)
+		var scroll = Scrollable(win)
+		var content = scroll.content_window()
+		var grid = Grid(1, 8)
+		var row_a = Text(content)
+		row_a.set_text("A")
+		var row_b = Text(content)
+		row_b.set_text("B")
+		var row_c = Text(content)
+		row_c.set_text("C")
+		grid.add(row_a.handle, 0, 24, 1)
+		grid.add(row_b.handle, 0, 24, 1)
+		grid.add(row_c.handle, 0, 24, 1)
+		var root = Grid(1, 6)
+		root.add(scroll.handle, 0, 100, 1)
+		root.layout(win)
+		var bc = BoxConstraints()
+		bc.max_width = 300
+		const Size cs = grid.measure(bc)
+		scroll.set_content_size(cs.width, cs.height)
+		grid.layout(content)
+		// A document shorter than its clip view would sit at the clip's BOTTOM
+		// (the doc view is unflipped), rendering the list bunched at the bottom
+		// of the scroll region. The clamp fills the viewport, so row A stays at
+		// the top (y=0) of the document.
+		Console.write("content=" + cs.height.to_string()
+				+ " doc=" + content.content_height().to_string()
+				+ " row=" + grid.fmt_frame(1) + "\n")
+	}
+
+	func case_24 = () {
+		var win = Window("SearchField", 300, 200)
+		var search = SearchField(win)
+		Console.write("\{search.get_text()}")
+		search.set_text("nomen")
+		Console.write(" \{search.get_text()}")
+		Console.write("\n")
+	}
+
+	func case_25 = () {
+		var win = Window("SecureField", 300, 200)
+		var pw = SecureField(win)
+		Console.write(pw.get_text())
+		pw.set_text("hunter2")
+		Console.write(" \{pw.get_text()}")
+		pw.set_text("")
+		Console.write(" \{pw.get_text()}")
+		Console.write("\n")
+	}
+
+	func case_26 = () {
+		var win = Window("Segmented", 300, 200)
+		var seg = Segmented(win, 3)
+		seg.set_label(0, "Day")
+		seg.set_label(1, "Week")
+		seg.set_label(2, "Month")
+		Console.write("\{seg.count()} \{seg.selected_index()}")
+		seg.set_selected(2)
+		Console.write(" \{seg.selected_index()}")
+		seg.set_selected(0)
+		Console.write(" \{seg.selected_index()}")
+		Console.write("\n")
+	}
+
+	func case_27 = () {
+		var win = Window("Select", 300, 200)
+		var pick = Select(win)
+		pick.add_item("Red")
+		pick.add_item("Green")
+		pick.add_item("Blue")
+		Console.write("\{pick.count()} \{pick.selected_index()}")
+		pick.select_index(2)
+		Console.write(" \{pick.selected_index()}")
+		pick.clear_items()
+		Console.write(" \{pick.count()} \{pick.selected_index()}")
+		Console.write("\n")
+	}
+
+	func case_28 = () {
+		var win = Window("Separator", 300, 200)
+		var line = Separator(win)
+		Console.write("\{line.box_type()}")
+		line.set_frame(8, 8, 280, 4)
+		Console.write(" ok\n")
+	}
+
+	func case_29 = () {
+		var win = Window("GroupBox", 300, 200)
+		var box = GroupBox(win, "Account")
+		Console.write("\{box.box_type()} \{box.get_title()}")
+		box.set_title("Network")
+		Console.write(" \{box.get_title()}")
+		Console.write("\n")
+	}
+
+	func case_30 = () {
+		var win = Window("Sheet host", 300, 300)
+		var sheet = Sheet(win, 260, 140)
+		sheet.set_title("Settings")
+		Console.write("'\{sheet.get_title()}' \{sheet.is_presented()}")
+		var Window content = sheet.content_window()
+		var ok = Button(content, "OK")
+		if ok.handle != 0 { Console.write(" hosted") } else { Console.write(" empty") }
+		Console.write("\n")
+	}
+
+	func case_31 = () {
+		var win = Window("Slider", 300, 200)
+		var sl = Slider(win, 0.0, 100.0)
+		Console.write("\{sl.value()}")
+		sl.set_value(50.0)
+		Console.write(" \{sl.value()}")
+		sl.set_value(150.0)
+		Console.write(" \{sl.value()}")
+		sl.set_min(10.0)
+		sl.set_max(20.0)
+		sl.set_value(0.0)
+		Console.write(" \{sl.value()}")
+		Console.write("\n")
+	}
+
+	func case_32 = () {
+		var win = Window("Spinner", 300, 200)
+		var spin = Spinner(win)
+		if spin.is_spinning() { Console.write("spin") } else { Console.write("idle") }
+		Console.write(" ")
+		spin.start()
+		if spin.is_spinning() { Console.write("spin") } else { Console.write("idle") }
+		Console.write(" ")
+		spin.stop()
+		if spin.is_spinning() { Console.write("spin") } else { Console.write("idle") }
+		Console.write("\n")
+	}
+
+	func case_33 = () {
+		var win = Window("SplitView", 320, 200)
+		var split = SplitView(win, 2, true)
+		const Window left = split.content_window(0)
+		const Window right = split.content_window(1)
+		var label_0 = Text(left)
+		label_0.set_text("Left pane")
+		var label_1 = Text(right)
+		label_1.set_text("Right pane")
+		var grid_0 = Grid(1, 0)
+		grid_0.padding = 8
+		grid_0.add(label_0.handle, 0, 24, 1)
+		var grid_1 = Grid(1, 0)
+		grid_1.padding = 8
+		grid_1.add(label_1.handle, 0, 24, 1)
+		grid_0.layout(left)
+		grid_1.layout(right)
+		split.set_position(100.0, 0)
+		const float pos = split.position()
+		Console.write("count=\{split.count()} pos=\{pos as int}\n")
+	}
+
+	func case_34 = () {
+		var win = Window("Stepper", 300, 200)
+		var step = Stepper(win)
+		step.set_min(0.0)
+		step.set_max(10.0)
+		step.set_increment(2.0)
+		step.set_value(4.0)
+		Console.write("\{step.value()}")
+		step.set_value(10.0)
+		Console.write(" \{step.value()}")
+		Console.write("\n")
+	}
+
+	func case_35 = () {
+		var win = Window("Switch", 300, 200)
+		var sw = Switch(win)
+		if sw.is_checked() { Console.write("on") } else { Console.write("off") }
+		Console.write(" ")
+		sw.set_checked(true)
+		if sw.is_checked() { Console.write("on") } else { Console.write("off") }
+		Console.write(" ")
+		sw.set_checked(false)
+		if sw.is_checked() { Console.write("on") } else { Console.write("off") }
+		Console.write("\n")
+	}
+
+	func case_36 = () {
+		var win = Window("Table", 340, 200)
+		var table = Table(win, 3)
+		table.set_header(0, "Name")
+		table.set_header(1, "Qty")
+		table.set_header(2, "Price")
+		table.add_row()
+		table.add_row()
+		table.set_cell(0, 0, "apples")
+		table.set_cell(0, 1, "12")
+		table.set_cell(0, 2, "0.40")
+		table.set_cell(1, 0, "pears")
+		const string c10 = table.cell(1, 0)
+		Console.write("grid=\{table.row_count()}x\{table.col_count()} c10=\{c10} ")
+		table.select_row(1)
+		Console.write("sel=\{table.selected_row()} ")
+		const string oob = table.cell(5, 5)
+		Console.write("oob=\{oob}\n")
+	}
+
+	func case_37 = () {
+		var win = Window("Table shift", 340, 200)
+		var table = Table(win, 2)
+		table.add_row()
+		table.add_row()
+		table.add_row()
+		table.set_cell(0, 0, "r0")
+		table.set_cell(1, 0, "r1")
+		table.set_cell(2, 0, "r2")
+		table.remove_row(1)
+		const string was_r2 = table.cell(1, 0)
+		table.clear()
+		Console.write("shift=\{was_r2} rows=\{table.row_count()}\n")
+	}
+
+	func case_38 = () {
+		var win = Window("Tabs", 300, 200)
+		var tabs = Tabs(win, 2)
+		tabs.set_label(0, "One")
+		tabs.set_label(1, "Two")
+		Console.write("count=\{tabs.count()} sel=\{tabs.selected_index()} ")
+		tabs.set_selected(1)
+		Console.write("now=\{tabs.selected_index()}\n")
+	}
+
+	func case_39 = () {
+		var win = Window("Tabs pages", 300, 220)
+		var tabs = Tabs(win, 2)
+		const Window page_0 = tabs.content_window(0)
+		const Window page_1 = tabs.content_window(1)
+		var label_0 = Text(page_0)
+		label_0.set_text("First page")
+		var label_1 = Text(page_1)
+		label_1.set_text("Second page")
+		var grid_0 = Grid(1, 0)
+		grid_0.padding = 12
+		grid_0.add(label_0.handle, 0, 24, 1)
+		var grid_1 = Grid(1, 0)
+		grid_1.padding = 12
+		grid_1.add(label_1.handle, 0, 24, 1)
+		grid_0.layout(page_0)
+		grid_1.layout(page_1)
+		tabs.set_selected(1)
+		tabs.set_selected(0)
+		Console.write("back on \{tabs.selected_index()}\n")
+	}
+
+	func case_40 = () {
+		var win = Window("TextView", 300, 300)
+		var notes = TextView(win)
+		Console.write("\{notes.get_text()}")
+		notes.set_text("line one\nline two")
+		Console.write("\{notes.get_text()}")
+		notes.set_text("reset")
+		Console.write(" \{notes.get_text()}")
+		Console.write("\n")
+	}
+
+	func case_41 = () {
+		var win = Window("Toggle", 300, 200)
+		var t = Toggle(win, "Bold")
+		if t.is_checked() { Console.write("on") } else { Console.write("off") }
+		Console.write(" ")
+		t.set_checked(true)
+		if t.is_checked() { Console.write("on") } else { Console.write("off") }
+		Console.write(" ")
+		t.set_checked(false)
+		if t.is_checked() { Console.write("on") } else { Console.write("off") }
+		Console.write("\n")
+	}
+
+	func case_42 = () {
+		var win = Window("Toolbar", 400, 200)
+		var bar = Toolbar(win, 3)
+		Console.write("count=\{bar.count()} clicked=\{bar.clicked_item()} ")
+		Console.write("still=\{bar.clicked_item()}\n")
+	}
+
+	func case_43 = () {
+		var win = Window("Tooltip", 300, 200)
+		var btn = Button(win, "Save")
+		Console.write("'\{get_tooltip(btn.handle)}'")
+		set_tooltip(btn.handle, "Saves the document")
+		Console.write(" '\{get_tooltip(btn.handle)}'")
+		set_tooltip(btn.handle, "")
+		Console.write(" '\{get_tooltip(btn.handle)}'")
+		Console.write("\n")
+	}
+
+	Console.write("[gui_alert] ")
+	case_0()
+	Console.write("\n")
+	Console.write("[gui_color_picker] ")
+	case_1()
+	Console.write("\n")
+	Console.write("[gui_combo_box] ")
+	case_2()
+	Console.write("\n")
+	Console.write("[gui_combo_box_clear] ")
+	case_3()
+	Console.write("\n")
+	Console.write("[gui_date_picker] ")
+	case_4()
+	Console.write("\n")
+	Console.write("[gui_form] ")
+	case_5()
+	Console.write("\n")
+	Console.write("[gui_form_cap] ")
+	case_6()
+	Console.write("\n")
+	Console.write("[gui_image_view] ")
+	case_7()
+	Console.write("\n")
+	Console.write("[gui_level_indicator] ")
+	case_8()
+	Console.write("\n")
+	Console.write("[gui_list_view] ")
+	case_9()
+	Console.write("\n")
+	Console.write("[gui_list_view_selection] ")
+	case_10()
+	Console.write("\n")
+	Console.write("[gui_menu] ")
+	case_11()
+	Console.write("\n")
+	Console.write("[gui_number_input] ")
+	case_12()
+	Console.write("\n")
+	Console.write("[gui_number_input_grid] ")
+	case_13()
+	Console.write("\n")
+	Console.write("[gui_otp_input] ")
+	case_14()
+	Console.write("\n")
+	Console.write("[gui_otp_input_grid] ")
+	case_15()
+	Console.write("\n")
+	Console.write("[gui_outline_view] ")
+	case_16()
+	Console.write("\n")
+	Console.write("[gui_pagination] ")
+	case_17()
+	Console.write("\n")
+	Console.write("[gui_pagination_handles] ")
+	case_18()
+	Console.write("\n")
+	Console.write("[gui_popover] ")
+	case_19()
+	Console.write("\n")
+	Console.write("[gui_progress] ")
+	case_20()
+	Console.write("\n")
+	Console.write("[gui_radio] ")
+	case_21()
+	Console.write("\n")
+	Console.write("[gui_scrollable] ")
+	case_22()
+	Console.write("\n")
+	Console.write("[gui_scrollable_short] ")
+	case_23()
+	Console.write("\n")
+	Console.write("[gui_search_field] ")
+	case_24()
+	Console.write("\n")
+	Console.write("[gui_secure_field] ")
+	case_25()
+	Console.write("\n")
+	Console.write("[gui_segmented] ")
+	case_26()
+	Console.write("\n")
+	Console.write("[gui_select] ")
+	case_27()
+	Console.write("\n")
+	Console.write("[gui_separator] ")
+	case_28()
+	Console.write("\n")
+	Console.write("[gui_group_box] ")
+	case_29()
+	Console.write("\n")
+	Console.write("[gui_sheet] ")
+	case_30()
+	Console.write("\n")
+	Console.write("[gui_slider] ")
+	case_31()
+	Console.write("\n")
+	Console.write("[gui_spinner] ")
+	case_32()
+	Console.write("\n")
+	Console.write("[gui_split_view] ")
+	case_33()
+	Console.write("\n")
+	Console.write("[gui_stepper] ")
+	case_34()
+	Console.write("\n")
+	Console.write("[gui_switch] ")
+	case_35()
+	Console.write("\n")
+	Console.write("[gui_table] ")
+	case_36()
+	Console.write("\n")
+	Console.write("[gui_table_shift] ")
+	case_37()
+	Console.write("\n")
+	Console.write("[gui_tabs] ")
+	case_38()
+	Console.write("\n")
+	Console.write("[gui_tabs_pages] ")
+	case_39()
+	Console.write("\n")
+	Console.write("[gui_text_view] ")
+	case_40()
+	Console.write("\n")
+	Console.write("[gui_toggle] ")
+	case_41()
+	Console.write("\n")
+	Console.write("[gui_toolbar] ")
+	case_42()
+	Console.write("\n")
+	Console.write("[gui_tooltip] ")
+	case_43()
+	Console.write("\n")
+}

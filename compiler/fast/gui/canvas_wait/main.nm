@@ -1,0 +1,37 @@
+// canvas: Canvas > a waiting loop wakes for wake() and a watched fd
+import System
+import System::Controls
+
+pub func main = () {
+	var win = Window("Wait", 200, 100)
+	win.wait_for_events(3000)
+	// Drain whatever the new window queued, then wait for the wake.
+	var _ = Window.process_events()
+	Window.wake()
+	var start = Time.now_ms()
+	var _ = Window.process_events()
+	Console.write_line("woke \{Time.now_ms() - start < 1500}")
+
+	var p = Process("/bin/sh", ["-c", "sleep 0.3; echo ready; sleep 5"])
+	var child = p.spawn_pty(80, 24) !! return
+	win.watch_fd(child.master_fd())
+	start = Time.now_ms()
+	var ready = false
+	var frames = 0
+	// Bounded by time, not frames: under load the new window's own events
+	// wake a few frames too. A loop that didn't wait would spin thousands.
+	while !ready && Time.now_ms() - start < 8000 {
+		var _ = Window.process_events()
+		const chunk = child.read() !! ""
+		ready = chunk.contains("ready")
+		frames += 1
+	}
+	// Each frame waited for the pty, an event or the 3 s limit: a handful of
+	// frames, the last one when "ready" arrived 0.3 s in.
+	const took = Time.now_ms() - start
+	Console.write_line("ready \{ready} \{took >= 200 && took < 8000} \{frames < 100}")
+	win.unwatch_fd(child.master_fd())
+	var _ = child.kill()
+	var _ = child.wait()
+	win.run_continuously()
+}

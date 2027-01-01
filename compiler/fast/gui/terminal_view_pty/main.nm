@@ -1,0 +1,83 @@
+// terminal_view: TerminalView > runs a program on a pty
+import System
+import System::Controls
+
+func send_key = (uint64 target, int code, int flags, int unicode) {
+	test_send_key(target, code, flags, unicode)
+}
+
+func send_mouse = (uint64 target, int kind, float x, float y, int clicks) {
+	send_mouse_with(target, kind, x, y, clicks, 0x20000)
+}
+
+func send_mouse_with = (uint64 target, int kind, float x, float y, int clicks, int mods) {
+	test_send_mouse_with(target, kind, x, y, clicks, mods)
+}
+
+func send_scroll = (uint64 target, int dx, int dy) {
+	test_send_scroll(target, dx, dy)
+}
+
+func codes = (string s, out string) {
+	var sb = StringBuilder()
+	var i = 0
+	while i < s.length {
+		if i > 0 {
+			sb.append_string_view(".")
+		}
+		sb.append_string_view(s.char_code_at_or(i, 0).to_string())
+		i += 1
+	}
+	return sb.to_string()
+}
+
+pub func main = () {
+	var win = Window("Terminal", 420, 300)
+	var tv = TerminalView(win)
+	tv.set_font(Font("Menlo", 13.0))
+	tv.set_frame(0, 0, 408, 200)
+	tv.focus()
+	// The shell waits for a line before asking the pty its size, so the size
+	// it reports is the one run_pty set from the view (50 x 12).
+	var p = Process(
+		"/bin/sh",
+		["-c", "printf '\\033]2;pty title\\007'; read a; stty size; read b; echo got:$b"],
+	)
+	var child = p.spawn_pty(80, 24) !! return
+	win.watch_fd(child.master_fd())
+	win.wait_for_events(3000)
+	var open = true
+	var frames = 0
+	var step = 0
+	while open && frames < 200; frames += 1 {
+		var _ = Window.process_events()
+		open = tv.run_pty(ref child)
+		if step == 0 && tv.title() == "pty title" {
+			send_key(tv.handle, 36, 0, 0)
+			step = 1
+		}
+		if step == 1 && tv.row_text(1) == "12 50" {
+			send_key(tv.handle, 0, 0, 0x6f)
+			send_key(tv.handle, 0, 0, 0x6b)
+			send_key(tv.handle, 36, 0, 0)
+			step = 2
+		}
+	}
+	Console.write_line("open \{open} step \{step}")
+	Console.write_line("rows [\{tv.row_text(1)}] [\{tv.row_text(2)}] [\{tv.row_text(3)}]")
+	win.unwatch_fd(child.master_fd())
+	const code = child.wait() !! -1
+	Console.write_line("exit \{code}")
+	win.run_continuously()
+}
+
+foreign func test_send_key = (uint64 target, int code, int flags, int unicode)
+foreign func test_send_mouse_with = (
+	uint64 target,
+	int kind,
+	float x,
+	float y,
+	int clicks,
+	int mods
+)
+foreign func test_send_scroll = (uint64 target, int dx, int dy)

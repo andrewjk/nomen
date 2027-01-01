@@ -1,0 +1,52 @@
+// mouse_move: on_mouse_move handlers > move handler sees the pointer position
+import System
+import System::Controls
+
+mv struct MoveApp: App {
+	mv Text label
+	mv Container grid
+	var frames = 0
+
+	pub func #init = (ref self, Window window) {
+		var label = Text(window)
+		label.set_text("idle")
+		var Container grid = VStack(8)
+		grid.add(label.handle, 0, 30, 1)
+		self.label = mv label
+		self.grid = mv grid
+	}
+
+	pub func start = (ref self, ref Window win) {
+		win.set_content(ref self.grid)
+		self.grid.on_mouse_move(func() {
+				if win.mouse_x() == 50 {
+					if win.mouse_y() == 20 {
+						self.label.set_text("moved")
+					}
+				}
+			})
+	}
+
+	pub func poke = (ref self, ref Window win) {
+		test_poke(win.handle)
+	}
+
+	pub func frame = (ref self, ref Window win, FrameEvents ev) {
+		self.frames = self.frames + 1
+		if self.frames == 2 {
+			self.poke(ref win)
+		}
+		if self.frames == 3 {
+			Console.write_line(self.label.get_text())
+			win.quit()
+		}
+	}
+}
+
+pub func main = (Init init) {
+	var win = Window("mouse_move", 200, 140)
+	var app = MoveApp(win)
+	win.run(mv app)
+}
+
+foreign func test_poke = (uint64 win_handle)

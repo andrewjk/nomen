@@ -1,0 +1,25 @@
+// close: window lifecycle events > close_pending reports the red button to a loop of its own
+import System
+import System::Controls
+
+func red_button = (ref Window win) {
+	test_red_button(win.handle)
+}
+
+pub func main = () {
+	var win = Window("manual", 200, 140)
+	const label = Text(win)
+	var Container grid = VStack(8)
+	grid.add(label.handle, 0, 30, 1)
+	grid.layout(win)
+	grid.set_resize_callback(win)
+	win.show()
+	var _ = Window.process_events()
+	Console.write_line("\{win.close_pending()}")
+	red_button(ref win)
+	Console.write_line("\{win.close_pending()} \{win.is_visible()}")
+	win.close()
+	Console.write_line("\{win.is_visible()}")
+}
+
+foreign func test_red_button = (uint64 win_handle)

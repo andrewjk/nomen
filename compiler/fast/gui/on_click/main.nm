@@ -1,0 +1,50 @@
+// on_click: control on_click handlers > registered handler dispatches with the app as receiver
+import System
+import System::Controls
+
+mv struct ClickApp: App {
+	mv Button btn
+	mv Text label
+	var frames = 0
+
+	pub func #init = (ref self, Window window) {
+		self.label = Text(window)
+		self.label.set_text("idle")
+		self.btn = Button(window, "Go")
+	}
+
+	// Wire the handler once the app is in final storage: the arm
+	// re-evaluates self.btn's handle at dispatch, so registration needs no
+	// captures and nothing can go stale.
+	pub func start = (ref self, ref Window win) {
+		self.btn.on_click(func() { self.label.set_text("clicked") })
+	}
+
+	// Synthesize the click at the AppKit seam: performClick: fires the
+	// button's armed target/action (the ring recorder) synchronously — the
+	// NEXT frame's handle_clicks drain runs the arm.
+	pub func poke = (ref self, ref Window win) {
+		test_poke(self.btn.handle)
+	}
+
+	pub func frame = (ref self, ref Window win, FrameEvents ev) {
+		self.frames = self.frames + 1
+		if self.frames == 2 {
+			self.poke(ref win)
+		}
+		if self.frames == 3 {
+			// handle_clicks ran before this frame: the arm's hidden method set
+			// the text through the ref-self receiver. Read it through the owner.
+			Console.write_line(self.label.get_text())
+			win.quit()
+		}
+	}
+}
+
+pub func main = (Init init) {
+	var win = Window("on_click", 200, 140)
+	var app = ClickApp(win)
+	win.run(mv app)
+}
+
+foreign func test_poke = (uint64 self_btn_handle)

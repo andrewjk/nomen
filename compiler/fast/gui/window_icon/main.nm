@@ -1,0 +1,11 @@
+// window: Window control > default icon applies at startup
+import System
+import System::Controls
+
+pub func main = (Init init) {
+	var win = Window("Icon", 200, 100)
+	Window.apply_default_icon()
+	win.show()
+	win.quit()
+	Console.write("icon ok\n")
+}

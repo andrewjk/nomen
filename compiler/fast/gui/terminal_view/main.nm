@@ -1,0 +1,179 @@
+// terminal_view: TerminalView > drawing, keys, selection and scrollback
+import System
+import System::Controls
+import System::Term
+
+func send_key = (uint64 target, int code, int flags, int unicode) {
+	test_send_key(target, code, flags, unicode)
+}
+
+func send_mouse = (uint64 target, int kind, float x, float y, int clicks) {
+	send_mouse_with(target, kind, x, y, clicks, 0x20000)
+}
+
+func send_mouse_with = (uint64 target, int kind, float x, float y, int clicks, int mods) {
+	test_send_mouse_with(target, kind, x, y, clicks, mods)
+}
+
+func send_scroll = (uint64 target, int dx, int dy) {
+	test_send_scroll(target, dx, dy)
+}
+
+func codes = (string s, out string) {
+	var sb = StringBuilder()
+	var i = 0
+	while i < s.length {
+		if i > 0 {
+			sb.append_string_view(".")
+		}
+		sb.append_string_view(s.char_code_at_or(i, 0).to_string())
+		i += 1
+	}
+	return sb.to_string()
+}
+
+func shown = (string s, out string) {
+	return s.replace_all("\x1b", "^[").replace_all("\r", "^M").replace_all("\x03", "^C")
+}
+
+pub func main = () {
+	var win = Window("Terminal", 420, 300)
+	var tv = TerminalView(win)
+	tv.set_font(Font("Menlo", 13.0))
+	tv.set_cursor_color(0x00ff00)
+	tv.set_frame(0, 0, 408, 200)
+	tv.update()
+	Console.write_line("grid \{tv.cols()}x\{tv.rows()}")
+
+	tv.feed("\x1b[41mAB\x1b[0m plain\r\nhello world foo\r\n")
+	tv.update()
+	Console.write_line("rows [\{tv.row_text(0)}] [\{tv.row_text(1)}]")
+	// Under the baseline of row 0's first cell: the red background.
+	Console.write_line("red \{tv.pixel(6, 19) == TermColor.palette_rgb(1)} \{tv.pixel(100, 19) == 0x1e1e1e}")
+	// The cursor (row 2, column 0): hollow without the keyboard, solid with it.
+	Console.write_line("hollow \{tv.pixel(8, 44) == 0x1e1e1e} \{tv.pixel(4, 44) == 0x00ff00}")
+	tv.focus()
+	tv.update()
+	Console.write_line("block \{tv.pixel(8, 44) == 0x00ff00}")
+	// Blinking: off within a blink period, back on when output arrives; a program's
+	// steady cursor (CSI 2 q) and set_cursor_blink(false) need no timed frames.
+	tv.set_cursor_blink(true)
+	const wait = tv.next_frame_ms()
+	var went_off = false
+	var waited = 0
+	while !went_off && waited < 1500; waited += 50 {
+		Time.sleep_ms(50)
+		tv.update()
+		went_off = tv.pixel(8, 44) == 0x1e1e1e
+	}
+	tv.feed("")
+	tv.update()
+	const back_on = tv.pixel(8, 44) == 0x00ff00
+	tv.feed("\x1b[2 q")
+	const steady = tv.next_frame_ms()
+	tv.feed("\x1b[0 q")
+	tv.set_cursor_blink(false)
+	Console.write_line("blink \{wait > 0 && wait <= 530} \{went_off} \{back_on} \{steady} \{tv.next_frame_ms()}")
+
+	// Drag over "hello" (row 1, columns 0-4).
+	send_mouse(tv.handle, 1, 5.0, 28.0, 1)
+	send_mouse(tv.handle, 6, 38.0, 28.0, 0)
+	send_mouse(tv.handle, 2, 38.0, 28.0, 0)
+	tv.update()
+	Console.write_line("drag [\{tv.selection_text()}] \{tv.pixel(6, 35) == 0x3a5a8a}")
+	send_mouse(tv.handle, 1, 64.0, 28.0, 2)
+	send_mouse(tv.handle, 2, 64.0, 28.0, 2)
+	tv.update()
+	Console.write_line("word [\{tv.selection_text()}]")
+	send_mouse(tv.handle, 1, 64.0, 12.0, 3)
+	send_mouse(tv.handle, 2, 64.0, 12.0, 3)
+	tv.update()
+	Console.write_line("line [\{tv.selection_text()}]")
+	send_mouse(tv.handle, 1, 30.0, 12.0, 1)
+	send_mouse(tv.handle, 6, 38.0, 28.0, 0)
+	send_mouse(tv.handle, 2, 38.0, 28.0, 0)
+	tv.update()
+	Console.write_line("lines [\{shown(tv.selection_text().replace_all("\n", "|"))}]")
+
+	// Typing: text, Enter, an arrow, Control-C.
+	send_key(tv.handle, 0, 0, 0x78)
+	send_key(tv.handle, 36, 0, 0)
+	send_key(tv.handle, 126, 0, 0)
+	send_key(tv.handle, 8, 0x40000, 0x63)
+	tv.update()
+	Console.write_line("keys [\{shown(tv.take_output())}] [\{tv.selection_text()}]")
+
+	// Scrollback: the wheel looks back, typing comes back to the screen.
+	var i = 1
+	while i <= 30; i += 1 {
+		tv.feed("line \{i}\r\n")
+	}
+	tv.update()
+	send_scroll(tv.handle, 0, 48)
+	tv.update()
+	Console.write_line("scrolled \{tv.scrolled()}")
+	send_key(tv.handle, 0, 0, 0x79)
+	tv.update()
+	Console.write_line("typed \{tv.scrolled()} [\{tv.take_output()}]")
+	// Command-K clears the scrollback: nothing left to scroll to.
+	send_key(tv.handle, 40, 0x100000, 0x6b)
+	send_scroll(tv.handle, 0, 48)
+	tv.update()
+	Console.write_line("cleared \{tv.scrolled()} [\{tv.take_output()}]")
+
+	// On the alternate screen the wheel sends arrow keys.
+	tv.feed("\x1b[?1049h")
+	tv.update()
+	send_scroll(tv.handle, 0, 32)
+	tv.update()
+	Console.write_line("alt [\{shown(tv.take_output())}]")
+	// A program that asked for the mouse gets the press, each new cell of the
+	// drag, the release and the wheel; the view doesn't select.
+	tv.feed("\x1b[?1002h\x1b[?1006h\x1b[2;1Hhello")
+	send_mouse_with(tv.handle, 1, 38.0, 28.0, 1, 0)
+	send_mouse_with(tv.handle, 6, 60.0, 28.0, 0, 0x40000)
+	send_mouse_with(tv.handle, 6, 62.0, 28.0, 0, 0)
+	send_mouse_with(tv.handle, 2, 62.0, 28.0, 0, 0)
+	// With Shift held the view selects as usual.
+	send_mouse(tv.handle, 1, 5.0, 28.0, 1)
+	send_mouse(tv.handle, 6, 38.0, 28.0, 0)
+	send_mouse(tv.handle, 2, 38.0, 28.0, 0)
+	tv.update()
+	Console.write_line("mouse [\{shown(tv.take_output())}] [\{tv.selection_text()}]")
+	// The wheel is reported where the real pointer is: check the button and count.
+	send_scroll(tv.handle, 0, 32)
+	tv.update()
+	const wheel = tv.take_output()
+	const ups = wheel.length - wheel.replace_all("\x1b[<64;", "").length
+	Console.write_line("wheel \{wheel.starts_with("\x1b[<64;")} \{ups / 6}")
+	tv.feed("\x1b[?1002l")
+	tv.feed("\x1b[?1049l\x1b[?2004h")
+	tv.paste("hi")
+	Console.write_line("paste [\{shown(tv.take_output())}]")
+
+	tv.feed("\x1b]2;Shell\x07\x07\x1b[6n")
+	tv.update()
+	Console.write_line("title \{tv.take_title_changed()} \{tv.title()} \{tv.take_title_changed()} bell \{tv.take_bell()} \{tv.take_bell()}")
+	Console.write_line("reply [\{shown(tv.take_output())}]")
+
+	// URLs (Command-click opens them): not the punctuation after one, nor a
+	// closing parenthesis it didn't open.
+	tv.feed("\x1b[2J\x1b[1;1H(https://ex.com/a_(b)), \"file:///x\" http://x.y.")
+	tv.update()
+	Console.write_line("urls [\{tv.url_at(0, 0)}] [\{tv.url_at(10, 0)}] [\{tv.url_at(21, 0)}] [\{tv.url_at(30, 0)}] [\{tv.url_at(40, 0)}] [\{tv.url_at(46, 0)}] [\{tv.url_at(1, 1)}]")
+
+	tv.set_frame(0, 0, 248, 104)
+	tv.update()
+	Console.write_line("resized \{tv.cols()}x\{tv.rows()}")
+}
+
+foreign func test_send_key = (uint64 target, int code, int flags, int unicode)
+foreign func test_send_mouse_with = (
+	uint64 target,
+	int kind,
+	float x,
+	float y,
+	int clicks,
+	int mods
+)
+foreign func test_send_scroll = (uint64 target, int dx, int dy)

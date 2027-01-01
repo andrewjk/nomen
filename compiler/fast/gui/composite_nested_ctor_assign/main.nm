@@ -1,0 +1,20 @@
+// composite_param_staging: custom-init struct param staging > a ctor call nested straight in a field assignment stages correctly
+import System
+import System::Controls
+
+pub mv struct Direct {
+	mv TextBox box
+	pub func #init = (ref self, Window window) {
+		// The direct form: the ctor call sits in the assignment itself (the
+		// composite controls use this). It used to stage the Window param's
+		// spill-slot address as the struct.
+		self.box = TextBox(window)
+	}
+}
+
+pub func main = (Init init) {
+	var win = Window("Direct", 200, 100)
+	var d = Direct(win)
+	d.box.set_text("nested")
+	Console.write_line(d.box.get_text())
+}

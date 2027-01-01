@@ -1,0 +1,37 @@
+// app_run: Window.run / App > resize event fires once per size change
+import System
+import System::Controls
+
+mv struct ResizeApp: App {
+	mv Text label
+	var resizes = 0
+	var frames = 0
+
+	pub func #init = (ref self, Window window) {
+		self.label = Text(window)
+		self.label.set_text("0")
+	}
+
+	pub func frame = (ref self, ref Window win, FrameEvents ev) {
+		self.frames = self.frames + 1
+		if self.frames == 2 {
+			win.set_size(300, 200)
+		}
+		if ev.resized {
+			self.resizes = self.resizes + 1
+		}
+		if self.frames == 5 {
+			var string s = self.resizes.to_string()
+			self.label.set_text(s)
+			Console.write_line("resizes \{s}")
+			win.quit()
+		}
+	}
+}
+
+pub func main = (Init init) {
+	var win = Window("App resize", 200, 100)
+	var app = ResizeApp(win)
+	win.run(mv app)
+	Console.write_line("done")
+}

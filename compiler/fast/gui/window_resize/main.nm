@@ -1,0 +1,11 @@
+// window: Window control > set_frame resizes the window
+import System
+import System::Controls
+
+pub func main = () {
+	var win = Window("Window resize", 400, 500)
+	win.show()
+	Console.write("before=" + win.content_height().to_string())
+	win.set_frame(100, 60, 400, 600)
+	Console.write(" after=" + win.content_height().to_string() + "\n")
+}

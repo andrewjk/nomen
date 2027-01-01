@@ -1,0 +1,73 @@
+// button_demo: Button demo > on_click retitles the button
+import System
+import System::Controls
+
+const WIN_W = 320
+const WIN_H = 200
+
+mv struct ButtonApp: App {
+	mv Button click
+	mv Container grid
+	var frames = 0
+
+	pub func #init = (ref self, Window window) {
+		var click = Button(window, "Click me")
+		var Container grid = VStack(0)
+		grid.add_spacer_to(grid.root_index(), 1, 1)
+		grid.add_to_kind(
+			grid.root_index(),
+			click.handle,
+			LEN_INTRINSIC,
+			0,
+			LEN_INTRINSIC,
+			0,
+			1,
+			0,
+			ALIGN_CENTER,
+			0,
+		)
+		grid.add_spacer_to(grid.root_index(), 1, 1)
+		self.click = mv click
+		self.grid = mv grid
+	}
+
+	pub func start = (ref self, ref Window win) {
+		win.set_content(ref self.grid)
+		self.click.on_click(func() {
+				self.click.set_title("Thank you")
+			})
+	}
+
+	pub func poke = (ref self) {
+		test_poke(self.click.handle)
+	}
+
+	pub func frame = (ref self, ref Window win, FrameEvents ev) {
+		self.frames = self.frames + 1
+		if self.frames == 2 {
+			self.poke()
+		}
+		// The click drained at frame 3's handle_events; the handler has
+		// retitled the button. The center probe asserts the layout: the
+		// window's center point must land INSIDE the button's laid-out
+		// frame (a left-hugging button misses it).
+		if self.frames == 3 {
+			var int cx = win.content_width() / 2
+			var int cy = win.content_height() / 2
+			var bool centered = self.grid.contains(self.click.handle, cx, cy)
+			Console.write_line("centered=\{centered} title=\{self.click.get_title()}")
+			// Quit the app, not just the window: on macOS the process
+			// outlives its last window (run keeps pumping), so a
+			// self-terminating program ends with quit().
+			win.quit()
+		}
+	}
+}
+
+pub func main = (Init init) {
+	var win = Window("Button", WIN_W, WIN_H)
+	var app = ButtonApp(win)
+	win.run(mv app)
+}
+
+foreign func test_poke = (uint64 self_click_handle)

@@ -1,0 +1,68 @@
+// control_events: control events: focus / blur / input > focus and blur edges track the first responder
+import System
+import System::Controls
+
+mv struct FocusApp: App {
+	mv TextBox field_a
+	mv TextBox field_b
+	mv Container grid
+	var focus_a = 0
+	var blur_a = 0
+	var focus_b = 0
+	var blur_b = 0
+	var frames = 0
+
+	pub func #init = (ref self, Window window) {
+		self.field_a = TextBox(window)
+		self.field_b = TextBox(window)
+		var Container grid = VStack(8)
+		grid.add(self.field_a.handle, 0, 24, 1)
+		grid.add(self.field_b.handle, 0, 24, 1)
+		self.grid = mv grid
+	}
+
+	pub func start = (ref self, ref Window win) {
+		win.set_content(ref self.grid)
+		self.field_a.on_focus(func() { self.focus_a = self.focus_a + 1 })
+		self.field_a.on_blur(func() { self.blur_a = self.blur_a + 1 })
+		self.field_b.on_focus(func() { self.focus_b = self.focus_b + 1 })
+		self.field_b.on_blur(func() { self.blur_b = self.blur_b + 1 })
+	}
+
+	// Drive real focus changes at the AppKit seam: makeFirstResponder:
+	// begins editing the field (its field editor becomes first responder —
+	// the focus snapshot maps the editor back to the control).
+	pub func focus_a_now = (ref self, ref Window win) {
+		test_focus_a_now(win.handle, self.field_a.handle)
+	}
+
+	pub func focus_b_now = (ref self, ref Window win) {
+		test_focus_b_now(win.handle, self.field_b.handle)
+	}
+
+	pub func frame = (ref self, ref Window win, FrameEvents ev) {
+		self.frames = self.frames + 1
+		if self.frames == 2 {
+			self.focus_a_now(ref win)
+		}
+		if self.frames == 3 {
+			// f3's handle_focus drained the gain; now hand off to b.
+			self.focus_b_now(ref win)
+		}
+		if self.frames == 4 {
+			// f4's handle_focus drained the handoff: b gained, a blurred.
+			// b stays focused at close — its blur never fires.
+			Console.write_line("\{self.focus_a} \{self.blur_a} \{self.focus_b} \{self.blur_b}")
+			win.quit()
+		}
+	}
+}
+
+pub func main = (Init init) {
+	var win = Window("focus_events", 260, 160)
+	var app = FocusApp(win)
+	win.run(mv app)
+}
+
+foreign func test_focus_a_now = (uint64 win_handle, uint64 self_field_a_handle)
+foreign func test_focus_b_now = (uint64 win_handle, uint64 self_field_b_handle)

@@ -12,7 +12,7 @@ build/
 *.m
 *.o
 *.s
-!test/gui_quiet.m
+!compiler/fast/gui/**/*.m
 !compiler/fast/library/kernels.s
 !compiler/fast/library/controls.m
 main.js

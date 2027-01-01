@@ -1,0 +1,18 @@
+// composite_param_staging: custom-init struct param staging > a by-ref struct param passes through nested ctor staging
+import System
+import System::Controls
+
+pub mv struct Card {
+	mv TextBox title
+	pub func #init = (ref self, Window window, string label) {
+		var t = TextBox(window)
+		self.title = mv t
+		self.title.set_text(label)
+	}
+}
+
+pub func main = (Init init) {
+	var win = Window("Card", 200, 100)
+	var card = Card(win, "card text")
+	Console.write_line(card.title.get_text())
+}

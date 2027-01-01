@@ -1,0 +1,13 @@
+// toolbar: Toolbar control > set_label names items (out of range is a no-op)
+import System
+import System::Controls
+
+pub func main = () {
+	var win = Window("Toolbar labels", 400, 200)
+	var bar = Toolbar(win, 3)
+	bar.set_label(0, "One")
+	bar.set_label(1, "Two")
+	bar.set_label(2, "Three")
+	bar.set_label(9, "ignored")
+	Console.write("count=\{bar.count()} clicked=\{bar.clicked_item()}\n")
+}

@@ -1,21 +1,19 @@
-/// <reference types="node" />
-/**
- * dev/fuzz.sh [--minutes N] [--seed N] [--units N]: the prover fuzzer (test/prover_fuzz) with nomenf as the checker.
- */
 import { spawnSync } from "node:child_process";
 import fs from "node:fs";
 import path from "node:path";
 
-import { print_program, type Unit } from "../../../test/prover_fuzz/ast";
-import { set_checker, type Verdict } from "../../../test/prover_fuzz/fuzz";
+import { print_program, type Unit } from "./ast";
 
-const build = path.resolve(import.meta.dirname, "../build");
+export type Verdict = "accepted" | "rejected" | { crash: string };
+
+const build = path.resolve(import.meta.dirname, "../../build");
 const dir = path.join(build, "fz", String(process.pid));
 fs.mkdirSync(dir, { recursive: true });
 process.on("exit", () => fs.rmSync(dir, { recursive: true, force: true }));
 const file = path.join(dir, "x.nm");
 
-set_checker((units: Unit[]): Verdict[] => {
+/** What the compiler says of each unit, checked together as one program. */
+export function check_units(units: Unit[]): Verdict[] {
 	const verdicts = units.map((): Verdict => "accepted");
 	// (It only goes on to code when there are no errors, so take out what has one until there are none.)
 	let left = units.map((_, i) => i);
@@ -64,12 +62,7 @@ set_checker((units: Unit[]): Verdict[] => {
 	return verdicts;
 
 	function check_part(part: number[]): void {
-		const said = check(part.map((i) => units[i]));
+		const said = check_units(part.map((i) => units[i]));
 		part.forEach((i, j) => (verdicts[i] = said[j]));
 	}
-});
-
-const check = (units: Unit[]): Verdict[] => check_units(units);
-
-import { check_units } from "../../../test/prover_fuzz/fuzz";
-await import("../../../test/prover_fuzz/run");
+}

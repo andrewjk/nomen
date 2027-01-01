@@ -1,8 +1,8 @@
 /**
- * npm run fuzz:prover [-- --minutes 5] [--seed N] [--units N]
+ * dev/fuzz.sh [--minutes 5] [--seed N] [--units N]
  *
  * Looks for wrong proofs: generates functions that guard an index and read,
- * keeps the ones `nomen check` accepts, and runs each on arguments chosen to
+ * keeps the ones the compiler accepts, and runs each on arguments chosen to
  * break it (generate.ts, interpret.ts). Prints the smallest program for each
  * finding, and exits 1 if there are any. The same seed and number of units
  * always give the same functions, so `--seed N --units 1` replays a finding.
@@ -12,12 +12,12 @@ import path from "node:path";
 
 import { confirming_program, type Finding, fuzz_batch, seeds_from, shrink } from "./fuzz";
 
-const OUT = path.resolve("test", "out", "prover_fuzz");
+const OUT = path.resolve(import.meta.dirname, "../../build/fuzz");
 /** Shrinking a finding can take a few seconds; past this many, only count. */
 const MAX_SHRUNK = 25;
 
 function usage(message: string): never {
-	console.error(`${message}\nusage: npm run fuzz:prover -- [--minutes N] [--seed N] [--units N]`);
+	console.error(`${message}\nusage: dev/fuzz.sh [--minutes N] [--seed N] [--units N]`);
 	process.exit(2);
 }
 

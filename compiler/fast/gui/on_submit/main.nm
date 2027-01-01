@@ -1,0 +1,77 @@
+// on_submit: on_submit family > field commits dispatch registered handlers
+import System
+import System::Controls
+
+mv struct SubmitApp: App {
+	mv TextBox name
+	mv SecureField secret
+	mv SearchField search
+	mv Text status
+	mv Container stack
+	var hits = 0
+	var frames = 0
+
+	pub func #init = (ref self, Window window) {
+		var name = TextBox(window)
+		var secret = SecureField(window)
+		var search = SearchField(window)
+		var status = Text(window)
+		status.set_text("idle")
+		var Container stack = VStack(8)
+		stack.add(name.handle, 0, 24, 1)
+		stack.add(secret.handle, 0, 24, 1)
+		stack.add(search.handle, 0, 24, 1)
+		stack.add(status.handle, 0, 24, 1)
+		// Locals are used up before the moves into fields (mv).
+		self.name = mv name
+		self.secret = mv secret
+		self.search = mv search
+		self.status = mv status
+		self.stack = mv stack
+	}
+
+	pub func start = (ref self, ref Window win) {
+		win.set_content(ref self.stack)
+		self.name.on_submit(func() {
+				self.hits = self.hits + 1
+			})
+		self.secret.on_submit(func() {
+				self.hits = self.hits + 1
+			})
+		self.search.on_submit(func() {
+				self.hits = self.hits + 1
+			})
+	}
+
+	// Dispatch each field's OWN action through NSApp — the exact call
+	// AppKit makes when the user presses Return in the field. Proves the
+	// arming: without the constructor's target/action the send no-ops.
+	pub func poke = (ref self) {
+		test_poke(self.name.handle, self.secret.handle, self.search.handle)
+	}
+
+	pub func frame = (ref self, ref Window win, FrameEvents ev) {
+		self.frames = self.frames + 1
+		if self.frames == 2 {
+			self.poke()
+		}
+		// The commits landed during frame 2's body; the next frame's
+		// handle_events drains all three records.
+		if self.frames == 4 {
+			Console.write_line("hits=\{self.hits}")
+			win.quit()
+		}
+	}
+}
+
+pub func main = (Init init) {
+	var win = Window("on_submit", 320, 220)
+	var app = SubmitApp(win)
+	win.run(mv app)
+}
+
+foreign func test_poke = (
+	uint64 self_name_handle,
+	uint64 self_secret_handle,
+	uint64 self_search_handle
+)

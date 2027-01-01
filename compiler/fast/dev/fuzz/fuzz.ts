@@ -1,15 +1,11 @@
-import path from "node:path";
-
-import { get_library } from "../../src/lib";
-import parse from "../../src/parse";
 import { print_program, print_unit, type Stmt, type Unit } from "./ast";
+import { check_units } from "./check";
 import { generate_inputs, generate_unit } from "./generate";
 import { type Input, run_unit } from "./interpret";
 
 /** Interpreting uses exceptions for control flow; their stacks are never read. */
 Error.stackTraceLimit = 0;
 
-const library = get_library(path.resolve(import.meta.dirname, "../../core"));
 const BATCH = 60;
 const INPUTS = 250;
 const RETRIES = 2;
@@ -28,38 +24,6 @@ export interface Tally {
 	/** Accepted units in which some input reached a read. */
 	reached: number;
 	findings: Finding[];
-}
-
-export type Verdict = "accepted" | "rejected" | { crash: string };
-
-export type Checker = (units: Unit[]) => Verdict[];
-let other_checker: Checker | undefined;
-
-/** Check with something else than `parse` (compiler/fast/dev/fuzz.ts). */
-export function set_checker(checker: Checker): void {
-	other_checker = checker;
-}
-
-/** What the checker says of each unit, checked together as one program. */
-export function check_units(units: Unit[]): Verdict[] {
-	if (other_checker) return other_checker(units);
-	const { source, lines } = print_program(units);
-	let errors: { line?: number; message: string }[];
-	try {
-		errors = parse(source, library, undefined, { arch: "c", skip_dead_library: true }).errors;
-	} catch (e) {
-		if (units.length === 1) return [{ crash: String(e) }];
-		// One unit crashes the checker: halve the batch until it is alone.
-		const half = units.length >> 1;
-		return [...check_units(units.slice(0, half)), ...check_units(units.slice(half))];
-	}
-	const verdicts = units.map((): Verdict => "accepted");
-	for (const e of errors) {
-		const i = lines.findIndex(([a, b]) => e.line !== undefined && e.line >= a && e.line <= b);
-		if (i < 0) throw new Error(`an error outside every unit: ${e.message} (line ${e.line})`);
-		verdicts[i] = "rejected";
-	}
-	return verdicts;
 }
 
 const accepts = (unit: Unit): boolean => check_units([unit])[0] === "accepted";

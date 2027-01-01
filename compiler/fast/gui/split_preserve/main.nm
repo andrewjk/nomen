@@ -1,0 +1,15 @@
+// split_view: SplitView control > re-framing preserves the divider position
+import System
+import System::Controls
+
+pub func main = () {
+	var win = Window("SplitView preserve", 320, 200)
+	var split = SplitView(win, 2, true)
+	split.set_frame(0, 0, 300, 100)
+	split.set_position(100.0, 0)
+	// Re-frame: the delegate keeps pane 0 at its pinned width (100) and
+	// hands the delta to the last pane.
+	split.set_frame(0, 0, 420, 150)
+	var float kept = split.position()
+	Console.write("kept=\{kept as int}\n")
+}
