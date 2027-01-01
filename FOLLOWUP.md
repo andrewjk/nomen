@@ -1406,3 +1406,14 @@ With two programs in one folder that each declare `Point`, hover and go to defin
 ## The site doesn't type check
 
 `site/src/lib/core.ts` doesn't give `private_functions`, and the generated modules are missing until the site is built.
+
+## A failed task's unread error can go unreported
+
+`__nomen_future_release` reports it for whoever lets go of the task last. If that is the task's own thread, the program
+can end first, with exit code 0 (seen once in about 14 runs of the tests on a busy machine). The handle's `#destroy`
+should look at a task that is done itself, as `fast_task_free` in `compiler/fast/library/runtime.c` does.
+
+## `xs.at(1) += bump(ref xs.at(1))` on a fixed-size array makes a program that crashes
+
+With `var xs = [1, 2]` and `func bump = (ref int n, out int)`, the program is accepted and ends with SIGSEGV on aarch64.
+The same on a plain `int` works, and on a `List` it is an error.

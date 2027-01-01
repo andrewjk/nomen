@@ -343,8 +343,18 @@ void fast_thread_free(struct fast_thread *t) {
 }
 void fast_join_task(u64 future) { __nomen_future_join((struct nomen_future *)future); }
 void fast_task_free(u64 future, long long can_fail) {
-	if (can_fail) __nomen_future_watch_fail((struct nomen_future *)future);
-	__nomen_future_release((struct nomen_future *)future);
+	struct nomen_future *f = (struct nomen_future *)future;
+	if (can_fail) {
+		__nomen_future_watch_fail(f);
+		// A task that is done is looked at right here: its own thread may be the last to let go of it, and the program
+		// can be over before that.
+		pthread_mutex_lock(&f->mu);
+		int lost = f->done && f->watch_fail == 1 && f->result_slot && !__nomen_cancel_cell_set(f->cancel_flag) &&
+				*(int *)f->result_slot == 1;
+		pthread_mutex_unlock(&f->mu);
+		if (lost) __nomen_task_error_dropped_abort();
+	}
+	__nomen_future_release(f);
 }
 void fast_select_open(void *s) { __nomen_select_open(s); }
 long long fast_select_push(void *s, u64 c) { return __nomen_select_push(s, c); }
