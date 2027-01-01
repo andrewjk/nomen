@@ -85,13 +85,13 @@ once went wrong) and `test/commands`, whose helpers run the compiler that runs t
 
   | Programs | Current compiler | Here                                       |
   | -------- | ---------------- | ------------------------------------------ |
-  | 4,379    | runs             | the same output                            |
+  | 4,380    | runs             | the same output                            |
   | 15       | runs             | other output, nearly all from rule changes |
-  | 102      | runs             | rejected (29 have code outside a function) |
-  | 2,507    | rejected         | rejected (the message isn't compared)      |
-  | 70       | rejected         | **accepted**                               |
+  | 101      | runs             | rejected (29 have code outside a function) |
+  | 2,509    | rejected         | rejected (the message isn't compared)      |
+  | 68       | rejected         | **accepted**                               |
 
-  The reasons for the 70 and the 102 are in [RULE_CHANGES.md](./RULE_CHANGES.md).
+  The reasons for the 68 and the 101 are in [RULE_CHANGES.md](./RULE_CHANGES.md).
 
 - The 2,364 programs that only the tests' own checks use (`dev/capture.py`): the same verdict for 2,166. Of the others,
   101 are rejected here and 97 accepted.
