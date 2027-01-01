@@ -348,3 +348,50 @@ pub func test_lent_to_a_task_not_nested_arm = (ref Tester t) {
 		6,
 	)
 }
+
+pub func test_lent_to_a_task_not_by_closure = (ref Tester t) {
+	t.expect_error(
+		"import System
+		"
+		"func mk = (int n, out string) => \"text\\{n}\"
+		"pub func main = () {
+		"	async {
+		"		if true {
+		"			const s = mk(1)
+		"			view t = s.slice(0, 2)
+		"			Thread(() => Console.write_line(\"\\{t}\")).start()
+		"		}
+		"	}
+		"}",
+		"borrowed_until_async",
+		5,
+	)
+}
+
+pub func test_lent_to_a_task_not_by_closure_changed = (ref Tester t) {
+	t.expect_error(
+		"import System
+		"
+		"pub func main = () {
+		"	var xs = List<int>()
+		"	async {
+		"		Thread(() => Console.write_line(\"\\{xs.length}\")).start()
+		"		xs.push(1)
+		"	}
+		"}",
+		"use_after_mv",
+		7,
+	)
+}
+
+pub func test_lent_to_a_task_by_closure_in_arm = (ref Tester t) {
+	func run = () {
+		var xs = List<int>()
+		const yes = xs.length == 0
+		async {
+			if yes { Thread(() => Console.write_line("\{xs.length}")).start() } else { xs.push(1) }
+		}
+	}
+	run()
+	t.expect_output("0\n")
+}

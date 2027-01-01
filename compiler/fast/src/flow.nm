@@ -564,6 +564,9 @@ var borrow_tok = 0
 
 func borrow_from = (int local, int base, int is_loop) {
 	const outlives = local < l_name.length && (l_flags.at(local) & LF_REF) != 0
+	if lender.length > base && stands_for_tasks(local) {
+		set_bits(local, now_.at(local) | V_TASK)
+	}
 	while lender.length > base {
 		const from = lender.pop()
 		const field = lender_field.pop()
@@ -2407,7 +2410,6 @@ func walk_spawn = (int n) {
 	const list = if by_value -> ty_a.at(n_type.at(n_a.at(inner))) else -> 0
 	const params = if by_value -> 0 else -> fi_params.at(n_d.at(inner))
 	var i = 0
-	var starts = false
 	if uses_weak && !is_trusted() {
 		spawns_any = true
 	}
@@ -2435,7 +2437,6 @@ func walk_spawn = (int n) {
 		const base = lender.length
 		find_lenders(arg)
 		borrow_from(task_mark, base, 0)
-		starts = true
 		const local = base_of(arg)
 		if how == BY_REF && local >= 0 && !is_shared(type_) {
 			const at = field_mark(0 - LENT_BASE - local, field_within(arg))
@@ -2447,9 +2448,6 @@ func walk_spawn = (int n) {
 		if how == BY_REF && local >= 0 && is_shared(type_) {
 			shared_out.push(local)
 		}
-	}
-	if starts {
-		set_bits(task_mark, now_.at(task_mark) | V_TASK)
 	}
 }
 
