@@ -23,8 +23,8 @@ only it uses. Stage 7 is the switch. Each stage ends with the checks in the READ
 | Windows                       | Not in the first release. The current compiler has no runtime that was tested there           |
 | `ios`, `android`, `web`       | Refused with a message, as now                                                                |
 | `--trace`                     | Added before the switch: it is documented, and people use it                                  |
-| `--fast-math`                 | Accepted, and passed on to `clang` through C. Elsewhere it says that it does nothing          |
-| The npm package               | One package with the four binaries (about 3 MB each) and the library, and no dependencies     |
+| `--fast-math`                 | `a * b + c` is one instruction, and through C `clang` may also reorder sums                   |
+| The npm package               | One package with the four binaries (about 3 MB each) and the library, 6.2 MB to download      |
 | `--arch js`                   | Node 25 or later, or a browser with WebAssembly Promise Integration. The README has to say so |
 | The port and the old compiler | Deleted in stage 7. Git keeps them                                                            |
 
@@ -41,15 +41,15 @@ only it uses. Stage 7 is the switch. Each stage ends with the checks in the READ
 
 ### 2. What is missing
 
-- [ ] `--trace`, with the reports that `docs/CLI.md` lists
-- [ ] `--fast-math`
-- [ ] Every option and setting in `docs/CLI.md` tried against it, and the differences listed
+- [x] `--trace`, with the reports that `docs/CLI.md` lists
+- [x] `--fast-math`
+- [x] Every option and setting in `docs/CLI.md` tried against it, and the differences listed
 
 ### 3. The package
 
-- [ ] A folder that becomes the npm package: a small starter, the binaries, the library, `NOMEN_AGENTS.md`
-- [ ] Installed from a `.tgz` into an empty folder, with no repository near it, on macOS and Linux: every command works
-- [ ] Without `clang`, `run`, `build` and `test` work on arm64, and say what is needed on x64
+- [x] A folder that becomes the npm package: a small starter, the binaries, the library, `NOMEN_AGENTS.md`
+- [x] Installed from a `.tgz` into an empty folder, with no repository near it, on macOS and Linux: every command works
+- [x] Without `clang`, `run`, `build` and `test` work on arm64, and say what is needed on x64
 
 ### 4. The documents
 

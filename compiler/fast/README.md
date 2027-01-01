@@ -180,7 +180,8 @@ It needs the port first (`compiler/tools/dev/build.sh`).
   `build/js.txt` (`js_diff.sh` shows what differs), and `PART=0/8` takes every eighth program.
   `MODE=--audit` makes it list what leaks in `build/audit.txt`, and `leaks.py` says where that was allocated.
 - `release.sh`: the compiler for macOS and Linux, on arm64 and x64. Those for x64 are made through C, and make programs
-  through C. `all.sh`: make the library and the compiler, and format its sources. `catalog.py [OUT.json]`: every error with its texts, for
+  through C. `package.sh`: those and the library as an npm package, and `installed.sh`: install that in an empty folder and use
+  it, on macOS or Linux. `all.sh`: make the library and the compiler, and format its sources. `catalog.py [OUT.json]`: every error with its texts, for
   the site's errors page. `codes.py [-v]`: the error codes
 - `linux.py [filter]`: the programs of `suite.sh`, in a Lima machine named `nomen-linux` (start it first, and stop it
   after). `MODE=--release` and `PART=1/4` are for it too. `linux_self.sh` has the compiler make itself there, and

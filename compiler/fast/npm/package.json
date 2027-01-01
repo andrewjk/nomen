@@ -1,0 +1,29 @@
+{
+	"name": "nomen-lang",
+	"version": "0.19.1",
+	"description": "The compiler and tools for the Nomen programming language.",
+	"keywords": [],
+	"license": "ISC",
+	"author": "",
+	"repository": {
+		"type": "git",
+		"url": "https://github.com/andrewjk/nomen",
+		"directory": "compiler/fast/npm"
+	},
+	"bin": {
+		"nomen": "bin/nomen"
+	},
+	"files": [
+		"bin",
+		"target",
+		"NOMEN_AGENTS.md"
+	],
+	"os": [
+		"darwin",
+		"linux"
+	],
+	"cpu": [
+		"arm64",
+		"x64"
+	]
+}

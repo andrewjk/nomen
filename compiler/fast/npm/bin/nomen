@@ -1,0 +1,30 @@
+#!/bin/sh
+# Start the compiler that was made for this computer. (npm puts a link to this file in the folder for programs.)
+at=$0
+while [ -h "$at" ]; do
+	to=$(readlink "$at")
+	case $to in
+	/*) at=$to ;;
+	*) at=$(dirname "$at")/$to ;;
+	esac
+done
+here=$(cd "$(dirname "$at")" && pwd -P)
+case $(uname -s) in
+Darwin) system=macos ;;
+Linux) system=linux ;;
+*) system=$(uname -s) ;;
+esac
+case $(uname -m) in
+arm64 | aarch64) machine=arm64 ;;
+x86_64 | amd64) machine=x64 ;;
+*) machine=$(uname -m) ;;
+esac
+# (A shell that runs as x64 on an arm64 Mac says x86_64.)
+if [ $system-$machine = macos-x64 ] && [ "$(sysctl -n sysctl.proc_translated 2> /dev/null)" = 1 ]; then
+	machine=arm64
+fi
+if [ ! -f "$here/nomen-$system-$machine" ]; then
+	echo "nomen doesn't run on $system with $machine yet, only on macOS and Linux with arm64 or x64." >&2
+	exit 1
+fi
+exec "$here/nomen-$system-$machine" "$@"
