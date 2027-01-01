@@ -1,0 +1,92 @@
+# Making this the compiler that ships
+
+`nomen` (the npm package `nomen-lang`) is the TypeScript compiler today. This is how `nomenf` takes its place, and what
+happens to the other two compilers. Stages 1 to 6 change nothing that ships: they add to `compiler/fast`, or to files that
+only it uses. Stage 7 is the switch. Each stage ends with the checks in the README.
+
+## Where it stands
+
+- It runs every command that `nomen` has, all six demo projects check without an error, and the editors can use its language
+  server.
+- Programs for macOS and Linux on arm64 are made without `clang`. Through C, programs for x64 run too. The
+  compiler itself, made for x64, starts, and reads some file names wrongly.
+- Only 19 of the examples in `README.md` and `SPEC.md` are treated differently.
+- Its own library is made by scripts that read the TypeScript compiler's source, and it is built by the port, which the
+  TypeScript compiler builds. So neither can go yet.
+
+## Decided here, unless you say otherwise
+
+| Question                      | Plan                                                                                          |
+| ----------------------------- | --------------------------------------------------------------------------------------------- |
+| Version                       | 0.20.0, as a breaking release. `RULE_CHANGES.md` becomes its list of changes                  |
+| Systems                       | macOS and Linux, arm64 and x64. On x64, `--arch c` is the default and needs `clang`           |
+| Windows                       | Not in the first release. The current compiler has no runtime that was tested there           |
+| `ios`, `android`, `web`       | Refused with a message, as now                                                                |
+| `--trace`                     | Added before the switch: it is documented, and people use it                                  |
+| `--fast-math`                 | Accepted, and passed on to `clang` through C. Elsewhere it says that it does nothing          |
+| The npm package               | One package with the four binaries (about 3 MB each) and the library, and no dependencies     |
+| `--arch js`                   | Node 25 or later, or a browser with WebAssembly Promise Integration. The README has to say so |
+| The port and the old compiler | Deleted in stage 7. Git keeps them                                                            |
+
+## Stages
+
+### 1. Every system
+
+- [ ] Find out why the compiler made for x64 reads file names wrongly
+- [ ] The library's objects for x64: macOS and Linux (`library.sh`)
+- [ ] `--arch c` by default on x64, and a clear error for `--arch aarch64` where it can't run
+- [ ] A script that makes the four binaries on this computer, and the suite run with the x64 ones (Rosetta, and Linux)
+
+### 2. What is missing
+
+- [ ] `--trace`, with the reports that `docs/CLI.md` lists
+- [ ] `--fast-math`
+- [ ] Every option and setting in `docs/CLI.md` tried against it, and the differences listed
+
+### 3. The package
+
+- [ ] A folder that becomes the npm package: a small starter, the binaries, the library, `NOMEN_AGENTS.md`
+- [ ] Installed from a `.tgz` into an empty folder, with no repository near it, on macOS and Linux: every command works
+- [ ] Without `clang`, `run`, `build` and `test` work on arm64, and say what is needed on x64
+
+### 4. The documents
+
+- [ ] The 19 examples: change the example, or the compiler
+- [ ] `SPEC.md`, `docs/MEMORY.md`, `docs/CLI.md`, `README.md` and `NOMEN_AGENTS.md` say what this compiler does. Kept as new
+      text beside the old until the switch, as the current tests read those files
+- [ ] The list of breaking changes, each with what to write instead
+
+### 5. The editor and the site
+
+- [ ] The VS Code extension with this compiler: run, audit, debug, completion, formatting
+- [ ] The playground: it compiles in a Cloudflare Worker with the TypeScript compiler. This one runs there as WebAssembly,
+      and what it makes has to run in the page. Measure size and time first
+- [ ] The API pages from `nomen docs`, and the errors page from `dev/catalog.py`
+
+### 6. Standing by itself
+
+- [ ] The library's scripts stop reading `src/`: the task runtime and the audit runtime are files of their own
+- [ ] It is built by an earlier version of itself: the released one, or its own C for a system that has none
+- [ ] The tests of the tree-sitter grammar, the extension and the site run without `src/`
+
+### 7. The switch
+
+**This needs your go-ahead: it deletes the other compilers and changes what ships.**
+
+- [ ] `core/` becomes the library that `library.mjs` makes from it now
+- [ ] `compiler/fast/src` becomes `compiler/src`, and `src/`, `cli/src`, `lsp/src` and the port go
+- [ ] `npm test` runs `nomen test`, and what is left in Vitest (grammar, extension, site)
+- [ ] `AGENTS.md`, the release scripts and the bump files
+
+### 8. The release
+
+Yours to do: publishing to npm and the marketplace, and deploying the site. Before it: the sanitizers, the fuzzers and the
+whole suite on all four systems.
+
+## Risks
+
+- **Programs that stop compiling.** The rules are stricter in about 50 places. Most have a message that says what to
+  write. What to look at first is which of them real programs run into.
+- **The playground.** If the Worker can't hold the compiler, it can run in the page instead.
+- **Browsers without Promise Integration** can't run what `--arch js` makes, if it waits for anything.
+- **A bug that only the new compiler has.** 0.19.1 stays on npm, so `npm i nomen-lang@0.19` is the way back.
