@@ -87,6 +87,15 @@ pub func start_code = () {
 	first_ref = ref_at.length
 }
 
+/** Leave out the function that was just written. **/
+pub func forget_code = () {
+	call_at.cut(first_call)
+	call_to.cut(first_call)
+	ref_at.cut(first_ref)
+	ref_kind.cut(first_ref)
+	ref_value.cut(first_ref)
+}
+
 var first_call = 0
 var first_ref = 0
 

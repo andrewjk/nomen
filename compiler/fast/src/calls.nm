@@ -106,10 +106,13 @@ func bind_args = (int n, int inst, int object, int first, bool is_checked) {
 				n_a.set(arg, coerce(only, arg_of(type_, 0)))
 				const single = node(N_ARRAY, n_tok.at(arg), arg, 0, 0)
 				n_type.set(single, type_)
+				allow_rest(single)
 				bound.set(base + place, single)
 				break
 			}
-			bound.set(base + place, check_as(node(N_ARRAY, n_tok.at(arg), arg, 0, 0), type_))
+			const rest = check_as(node(N_ARRAY, n_tok.at(arg), arg, 0, 0), type_)
+			allow_rest(rest)
+			bound.set(base + place, rest)
 			break
 		}
 		if bound.at(base + place) >= 0 {
@@ -149,7 +152,7 @@ func bind_args = (int n, int inst, int object, int first, bool is_checked) {
 			if p_how.at(from + place) == BY_REF && n_c.at(arg) != BY_REF {
 				error_node(value, "'\{name_text(p_name.at(from + place))}' can be changed there: say 'ref'")
 			}
-			if p_how.at(from + place) == BY_MOVE && (owns(n_type.at(value)) || is_moved_only(n_type.at(value))) && !is_new(value) && n_x.at(value) != R_CASE && !is_generic_here() && !(is_array(n_type.at(value)) && n_kind.at(value) == N_NAME && n_x.at(value) == R_LOCAL && l_word.at(n_d.at(value)) == K_const) {
+			if p_how.at(from + place) == BY_MOVE && must_say_move(value) {
 				error_node(value, "'\{name_text(p_name.at(from + place))}' takes what it is given: say 'mv', or use '.copy()'")
 			}
 		}
@@ -276,6 +279,9 @@ func match_score = (int inst, int first, bool has_object, out int) {
 }
 
 /** Whether the code being checked is for more than one type: then it can't say `mv` just for some. **/
+/** Whether a name or field that is given to something that takes it needs a 'mv'. **/
+func must_say_move = (int value, out bool) => (owns(n_type.at(value)) || is_moved_only(n_type.at(value))) && !is_new(value) && n_x.at(value) != R_CASE && !is_generic_here() && !(is_array(n_type.at(value)) && is_sized(value))
+
 func is_generic_here = (out bool) => cx_func_list.at(cx) != 0 || (cx_decl.at(cx) != 0 && cx_list.at(cx) != 0)
 
 /** Coerce what a function is given: it can read a part of a text as it is. **/
@@ -1044,7 +1050,34 @@ func call_value = (int n, int callee, int first, out int) {
 		if n_b.at(arg) > 0 {
 			error_tok(n_tok.at(arg), "A function that is a value doesn't have names for its arguments: leave out '\{name_text(n_b.at(arg))} ='")
 		}
-		bound.push(check_as(n_a.at(arg), lists.at(list + 3 + i * 2)))
+		const how = lists.at(list + 4 + i * 2)
+		var value = check_as(n_a.at(arg), lists.at(list + 3 + i * 2))
+		if n_c.at(arg) == BY_MOVE && n_kind.at(value) != N_MV {
+			const moved = node(N_MV, n_tok.at(arg), value, 0, 0)
+			n_type.set(moved, n_type.at(value))
+			value = moved
+		}
+		if !is_trusted() {
+			if n_c.at(arg) == BY_REF && how != BY_REF {
+				error_tok(n_tok.at(arg), "This isn't changed there: leave out the 'ref'")
+			}
+			if n_c.at(arg) == BY_MOVE && how == BY_LOAN && !is_generic_here() {
+				error_tok(n_tok.at(arg), "This is only borrowed there: leave out the 'mv'")
+			}
+			if how == BY_REF && n_c.at(arg) == BY_REF {
+				check_can_change(value)
+				check_not_part(value)
+			}
+			if (n_kind.at(value) == N_NAME || n_kind.at(value) == N_FIELD) && n_type.at(value) != 0 {
+				if how == BY_REF && n_c.at(arg) != BY_REF {
+					error_node(value, "This can be changed there: say 'ref'")
+				}
+				if how == BY_MOVE && must_say_move(value) {
+					error_node(value, "This is taken there: say 'mv', or use '.copy()'")
+				}
+			}
+		}
+		bound.push(value)
 		i += 1
 	}
 	if i < count {

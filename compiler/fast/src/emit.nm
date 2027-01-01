@@ -745,6 +745,7 @@ func put = (int n, int dest, int off, bool own) {
 					add_int(0, reg_of(dest), s_off.at(dest) + at)
 					call_drop(f_type.at(field))
 				}
+				allow_copy(n_a.at(arg))
 				put_field(n_a.at(arg), dest, at, f_type.at(field))
 			}
 		}
@@ -827,7 +828,7 @@ func check_copy = (int n, int type_) {
 	if n < 0 {
 		return
 	}
-	if shows_copies || (fn_is_ours && is_single(type_) && !is_plain_struct(type_)) {
+	if shows_copies || (fn_is_ours && must_say_copy(n, type_)) {
 		error_tok(n_tok.at(n), "This would copy \{type_text(type_)}, which owns memory: use 'mv', or '.copy()'")
 	}
 }
@@ -1104,7 +1105,11 @@ func put_array = (int n, int dest, int off) {
 	const items = push_value(S_MEM, reg, 0, 1)
 	i = n_a.at(n)
 	var at = 0
+	const is_rest = is_allowed(n) || is_nullable(elem)
 	while i >= 0; i = n_next.at(i) {
+		if is_rest {
+			allow_copy(n_a.at(i))
+		}
 		put(n_a.at(i), items, at, true)
 		at += size
 	}
@@ -2418,6 +2423,7 @@ func gen_arm = (int n, int mode, int dest, int off, bool own) {
 		let_clean = was_clean
 		meet(end)
 	} else {
+		allow_text(n)
 		gen_value(n, mode, dest, off, own, had, true)
 	}
 	cut_cleanups(had)
@@ -2593,6 +2599,7 @@ func put_spawn = (int n, int dest, int off) {
 			add_int(X8, reg_of(to), place)
 			write_call(rt_copy_text)
 		} else {
+			allow_copy(value)
 			put(value, to, place, true)
 		}
 		if type_ == TY_TEXT || how != BY_MOVE && owns(type_) {
@@ -2817,6 +2824,7 @@ func gen_else = (int n, int mode, int dest, int off, bool own, int end) {
 	}
 	jump(end)
 	meet(no)
+	allow_arm(n_b.at(n))
 	gen_arm(n_b.at(n), mode, dest, off, own)
 	if cl_slot.length == had {
 		frame_top = had_top
@@ -3330,6 +3338,9 @@ func gen_return = (int n) {
 		jump(fn_exit)
 		return
 	}
+	if !(n_kind.at(innermost(value)) == N_FIELD && fn_gives_away) {
+		allow_copy(value)
+	}
 	const was_skip = skip_local
 	const moved = if fn_lends -> -1 else -> moved_local(value)
 	if moved >= 0 {
@@ -3836,6 +3847,7 @@ pub func gen_statement = (int n) {
 			gen_for(n)
 		}
 		case N_LET {
+			allow_text(n_a.at(n))
 			gen_value(n_a.at(n), let_mode, let_dest, let_off, let_own, let_clean, false)
 			jump(let_end)
 		}
@@ -4276,6 +4288,8 @@ var cold = Vec()
 var fn_entry = 0
 /** Whether this function is the program's own, not the library's. **/
 var fn_is_ours = false
+/** Whether it is a `mv out`: what it returns is its own. **/
+var fn_gives_away = false
 
 /** Where to go to stop with a text among the literals. **/
 func panic_label = (int place, int tok, out int) {
@@ -4334,6 +4348,10 @@ func name_place = (int name, out int) {
 func end_function = (int inst) {
 	meet(fn_exit)
 	put_ins(0, IS_END, -1, -1, -1)
+	if is_rehearsal {
+		forget_code()
+		return
+	}
 	if spots.length > 0 {
 		save_code(ref pending, inst)
 	} else {
@@ -4397,6 +4415,7 @@ pub func write_body = (int inst, int body) {
 	fn_is_final = fi_decl.at(inst) != 0 && (d_flags.at(fi_decl.at(inst)) & DF_FINAL) != 0
 	fn_depth = 0
 	fn_is_ours = !is_trusted()
+	fn_gives_away = fn_is_ours && fi_decl.at(inst) != 0 && fn_result == TY_STRING && gives_away(fi_decl.at(inst))
 	h_kind.cut(0)
 	h_at.cut(0)
 	h_kind.fill_to(l_name.length)

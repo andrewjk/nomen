@@ -847,7 +847,7 @@ func find_lenders = (int n) {
 			var i = 0
 			while i < n_c.at(n); i += 1 {
 				const arg = args.at(n_b.at(n) + i)
-				if arg >= 0 && can_borrow(n_type.at(arg)) && (viewing || !is_value_new(arg)) && can_lend(n_type.at(arg), type_) {
+				if arg >= 0 && can_borrow(n_type.at(arg)) && (viewing || !is_value_new(arg)) && can_lend(n_type.at(arg), type_) && !is_other_param(n, i) {
 					if viewing && owns(n_type.at(arg)) && is_new(arg) && n_kind.at(arg) != N_MV && p_keeps(n, i) {
 						shows_new = true
 					}
@@ -930,6 +930,52 @@ func last_of = (int n, out int) {
 
 /** What `find_lenders` went over shows a value that nothing has: it is gone after the statement. **/
 var shows_new = false
+
+/** Whether argument `i` is declared as one type parameter and the result as another: `get_or(self, TK key, TV fallback, ref out TV)` can't lend its key. **/
+func is_other_param = (int n, int i, out bool) {
+	if n_x.at(n) != C_FUNC && n_x.at(n) != C_TRAIT {
+		return false
+	}
+	const decl = fi_decl.at(n_d.at(n))
+	const parent = if decl > 0 -> d_parent.at(decl) else -> 0
+	if parent == 0 || d_param_count.at(parent) < 2 {
+		return false
+	}
+	const end = value_of(d_tok.at(decl))
+	var at = d_tok.at(decl) + 1
+	var k = 0
+	var given = 0
+	var gives = 0
+	while at < end {
+		while kind_of(at) == T_NAME && (value_of(at) == K_mv || value_of(at) == K_ref || value_of(at) == K_var); at += 1 {}
+		if kind_of(at) == T_NAME && value_of(at) == K_out {
+			if kind_of(at + 1) == T_NAME && at + 2 == end {
+				gives = type_param(parent, value_of(at + 1))
+			}
+		} else {
+			if k == i && kind_of(at) == T_NAME && kind_of(at + 1) == T_NAME {
+				given = type_param(parent, value_of(at))
+			}
+			k += 1
+		}
+		while at < end && kind_of(at) != T_COMMA {
+			at = skip_one(at)
+		}
+		at += 1
+	}
+	return given != 0 && gives != 0 && given != gives
+}
+
+/** Which of a type's parameters has this name, from 1, or 0. **/
+func type_param = (int decl, int name, out int) {
+	var i = 0
+	while i < d_param_count.at(decl); i += 1 {
+		if param_names.at(d_params.at(decl) + i) == name {
+			return i + 1
+		}
+	}
+	return 0
+}
 
 /** Whether a call only looks at its argument `i`. **/
 func p_keeps = (int n, int i, out bool) {
@@ -1572,7 +1618,7 @@ func walk_decl = (int n) {
 		}
 	}
 	// (A copy of a view still shows what the view did.)
-	if word != K_ref && lender.length > base && !has_view(type_) && (type_ == TY_STRING || is_nullable(type_) && !is_box(ty_a.at(type_)) || is_array(type_) && !owns(arg_of(type_, 0))) {
+	if word != K_ref && lender.length > base && !has_view(type_) && (is_nullable(type_) && !is_box(ty_a.at(type_)) || (l_flags.at(local) & LF_SIZED) != 0 || is_array(type_) && n_kind.at(innermost(value)) == N_ELSE) {
 		l_flags.set(local, l_flags.at(local) | LF_READ)
 	}
 	borrow_from(local, base, if word == K_ref -> IS_NAME else -> 0)

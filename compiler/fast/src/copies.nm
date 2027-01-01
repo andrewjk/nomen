@@ -1,0 +1,149 @@
+// What is copied without a word about it.
+//
+// Anything that owns memory is moved ('mv') or copied ('.copy()') in so many words, except for
+// - an array of a known length of plain values: `int[3]`, or a literal without a type
+// - a string that is an element of something (`names.at(0)`), is returned, is one of the values
+//   of an `if`, `match` or `??`, or is given to a `[ .. base, x = s ]`, a `...` parameter or a task
+
+/** For each node, the last function in which it may be copied. **/
+var free_marks = Vec()
+
+/** A string that is read here may be copied. **/
+pub func allow_copy = (int n) {
+	allow(n, mark)
+}
+
+/** The same for one of the values of an `if` or `match`, unless more was said of it. **/
+pub func allow_text = (int n) {
+	if !is_arm(n) {
+		allow_copy(n)
+	}
+}
+
+/** What follows `??`: an array may be copied too. **/
+pub func allow_arm = (int n) {
+	allow(n, 0 - mark)
+}
+
+/** What a `...` parameter is given: its strings are copied. **/
+pub func allow_rest = (int n) {
+	mark_free(n, mark)
+}
+
+func mark_free = (int n, int how) {
+	free_marks.fill_to(n + 1)
+	free_marks.set(n, how)
+}
+
+func allow = (int n, int how) {
+	if n < 0 {
+		return
+	}
+	if n_kind.at(n) != N_ARRAY {
+		mark_free(n, how)
+	}
+	match n_kind.at(n) {
+		case N_AS, N_IN, N_MV {
+			allow(n_a.at(n), how)
+		}
+		case N_ARRAY {
+			// (A variable of this function's own: this is the last of it.)
+			var i = n_a.at(n)
+			while i >= 0; i = n_next.at(i) {
+				allow_last(n_a.at(i))
+			}
+		}
+		case N_CALL {
+			if n_x.at(n) == C_MAKE && ty_kind.at(n_type.at(n)) == TK_TUPLE {
+				var i = 0
+				while i < n_c.at(n); i += 1 {
+					allow_last(args.at(n_b.at(n) + i))
+				}
+			}
+		}
+		case _ {}
+	}
+}
+
+func allow_last = (int n) {
+	if n < 0 {
+		return
+	}
+	const item = innermost(n)
+	if n_kind.at(item) == N_NAME && n_x.at(item) == R_LOCAL && (l_flags.at(n_d.at(item)) & LF_PARAM) == 0 {
+		allow_copy(n)
+	}
+}
+
+pub func is_allowed = (int n, out bool) => n < free_marks.length && (free_marks.at(n) == mark || free_marks.at(n) == 0 - mark)
+
+func is_arm = (int n, out bool) => n < free_marks.length && free_marks.at(n) == 0 - mark
+
+pub func innermost = (int n, out int) {
+	var i = n
+	while n_kind.at(i) == N_AS || n_kind.at(i) == N_IN || n_kind.at(i) == N_MV {
+		i = n_a.at(i)
+	}
+	return i
+}
+
+/** Whether the type before this token is written as `Array<T>`. **/
+func says_array = (int at, out bool) => at > 0 && kind_of(at - 1) == T_GT
+
+/** Whether a variable is an array that is copied as a whole, from how it is declared and what it is given. **/
+pub func note_sized = (int local, int tok, bool has_type, int value) {
+	const type_ = not_null(l_type.at(local))
+	if !is_array(type_) {
+		return
+	}
+	const dims = dims_before(tok)
+	const sized = switch {
+		case dims != 0 && has_size(dims) -> true
+		case has_type && says_array(tok) -> false
+		case value >= 0 -> is_sized(value) && !owns(arg_of(type_, 0))
+		case _ -> false
+	}
+	if sized {
+		l_flags.set(local, l_flags.at(local) | LF_SIZED)
+	}
+}
+
+/** Whether a value is an array of a known length. **/
+pub func is_sized = (int value, out bool) {
+	const n = innermost(value)
+	return match n_kind.at(n) {
+		case N_ARRAY, N_ZEROS, N_RANGE -> true
+		case N_NAME -> switch {
+			case n_x.at(n) == R_LOCAL -> (l_flags.at(n_d.at(n)) & (LF_SIZED | LF_REST)) != 0
+			case n_x.at(n) == R_GLOBAL -> is_sized_global(n_d.at(n))
+			case _ -> false
+		}
+		case N_FIELD -> n_d.at(n) > 0 && n_d.at(n) < f_dims.length && has_size(f_dims.at(n_d.at(n)))
+		case N_CALL -> n_x.at(n) == C_FUNC && name_text(d_name.at(fi_decl.at(n_d.at(n)))) == "fast_range" || n_x.at(n) == C_FUNC && fi_dims.at(n_d.at(n)) != 0 && has_size(fi_dims.at(n_d.at(n)))
+		case _ -> false
+	}
+}
+
+func is_sized_global = (int decl, out bool) {
+	const field = d_first.at(decl)
+	const value = fd_value.at(field)
+	const dims = dims_before(d_tok.at(decl))
+	if dims != 0 && has_size(dims) {
+		return true
+	}
+	return value > 0 && kind_of(value) == T_LBRACK && !says_array(d_tok.at(decl)) && !owns(arg_of(g_type.at(decl), 0))
+}
+
+/** Whether copying this has to be said. **/
+pub func must_say_copy = (int n, int type_, out bool) {
+	const whole = not_null(type_)
+	const from = innermost(n)
+	return switch {
+		case whole == TY_STRING -> n_kind.at(from) != N_CALL && !is_allowed(n) && !is_allowed(from) && !is_ref_name(from) && !is_generic_here()
+		case is_array(whole) -> n_kind.at(from) != N_CALL && !is_arm(n) && !is_arm(from) && !is_sized(from) && !is_generic_here()
+		case _ -> is_single(type_) && !is_plain_struct(type_)
+	}
+}
+
+/** A `ref` parameter: what it has can go, as long as something is left there. **/
+func is_ref_name = (int n, out bool) => n_kind.at(n) == N_NAME && n_x.at(n) == R_LOCAL && (l_flags.at(n_d.at(n)) & LF_REF) != 0

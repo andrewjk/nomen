@@ -329,8 +329,11 @@ func read_parameter = (int made, int end, int owner) {
 var sig_type = 0
 
 /** Compile a function, if nothing asked for it before. **/
+/** Whether code is only made for what can be wrong with it, and then left out: nothing uses this function. **/
+pub var is_rehearsal = false
+
 pub func need = (int inst) {
-	if fi_queued.at(inst) == 0 {
+	if fi_queued.at(inst) == 0 && !is_rehearsal {
 		fi_queued.set(inst, 1)
 		queue.push(inst)
 	}

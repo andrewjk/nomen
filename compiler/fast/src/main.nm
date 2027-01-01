@@ -261,6 +261,11 @@ func only_check = (int inst) {
 		if error_count == had && proves {
 			check_proofs(inst, body)
 		}
+		if error_count == 0 {
+			is_rehearsal = true
+			write_body(inst, body)
+			is_rehearsal = false
+		}
 	}
 }
 

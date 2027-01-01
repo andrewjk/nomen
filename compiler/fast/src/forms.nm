@@ -89,6 +89,7 @@ func parts_of = (int n, out int) {
 			part = node(N_FIELD, n_tok.at(n), n, f_name.at(ty_first.at(type_) + i), 0)
 			n_d.set(part, ty_first.at(type_) + i)
 			n_type.set(part, f_type.at(ty_first.at(type_) + i))
+			allow_copy(part)
 		}
 		const arg = arg_node(part)
 		if last < 0 {

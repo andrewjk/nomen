@@ -86,6 +86,8 @@ pub const LF_OWN = 2048
 pub const LF_LENT = 4096
 /** A `ref` to a part of something that can't be changed. **/
 pub const LF_FIXED = 1024
+/** An array of a known length, which is copied like any plain value. **/
+pub const LF_SIZED = 8192
 /** What the name meant before, for when its scope ends. **/
 var l_before = Vec()
 /** Its value, if it keeps one that is known. **/
@@ -627,6 +629,7 @@ func check_decl = (int n) {
 	check_not_here(n_tok.at(n), n_b.at(n))
 	const local = add_local(n_b.at(n), if ruled(declared_full) != 0 -> declared_full else -> type_, word, if word == K_view && !says_var(n_tok.at(n)) -> LF_CONST else -> 0)
 	n_d.set(n, local)
+	note_sized(local, n_tok.at(n), declared != 0, n_a.at(n))
 	if is_whole_ {
 		l_flags.set(local, l_flags.at(local) | LF_WHOLE)
 	}
@@ -3160,6 +3163,9 @@ pub func check_body = (int inst, out int) {
 		const flags = LF_PARAM | (if how == BY_REF -> LF_REF else -> (if how == BY_MOVE -> LF_TAKEN else -> (if how == BY_REST -> LF_REST else -> 0)))
 		check_name_of(d_tok.at(fi_decl.at(inst)), if p_name.at(from + i) == K_self && i > 0 -> K_true else -> p_name.at(from + i))
 		const made = add_local(p_name.at(from + i), p_type.at(from + i), 0, flags)
+		if p_dims.at(from + i) != 0 && has_size(p_dims.at(from + i)) {
+			l_flags.set(made, l_flags.at(made) | LF_SIZED)
+		}
 	}
 	in_init = d_name.at(decl) == K_init && d_parent.at(decl) != 0
 	check_statement(body)
