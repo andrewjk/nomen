@@ -1,6 +1,7 @@
 #!/usr/bin/env python3
 # linux.py [filter]: the test programs that run, made for Linux and run in the Lima machine `nomen-linux`, which has to be
 # running (limactl start nomen-linux --tty=false; stop it after). Results in linux.txt. MODE=--release, PART=0/8: as in suite.py.
+# For x64: NOMEN_CC="zig cc -target x86_64-linux-musl -static -s" MODE=--c (the machine has Rosetta, and no x64 C library).
 import os, re, shutil, subprocess, sys
 from concurrent.futures import ThreadPoolExecutor
 os.chdir(os.path.join(os.path.dirname(os.path.abspath(__file__)), '../build'))

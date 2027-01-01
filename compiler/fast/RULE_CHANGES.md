@@ -241,5 +241,7 @@ source, so:
   that aren't given any more.
 - Debug information for what's made with `--release`.
 - In a debugger, an array in a struct shows its length and where its items are, not the items.
+- On x64, and with `--arch c`, a debugger stops at the right lines, but shows the variables of the C that is made, not the
+  program's own.
 - A `const` lambda that calls itself has to say what it gives (`out int`).
 - Two tasks changing one global at once isn't an error. The current compiler accepts it too.

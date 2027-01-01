@@ -8,11 +8,11 @@ only it uses. Stage 7 is the switch. Each stage ends with the checks in the READ
 
 - It runs every command that `nomen` has, all six demo projects check without an error, and the editors can use its language
   server.
-- Programs for macOS and Linux on arm64 are made without `clang`. Through C, programs for x64 run too. The
-  compiler itself, made for x64, starts, and reads some file names wrongly.
+- Programs for macOS and Linux on arm64 are made without `clang`. For x64 they are made through C, with `clang`. The compiler
+  itself runs on all four.
 - Only 19 of the examples in `README.md` and `SPEC.md` are treated differently.
-- Its own library is made by scripts that read the TypeScript compiler's source, and it is built by the port, which the
-  TypeScript compiler builds. So neither can go yet.
+- It is built by the version before it, and nothing it needs is in `src/`. The library is still made from `core/`.
+- Stages 1 to 6 are done, but for the benchmark figures, which are measured just before the release.
 
 ## Decided here, unless you say otherwise
 
@@ -36,8 +36,12 @@ only it uses. Stage 7 is the switch. Each stage ends with the checks in the READ
 - [x] The library's objects for x64: macOS and Linux (`library.sh`)
 - [x] `--arch c` by default on x64, and a clear error for `--arch aarch64` where it can't run
 - [x] A script that makes the four binaries on this computer (`dev/release.sh`)
-- [ ] The tests with the x64 ones. On macOS 9,193 of 9,243 passed before coroutines had code of their own for x64. Since then
-      untried: Rosetta is stuck on this computer until it restarts, and the Linux machine has no emulator
+- [x] The tests with the x64 ones. On macOS all but seven of 9,741 pass, and those seven expect what only arm64 does: a sum and
+      a product in one instruction, the signal of a crash (Rosetta gives its own), what `uname` says, where the debug
+      information is, and `#raw` for another target. On Linux (`dev/linux.py`,
+      with musl, as the machine has no x64 glibc), 4,368 of 4,379 programs print the same. The others: three print the system,
+      and the home folder; two write to a literal or need OpenSSL, which a static program can't load; three have musl write
+      their first line at once; two depend on timing or TLS; and `clang` ends an endless loop
 
 ### 2. What is missing
 
