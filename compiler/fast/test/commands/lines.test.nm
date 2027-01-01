@@ -4,7 +4,10 @@ import System::Test
 // Which line each instruction is from, for a debugger: also where the code is made as fast as it can be.
 
 /** The lines of the program that are in the table, each once. **/
-func lines_in = (string program, out string) => "dwarfdump --debug-line \{program} | awk '/^0x/ { print $2 }' | sort -nu | tr '\\n' ' '"
+func lines_in = (
+	string program,
+	out string
+) => "dwarfdump --debug-line \{program} | awk '/^0x/ { print $2 }' | sort -nu | tr '\\n' ' '"
 
 pub func test_lines = (ref Tester t) {
 	const it = Workplace.make()

@@ -1,0 +1,222 @@
+import System
+import System::IO
+import System::Test
+import src
+
+// What can be asked for of the program that is made, other than how fast it is.
+
+func traced = (Workplace it) {
+	it.file("main.nm",
+		"import System
+		"
+		"trait Speaker {
+		"	func say = (self, out string)
+		"
+		"	func twice = (self, out string) {
+		"		return self.say() + self.say()
+		"	}
+		"}
+		"
+		"struct Dog : Speaker {
+		"	pub func say = (self, out string) => \"woof\"
+		"}
+		"
+		"struct Counter {
+		"	pub var int n
+		"
+		"	pub func #init = (ref self, int start) {
+		"		self.n = start
+		"	}
+		"
+		"	pub func get = (self, out int) => self.n
+		"}
+		"
+		"func fib = (int n, out int) {
+		"	if n < 2 {
+		"		return n
+		"	}
+		"	return fib(n - 1) + fib(n - 2)
+		"}
+		"
+		"func repeat = (int n, out string) {
+		"	var s = \"\"
+		"	for i of 0 .. n {
+		"		s = \"\\{s}ab\"
+		"	}
+		"	return s
+		"}
+		"
+		"func wait = (int n, out int) {
+		"	Time.sleep_ms(60)
+		"	return fib(n)
+		"}
+		"
+		"func many = (int a, int b, int c, int d, int e, int f, int g, int h, int i, float x, out float) {
+		"	return (a + b + c + d + e + f + g + h + i) as float * x
+		"}
+		"
+		"func half = (int n, out int?) {
+		"	if n % 2 == 1 {
+		"		return null
+		"	}
+		"	return n / 2
+		"}
+		"
+		"func in_background = (out int) {
+		"	var total = 0
+		"	async {
+		"		var a = Coroutine(wait(3)).start()
+		"		var b = Coroutine(wait(4)).start()
+		"		var t = Thread(fib(5)).start()
+		"		total = (a.result() !! 0) + (b.result() !! 0) + (t.result() !! 0)
+		"	}
+		"	return total
+		"}
+		"
+		"pub func main = () {
+		"	const d = Dog()
+		"	const c = Counter(4)
+		"	Console.write_line(\"\\{fib(10)} \\{c.get()} \\{d.twice()}\")
+		"	Console.write_line(repeat(5))
+		"	Console.write_line(\"\\{many(1, 2, 3, 4, 5, 6, 7, 8, 9, 0.5)} \\{half(3) ?? 7} \\{half(4) ?? 7}\")
+		"	Console.write_line(\"\\{in_background()}\")
+		"}\n")
+}
+
+// fib(n) makes 2 * fib(n + 1) - 1 calls: 177 for 10, then 5, 9 and 15.
+const CALLS = "1 Counter.#init
+	"1 Counter.get
+	"2 Dog.say
+	"1 Speaker.twice
+	"206 fib
+	"2 half
+	"1 in_background
+	"1 main
+	"1 many
+	"1 repeat
+"2 wait"
+
+/** How often the timeline has each function. (How often a coroutine is parked is up to the scheduler.) **/
+func count_calls = (Workplace it, ref Tester t, string options) {
+	it.shell(
+		ref t,
+		"\"$NOMEN\" run --in main.nm \{options} --trace=out.json > said.txt 2>&1 || cat said.txt; grep '\"ph\":\"X\"' out.json | sed 's/.*\"name\":\"//; s/\".*//' | grep -v parked | sort | uniq -c | sed 's/^ *//'",
+		0,
+		CALLS,
+	)
+}
+
+pub func test_trace = (ref Tester t) {
+	const it = Workplace.make()
+	traced(it)
+	count_calls(it, ref t, "")
+	count_calls(it, ref t, "--release")
+}
+
+pub func test_trace_through_c = (ref Tester t) {
+	const it = Workplace.make()
+	traced(it)
+	count_calls(it, ref t, "--arch c")
+	count_calls(it, ref t, "--arch c --release")
+}
+
+/** Allocations go to the function that makes them: 3 + 5 + 7 + 9 + 11 bytes, a text each time. **/
+pub func test_trace_allocations = (ref Tester t) {
+	const it = Workplace.make()
+	traced(it)
+	it.shell(
+		ref t,
+		"\"$NOMEN\" run --in main.nm --trace=alloc 2>&1 | grep -E ' (repeat|fib)$' | tr -s ' ' | sed 's/^ //'",
+		0,
+		"35 B 5 35 B 35 B 1 repeat",
+	)
+}
+
+pub func test_trace_stacks = (ref Tester t) {
+	const it = Workplace.make()
+	traced(it)
+	it.shell(ref t, "\"$NOMEN\" build --in main.nm --trace > /dev/null && NOMEN_TRACE=out.folded ./build/main 2>&1", 0,
+		"55 4 woofwoof
+		"ababababab
+		"22.5 7 2
+		"10
+		"trace: wrote out.folded (stacks with nanoseconds, for a flame graph)")
+	it.shell(ref t, "sed 's/ [0-9]*$//' out.folded | grep -xE 'main;fib;fib;fib|main;in_background|wait;fib;fib'", 0, "main;fib;fib;fib
+		"main;in_background
+	"wait;fib;fib")
+}
+
+pub func test_trace_reports = (ref Tester t) {
+	const it = Workplace.make()
+	traced(it)
+	it.gives(
+		ref t,
+		"run --in main.nm --trace=out.txt",
+		1,
+		"Unknown trace report: out.txt (expected summary, time, alloc, <name>.json or <name>.folded)",
+	)
+	it.gives(
+		ref t,
+		"run --in main.nm --trace --arch js",
+		1,
+		"--trace isn't for --arch js: run the program that is made with 'node --cpu-prof'",
+	)
+}
+
+/** What the settings say, where the command doesn't. **/
+pub func test_settings = (ref Tester t) {
+	const it = Workplace.make()
+	traced(it)
+	it.file("arch.nm",
+		"import System
+		"pub func main = () {
+		"\tConsole.write_line(META.arch)
+		"}\n")
+	it.file("trace.json", "{ \"arch\": \"c\", \"trace\": \"out.json\", \"release\": true }")
+	it.shell(
+		ref t,
+		"\"$NOMEN\" run --in arch.nm --config trace.json 2>&1 | head -2 | sort; ls out.json",
+		0,
+		"c
+		"trace: wrote out.json (open it at https://ui.perfetto.dev)
+		"out.json",
+	)
+	it.file("web.json", "{ \"arch\": \"wat\" }")
+	it.gives(
+		ref t,
+		"check --in main.nm --config web.json",
+		1,
+		"Unknown target: 'wat'. It can be aarch64, c or js",
+	)
+	it.file("phone.json", "{ \"platform\": \"ios\" }")
+	it.gives(
+		ref t,
+		"check --in main.nm --config phone.json",
+		1,
+		"This compiler doesn't make programs for 'ios' yet, only for macos and linux",
+	)
+}
+
+/** A product and a sum in one round once, so that what was rounded away shows. **/
+pub func test_fast_math = (ref Tester t) {
+	const it = Workplace.make()
+	it.file("main.nm",
+		"import System
+		"import System::IO
+		"func less = (float a, float b, float c, out float) => a * b - c
+		"func rest = (float a, float b, float c, out float) => c - a * b
+		"func more = (float a, float b, float c, out float) => c + a * b
+		"pub func main = () {
+		"\tconst x = (Env.get(\"NOT_THERE\") ?? \"1\").length as float + 1.0 / 134217728.0
+		"\tconst y = (Env.get(\"NOT_HERE\") ?? \"1\").length as float + 1.0 / 134217728.0
+		"\tconst square = y * y
+		"\tConsole.write_line(\"\\{less(x, x, square) == 0.0} \\{rest(x, x, square) == 0.0} \\{more(x, x, 0.0 - square) == 0.0}\")
+		"}\n")
+	it.shell(ref t, "for o in --no-debug --release '--release --arch c'; do \"$NOMEN\" run --in main.nm $o | head -1; \"$NOMEN\" run --in main.nm $o --fast-math | head -1; done", 0,
+		"true true true
+		"false false false
+		"true true true
+		"false false false
+		"true true true
+		"false false false")
+}

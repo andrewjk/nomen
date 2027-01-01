@@ -54,7 +54,7 @@ func read_runtime = (string name) {
 func bind_runtime = (int inst, string name, out bool) {
 	if !rt_was_read {
 		// (The one that counts what is allocated has what the second has.)
-		rt_level = if for_audit -> 1 else -> 0
+		rt_level = if for_counts() -> 1 else -> 0
 		read_runtime(runtime_name())
 	}
 	const place = find_runtime(name)
@@ -81,8 +81,8 @@ func has_runtime = (string name, out bool) {
 /** The file it is in, without what comes after the dot. **/
 func runtime_kind = (out string) => match rt_level {
 	case 0 -> "runtime"
-	case 1 -> if for_audit -> "audit" else -> "native"
-	case _ -> if for_audit -> "audit_gui" else -> "gui"
+	case 1 -> if for_counts() -> "audit" else -> "native"
+	case _ -> if for_counts() -> "audit_gui" else -> "gui"
 }
 
 func runtime_name = (out string) => "\{if for_linux -> "linux_" else -> ""}\{runtime_kind()}.bin"

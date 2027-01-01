@@ -352,21 +352,21 @@ func cw_memory = (int i, int word, out bool) {
 	}
 	if way == 0 {
 		cw("*(\{match size {
-		case 0 -> "u8"
-		case 1 -> "u16a"
-		case 2 -> "u32a"
-		case _ -> "u64a"
+			case 0 -> "u8"
+			case 1 -> "u16a"
+			case 2 -> "u32a"
+			case _ -> "u64a"
 		}}*)\{at}=\{cw_read(d)};\n")
-		return true
-	}
-	const kind = match size {
-		case 0 -> if way == 2 -> "i8" else -> "u8"
-		case 1 -> if way == 2 -> "i16a" else -> "u16a"
-		case 2 -> if way == 2 -> "i32a" else -> "u32a"
-		case _ -> "u64a"
-	}
-	cw_give(d, "\{if way == 2 && !is_float_ -> "(u64)(i64)" else -> ""}*(\{kind}*)\{at}")
-	return true
+return true
+}
+const kind = match size {
+	case 0 -> if way == 2 -> "i8" else -> "u8"
+	case 1 -> if way == 2 -> "i16a" else -> "u16a"
+	case 2 -> if way == 2 -> "i32a" else -> "u32a"
+	case _ -> "u64a"
+}
+cw_give(d, "\{if way == 2 && !is_float_ -> "(u64)(i64)" else -> ""}*(\{kind}*)\{at}")
+return true
 }
 
 /** Part of a number, or a number moved up: SBFM and UBFM. **/
@@ -854,57 +854,57 @@ func write_c_foreign = (int inst, string name) {
 			types.append("\{comma}\{cw_type(type_)}")
 		}
 		given.append("\{comma}\{match type_ {
-		case TY_FLOAT -> "D(x\{i})"
-		case TY_FLOAT32 -> "S(x\{i})"
-		case _ -> "x\{i}"
+			case TY_FLOAT -> "D(x\{i})"
+			case TY_FLOAT32 -> "S(x\{i})"
+			case _ -> "x\{i}"
 		}}")
-	}
-	if fixed >= 0 && count > fixed {
-		types.append(",...")
-	}
-	const gives = cw_type(result)
-	const takes = if types.length() == 0 -> "void" else -> types.to_string()
-	const mask = (1 << count) - 1
-	cw_mask.fill_to(fi_decl.length)
-	cw_mask.set(inst, mask + 1)
-	if count > 10 {
-		error_plain(
-			"not_supported_yet",
-			"\{name}: a C function with more than 10 arguments isn't supported yet",
-		)
-		return
-	}
-	const passed = given.to_string()
-	var called = "c\{inst}(\{passed})"
-	switch {
-		case name == "__stdoutp" || name == "__stderrp" || name == "environ" {
-			// Not a function, but a pointer.
-			const what = match name {
-				case "__stdoutp" -> "stdout"
-				case "__stderrp" -> "stderr"
-				case _ -> name.copy()
-			}
-			if name == "environ" {
-				cw_foreign.push_text("extern char **environ;\n")
-			}
-			called = "(u64)\{what}"
+}
+if fixed >= 0 && count > fixed {
+	types.append(",...")
+}
+const gives = cw_type(result)
+const takes = if types.length() == 0 -> "void" else -> types.to_string()
+const mask = (1 << count) - 1
+cw_mask.fill_to(fi_decl.length)
+cw_mask.set(inst, mask + 1)
+if count > 10 {
+	error_plain(
+		"not_supported_yet",
+		"\{name}: a C function with more than 10 arguments isn't supported yet",
+	)
+	return
+}
+const passed = given.to_string()
+var called = "c\{inst}(\{passed})"
+switch {
+	case name == "__stdoutp" || name == "__stderrp" || name == "environ" {
+		// Not a function, but a pointer.
+		const what = match name {
+			case "__stdoutp" -> "stdout"
+			case "__stderrp" -> "stderr"
+			case _ -> name.copy()
 		}
-		case CW_KNOWN.contains(" \{name} ") {
-			// (The C compiler knows what these do, if they are what it expects.)
-			called = "c_\{name}(\{passed})"
+		if name == "environ" {
+			cw_foreign.push_text("extern char **environ;\n")
 		}
-		case _ {
-			const own_name = if for_linux -> linux_name(name) else -> name.copy()
-			cw_foreign.push_text("extern \{gives} c\{inst}(\{takes}) NAMED(\{cw_quoted(own_name)}\{if CW_INODES.contains(" \{name} ") -> " INODE64" else -> ""});\n")
-		}
+		called = "(u64)\{what}"
 	}
-	const back = match result {
-		case TY_VOID -> "\{called};return (Two){0,0};"
-		case TY_FLOAT -> "return (Two){BD(\{called}),0};"
-		case TY_FLOAT32 -> "return (Two){BS(\{called}),0};"
-		case _ -> "return (Two){\{called},0};"
+	case CW_KNOWN.contains(" \{name} ") {
+		// (The C compiler knows what these do, if they are what it expects.)
+		called = "c_\{name}(\{passed})"
 	}
-	cw_foreign.push_text("static inline Two f\{inst}(\{cw_params(mask)}){\{back}}\n")
+	case _ {
+		const own_name = if for_linux -> linux_name(name) else -> name.copy()
+		cw_foreign.push_text("extern \{gives} c\{inst}(\{takes}) NAMED(\{cw_quoted(own_name)}\{if CW_INODES.contains(" \{name} ") -> " INODE64" else -> ""});\n")
+	}
+}
+const back = match result {
+	case TY_VOID -> "\{called};return (Two){0,0};"
+	case TY_FLOAT -> "return (Two){BD(\{called}),0};"
+	case TY_FLOAT32 -> "return (Two){BS(\{called}),0};"
+	case _ -> "return (Two){\{called},0};"
+}
+cw_foreign.push_text("static inline Two f\{inst}(\{cw_params(mask)}){\{back}}\n")
 }
 
 /** Whether the program needs what is in library/runtime.c. **/
@@ -1120,7 +1120,7 @@ pub func compile_c = (string path, int entry) {
 		return
 	}
 	var _ = close(fd as int)
-	var line = "\{c_compiler()} \{if for_release -> "-O2" else -> "-O1"}\{if for_debug -> " -g" else -> ""} -w -fno-strict-aliasing -fno-strict-overflow -ffp-contract=off -fno-math-errno \{shell_word(source)} -o \{shell_word(path)}"
+	var line = "\{c_compiler()} \{if for_release -> "-O2" else -> "-O1"}\{if for_debug -> " -g" else -> ""} -w -fno-strict-aliasing -fno-strict-overflow \{if for_fast_math -> "-ffp-contract=fast -fassociative-math -fno-signed-zeros -fno-trapping-math" else -> "-ffp-contract=off"} -fno-math-errno \{shell_word(source)} -o \{shell_word(path)}"
 	if cw_uses_runtime {
 		line += " \{shell_word("\{library_folder}/\{if for_linux -> "linux_" else -> ""}\{if makes_x64() -> "x64_" else -> ""}\{runtime_kind()}_c.o")}"
 		for name of runtime_frameworks() {

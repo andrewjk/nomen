@@ -16,6 +16,9 @@ var cmd_jobs = 0
 var cmd_watches = false
 var cmd_json = false
 var cmd_has_arch = false
+var cmd_has_platform = false
+/** What to say of a program made with `--trace`, or "". **/
+var cmd_trace = ""
 var cmd_fixes = false
 var cmd_only_looks = false
 var bool? cmd_debug = null
@@ -57,17 +60,52 @@ func print_help = () {
 "  --lib, -l <path>       Folder of the System library
 "  --jobs, -j <n>         For test: how many files to run at once (default: 8)
 "  --audit                Say at the end of the program what memory it didn't free, or freed twice
+"  --trace[=<report>]     For run and build: time each function and count what it allocates
+"  --fast-math            Floats may differ in the last digit, to be faster
 "  --release, -r          Make a faster program, which takes longer to build
 "  --debug, -g            Debug information (default: on, but not with --release or for test; --no-debug turns it off)
 "  --check                For format: list the files that would change
 "  --fix                  For check: apply the fixes that are safe, then check again
 "  --json                 For check: print what was found as JSON. For docs: write docs/api.json too
-	"  -h, --help             Show this help")
+		"  -h, --help             Show this help")
 }
 
 func stop_with = (string message) {
 	Console.write_error_line(message)
 	Process.exit(1)
+}
+
+func set_arch = (string value) {
+	cmd_has_arch = true
+	for_js = value == "js"
+	// (What is made for JavaScript starts as what C is made from.)
+	for_c = value == "c" || for_js
+	if value != "aarch64" && !for_c {
+		stop_with("Unknown target: '\{value}'. It can be aarch64, c or js")
+	}
+}
+
+func set_platform = (string value) {
+	cmd_has_platform = true
+	for_linux = value == "linux"
+	if value != "macos" && !for_linux {
+		stop_with("This compiler doesn't make programs for '\{value}' yet, only for macos and linux")
+	}
+}
+
+func set_trace = (string value) {
+	for_trace = true
+	cmd_trace = value.copy()
+	const is_known = " summary time alloc ".contains(" \{value} ") || (value.ends_with(".json") && value.length > 5) || (value.ends_with(".folded") && value.length > 7)
+	if !is_known {
+		stop_with("Unknown trace report: \{value} (expected summary, time, alloc, <name>.json or <name>.folded)")
+	}
+}
+
+/** Whether a file of settings has something, and turns it on. **/
+func setting_on = (JsonTree tree, int root, string name, out bool) {
+	const at = json_member(tree, root, name)
+	return at >= 0 && tree.get_kind(at) == 1
 }
 
 /** Read the command line. **/
@@ -122,19 +160,10 @@ func read_arguments = (Init init) {
 				cmd_jobs = int.parse(value)
 			}
 			case "--arch", "-a" {
-				cmd_has_arch = true
-				for_js = value == "js"
-				// (What is made for JavaScript starts as what C is made from.)
-				for_c = value == "c" || for_js
-				if value != "aarch64" && !for_c {
-					stop_with("Unknown target: '\{value}'. It can be aarch64, c or js")
-				}
+				set_arch(value)
 			}
 			case "--platform", "-p" {
-				for_linux = value == "linux"
-				if value != "macos" && !for_linux {
-					stop_with("This compiler doesn't make programs for '\{value}' yet, only for macos and linux")
-				}
+				set_platform(value)
 			}
 			case "--watch", "-w" {
 				cmd_watches = is_on
@@ -166,7 +195,16 @@ func read_arguments = (Init init) {
 				for_audit = is_on
 			}
 			case "--audit-runtime" {}
-			case "--trace", "--fast-math" -> stop_with("This compiler doesn't have \{option} yet")
+			case "--fast-math" {
+				for_fast_math = is_on
+			}
+			case "--trace" {
+				// (Only `=` can give the report: `--trace main.nm` stays a program.)
+				for_trace = is_on
+				if equals > 0 && value != "true" && is_on {
+					set_trace(value)
+				}
+			}
 			case _ -> stop_with("Unknown option: \{option}")
 		}
 	}
@@ -188,13 +226,31 @@ func read_settings = () {
 	if cmd_out == "" {
 		cmd_out = json_text(tree, root, "out")
 	}
-	const release = json_member(tree, root, "release")
-	if release >= 0 && tree.get_kind(release) == 1 {
+	const arch = json_text(tree, root, "arch")
+	if arch != "" && !cmd_has_arch {
+		set_arch(arch)
+	}
+	const platform = json_text(tree, root, "platform")
+	if platform != "" && !cmd_has_platform {
+		set_platform(platform)
+	}
+	if setting_on(tree, root, "release") {
 		for_release = true
 	}
-	const audit = json_member(tree, root, "audit")
-	if audit >= 0 && tree.get_kind(audit) == 1 {
+	if setting_on(tree, root, "audit") {
 		for_audit = true
+	}
+	if setting_on(tree, root, "fast_math") {
+		for_fast_math = true
+	}
+	if !for_trace {
+		const trace = json_text(tree, root, "trace")
+		if trace != "" {
+			set_trace(trace)
+		}
+		if setting_on(tree, root, "trace") {
+			for_trace = true
+		}
 	}
 	const debug = json_member(tree, root, "debug")
 	if debug >= 0 && cmd_debug == null {
@@ -389,6 +445,9 @@ func run_program_command = () {
 	if for_js && for_audit {
 		stop_with("--audit isn't for --arch js: use it with the other targets")
 	}
+	if for_js && for_trace {
+		stop_with("--trace isn't for --arch js: run the program that is made with 'node --cpu-prof'")
+	}
 	for_debug = cmd == "debug" || (cmd_debug ?? !for_release)
 	if cmd_fixes {
 		fix_program(input, cmd_json)
@@ -429,6 +488,9 @@ func run_program_command = () {
 	const all_cmd_rest_1 = cmd_rest.copy()
 	for word of all_cmd_rest_1 {
 		line += " \{shell_word(word)}"
+	}
+	if cmd_trace != "" {
+		line = "env NOMEN_TRACE=\{shell_word(cmd_trace)} \{line}"
 	}
 	const ended = run_here("exec \{line}")
 	if ended != 0 {
@@ -475,6 +537,15 @@ func watch_program = (string input) {
 	}
 	if for_audit {
 		line += " --audit"
+	}
+	if for_trace {
+		line += if cmd_trace != "" -> " --trace=\{shell_word(cmd_trace)}" else -> " --trace"
+	}
+	if for_fast_math {
+		line += " --fast-math"
+	}
+	if cmd_has_platform {
+		line += if for_linux -> " --platform linux" else -> " --platform macos"
 	}
 	if cmd_debug != null {
 		line += if cmd_debug ?? false -> " --debug" else -> " --no-debug"

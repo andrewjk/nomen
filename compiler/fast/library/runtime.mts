@@ -33,6 +33,8 @@ const here = path.dirname(new URL(import.meta.url).pathname);
 // (The programs here have no literals that are freed: the linker isn't there to say where those are.)
 const audit = with_audit
 	? `#define FAST_AUDIT 1
+#define NOMEN_TRACE_RUNTIME 1
+${fs.readFileSync(path.join(here, "trace.c"), "utf8")}
 ${fs.readFileSync(path.join(here, "audit.c"), "utf8").replaceAll("#define AUDIT_LIT_BOUNDS 1", "")}
 #define malloc(size) nomen_malloc_wrap(size)
 #define calloc(count, size) nomen_calloc_wrap(count, size)

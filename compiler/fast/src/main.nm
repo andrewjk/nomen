@@ -634,6 +634,10 @@ func compile = (string path) {
 		rt_audit_start = runtime("fast_audit_start")
 		rt_audit_done = runtime("fast_audit_done")
 	}
+	if for_trace {
+		rt_trace_enter = runtime("fast_trace_enter")
+		rt_trace_leave = runtime("fast_trace_leave")
+	}
 	rt_memcpy = runtime("memcpy")
 	rt_memset = runtime("memset")
 	rt_memcmp = runtime("memcmp")
@@ -760,7 +764,7 @@ var proves = true
 
 /** What does the same as a C function, and counts what it allocates, if that is asked for. **/
 func counted_name = (string name, out string) {
-	if !for_audit {
+	if !for_counts() {
 		return name.copy()
 	}
 	return match name {
@@ -875,6 +879,12 @@ pub func main = (Init init) {
 			}
 			case "--audit" {
 				for_audit = true
+			}
+			case "--fast-math" {
+				for_fast_math = true
+			}
+			case "--trace" {
+				for_trace = true
 			}
 			case "--c" {
 				for_c = true

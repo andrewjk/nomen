@@ -7,6 +7,12 @@
 #ifndef _XOPEN_SOURCE
 #define _XOPEN_SOURCE 600
 #endif
+#if defined(FAST_AUDIT)
+void nomen_trace_switch(void *);
+#define NOMEN_TRACE_SWITCH(fiber) nomen_trace_switch(fiber)
+#else
+#define NOMEN_TRACE_SWITCH(fiber)
+#endif
 #include <pthread.h>
 #include <stdio.h>
 #include <time.h>
@@ -1547,6 +1553,7 @@ void __nomen_fiber_run_here(struct nomen_fiber *f) {
 	__nomen_fiber_ret = &ret;
 	f->state = NOMEN_FIBER_RUNNING;
 	__nomen_current_fiber = f;
+	NOMEN_TRACE_SWITCH(f);
 	// Restore the fiber's task-local state: the worker may have run other
 	// tasks since this fiber last ran, so the trampoline's entry-time values
 	// are long gone (and a stale NULL would hide cancellation).
@@ -1565,6 +1572,7 @@ void __nomen_fiber_run_here(struct nomen_fiber *f) {
 	__sanitizer_finish_switch_fiber(san_fake, NULL, NULL);
 #endif
 	__nomen_current_fiber = NULL;
+	NOMEN_TRACE_SWITCH(NULL);
 	// Read DONE before releasing the fiber: once on_worker clears, another
 	// worker may resume (and finish and free) it. Only the fiber itself sets
 	// DONE, just before its final switch, so the read is stable here.
@@ -1597,6 +1605,7 @@ void __nomen_fiber_body(struct nomen_fiber *self) {
 	__sanitizer_finish_switch_fiber(NULL, &self->san_ret_bottom, &self->san_ret_size);
 #endif
 	__nomen_current_fiber = self;
+	NOMEN_TRACE_SWITCH(self);
 	((void (*)(struct nomen_closure *))self->task->code)(self->task);
 	self->state = NOMEN_FIBER_DONE;
 	__nomen_fiber_pause();
@@ -2253,6 +2262,7 @@ int __nomen_fiber_help(void) {
 	unsigned long long *flag = __nomen_current_cancel_flag;
 	__nomen_fiber_run_here(f);
 	__nomen_current_fiber = NULL;
+	NOMEN_TRACE_SWITCH(NULL);
 	__nomen_current_cancel_flag = flag;
 	return 1;
 }

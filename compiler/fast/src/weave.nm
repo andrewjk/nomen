@@ -73,6 +73,11 @@ var d_small = Vec()
 pub var for_release = false
 /** Whether the program counts what it allocates, and says at its end what is left. **/
 pub var for_audit = false
+/** Whether its own functions say when they start and end (library/trace.c). **/
+pub var for_trace = false
+
+/** Whether it is made with the library that counts. **/
+pub func for_counts = (out bool) => for_audit || for_trace
 
 inline func most_tokens = (out int) => if for_release -> 500 else -> 90
 
@@ -82,7 +87,7 @@ func is_small_decl = (int decl, out bool) {
 		var small = (d_flags.at(decl) & DF_FOREIGN) == 0 && has_body(decl)
 		if small {
 			const at = value_of(d_tok.at(decl)) + 1
-			small = kind_of(at) == T_FAT || value_of(at) - at < most_tokens()
+			small = !is_traced(decl) && (kind_of(at) == T_FAT || value_of(at) - at < most_tokens())
 		}
 		d_small.set(decl, if small -> 2 else -> 1)
 	}

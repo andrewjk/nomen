@@ -271,13 +271,15 @@ pub func test_missing = (ref Tester t) {
 		"  --in, -i <path>        Input file or folder
 		"  --out, -o <path>       Output file
 		"  --config, -c <path>    A JSON file of settings
-		"  --arch, -a <arch>      What to make: aarch64 (the default), c (through C), or js (JavaScript with WebAssembly)
+		"  --arch, -a <arch>      What to make: aarch64, c (through C, the default on x64), or js (JavaScript with WebAssembly)
 		"  --platform, -p <name>  What to make it for: macos or linux (default: this one)
 		"  --watch, -w            Start again when a file changes
 		"  --filter, -f <regex>   Only run test files whose path in the project matches
 		"  --lib, -l <path>       Folder of the System library
 		"  --jobs, -j <n>         For test: how many files to run at once (default: 8)
 		"  --audit                Say at the end of the program what memory it didn't free, or freed twice
+		"  --trace[=<report>]     For run and build: time each function and count what it allocates
+		"  --fast-math            Floats may differ in the last digit, to be faster
 		"  --release, -r          Make a faster program, which takes longer to build
 		"  --debug, -g            Debug information (default: on, but not with --release or for test; --no-debug turns it off)
 		"  --check                For format: list the files that would change
@@ -303,13 +305,15 @@ pub func test_missing = (ref Tester t) {
 		"  --in, -i <path>        Input file or folder
 		"  --out, -o <path>       Output file
 		"  --config, -c <path>    A JSON file of settings
-		"  --arch, -a <arch>      What to make: aarch64 (the default), c (through C), or js (JavaScript with WebAssembly)
+		"  --arch, -a <arch>      What to make: aarch64, c (through C, the default on x64), or js (JavaScript with WebAssembly)
 		"  --platform, -p <name>  What to make it for: macos or linux (default: this one)
 		"  --watch, -w            Start again when a file changes
 		"  --filter, -f <regex>   Only run test files whose path in the project matches
 		"  --lib, -l <path>       Folder of the System library
 		"  --jobs, -j <n>         For test: how many files to run at once (default: 8)
 		"  --audit                Say at the end of the program what memory it didn't free, or freed twice
+		"  --trace[=<report>]     For run and build: time each function and count what it allocates
+		"  --fast-math            Floats may differ in the last digit, to be faster
 		"  --release, -r          Make a faster program, which takes longer to build
 		"  --debug, -g            Debug information (default: on, but not with --release or for test; --no-debug turns it off)
 		"  --check                For format: list the files that would change

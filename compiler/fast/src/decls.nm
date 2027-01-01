@@ -32,6 +32,8 @@ pub const DF_PUB = 8192
 pub const DF_INTERNAL = 16384
 /** A type that stands for a type parameter with bounds, while the body is checked against those. **/
 pub const DF_STAND = 32768
+/** Put into what calls it, if it can be. **/
+pub const DF_INLINE = 65536
 
 pub var d_kind = Vec()
 pub var d_name = Vec()
@@ -512,7 +514,11 @@ func scan_members = (int from, int end, int decl, int file, bool is_extend) {
 		var more = true
 		while more && kind_of(i) == T_NAME {
 			match value_of(i) {
-				case K_pub, K_var, K_unsafe, K_inline {
+				case K_pub, K_var, K_unsafe {
+					i += 1
+				}
+				case K_inline {
+					flags = flags | DF_INLINE
 					i += 1
 				}
 				case K_internal {
@@ -990,7 +996,11 @@ func scan_file = (int from, int to, int scope, int file, bool is_one = false, ou
 		var more = true
 		while more && kind_of(i) == T_NAME {
 			match value_of(i) {
-				case K_unsafe, K_inline {
+				case K_unsafe {
+					i += 1
+				}
+				case K_inline {
+					flags = flags | DF_INLINE
 					i += 1
 				}
 				case K_pub {

@@ -869,8 +869,44 @@ const OP_ORR = 0xAA000000
 const OP_EOR = 0xCA000000
 
 /** An operation on two registers, where one may be a number, or the result of a shift or multiplication. **/
+/** `--fast-math`: results may differ in the last digit. **/
+pub var for_fast_math = false
+
+/** `a + b * c` and `a - b * c` of floats in one, which rounds once. `i` is the sum. **/
+func fuse_sum = (int i, int other, int product, int word, out bool) {
+	if product < FIRST_V || v_defs.at(product - FIRST_V) != 1 || v_uses.at(product - FIRST_V) != 1 {
+		return false
+	}
+	const j = v_def_at.at(product - FIRST_V)
+	const single = (word & 0x00400000) == 0
+	if j >= i || (i_word.at(j) & 0xFFFFFFFF) != (if single -> 0x1E200800 else -> 0x1E600800) || i_n.at(j) < FIRST_V || i_m.at(j) < FIRST_V || !is_same_at(
+		i_n.at(j),
+		j,
+		i,
+	) || !is_same_at(i_m.at(j), j, i) {
+		return false
+	}
+	const n = i_n.at(j)
+	const m = i_m.at(j)
+	i_word.set(i, word)
+	i_n.set(i, n)
+	i_m.set(i, m)
+	i_a.set(i, other)
+	return true
+}
+
 func tidy_two = (int i) {
 	const word = i_word.at(i) & 0xFFFFFFFF
+	if for_fast_math && !for_c && ((word & 0xFFBFFFFF) == 0x1E202800 || (word & 0xFFBFFFFF) == 0x1E203800) {
+		const size = word & 0x00400000
+		const n = i_n.at(i)
+		const m = i_m.at(i)
+		const minus = (word & 0x1000) != 0
+		if !fuse_sum(i, n, m, 0x1F000000 | size | (if minus -> 0x8000 else -> 0)) {
+			var _ = fuse_sum(i, m, n, 0x1F000000 | size | (if minus -> 0x208000 else -> 0))
+		}
+		return
+	}
 	const op = word & 0xFFE0FC00
 	const is_plain = op == ADD || op == OP_AND || op == OP_ORR || op == OP_EOR || op == MUL
 	if is_plain && is_const_reg(i_n.at(i)) && !is_const_reg(i_m.at(i)) && i_m.at(i) != 31 {

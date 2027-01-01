@@ -377,6 +377,8 @@ pub var rt_main_done = 0
 /** In a program that counts what it allocates: when it starts, and when it is over. **/
 pub var rt_audit_start = 0
 pub var rt_audit_done = 0
+pub var rt_trace_enter = 0
+pub var rt_trace_leave = 0
 pub var rt_memcpy = 0
 pub var rt_memset = 0
 pub var rt_memcmp = 0
@@ -4439,6 +4441,7 @@ func begin_function = () {
 	fn_calls = false
 	fn_entry = 0
 	fn_exit = new_label()
+	fn_traced = 0
 }
 
 /** Panics with a plain text: label, text, token. **/
@@ -4449,6 +4452,44 @@ var fn_entry = 0
 var fn_is_ours = false
 /** Whether it is a `mv out`: what it returns is its own. **/
 var fn_gives_away = false
+/** With `--trace`: where its two words in the program's data are, and one more. 0 if it isn't traced. **/
+var fn_traced = 0
+
+/** Whether a function says when it starts and ends. **/
+pub func is_traced = (
+	int decl,
+	out bool
+) => for_trace && decl != 0 && (d_flags.at(decl) & (DF_LIBRARY | DF_FOREIGN | DF_INLINE)) == 0
+
+func write_trace_start = (int inst) {
+	fn_traced = take_zeros(16) + 1
+	address_of(0, REF_ZERO, fn_traced - 1)
+	const place = literals.length
+	literals.push_text(traced_name(inst))
+	literals.push(0)
+	address_of(1, REF_TEXT, place)
+	write_call(rt_trace_enter)
+}
+
+func traced_name = (int inst, out string) {
+	const decl = fi_decl.at(inst)
+	const parent = d_parent.at(decl)
+	const name = name_text(d_name.at(decl))
+	const shown = if name == "init" || name == "destroy" -> "#\{name}" else -> name.copy()
+	return if parent > 0 -> "\{name_text(d_name.at(parent))}.\{shown}" else -> shown.copy()
+}
+
+/** What it gives (x0, and x1 if it is lent) stays as it is. **/
+func write_trace_end = () {
+	const first = take_temp()
+	const second = take_temp()
+	move_reg(first, 0)
+	move_reg(second, 1)
+	address_of(0, REF_ZERO, fn_traced - 1)
+	write_call(rt_trace_leave)
+	move_reg(0, first)
+	move_reg(1, second)
+}
 
 /** Where to go to stop with a text among the literals. **/
 func panic_label = (int place, int tok, out int) {
@@ -4514,6 +4555,9 @@ func end_function = (int inst) {
 	if was_dead && ln_tok.length > 0 {
 		// (For those that come here with a result.)
 		mark_line(end_tok)
+	}
+	if fn_traced != 0 {
+		write_trace_end()
 	}
 	put_ins(0, IS_END, -1, -1, -1)
 	if is_rehearsal {
@@ -4594,6 +4638,9 @@ pub func write_body = (int inst, int body) {
 	is_shown = for_debug && !in_library()
 	take_result_place()
 	take_params(0, fi_count.at(inst))
+	if is_traced(fi_decl.at(inst)) {
+		write_trace_start(inst)
+	}
 	fn_entry = here()
 	finish_function(inst, body)
 	var i = 0

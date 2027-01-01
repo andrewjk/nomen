@@ -11,7 +11,7 @@ if [ ! -s $N ] || [ $R -nt $N ] || [ library/native.mjs -nt $N ] || [ -n "$(find
 	npx tsx library/runtime.mts "$PWD/$N" --native || exit 1
 fi
 A=build/audit.bin
-if [ ! -s $A ] || [ $N -nt $A ] || [ library/audit.c -nt $A ]; then
+if [ ! -s $A ] || [ $N -nt $A ] || [ library/audit.c -nt $A ] || [ library/trace.c -nt $A ]; then
 	npx tsx library/runtime.mts "$PWD/$A" --native --audit || exit 1
 fi
 for K in gui audit_gui; do
