@@ -1552,3 +1552,25 @@ pub func main = () {
 	const p = [ name = "bob", age = 5 ]
 	Console.write_line("\{p.name} \{p.age} \{walk(1) - 2}")
 }
+== leak_view: 2 a1 2
+func count = (view string t, out int) => t.length
+func piece = (int n, out string) => "a\{n}"
+pub func main = () {
+	var sb = StringBuilder()
+	sb.append(piece(1))
+	Console.write_line("\{count(piece(1))} \{sb.to_string()} \{piece(1).replace_all("a", "b").length}")
+}
+== leak_checked: -2 6
+func may = (string u, out string ! Cancelled) {
+	if u == "xx" {
+		return .cancelled
+	}
+	return "got \{u}"
+}
+func f = (string u, out int) {
+	const w = may(u + u) !! return -2
+	return w.length
+}
+pub func main = () {
+	Console.write_line("\{f("x")} \{f("b")}")
+}

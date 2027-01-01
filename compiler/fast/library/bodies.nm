@@ -525,7 +525,10 @@
 		TaskOs.__nomen_future_wait(self.future)
 	}
 	if self.result_slot == 0 {
-		return slot_take(malloc_zero(T_SIZE) as ptr T, 0)
+		const none = malloc_zero(T_SIZE)
+		const value = slot_take(none as ptr T, 0)
+		free(none)
+		return value
 	}
 	return slot_take(self.result_slot as ptr T, 0)
 

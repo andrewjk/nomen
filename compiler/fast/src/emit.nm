@@ -911,6 +911,26 @@ func put_as = (int n, int dest, int off, bool own) {
 			put(inner, dest, off + f_offset.at(c_first.at(found)), own)
 			put_word(c_value.at(found), dest, off)
 		}
+		case AS_SAME {
+			const is_made = n_kind.at(inner) == N_CALL && n_x.at(inner) == C_ASM
+			if !owns(type_) && owns(n_type.at(inner)) && is_new(inner) && !is_made {
+				// (A view of something new: that is freed when the view is done. One that the library makes of an
+				// address has nothing to free.)
+				gen_addr(inner)
+				if !is_dead {
+					copy_bytes(
+						reg_of(dest),
+						s_off.at(dest) + off,
+						reg_of(top()),
+						s_off.at(top()),
+						size_of(type_),
+					)
+				}
+				pop_value()
+				return
+			}
+			put(inner, dest, off, own)
+		}
 		case _ {
 			put(inner, dest, off, own)
 		}
@@ -2893,6 +2913,8 @@ func gen_checked = (int n, int mode, int dest, int off, bool own, int end) {
 	const was_new = is_new(left)
 	const slot = take_slot(size_of(left_type))
 	put_frame(left, slot, was_new)
+	// (What it made on the way is freed with the statement, whichever way this goes.)
+	const made = cl_slot.length
 	const ok = find_case(left_type, K_ok)
 	const fail = find_case(left_type, K_fail)
 	const bad = new_label()
@@ -2948,8 +2970,10 @@ func gen_checked = (int n, int mode, int dest, int off, bool own, int end) {
 		}
 		gen_arm(n_b.at(n), mode, dest, off, own)
 	}
-	cut_cleanups(had)
-	frame_top = had_top
+	cut_cleanups(made)
+	if made == had {
+		frame_top = had_top
+	}
 }
 
 func push_local_result = () {
