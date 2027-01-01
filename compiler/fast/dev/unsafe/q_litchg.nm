@@ -1,0 +1,6 @@
+import System
+var g = [[1, 2], [3, 4]]
+pub func main = () {
+	g.set(1, [5])
+	Console.write("\{g.at(1).at(1)}")
+}

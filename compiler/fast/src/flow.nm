@@ -1575,6 +1575,13 @@ func takes_along = (int value, out bool) {
 	}
 }
 
+/** A struct that is copied can't have a function that took something with it: that is only moved. **/
+func check_field_closure = (int owner, int name, int value) {
+	if value >= 0 && is_plain_struct(owner) && takes_along(value) {
+		report(n_tok.at(value), "'\{name_text(d_name.at(ty_a.at(owner)))}' can be copied, so its '\{name_text(name)}' can't have a function that took something with it: declare it as a 'mv struct'")
+	}
+}
+
 /** That function, which is moved when it has a name. **/
 func moved_closure = (int value, out int) {
 	if n_kind.at(innermost(value)) != N_NAME || n_kind.at(value) == N_MV {
@@ -1723,6 +1730,9 @@ func walk_assign = (int n) {
 		}
 		walk_guard(n)
 		return
+	}
+	if n_kind.at(left) == N_FIELD {
+		check_field_closure(not_null(n_type.at(n_a.at(left))), n_b.at(left), right)
 	}
 	if takes_along(right) {
 		n_b.set(n, moved_closure(right))
@@ -2140,6 +2150,9 @@ func walk_call = (int n) {
 		if inst != 0 && p_how.at(params + i) == BY_REF && n_kind.at(arg) == N_NAME && n_x.at(arg) == R_LOCAL && (now_.at(n_d.at(arg)) & (V_UNSET | V_MOVED)) == V_UNSET {
 			// (It gets its value there.)
 			set_bits(n_d.at(arg), 0)
+		}
+		if n_x.at(n) == C_MAKE && ty_kind.at(n_type.at(n)) == TK_STRUCT && i < ty_count.at(n_type.at(n)) {
+			check_field_closure(n_type.at(n), f_name.at(ty_first.at(n_type.at(n)) + i), arg)
 		}
 		if is_closure(arg) {
 			const how = if inst != 0 -> p_how.at(params + i) else -> (if n_x.at(n) == C_VALUE -> lists.at(ty_a.at(n_type.at(n_a.at(n))) + 4 + i * 2) else -> BY_MOVE)

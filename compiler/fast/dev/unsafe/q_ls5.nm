@@ -1,0 +1,10 @@
+import System
+struct P { var int n
+ func up = (ref self) { self.n = 5 } }
+func pick = (out int) { return 1 }
+func three = (out List<int>) { var l = List<int>() l.push(1) l.push(2) l.push(3) return l }
+pub func main = () {
+	var ps = [P(1), P(1)]
+	const xs = [1, 2]
+	const i = pick()
+	if i >= 0 && i < 2 && ps.at(0).n 

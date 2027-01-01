@@ -1,0 +1,5 @@
+import System
+pub func main = () {
+	var s = Map<int[], int>()
+	Console.write("x")
+}

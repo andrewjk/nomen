@@ -456,8 +456,11 @@ func needs_at_call = (int inst, out bool) {
 }
 
 /** `[3]`, and not only `[]`. **/
-func has_size = (int dims, out bool) {
+pub func has_size = (int dims, out bool) {
 	var i = dims
+	if dims < 0 {
+		return true
+	}
 	while i != 0; i = inner_dims(i) {
 		if value_of(i) != i + 1 {
 			return true
@@ -1320,6 +1323,9 @@ func start_result = (int n, int made) {
 			set_number(part_place(made, K_length, TY_INT), size)
 		}
 	}
+	if d_name.at(decl) == name_of("slice") && n_c.at(n) == 3 && type_ != TY_TEXT && has_length(type_) && is_fixed_sum(sum_at(args.at(n_b.at(n) + 1))) {
+		copy_items(value_place(args.at(n_b.at(n))), made, 0 - fixed_part(sum_at(args.at(n_b.at(n) + 1))))
+	}
 	if d_name.at(decl) == name_of("slice") && n_c.at(n) == 3 && has_length(type_) {
 		const size = add_times(sum_at(args.at(n_b.at(n) + 2)), sum_at(args.at(n_b.at(n) + 1)), -1)
 		if size != 0 {
@@ -1390,7 +1396,7 @@ func copy_items = (int from, int to, int at) {
 	var part = pl_child.at(from)
 	while part != 0; part = pl_next.at(part) {
 		const index = FIRST_ITEM - pl_name.at(part)
-		if pl_name.at(part) < 0 && index < CERTAIN_ITEMS && index + at < CERTAIN_ITEMS && pl_child.at(part) != 0 {
+		if pl_name.at(part) < 0 && index < CERTAIN_ITEMS && index + at >= 0 && index + at < CERTAIN_ITEMS && pl_child.at(part) != 0 {
 			const item = part_place(to, FIRST_ITEM - index - at, pl_type.at(part))
 			set_version(item, new_version())
 			copy_known(part, item)
@@ -1476,12 +1482,6 @@ func put_value = (int place, int n) {
 	is_fresh = true
 	copy_known(between, place)
 	is_fresh = was
-}
-
-/** The next `[3]` of an array type, or 0. **/
-func inner_dims = (int at, out int) {
-	const next = value_of(at) + 1
-	return if kind_of(next) == T_LBRACK && !begins(next) -> next else -> 0
 }
 
 func says_length = (int at, int context, out bool) {
@@ -1632,6 +1632,30 @@ func is_there = (int n, out bool) => n_kind.at(n) == N_AS && n_x.at(n) == AS_SOM
 
 // ---- Rules that have to hold
 
+/** What can change an `int[2][2]` has to leave its rows as long as they are. **/
+func check_rows = (int n, int inst, int first, int k) {
+	const arg = args.at(first + k)
+	const place = value_place(arg)
+	const inner = if place == 0 || pl_dims.at(place) == 0 -> 0 else -> inner_dims(pl_dims.at(place))
+	if inner == 0 || is_impossible || !says_length(inner, pl_context.at(place)) {
+		return
+	}
+	const context = pl_context.at(place)
+	if (d_flags.at(fi_decl.at(inst)) & DF_LIBRARY) != 0 {
+		var i = 0
+		while i < fi_count.at(inst); i += 1 {
+			if i != k && args.at(first + i) >= 0 && is_array(not_null(n_type.at(args.at(first + i)))) {
+				check_dims(inner, context, args.at(first + i))
+			}
+		}
+		return
+	}
+	const own = p_dims.at(fi_params.at(inst) + k)
+	if own == 0 || inner_dims(own) == 0 || !same_dims(inner_dims(own), fi_cx.at(inst), inner, context) {
+		say_wrong(n_tok.at(arg), "'\{name_text(d_name.at(fi_decl.at(inst)))}' could give a row of this another length than its type says: give the parameter the same type")
+	}
+}
+
 /** Check the rules of a called function on what it is given. **/
 func check_given = (int n, int inst, int first, int from) {
 	const params = fi_params.at(inst)
@@ -1640,6 +1664,12 @@ func check_given = (int n, int inst, int first, int from) {
 	while k < count; k += 1 {
 		if p_dims.at(params + k) != 0 && args.at(first + k) >= 0 {
 			check_dims(p_dims.at(params + k), fi_cx.at(inst), args.at(first + k))
+		}
+	}
+	k = 0
+	while k < count; k += 1 {
+		if p_how.at(params + k) == BY_REF && args.at(first + k) >= 0 && is_array(n_type.at(args.at(first + k))) {
+			check_rows(n, inst, first, k)
 		}
 	}
 	var has_any = false
@@ -1868,12 +1898,26 @@ func change_given = (int n, int inst, int i, int first) {
 	if fields != 0 {
 		// (What doesn't own anything may change without being in the set.)
 		var part = pl_child.at(place)
+		if is_shared_place(place) {
+			while part != 0; part = pl_next.at(part) {
+				if is_steady(type_, pl_name.at(part)) && is_counted(pl_type.at(part)) {
+					kept_place.push(part)
+					kept_sum.push(read_number(part))
+				}
+			}
+			part = pl_child.at(place)
+			if !is_array(type_) || !is_counted(arg_of(type_, 0)) {
+				// (`lists.at(i)` may be `lists.at(0)`, of which something else is known.)
+				set_shared(new_version())
+			}
+		}
 		while part != 0; part = pl_next.at(part) {
 			const name_ = pl_name.at(part)
 			if !is_steady(type_, name_) && !(type_ == TY_STRING && name_ == K_length) && (name_ < 0 || in_set(fields, name_) || !can_displace(pl_type.at(part))) {
 				forget_value(part)
 			}
 		}
+		put_back(from)
 		return
 	}
 	if inst != 0 {
@@ -1891,10 +1935,19 @@ func change_given = (int n, int inst, int i, int first) {
 		}
 	}
 	forget_value(place)
+	put_back(from)
+}
+
+/** Know again the numbers that were kept. **/
+func put_back = (int from) {
+	const was = is_fresh
+	// (They are as they were, so nothing else that may be the same place changed either.)
+	is_fresh = true
 	while kept_place.length > from {
 		const kept_ = kept_place.pop()
 		set_number(kept_, kept_sum.pop())
 	}
+	is_fresh = was
 }
 
 var old_sum = Vec()
@@ -1952,7 +2005,7 @@ func after_call = (int n, int inst, int first, int from, out int) {
 	}
 	const sets_row = count == 3 && has_ref && p_name.at(params) == K_self && d_name.at(fi_decl.at(inst)) == K_set && is_array(fi_owner.at(inst)) && is_array(n_type.at(args.at(first + 2)))
 	const rows = if sets_row && is_fixed_sum(sum_at(args.at(first + 1))) -> new_root(TY_VOID, false) else -> 0
-	const new_row = if rows != 0 -> new_root(n_type.at(args.at(first + 2)), false) else -> 0
+	const new_row = if rows != 0 -> part_place(new_root(TY_VOID, false), FIRST_ITEM, n_type.at(args.at(first + 2))) else -> 0
 	if rows != 0 {
 		copy_known(value_place(args.at(first + 2)), new_row)
 		copy_items(value_place(args.at(first)), rows, 0)
@@ -3118,6 +3171,10 @@ func start_turn = (int n) {
 	while i >= 0; i = n_next.at(i) {
 		start_name(n_d.at(i), true)
 	}
+	const local = n_d.at(name)
+	if n_next.at(name) < 0 && local >= 0 && local < l_name.length && is_array(l_type.at(local)) && is_array(not_null(n_type.at(over))) && value_place(over) != 0 {
+		set_item_dims(local_place(local), value_place(over))
+	}
 }
 
 /** A name for something in another value. **/
@@ -3169,7 +3226,7 @@ func go_decl = (int n) {
 		set_dims(local_places.at(local), dims_before(n_tok.at(n)), cx)
 		return
 	}
-	if !is_counted(type_) && (word == K_ref || (owns(type_) && word != K_mv && !is_new(value))) {
+	if !is_counted(type_) && (word == K_ref || (owns(type_) && word != K_mv && !is_new(value) && !is_null_node(value))) {
 		// Another name for something that is there.
 		const other = place_at(value)
 		if other != 0 && ty_kind.at(type_) != TK_FUNC {
@@ -3812,6 +3869,14 @@ func go_node = (int n, out int) {
 			const base = arms.length
 			const from = facts_now()
 			start_name(n_d.at(n), true)
+			const same = if is_counted(n_type.at(n_a.at(n))) -> 0 else -> place_at(n_a.at(n))
+			if same != 0 {
+				if is_null_now(same) {
+					// (What is after the `?.` doesn't happen.)
+					return if is_counted(type_) -> number_of(type_) else -> 0
+				}
+				local_places.set(n_d.at(n), same)
+			}
 			const inner = value_of_node(n_b.at(n))
 			end_way(ref arms, from)
 			end_way(ref arms, from)

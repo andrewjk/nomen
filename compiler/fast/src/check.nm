@@ -685,6 +685,9 @@ func check_decl_word = (int n, int value, int word, bool has_type, bool is_plain
 			}
 		}
 	}
+	if word == K_ref && ty_kind.at(not_null(type_)) == TK_FUNC {
+		error_node(n, "A 'ref' can't name a function: use 'const'")
+	}
 	if word == K_view && (is_new(value) || kind == N_STR) && (type_ == TY_STRING || is_array(type_)) {
 		error_node(n, "Nothing else has this, so there is nothing to have a view of: use 'const' instead of 'view'")
 	}
@@ -1299,6 +1302,7 @@ func check_match = (int n, int want, bool is_value) {
 	var i = n_b.at(n)
 	while i >= 0; i = n_next.at(i) {
 		const had = in_scope.length
+		const locals = l_name.length
 		var pattern = n_a.at(i)
 		var count = 0
 		while pattern >= 0; pattern = n_next.at(pattern) {
@@ -1313,7 +1317,11 @@ func check_match = (int n, int want, bool is_value) {
 			n_c.set(i, check_as(n_c.at(i), TY_BOOL))
 		}
 		if is_value {
-			const body = check_arm(n_b.at(i), want)
+			var body = check_arm(n_b.at(i), want)
+			if !is_trusted() && is_new(subject) && n_kind.at(body) == N_NAME && n_x.at(body) == R_LOCAL && n_d.at(body) >= locals && owns(n_type.at(body)) && l_word.at(n_d.at(body)) != K_ref {
+				// (Nothing else has what was matched, so a part of it that is the value is moved out of it.)
+				body = set_type(node(N_MV, n_tok.at(body), body, 0, 0), n_type.at(body))
+			}
 			n_b.set(i, body)
 			if want == 0 {
 				made = join(made, n_type.at(body))
@@ -2668,6 +2676,9 @@ func check_assign = (int n, out int) {
 		n_a.set(n, made)
 		return n
 	}
+	if op == 0 && !is_trusted() && n_kind.at(left) == N_CALL && n_x.at(left) == C_FUNC && fi_lends.at(n_d.at(left)) != 0 && (d_flags.at(fi_decl.at(n_d.at(left))) & DF_LIBRARY) == 0 {
+		error_node(n, "'\{name_text(d_name.at(fi_decl.at(n_d.at(left))))}' lends what it gives, and something else can't be put there: change a part of it, or add a 'set'")
+	}
 	n_a.set(n, left)
 	const type_ = n_type.at(left)
 	check_not_part(left)
@@ -3260,6 +3271,11 @@ pub func check_body = (int inst, out int) {
 	}
 	const from = fi_params.at(inst)
 	var i = 0
+	while i < fi_count.at(inst) && !is_trusted(); i += 1 {
+		// (Whether each constraint is one that can be checked, also if nothing calls this.)
+		const read = rule_of_param(inst, i)
+	}
+	i = 0
 	while i < fi_count.at(inst); i += 1 {
 		const how = p_how.at(from + i)
 		const flags = LF_PARAM | (if how == BY_REF -> LF_REF else -> (if how == BY_MOVE -> LF_TAKEN else -> (if how == BY_REST -> LF_REST else -> 0)))

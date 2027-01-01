@@ -386,7 +386,7 @@ func has_self = (int i, out bool) {
 
 /** `[type] name [: rule] [= value]`: notes where each is, in a field. Gives the token after it. **/
 /** Whether another field starts here, on the same line. **/
-func starts_field = (int i, out bool) => kind_of(i) == T_NAME && kind_of(i - 1) == T_NAME && value_of(i - 1) > K_LAST && (value_of(i) == K_var || value_of(i) == K_const || value_of(i) == K_mv || value_of(i) == K_pub || value_of(i) == K_readonly || value_of(i) == K_internal)
+func starts_field = (int i, out bool) => kind_of(i) == T_NAME && kind_of(i - 1) == T_NAME && value_of(i - 1) > K_LAST && (value_of(i) == K_var || value_of(i) == K_const || value_of(i) == K_mv || value_of(i) == K_pub || value_of(i) == K_readonly || value_of(i) == K_internal || (value_of(i) == K_func && kind_of(i + 1) == T_NAME))
 
 func scan_slot = (int at, int flags, out int) {
 	var i = at
@@ -1238,7 +1238,8 @@ pub var own_names = Vec()
 pub func note_access = (int tok, int file, int decl) {
 	const flags = d_flags.at(decl)
 	const parent = d_parent.at(decl)
-	if (flags & DF_PUB) != 0 || (parent != 0 && (flags & DF_INTERNAL) == 0) || d_kind.at(decl) == D_TYPE || d_kind.at(decl) == D_GLOBAL || own_names.has(d_name.at(decl)) {
+	if (flags & DF_PUB) != 0 || (parent != 0 && (flags & DF_INTERNAL) == 0) || d_kind.at(decl) == D_TYPE || d_kind.at(decl) == D_GLOBAL || own_names.has(d_name.at(decl)) || (parent != 0 && d_name.at(decl) == K_init && name_text(d_name.at(parent)) == "Task") {
+		// (A Task that no task is behind is one that isn't done and has no result.)
 		return
 	}
 	const home = file_ns.at(d_file.at(decl))

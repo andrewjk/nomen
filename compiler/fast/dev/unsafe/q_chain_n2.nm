@@ -1,0 +1,8 @@
+import System
+func pick = (out bool) { return true }
+pub func main = () {
+	var Array<int>? g = null
+	if pick() { g = [1] }
+	const b = g?.at(1)
+	Console.write("\{b ?? 0}")
+}

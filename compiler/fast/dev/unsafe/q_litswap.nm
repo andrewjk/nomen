@@ -1,0 +1,7 @@
+import System
+var g = [1, 2, 3]
+func f = (mv int[] a) { const int[] b = mv g swap mv a }
+pub func main = () {
+	f([1])
+	Console.write("\{g.at(2)}")
+}

@@ -535,7 +535,7 @@ pub func main = () { const n = 3
 == closure_shares: 1 2 2 1 1 cleared 5 k1 end ~1 ~2 ~5 
 mv struct D { var int n
  #destroy = (self) { Console.write("~\{self.n} ") } }
-struct H { func (out int) f }
+mv struct H { func (out int) f }
 func use = (func (out int) f, out int) => f()
 func make = (int n, out func (out int)) { const d = D(n)
  return func (out int) { return d.n } }
@@ -946,4 +946,73 @@ pub func main = () {
 	var l = Map<string, List<int>>()
 	var two = List<int>() two.push(1) two.push(2) l.get("x") = mv two
 	Console.write("\{m.get(k)} \{m.get("z")} \{m.length} \{l.get("x").length} \{k}")
+}
+== q_arms: v3nonev4v7
+error Bad { case no }
+mv struct Out { mv string text }
+func get = (int n, out Out ! Bad) { if n < 0 { return .no } return Out("v\{n}") }
+func m = (int n, out Out) { return match get(n) { case .ok(v) -> v case .fail(_) -> Out("none") } }
+pub func main = () {
+	Console.write(m(3).text + m(-1).text)
+	const s = match get(4) { case .ok(v) -> v.text.copy() case .fail(_) -> "no" }
+	const r = get(7)
+	const k = match r { case .ok(v) -> v.text.copy() case .fail(_) -> "no" }
+	Console.write(s + k)
+}
+== q_declset: 3
+var int[] ys = [1, 2, 3]
+pub func main = () {
+	ys.set(1, 2)
+	Console.write("\{ys.length}")
+}
+== q_a: 2
+pub func main = () {
+	var t = [[[1, 2], [3]], [[4]]]
+	t.at(0).set(1, [9, 9])
+	Console.write("\{t.at(0).at(1).length}")
+}
+== q_b: 3 1
+pub func main = () {
+	var t = [[[1, 2], [3]], [[4]]]
+	t.set(1, [[5, 6, 7], [8]])
+	Console.write("\{t.at(1).at(0).length} \{t.at(0).at(1).length}")
+}
+== q_d: 6
+pub func main = () {
+	const g = [[1, 2], [3], [4, 5, 6]]
+	view v = g.slice(1, 3)
+	Console.write("\{v.at(1).at(2)}")
+}
+== q_e: 3
+pub func main = () {
+	const g = [[1, 2], [3], [4, 5, 6]]
+	Console.write("\{g.slice(0, 2).at(1).at(0)}")
+}
+== q_a1: 2
+pub func main = () {
+	var t = [[[1, 2], [3]], [[4]]]
+	t.at(0).set(1, [9, 9])
+	if t.at(0).length > 1 { Console.write("\{t.at(0).at(1).length}") }
+}
+== q_a3: 1
+pub func main = () {
+	var t = [[[1, 2], [3]], [[4]]]
+	t.at(0).at(1).set(0, 9)
+	Console.write("\{t.at(0).at(1).length}")
+}
+== q_rows_okref: 6
+var int[2][2] g = [[1, 2], [3, 4]]
+func f = (ref int[2][2] x) { x.set(1, [5, 6]) }
+pub func main = () { f(ref g) Console.write("\{g.at(1).at(1)}") }
+== q_rows_okrows: 4
+var int[2][2] g = [[1, 2], [3, 4]]
+func f = (ref int[] x) { if x.length > 0 { x.set(0, 6) } }
+pub func main = () { f(ref g.at(1)) Console.write("\{g.at(1).at(1)}") }
+== q_chain_n1: 0 2
+pub func main = () {
+	var Array<int>? g = null
+	const a = g?.at(5)
+	g = [1, 2]
+	const b = g?.at(1)
+	Console.write("\{a ?? 0} \{b ?? 0}")
 }

@@ -16,7 +16,7 @@ pub func copies = (int type_, int most = 8, out bool) {
 		case kind == TK_RULED -> true
 		case kind == TK_NULLABLE -> copies(ty_a.at(type_), most - 1)
 		case is_array(type_) || is_box(type_) -> copies(arg_of(type_, 0), most - 1) && !(is_box(type_) && most < 8)
-		case kind == TK_STRUCT && find_method(type_, K_copy) != 0 -> true
+		case kind == TK_STRUCT && find_method(type_, K_copy) != 0 -> (d_flags.at(ty_a.at(type_)) & DF_LIBRARY) == 0 || args_copy(type_, most - 1)
 		case kind == TK_STRUCT && is_moved_only(type_) -> destroyer(type_) == 0 && all_copy(type_, most - 1)
 		case _ -> true
 	}
@@ -50,6 +50,54 @@ pub func is_stuck = (int type_, int most = 8, out bool) {
 	const end = i + ty_count.at(type_)
 	while i < end; i += 1 {
 		if is_stuck(f_type.at(i), most - 1) {
+			return true
+		}
+	}
+	return false
+}
+
+/** Whether what a List or a Map has can be copied. (A type that has itself inside only ends there.) **/
+func args_copy = (int type_, int most, out bool) {
+	var i = 0
+	while ty_b.at(type_) != 0 && i < lists.at(ty_b.at(type_)); i += 1 {
+		if most > 0 && !copies(arg_of(type_, i), most) && is_never_copied(arg_of(type_, i), most) {
+			return false
+		}
+	}
+	return true
+}
+
+/** Whether there is something in a type that can't be copied, and not just no end to it. **/
+func is_never_copied = (int type_, int most, out bool) {
+	const kind = ty_kind.at(type_)
+	if most == 0 || type_ < FIRST_MADE {
+		return false
+	}
+	if is_trait(type_) {
+		return true
+	}
+	if kind == TK_NULLABLE {
+		return is_never_copied(ty_a.at(type_), most - 1)
+	}
+	if kind != TK_STRUCT || ((d_flags.at(ty_a.at(type_)) & DF_LIBRARY) == 0 && find_method(type_, K_copy) != 0) {
+		return false
+	}
+	if is_moved_only(type_) && destroyer(type_) != 0 {
+		return true
+	}
+	var i = 0
+	while ty_b.at(type_) != 0 && i < lists.at(ty_b.at(type_)); i += 1 {
+		if is_never_copied(arg_of(type_, i), most - 1) {
+			return true
+		}
+	}
+	if !is_moved_only(type_) {
+		return false
+	}
+	lay_out(type_)
+	i = 0
+	while i < ty_count.at(type_); i += 1 {
+		if is_never_copied(f_type.at(ty_first.at(type_) + i), most - 1) {
 			return true
 		}
 	}

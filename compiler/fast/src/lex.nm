@@ -918,6 +918,74 @@ pub func add_file = (string path, out int) {
 	return first
 }
 
+/** For each `#embed_file`: its token, and the string token that has the file's contents. **/
+var embedded = Vec()
+
+/** The contents of a file, as a string token, or -1. The path starts at the package's folder, or else at the file's own. **/
+pub func embed_file = (int tok, string path, out int) {
+	var i = 0
+	while i + 1 < embedded.length; i += 2 {
+		if embedded.at(i) == tok {
+			return embedded.at(i + 1)
+		}
+	}
+	const from = file_paths.at_or(file_of(start_of(tok)), "").copy()
+	const near = folder_of(from)
+	var root = near.copy()
+	while root != "" && !File.exists("\{root}package.jsonc") {
+		root = folder_above(root)
+	}
+	const whole = "\{if File.exists("\{root}package.jsonc") -> root else -> near}\{path}"
+	const start = text.length
+	match File.read_all(whole) {
+		case .ok(source) {
+			text.push(34)
+			var k = 0
+			while k < source.length; k += 1 {
+				const c = source.at(k) as int & 255
+				if c >= 32 && c < 127 && c != 34 && c != 92 {
+					text.push(c)
+				} else {
+					text.push_text("\\x\{hex_digit(c / 16)}\{hex_digit(c % 16)}")
+				}
+			}
+			text.push(34)
+		}
+		case .fail(_) {
+			error_tok(tok, "Can't read '\{whole}'")
+			text.push(34)
+			text.push(34)
+		}
+	}
+	text.push(10)
+	text.push(0)
+	const made = toks.length
+	lex(start)
+	embedded.push(tok)
+	embedded.push(made)
+	return made
+}
+
+func hex_digit = (int n, out string) => if n < 10 -> "\{n}" else -> "\{(n + 87) as char}"
+
+/** The folder that a folder is in: `a/` of `a/b/`. **/
+func folder_above = (string folder, out string) {
+	const end = folder.length - 1
+	return if end > 0 -> folder_of(folder.slice(0, end).to_string()) else -> ""
+}
+
+/** The folder a path is in, with the `/` after it. **/
+func folder_of = (string path, out string) {
+	var end = path.length
+	while end > 0 && end <= path.length {
+		if path.at(end - 1) as int == 47 {
+			return path.slice(0, end).to_string()
+		}
+		end -= 1
+	}
+	return ""
+}
+
 pub func file_of = (int at, out int) {
 	var lo = 0
 	var hi = file_starts.length

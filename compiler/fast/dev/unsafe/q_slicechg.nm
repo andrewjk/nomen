@@ -1,0 +1,7 @@
+import System
+pub func main = () {
+	var g = [[1, 2], [3], [4, 5, 6]]
+	ref v = g.at(1)
+	g.set(1, [5])
+	Console.write("\{g.slice(1, 3).at(1).at(2)}\{g.slice(1, 3).at(0).at(1)}")
+}

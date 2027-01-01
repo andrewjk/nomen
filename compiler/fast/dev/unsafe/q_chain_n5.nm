@@ -1,0 +1,9 @@
+import System
+var int[]? g = null
+func set = () { g = [1, 2, 3] }
+pub func main = () {
+	g = null
+	set()
+	const b = g?.at(7)
+	Console.write("\{b ?? 0}")
+}

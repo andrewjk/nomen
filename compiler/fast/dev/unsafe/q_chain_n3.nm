@@ -1,0 +1,11 @@
+import System
+func pick = (out bool) { return true }
+pub func main = () {
+	var List<int>? g = List<int>()
+	g?.push(1)
+	g?.push(2)
+	if g != null && g.length > 1 {
+		g?.clear()
+		Console.write("\{g.at(1)}")
+	}
+}

@@ -311,6 +311,9 @@
 == Console write
 	fast_write(line)
 
+== Console unbuffered
+	const done = setvbuf(__stdoutp(), 0, 2, 0)
+
 == float mul_hi
 	return asm_umulh(a, b)
 

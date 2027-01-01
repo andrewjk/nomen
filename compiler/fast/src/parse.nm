@@ -513,6 +513,14 @@ func parse_primary = (out int) {
 				const made = node(N_NAME, at, K_self, -2, 0)
 				return made
 			}
+			if value_of(at) == K_embed_file && at_kind(T_LPAREN) {
+				const made = if kind_of(p + 1) == T_STR && value_of(p) == p + 2 -> embed_file(at, string_text(p + 1)) else -> -1
+				if kind_of(p + 1) != T_STR || value_of(p) != p + 2 {
+					error_tok(at, "'#embed_file' takes the path of a file, as a literal")
+				}
+				p = value_of(p) + 1
+				return if made < 0 -> node(N_NULL, at, 0, 0, 0) else -> node(N_STR, made, 0, 0, 0)
+			}
 			error_tok(at, "'#\{name_text(value_of(at))}' isn't supported here yet")
 			return node(N_NULL, at, 0, 0, 0)
 		}

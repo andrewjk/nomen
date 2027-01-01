@@ -1,0 +1,4 @@
+import System
+var int[2][2] g = [[1, 2], [3, 4]]
+func f = (int i) { if i >= 0 && i < 2 { g.set(i, [5]) } }
+pub func main = () { f(1) Console.write("\{g.at(1).at(1)}") }

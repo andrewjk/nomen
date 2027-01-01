@@ -1,0 +1,4 @@
+import System
+struct S { var int[2][2] g }
+func f = (ref S s) { s.g.set(1, [5]) }
+pub func main = () { var s = S([[1, 2], [3, 4]]) f(ref s) Console.write("\{s.g.at(1).at(1)}") }
