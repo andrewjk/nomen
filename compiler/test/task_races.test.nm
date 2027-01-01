@@ -353,3 +353,21 @@ pub func test_a_task_s_own_variable = (ref Tester t) {
 	main()
 	t.expect_output("1\n1\n")
 }
+
+pub func test_a_function_that_a_task_is_given_by_name = (ref Tester t) {
+	t.expect_warning(
+		"import System
+		"
+		"var n = 0
+		"func inc = () { n += 1 }
+		"
+		"pub func main = () {
+		"	async {
+		"		Thread(inc).start()
+		"		Thread(inc).start()
+		"	}
+		"}",
+		"another task writes the global 'n' at the same time as this one",
+		9,
+	)
+}

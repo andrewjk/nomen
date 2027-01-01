@@ -49,6 +49,9 @@ pub func note_task = (int n, int call) {
 		case n_x.at(call) == C_VALUE && n_kind.at(n_a.at(call)) == N_LAMBDA {
 			task_runs.push(0 - n_tok.at(n_a.at(call)))
 		}
+		case n_x.at(call) == C_VALUE && n_kind.at(n_a.at(call)) == N_NAME && n_x.at(n_a.at(call)) == R_FUNC {
+			task_runs.push(fi_decl.at(n_d.at(n_a.at(call))))
+		}
 		case _ {}
 	}
 	if task_runs.length > before {
