@@ -39,6 +39,10 @@ step "Built" $nomen build --release
 step "Hello world, 2 + 2 is 4" build/main
 step "" $nomen format
 step "" $nomen docs --in src/main.nm
+printf '#if META.arch == "js" {\n\tpub func there = () {}\n} else {\n\t/** Here. **/\n\tpub func here = () {}\n}\n' > picked.nm
+step "" $nomen docs --in picked.nm --out made
+step "here" cat made/picked.md
+rm -r picked.nm made
 step "function" $nomen run --trace
 step "Hello" $nomen run --audit
 [ -z "$node" ] || step "Hello" $nomen run --arch js

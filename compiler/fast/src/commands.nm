@@ -337,7 +337,7 @@ pub func run_command = (Init init) {
 		}
 		case "help" -> print_help()
 		case "format" -> format_command(cmd_in, cmd_only_looks)
-		case "docs" -> docs_command(cmd_in, cmd_json)
+		case "docs" -> docs_command(cmd_in, cmd_out, cmd_json)
 		case "lsp" -> serve_editor()
 		case _ {
 			print_help()

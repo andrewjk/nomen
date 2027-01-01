@@ -149,7 +149,7 @@ nomen docs --in app/main.nm
 nomen docs                         # document the current package
 ```
 
-Writes a Markdown file for each source file into `<root>/docs/`, mirroring the source tree. It covers each top-level `pub` item (struct, trait, enum, bitset, function or constant) with its doc comment and `pub` members, and warns about any `pub` item without a comment. `--json` also writes the same information to `docs/api.json`.
+Writes a Markdown file for each source file into `<root>/docs/`, mirroring the source tree. It covers each top-level `pub` item (struct, trait, enum, bitset, function or constant) with its doc comment and `pub` members, and warns about any `pub` item without a comment. `--json` also writes the same information to `docs/api.json`. `--out FOLDER` writes them to another folder.
 
 Which files are documented depends on what you point it at:
 

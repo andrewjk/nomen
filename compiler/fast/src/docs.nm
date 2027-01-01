@@ -663,7 +663,7 @@ func docs_json = (List<string> warnings_, out string) {
 	return made.to_string()
 }
 
-pub func docs_command = (string given, bool wants_json) {
+pub func docs_command = (string given, string to, bool wants_json) {
 	const at = full_path(if given == "" -> "." else -> given)
 	if at == "" {
 		stop_with("Path not found: \{given}")
@@ -699,6 +699,9 @@ pub func docs_command = (string given, bool wants_json) {
 			files.push(path.copy())
 		}
 	}
+	if to != "" {
+		out_root = bare_folder(to)
+	}
 	init_names()
 	init_decls()
 	var warnings_ = List<string>()
@@ -709,6 +712,10 @@ pub func docs_command = (string given, bool wants_json) {
 		const namespace = if folder == "" -> "" else -> bare_folder(folder).replace_all("/", "::")
 		const from = doc_entries.length
 		const first = add_file(path)
+		// (What an `#if` chooses by.)
+		while file_ns.length <= file_of(start_of(first)) {
+			file_ns.push(NS_ROOT)
+		}
 		var types_ = List<DocEntry>()
 		doc_decls(first, toks.length, namespace, file, ref types_)
 		for mv it of types_ {
