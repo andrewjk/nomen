@@ -242,7 +242,7 @@ pub func test_foreign_function_declaration = (ref Tester t) {
 		Console.write_line("\{getenv("HOME")} \{abs(-4)}")
 	}
 	main()
-	t.expect_output("/Users/andrewjk 4\n")
+	t.expect_output("\{Env.get("HOME") ?? ""} 4\n")
 }
 
 pub func test_function_typed_variable_with_named_types = (ref Tester t) {

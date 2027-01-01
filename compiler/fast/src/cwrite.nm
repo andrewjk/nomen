@@ -841,7 +841,7 @@ func write_c_foreign = (int inst, string name) {
 	if from_runtime {
 		cw_uses_runtime = true
 		if !has_runtime(name) {
-			error_plain("internal_backend_error", "not here: \{name}")
+			say_not_here(name)
 		}
 	}
 	var types = StringBuilder()

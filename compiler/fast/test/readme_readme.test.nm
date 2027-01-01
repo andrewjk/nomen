@@ -569,5 +569,5 @@ pub func test_a_program_declares_and_calls_a_foreign_func = (ref Tester t) {
 		Console.write_line(getenv("HOME"))
 	}
 	main()
-	t.expect_output("/Users/andrewjk\n")
+	t.expect_output("\{Env.get("HOME") ?? ""}\n")
 }

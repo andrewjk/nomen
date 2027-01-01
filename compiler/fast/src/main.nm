@@ -788,7 +788,7 @@ func bind_foreign = (int inst) {
 	}
 	if name.starts_with("nomen_") || name.starts_with("__nomen_") || name.starts_with("fast_") {
 		if !bind_runtime(inst, name) {
-			error_plain("internal_backend_error", "not here: \{name}")
+			say_not_here(name)
 		}
 		return
 	}

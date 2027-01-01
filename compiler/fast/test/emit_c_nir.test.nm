@@ -33,7 +33,7 @@ pub func test_nested_struct_statements_lower_to_opaque_and_stay_nir_eligible = (
 }
 
 pub func test_helloworld_nm = (ref Tester t) {
-	// file:///Users/andrewjk/Source/nomen/.claude/worktrees/fast-compiler/bench/nomen/helloworld.nm
+	// file:///virtual/bench/nomen/helloworld.nm
 
 	func main = () {
 		Console.write("Hello world!\n")

@@ -89,6 +89,20 @@ pub func offer_without = (string title, int tok, bool is_safe) {
 pub var keeps_reports = false
 pub var reports = List<Report>()
 
+var told_of_controls = false
+
+/** A function of the library isn't there for the system that the program is for. **/
+pub func say_not_here = (string name) {
+	if !name.starts_with("fast_gui_") {
+		error_plain("internal_backend_error", "not here: \{name}")
+		return
+	}
+	if !told_of_controls {
+		told_of_controls = true
+		error_plain("controls_need_macos", "The controls in System::Controls only work on macOS")
+	}
+}
+
 pub func error_plain = (string code, string message) {
 	if is_quiet {
 		return

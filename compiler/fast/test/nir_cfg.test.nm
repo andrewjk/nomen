@@ -4,7 +4,7 @@ import System::Test
 // The whole library once; each benchmark below then covers only the library
 // code it uses, not all of it again.
 pub func test_the_system_library_lowers_fully_with_consistent_cfgs = (ref Tester t) {
-	// file:///Users/andrewjk/Source/nomen/.claude/worktrees/fast-compiler/bench/nomen/helloworld.nm
+	// file:///virtual/bench/nomen/helloworld.nm
 
 	func main = () {
 		Console.write("Hello world!\n")

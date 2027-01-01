@@ -65,6 +65,7 @@ constraint_not_bool
 constraint_not_satisfied
 constraint_not_supported
 constraint_not_verified
+controls_need_macos                 a program for Linux uses System::Controls
 copy_shares_elements
 copy_without_copyable
 copyable_owns_memory

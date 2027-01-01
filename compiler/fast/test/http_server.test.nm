@@ -422,7 +422,7 @@ pub func test_serve_file_serves_a_file_refuses_and_404s_a_missing_one = (ref Tes
 		match conn.read_request() {
 			case .ok(req) {
 				const status = conn.serve_file(
-					"/Users/andrewjk/Source/nomen/.claude/worktrees/fast-compiler/test/fixtures/http_server",
+					"fixtures/http_server",
 					req.path,
 				)
 				Console.write_line("\{path} -> \{status}")
@@ -509,8 +509,8 @@ pub func test_listen_tls_serves_https_with_an_ec_pkcs_8_key = (ref Tester tester
 		var server = HttpServer.listen_tls(
 			18131,
 			16,
-			"/Users/andrewjk/Source/nomen/.claude/worktrees/fast-compiler/test/fixtures/http_server/ec_cert.pem",
-			"/Users/andrewjk/Source/nomen/.claude/worktrees/fast-compiler/test/fixtures/http_server/ec_key.pem",
+			"fixtures/http_server/ec_cert.pem",
+			"fixtures/http_server/ec_key.pem",
 		)
 		Console.write_line("open \{server.is_open()} secure \{server.is_secure()}")
 		if !server.is_open() {
@@ -567,8 +567,8 @@ pub func test_listen_tls_serves_https_with_an_rsa_key = (ref Tester tester) {
 		var server = HttpServer.listen_tls(
 			18132,
 			16,
-			"/Users/andrewjk/Source/nomen/.claude/worktrees/fast-compiler/test/fixtures/http_server/rsa_cert.pem",
-			"/Users/andrewjk/Source/nomen/.claude/worktrees/fast-compiler/test/fixtures/http_server/rsa_key.pem",
+			"fixtures/http_server/rsa_cert.pem",
+			"fixtures/http_server/rsa_key.pem",
 		)
 		Console.write_line("open \{server.is_open()} secure \{server.is_secure()}")
 		if !server.is_open() {
@@ -617,8 +617,8 @@ pub func test_a_tls_client_that_never_finishes_its_handshake_times_out = (ref Te
 		var server = HttpServer.listen_tls(
 			18134,
 			16,
-			"/Users/andrewjk/Source/nomen/.claude/worktrees/fast-compiler/test/fixtures/http_server/ec_cert.pem",
-			"/Users/andrewjk/Source/nomen/.claude/worktrees/fast-compiler/test/fixtures/http_server/ec_key.pem",
+			"fixtures/http_server/ec_cert.pem",
+			"fixtures/http_server/ec_key.pem",
 		)
 		if !server.is_open() {
 			Console.write_line("listen failed")
@@ -649,15 +649,15 @@ pub func test_listen_tls_fails_with_last_error_7_for_a_missing_file_or_a_key = (
 	const missing = HttpServer.listen_tls(
 		18133,
 		16,
-		"/Users/andrewjk/Source/nomen/.claude/worktrees/fast-compiler/test/fixtures/http_server/nope.pem",
-		"/Users/andrewjk/Source/nomen/.claude/worktrees/fast-compiler/test/fixtures/http_server/ec_key.pem",
+		"fixtures/http_server/nope.pem",
+		"fixtures/http_server/ec_key.pem",
 	)
 	Console.write_line("missing \{missing.is_open()} \{missing.last_error}")
 	const mismatched = HttpServer.listen_tls(
 		18133,
 		16,
-		"/Users/andrewjk/Source/nomen/.claude/worktrees/fast-compiler/test/fixtures/http_server/ec_cert.pem",
-		"/Users/andrewjk/Source/nomen/.claude/worktrees/fast-compiler/test/fixtures/http_server/rsa_key.pem",
+		"fixtures/http_server/ec_cert.pem",
+		"fixtures/http_server/rsa_key.pem",
 	)
 	Console.write_line("mismatched \{mismatched.is_open()} \{mismatched.last_error}")
 	const plain = HttpServer.listen(18133, 16)
