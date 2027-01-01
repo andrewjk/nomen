@@ -12,16 +12,16 @@ Apple M2, 16 GB, measured 2027-01-01. The program is the port of the current com
 
 |                       | Fast compiler | With `--release` | Current compiler (ported) |
 | --------------------- | ------------- | ---------------- | ------------------------- |
-| Time                  | 1.01–1.02 s   | 3.4 s            | 201 s, before `clang`     |
-| Peak memory           | 144 MB        | 220 MB           | 6.6–7.0 GB                |
-| Itself (37,400 lines) | 0.10 s        |                  |                           |
+| Time                  | 1.10–1.12 s   | 3.35 s           | 201 s, before `clang`     |
+| Peak memory           | 140 MB        | 220 MB           | 6.6–7.0 GB                |
+| Itself (38,500 lines) | 0.10 s        |                  |                           |
 
 It uses one core. Go 1.26.3 building its own compiler from nothing (880,000 lines) takes 35.4 s on one core and
-11.5 s on all eight. Per line on one core, that is about 25,000 lines a second for Go and 420,000 here. The two
+11.5 s on all eight. Per line on one core, that is about 25,000 lines a second for Go and 380,000 here. The two
 aren't doing the same work: Go caches packages, so a small edit costs it about 0.1 s. This compiler has no cache and
 starts from nothing each time.
 
-Built by itself (`--release`) instead of through `clang -O2`, the fast compiler takes 1.1 s for the port.
+Built by itself (`--release`) instead of through `clang -O2`, the fast compiler takes 1.2 s for the port.
 
 ### Speed of the programs it makes
 
@@ -30,17 +30,17 @@ Time against the current compiler's C through `clang -O2` (best of 3; more than 
 
 | Program       | `--release` | Default | Program          | `--release` | Default |
 | ------------- | ----------- | ------- | ---------------- | ----------- | ------- |
-| pidigits      | 0.85        | 0.85    | lru              | 1.10        | 1.23    |
-| edigits       | 0.89        | 0.89    | binarytrees      | 1.15        | 1.13    |
-| orders        | 0.91        | 0.98    | merkletrees      | 1.15        | 1.15    |
-| knucleotide   | 0.97        | 1.08    | json-serde       | 1.18        | 1.31    |
-| regex-redux   | 0.97        | 1.01    | components       | 1.19        | 1.21    |
-| wordcount     | 0.97        | 1.01    | mandelbrot       | 1.25        | 1.26    |
-| spectral-norm | 1.00        | 1.00    | fibonacci        | 1.26        | 1.27    |
-| loops         | 1.01        | 1.04    | json-serde-typed | 1.31        | 1.46    |
-| fannkuch      | 1.02        | 1.01    | carts            | 1.33        | 1.45    |
-| nsieve        | 1.06        | 1.09    | nbody            | 1.43        | 1.53    |
-| particles     | 1.07        | 1.20    |                  |             |         |
+| pidigits      | 0.85        | 0.83    | lru              | 1.10        | 1.34    |
+| edigits       | 0.89        | 0.92    | binarytrees      | 1.14        | 1.13    |
+| orders        | 0.91        | 0.97    | merkletrees      | 1.14        | 1.15    |
+| wordcount     | 0.96        | 1.01    | json-serde       | 1.17        | 1.33    |
+| knucleotide   | 0.97        | 1.08    | components       | 1.18        | 1.21    |
+| spectral-norm | 1.00        | 1.00    | mandelbrot       | 1.23        | 1.25    |
+| fannkuch      | 1.01        | 1.01    | fibonacci        | 1.26        | 1.26    |
+| loops         | 1.01        | 1.02    | json-serde-typed | 1.28        | 1.45    |
+| regex-redux   | 1.03        | 1.03    | carts            | 1.34        | 1.44    |
+| nsieve        | 1.08        | 1.10    | nbody            | 1.38        | 1.54    |
+| particles     | 1.08        | 1.20    |                  |             |         |
 
 `nbody` is behind because `clang` puts unrelated sums in one vector instruction, and this doesn't.
 
@@ -53,22 +53,21 @@ Time against the current compiler's C through `clang -O2` (best of 3; more than 
 
   | Programs | Current compiler | Here                                       |
   | -------- | ---------------- | ------------------------------------------ |
-  | 4,349    | runs             | the same output                            |
-  | 15       | runs             | other output, nearly all from rule changes |
-  | 113      | runs             | rejected (29 have code outside a function) |
-  | 2,440    | rejected         | rejected (the message isn't compared)      |
-  | 132      | rejected         | **accepted**                               |
+  | 4,362    | runs             | the same output                            |
+  | 14       | runs             | other output, nearly all from rule changes |
+  | 101      | runs             | rejected (29 have code outside a function) |
+  | 2,502    | rejected         | rejected (the message isn't compared)      |
+  | 70       | rejected         | **accepted**                               |
 
-  The 132 and the 113 were sorted into deliberate rule changes, stronger proofs,
-  harmless copies, and a few harmless mistakes that aren't reported yet (`mv` of a number, a `try` that gives nothing).
+  The reasons for the 70 and the 101 are in [RULE_CHANGES.md](./RULE_CHANGES.md).
 
-- The 2,325 programs that only the tests' own checks use (`dev/capture.py`): the same verdict for 2,089. Of the others,
-  107 are rejected here and 129 accepted.
-- `dev/guard.py`: the 4,349 programs that run, and the 132, under guard malloc: no use of freed memory. (Races between
+- The 2,325 programs that only the tests' own checks use (`dev/capture.py`): the same verdict for 2,130. Of the others,
+  99 are rejected here and 96 accepted.
+- `dev/guard.py`: the 4,432 programs that run here, and those 96, under guard malloc: no use of freed memory. (Races between
   tasks aren't looked for.)
-- 554 programs written to break it (`dev/unsafe.sh`): it rejects 551. Of the other three, two copy or keep what they
-  read, and one is two tasks changing one global.
-- 82 small programs that once went wrong (`dev/right.sh`): all print what they should.
+- 661 programs written to break it (`dev/unsafe.sh`): it rejects 659. Of the other two, one keeps what it
+  reads, and one is two tasks changing one global.
+- 127 small programs that once went wrong (`dev/right.sh`): all print what they should.
 - `dev/fuzz.sh`: a minute at a time, about 37,000 functions with guarded reads each: no wrong proof.
 
 ## How it works

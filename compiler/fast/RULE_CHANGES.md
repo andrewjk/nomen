@@ -10,9 +10,10 @@ changed back on its own; the ones that need a decision come first.
    - A function that changes a list's length, or a `readonly` field, that its callers can see has to say so after
      `out:`. The current compiler works some of this out from the body.
    - A fixed-length array has to be shown to get a value of that length.
-   - Eleven test programs that the current compiler accepts are rejected: `computed_globals` 17 and 18, `nested_arrays`
-     12, 13, 19, 21, 23 and 24, `nullable` 86, `readonly_field` 4, `view_whole_string` 50. The last two are holes in the
-     current one.
+   - Five test programs that the current compiler accepts are rejected: `nested_arrays` 12, 13 and 23,
+     `readonly_field` 4, `view_whole_string` 50. All five use an index or a length that nothing in the program shows to be
+     right, and the current compiler doesn't look.
+   - It can't use that the sum of two numbers fits when nothing says how large they are (`base + w > v.length`).
 2. **Unused generic functions are only checked for names.** A generic function is checked with real types, once for each
    way it is used. In one that nothing uses, and in the functions of a trait, only names, fields and methods that don't
    exist are errors. An unused function that isn't generic is checked in full.
@@ -31,8 +32,8 @@ changed back on its own; the ones that need a decision come first.
    - Changing a captured List or struct inside the closure is an error, as the change would be lost. What can't be copied
      (a Channel) moves in too; `.copy()` of the closure then has it together with the first, and the last one ends it.
 5. **The library is proven too, when it changes.** `library.sh` checks every function of the library with stand-in types
-   (0.15 s), and a compile then relies on that. What it can't show is listed with a reason in `library/unproven.txt`: 524
-   places in 143 functions, 385 of them in `Regex`, 29 in `SortedMap` and 27 in `BigInt`, where the checks would need to know what a list
+   (0.15 s), and a compile then relies on that. What it can't show is listed with a reason in `library/unproven.txt`: 526
+   places in 145 functions, 385 of them in `Regex`, 29 in `SortedMap` and 27 in `BigInt`, where the checks would need to know what a list
    holds. Anything new has to be shown or added to that list. `library/shown.txt` has the constraints that the current
    compiler can't read yet.
 
@@ -65,6 +66,23 @@ changed back on its own; the ones that need a decision come first.
 - The rules on a struct's fields are checked again after anything that may change one of them, also through a `ref` name.
   A constraint on a `ref` parameter is checked at each change of it, unless `out:` says that the function changes what it is
   about; then that is what is known after a call.
+- A `switch`, `match` or `while` at the top of a file, outside any function, is an error, and so is calling `main()` there.
+  (29 test programs do that. The current compiler runs the first kind and crashes on the second.)
+- Conditions on `META` have to be ones that hold for this compiler. `META.arch == "c"` is never true here, and what is
+  behind a size or an offset that differs is checked where the current compiler skips it.
+- A `#for` inside a function can't declare types, and `META.info(Holder2_int)` is written `META.info(Holder2<int>)`.
+- `func (string)` can't be used as a `func ()`. The current compiler calls it with nothing.
+- A trait that only promises where elements stay (`StableIndexable` on a type of the program's own) isn't believed:
+  adding something ends what was borrowed. Nothing checks that promise, and a type that holds a `List` breaks it.
+- `const r = f(); match r { case .ok(v) -> x = mv v }` takes a part out of `r` without a word: write `match f()`.
+- An element's row can't get another length than `int[2][2]` says, in any function.
+- Names for what an element held (text, an array, a `Box`, a function) can't be used once it is replaced, also by
+  `a.set(i, x)`. The current compiler accepts that for arrays in arrays, and reads freed memory.
+- Setting a part of what `get`, `get_or` or `at_or` gives is an error, as it may not be what is stored.
+  `m.get(k) = v` and `m.get(k) += v` store.
+- A `List` or `Map` of what can't be copied has no `.copy()`.
+- What a `WeakHandle` gives can't be kept: nothing keeps the object alive. (`box` 33; the current compiler lets it be
+  used after the object is freed.)
 - Borrows are of the whole owner where the current compiler looks at one field, one index or the body of a method: after
   `view l = h.label()`, any change of `h` ends `l`.
 - A closure that is kept can't take a view, or a struct with one: give it a copy. What a task shows has to stay until its
@@ -93,10 +111,17 @@ changed back on its own; the ones that need a decision come first.
 
 - A private global can be used from another namespace (the port does this; so does the current compiler).
 - The arms of an `if` with a condition that is known while compiling aren't all checked.
-- `return` of an `int` where a `bool` is wanted is accepted (it means `!= 0`).
-- A field `var string name` may own its text; the current compiler asks for `mv string`.
 - A global given with `ref` to a function that also changes that global isn't an error (`global_argument_changed`).
-- A constraint that can't be checked (`x % 2 == 0`) is an error where the function is called, not where it is declared.
+- A constraint the current compiler has no proof for (`x % 2 == 0`, `x & 3`, `-x`) can be declared. A call is accepted
+  if what it gives is a number that is known (`half(4)`), and is an error otherwise.
+- A struct with `view` fields can be given to a function, returned, and kept in an enum, a tuple or a list. The borrow
+  goes with it: using it after what it shows has changed or ended is an error.
+- `var [n, s] = pairs.at(0)` names the parts where they are. What owns memory can't be set through such a name.
+- A `switch` on one bool both ways (`case b`, `case !b`) covers everything.
+- An array parameter takes any length, unless its type says one.
+- A global can use one that is declared below it, if it doesn't need itself.
+- Methods on a generic enum, a nullable enum with data, and `ref` to what a `Box` holds are accepted.
+- A closure inside another can use what the outer one only borrowed.
 - A nested function may use the variables around it.
 - An `out view` may come from a plain parameter. The result then borrows from that argument.
 - A nullable string or array read from something that then changes is a copy, not an error.
@@ -119,5 +144,5 @@ changed back on its own; the ones that need a decision come first.
 - C code in a program, and anything but macOS on arm64. The C and JavaScript targets stay with the current
   compiler.
 - Debug information, the audit build, and warnings.
-- `#embed_file`, `WeakHandle` and the UI library. A `const` lambda that calls itself has to say what it gives (`out int`).
+- `WeakHandle`, `#handle` and the UI library. A `const` lambda that calls itself has to say what it gives (`out int`).
 - Two tasks changing one global at once isn't an error. The current compiler accepts it too.

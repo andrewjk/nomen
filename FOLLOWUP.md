@@ -1332,3 +1332,54 @@ Console.write("\{x}")
 ```
 
 `test/uninitialized_class.test.ts`, case 5 relies on it with `b == true` and `b == false`, which do cover everything.
+
+## A shorter array can take the place of a longer one
+
+Also from the comparison. In an `int[2][2]`, a row can be given another length by a function that isn't looked into:
+
+```
+var int[2][2] g = [[1, 2], [3, 4]]
+func cut = () { g.set(1, [5]) }
+pub func main = () { cut() Console.write("\{g.at(1).at(1)}") }   // reads past the end
+```
+
+For a global that starts as `[1, 2, 3]`, `const old = mv ys swap [1, 2]` and assigning what a function returns pass the
+checker too. They fail in `clang` or leave `ys.at(2)` past the end.
+
+## Names for an array in an array outlive it
+
+Also from the comparison. Replacing a row frees the old one, but a name for it can still be used. All of these read
+freed memory (C backend):
+
+```
+var a = [[1, 2], [3, 4]]
+const r = a.at(1)
+a.at(1) = [7, 8]            // so does `mv a swap [[5, 6]]`, or a function that sets a row of a global
+Console.write("\{r.at_or(0, 0)}")
+```
+
+A loop has the same hole, with text as well: `for s of a { a.set(1, "q" + "r") Console.write(s) }`. `const r` from a
+`List<int[]>` is refused properly.
+
+## What `WeakHandle.get()` gives isn't kept alive
+
+Also from the comparison. The handle's object can be freed while the result is in use; this prints the id of another one:
+
+```
+var child = Box<Widget>(Widget(2))
+var h = WeakHandle<Box<Widget>>(child)
+var Box<Widget>? live = h.get()
+if live != null {
+	child = Box<Widget>(Widget(3))
+	var other = Box<Widget>(Widget(77))
+	Console.write("\{live.id}")
+}
+```
+
+It needs a decision: `get` could lend what it gives, so that replacing `child` ends it, or it could share ownership.
+
+## `StableIndexable` is believed without a check
+
+A type of the program's own can have the trait and keep its elements in a `List`, which moves them as it grows. What
+was borrowed with `at(i)` is then still accepted after `add`, and points to freed memory. Only `StableList` should count,
+or the trait should be refused on a type whose `at` borrows from something that isn't stable.
