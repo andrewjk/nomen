@@ -53,6 +53,7 @@ func print_help = () {
 "  --filter, -f <regex>   Only run test files whose path in the project matches
 "  --lib, -l <path>       Folder of the System library
 "  --jobs, -j <n>         For test: how many files to run at once (default: 8)
+"  --audit                Say at the end of the program what memory it didn't free, or freed twice
 "  --release, -r          Make a faster program, which takes longer to build
 "  --debug, -g            Debug information (default: on, but not with --release or for test; --no-debug turns it off)
 "  --check                For format: list the files that would change
@@ -153,7 +154,11 @@ func read_arguments = (Init init) {
 				print_help()
 				Process.exit(0)
 			}
-			case "--audit", "--audit-runtime", "--trace", "--fast-math" -> stop_with("This compiler doesn't have \{option} yet")
+			case "--audit" {
+				for_audit = is_on
+			}
+			case "--audit-runtime" {}
+			case "--trace", "--fast-math" -> stop_with("This compiler doesn't have \{option} yet")
 			case _ -> stop_with("Unknown option: \{option}")
 		}
 	}
@@ -178,6 +183,10 @@ func read_settings = () {
 	const release = json_member(tree, root, "release")
 	if release >= 0 && tree.get_kind(release) == 1 {
 		for_release = true
+	}
+	const audit = json_member(tree, root, "audit")
+	if audit >= 0 && tree.get_kind(audit) == 1 {
+		for_audit = true
 	}
 	const debug = json_member(tree, root, "debug")
 	if debug >= 0 && cmd_debug == null {
@@ -435,6 +444,9 @@ func watch_program = (string input) {
 	}
 	if for_release {
 		line += " --release"
+	}
+	if for_audit {
+		line += " --audit"
 	}
 	if cmd_debug != null {
 		line += if cmd_debug ?? false -> " --debug" else -> " --no-debug"

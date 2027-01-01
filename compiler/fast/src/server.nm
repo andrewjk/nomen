@@ -618,6 +618,7 @@ func lenses = (int which, out string) {
 		).trim_start() else -> text_.copy()
 		if bare_.starts_with("func main") && !is_word_byte(bare_.at_or(9, ' ') as int) {
 			said.append("\{if said.length() > 1 -> "," else -> ""}{\"range\":{\"start\":{\"line\":\{line},\"character\":0},\"end\":{\"line\":\{line},\"character\":\{row.length}}},\"command\":{\"title\":\"Run\",\"command\":\"nomen.run\",\"arguments\":[\{uri}]}}")
+			said.append(",{\"range\":{\"start\":{\"line\":\{line},\"character\":0},\"end\":{\"line\":\{line},\"character\":\{row.length}}},\"command\":{\"title\":\"Audit\",\"command\":\"nomen.audit\",\"arguments\":[\{uri}]}}")
 		}
 		line += 1
 	}

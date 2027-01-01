@@ -17,7 +17,7 @@ void *__emutls_get_address(struct fast_tls *c) {
 	pthread_once(&fast_tls_once, fast_tls_open);
 	char *mine = pthread_getspecific(fast_tls_key);
 	if (!mine) {
-		mine = calloc(32, 16);
+		mine = (calloc)(32, 16); // (Not counted in an audit: it goes with its thread.)
 		pthread_setspecific(fast_tls_key, mine);
 	}
 	long place = __atomic_load_n((long *)&c->at, __ATOMIC_ACQUIRE);
@@ -358,9 +358,9 @@ void fast_weak_note(u64 *handle, u64 object) {
 	if (!at) {
 		if (!fast_weak_free && fast_weak_count >= fast_weak_cap) {
 			unsigned cap = fast_weak_cap ? fast_weak_cap * 2 : 64;
-			fast_weaks = realloc(fast_weaks, cap * sizeof *fast_weaks);
-			free(fast_weak_heads);
-			fast_weak_heads = calloc(cap, sizeof *fast_weak_heads);
+			fast_weaks = (realloc)(fast_weaks, cap * sizeof *fast_weaks);
+			(free)(fast_weak_heads);
+			fast_weak_heads = (calloc)(cap, sizeof *fast_weak_heads);
 			fast_weak_cap = cap;
 			for (unsigned i = 1; i < fast_weak_count; i++) {
 				unsigned *head = fast_weak_head(fast_weaks[i].object);
@@ -408,3 +408,23 @@ long long fast_weak_is_live(u64 at, u64 gen) {
 	fast_weak_give();
 	return is;
 }
+
+// ---- What `--audit` counts (src/audit_runtime.c)
+
+#if defined(FAST_AUDIT)
+long long fast_audit_size(void *at) {
+	nomen_audit_header *header = audit_header(at);
+	return header ? (long long)header->size : 0;
+}
+// What `main` is given isn't counted.
+void fast_audit_start(void) { nomen_malloc_count = 0; }
+// The program is over: what tasks had goes first.
+void fast_audit_done(void) {
+	__nomen_fiber_drain_all();
+	__nomen_io_shutdown();
+	__nomen_pool_shutdown();
+	nomen_audit_check();
+}
+#else
+long nomen_audit_count(void) { return 0; }
+#endif

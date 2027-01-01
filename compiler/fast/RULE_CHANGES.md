@@ -168,16 +168,16 @@ source, so:
   program.
 - "Processing" and "Created" aren't printed, and warnings go to stderr.
 - `check --in FOLDER` checks the one program in it, rather than each file as if it were one.
-- `test` doesn't count leaks.
+- `--audit` also counts what a global holds, and `test --audit` doesn't count the name of a test as a leak. `--audit-runtime`
+  does nothing: what counts is part of the library.
 - `format` doesn't rewrite older spellings of `mv` and `ref`.
 - `docs --in` a path that isn't there is an error. The handle types made for `#handle` aren't listed.
 - `check --fix` makes the changes that move something last. One is undone if it leads to an error about the name it moves.
   "Insert 'mv'" and "Leave out the 'mv'" are offered for calls too.
-- `--audit`, `--trace`, `--fast-math`, other targets and other platforms are refused.
+- `--trace`, `--fast-math`, other targets and other platforms are refused.
 
 ### In an editor
 
-- "Run" is the only lens, as there is no audit build.
 - Files of the library show no errors, and a definition in it opens the copy in `build/target`, where some bodies differ.
 
 ### Debug information
@@ -191,8 +191,9 @@ source, so:
 
 - C code in a program, and anything but macOS on arm64. The C and JavaScript targets stay with the current
   compiler.
-- Codes and links for errors. Only warnings have them.
-- The audit build. Debug information for what's made with `--release`.
+- The errors have the codes of the current compiler where there is one. The 41 others are in `new_codes.txt`, and have no
+  page on the site yet.
+- Debug information for what's made with `--release`.
 - In a debugger, an array in a struct shows its length and where its items are, not the items.
 - `#handle` and the UI library. A `const` lambda that calls itself has to say what it gives (`out int`).
 - Two tasks changing one global at once isn't an error. The current compiler accepts it too.

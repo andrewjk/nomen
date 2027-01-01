@@ -481,6 +481,10 @@ func compile = (string path) {
 	rt_call_new = runtime("fast_call_new")
 	rt_thread_new = runtime("fast_thread_new")
 	rt_main_done = runtime("fast_main_done")
+	if for_audit {
+		rt_audit_start = runtime("fast_audit_start")
+		rt_audit_done = runtime("fast_audit_done")
+	}
 	rt_memcpy = runtime("memcpy")
 	rt_memset = runtime("memset")
 	rt_memcmp = runtime("memcmp")
@@ -562,6 +566,10 @@ func compile = (string path) {
 	if error_count > 0 {
 		return
 	}
+	if for_audit {
+		bind_foreign(rt_audit_start)
+		bind_foreign(rt_audit_done)
+	}
 	if uses_runtime() {
 		bind_foreign(rt_main_done)
 	}
@@ -581,8 +589,20 @@ func compile = (string path) {
 var link_time = 0
 var proves = true
 
+/** What does the same as a C function, and counts what it allocates, if that is asked for. **/
+func counted_name = (string name, out string) {
+	if !for_audit {
+		return name.copy()
+	}
+	return match name {
+		case "malloc", "calloc", "realloc", "free", "strdup" -> "nomen_\{name}_wrap"
+		case "malloc_size" -> "fast_audit_size"
+		case _ -> name.copy()
+	}
+}
+
 func bind_foreign = (int inst) {
-	const name = name_text(d_name.at(fi_decl.at(inst))).copy()
+	const name = counted_name(name_text(d_name.at(fi_decl.at(inst))))
 	if name.starts_with("nomen_") || name.starts_with("__nomen_") || name.starts_with("fast_") {
 		if !bind_runtime(inst, name) {
 			error_plain("internal_backend_error", "not here: \{name}")
@@ -669,6 +689,9 @@ pub func main = (Init init) {
 			}
 			case "--no-debug" {
 				for_debug = false
+			}
+			case "--audit" {
+				for_audit = true
 			}
 			case "--names" {
 				shows_names = true

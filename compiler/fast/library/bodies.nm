@@ -673,3 +673,6 @@
 		return null
 	}
 	return slot_ref(asm_address(self.object) as ptr T, 0)
+
+== Test/Test audit_count
+	return nomen_audit_count()

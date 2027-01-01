@@ -1,5 +1,6 @@
 // runtime.mts: compile the task runtime and library/runtime.c into one file that the fast compiler links programs
-// with. Usage: tsx runtime.mts <to> [--native], which adds the library's functions that are written in C.
+// with. Usage: tsx runtime.mts <to> [--native] [--audit]. With --native it has the library's functions that are written in
+// C too, and with --audit it counts what is allocated, for it and for the program (src/audit_runtime.c).
 //
 // The file: "NRT1", then 32-bit numbers: the sizes of code, data, zeros, imports (count), exports (count),
 // places to fill in (count) and names (bytes); then the code, the data, the places (4 numbers each: where it is,
@@ -13,11 +14,23 @@ import { FIBER_HEADER, POOL_HEADER, WEAK_HEADER } from "../../../src/build_c/bui
 import natives from "./native.mjs";
 const to = process.argv[2];
 const with_native = process.argv.includes("--native");
+const with_audit = process.argv.includes("--audit");
 const here = path.dirname(new URL(import.meta.url).pathname);
 const base = (POOL_HEADER + FIBER_HEADER + WEAK_HEADER)
 	.replace(/^static (?!inline)/gm, "")
 	// (Structs have no word for their traits here.)
 	.replace(/^\s*void \*_vt;\n/gm, "");
+// (The programs here have no literals that are freed: the linker isn't there to say where those are.)
+const audit = with_audit
+	? `#define FAST_AUDIT 1
+${fs.readFileSync(path.join(here, "../../../src/audit_runtime.c"), "utf8").replaceAll("#define AUDIT_LIT_BOUNDS 1", "")}
+#define malloc(size) nomen_malloc_wrap(size)
+#define calloc(count, size) nomen_calloc_wrap(count, size)
+#define realloc(at, size) nomen_realloc_wrap(at, size)
+#define free(at) nomen_free_wrap(at)
+#define strdup(text) nomen_strdup_wrap(text)
+`
+	: "";
 const source = `#define _DARWIN_C_SOURCE 1
 #include <errno.h>
 #include <stdatomic.h>
@@ -25,6 +38,7 @@ const source = `#define _DARWIN_C_SOURCE 1
 #include <string.h>
 #include <unistd.h>
 typedef struct { char *ptr; long long len; } nomen_string;
+${audit}
 ${base}
 ${fs.readFileSync(path.join(here, "runtime.c"), "utf8")}
 ${with_native ? natives(path.join(here, "../../../core")).c : ""}`;

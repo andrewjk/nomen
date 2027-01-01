@@ -32,6 +32,9 @@ mv struct TestRun {
 	/** The tests with a failure, one for each of those. **/
 	mv failed_in = List<string>()
 	mv benches = List<string>()
+	/** What an audit says: about the whole program, and the tests that leave something allocated. **/
+	mv wrong_frees = List<string>()
+	mv leaks = List<string>()
 	/** The test that says it panics, and what with. **/
 	mv panics_in = ""
 	mv panics_with = ""
@@ -46,6 +49,7 @@ foreign func sysconf = (int32 what, out int)
 
 func green = (string it, out string) => "\x1b[32m\{it}\x1b[0m"
 func red = (string it, out string) => "\x1b[31m\{it}\x1b[0m"
+func yellow = (string it, out string) => "\x1b[33m\{it}\x1b[0m"
 func dim = (string it, out string) => "\x1b[2m\{it}\x1b[0m"
 func cyan = (string it, out string) => "\x1b[36m\{it}\x1b[0m"
 
@@ -116,6 +120,9 @@ pub func run_tests = () {
 	}
 	if for_release {
 		command += " --release"
+	}
+	if for_audit {
+		command += " --audit"
 	}
 	if cmd_debug ?? false {
 		command += " --debug"
@@ -291,6 +298,8 @@ func harness = (out string) {
 	// (A test that doesn't end is ended.)
 	made.append("foreign func alarm = (int32 seconds, out int32)\n")
 	made.append("pub func main = (Init init) {\n\tConsole.unbuffered()\n\tvar _ = alarm(\{TEST_SECONDS})\n\tvar t = Tester()\n\tvar skipped = init.argv.length - 1\n")
+	// What each test leaves allocated. (A test that starts puts its name in place of the last one.)
+	const before = if for_audit -> "\t\tconst left_before = Tester.audit_count()\n" else -> ""
 	// (A test that panics takes a program of its own: those come first, and each start leaves out the ones before.)
 	for first of [true, false] {
 		const all_test_funcs_2 = test_funcs.copy()
@@ -299,7 +308,7 @@ func harness = (out string) {
 				continue
 			}
 			const name = name_text(it.name)
-			made.append("\tif skipped > 0 {\n\t\tskipped -= 1\n\t} else {\n\t\tt.begin_test(\"\{name}\")\n\t\t\{name}(ref t)\n\t\tt.end_test()\n\t}\n")
+			made.append("\tif skipped > 0 {\n\t\tskipped -= 1\n\t} else {\n\t\tt.begin_test(\"\{name}\")\n\{before}\t\t\{name}(ref t)\n\{if for_audit -> "\t\tconst left_after = Tester.audit_count() - left_before\n\t\tif left_after > 0 {\n\t\t\tConsole.write_line(\"\\\\nomen|leaks|\{name}|\\{left_after}\")\n\t\t}\n" else -> ""}\t\tt.end_test()\n\t}\n")
 		}
 	}
 	const all_test_funcs_3 = test_funcs.copy()
@@ -350,6 +359,10 @@ func read_records = (string said, ref TestRun run) {
 	for line_ of said.split("\n") {
 		const line = line_.to_string()
 		if !line.starts_with(RECORD) {
+			if for_audit && (line.starts_with("LEAK:") || line.starts_with("AUDIT-STALE-FREE:")) {
+				run.wrong_frees.push(mv line)
+				continue
+			}
 			if line.length > 0 {
 				run.other.push(mv line)
 			}
@@ -377,6 +390,7 @@ func read_records = (string said, ref TestRun run) {
 			}
 			case "expect_error" -> run.asked.push("\{name}|\{rest}")
 			case "bench" -> run.benches.push(bench_text(name, rest))
+			case "leaks" -> run.leaks.push("\{name} \{dim("leaked \{rest} allocation(s)")}")
 			case _ {}
 		}
 	}
@@ -535,7 +549,7 @@ pub func run_test_file = (string file) {
 		run.failed_in.push(test.copy())
 		run.failures.push("\{test} \{dim(">")} '\{it.substring(gap + 1, it.length)}' was never compiled: 't.expect_error' needs two string literals, in the test itself")
 	}
-	const is_good = crashed == "" && run.failures.length == 0
+	const is_good = crashed == "" && run.failures.length == 0 && run.wrong_frees.length == 0
 	if crashed != "" && run.ended.length == 0 && run.failures.length == 0 {
 		Console.write_line(" \{red("✗")} \{name} \{red("(crashed before records)")} \{dim("@COUNT@")}\n\{red(crashed)}")
 		end_file(false, 0, 0)
@@ -546,6 +560,17 @@ pub func run_test_file = (string file) {
 	}
 	for it of run.failures {
 		Console.write_line("   \{red("✗")} \{it}")
+	}
+	for it of run.wrong_frees {
+		Console.write_line("   \{yellow("⚠")} \{yellow(it)}")
+	}
+	if run.wrong_frees.length > 0 {
+		for it of run.leaks {
+			Console.write_line("   \{yellow("⚠")} \{it}")
+		}
+		if run.leaks.length == 0 {
+			Console.write_line("   \{yellow("⚠")} \{yellow("No test left something allocated: it was outside of them, or in one that ended the program")}")
+		}
 	}
 	if !is_good && for_debug {
 		Console.write_line(dim("   debug: lldb \{shown_path(made)}"))

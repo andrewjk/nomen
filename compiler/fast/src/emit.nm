@@ -374,6 +374,9 @@ pub var rt_async_close = 0
 pub var rt_call_new = 0
 pub var rt_thread_new = 0
 pub var rt_main_done = 0
+/** In a program that counts what it allocates: when it starts, and when it is over. **/
+pub var rt_audit_start = 0
+pub var rt_audit_done = 0
 pub var rt_memcpy = 0
 pub var rt_memset = 0
 pub var rt_memcmp = 0
@@ -5323,11 +5326,12 @@ pub var use_what = Vec()
 pub var use_calls = Vec()
 pub var lambda_uses = 0
 
-/** What happens when a global ends is part of what the program does. (Memory alone isn't freed: the program is over.) **/
+/** What happens when a global ends is part of what the program does. (Memory alone isn't freed: the program is over. An
+ * audit would say that it leaks, so it is freed then.) **/
 pub func is_ended = (
 	int decl,
 	out bool
-) => (d_flags.at(decl) & DF_LIBRARY) == 0 && g_type.at(decl) > 0 && owns(g_type.at(decl)) && is_loud(g_type.at(decl))
+) => g_type.at(decl) > 0 && owns(g_type.at(decl)) && (for_audit || (d_flags.at(decl) & DF_LIBRARY) == 0 && is_loud(g_type.at(decl)))
 
 pub func is_used_global = (int decl, out bool) => decl < g_place.length && g_place.at(decl) != 0
 
@@ -5397,17 +5401,23 @@ pub func write_start = (int inst, int main_, int init, Vec in_order, Vec g_inst)
 			store_as(10, 9, 0, type_)
 		}
 	}
+	const has_init = fi_count.at(main_) > 0
+	const given = if has_init -> take_slot(size_of(p_type.at(fi_params.at(main_)))) else -> 0
+	if has_init {
+		move_reg(0, count)
+		move_reg(1, values)
+		add_int(X8, SP, given)
+		write_call(init)
+	}
+	if for_audit {
+		write_call(rt_audit_start)
+	}
 	i = 0
 	while i < in_order.length; i += 1 {
 		write_call(g_inst.at(in_order.at(i)))
 	}
-	if fi_count.at(main_) > 0 {
-		const slot = take_slot(size_of(p_type.at(fi_params.at(main_))))
-		move_reg(0, count)
-		move_reg(1, values)
-		add_int(X8, SP, slot)
-		write_call(init)
-		add_int(0, SP, slot)
+	if has_init {
+		add_int(0, SP, given)
 	}
 	const result = fi_result.at(main_)
 	if !is_scalar(result) {
@@ -5426,7 +5436,10 @@ pub func write_start = (int inst, int main_, int init, Vec in_order, Vec g_inst)
 		write_call(rt_main_done)
 		move_reg(0, count)
 	}
-	var is_kept = false
+	var is_kept = for_audit
+	if for_audit {
+		move_reg(count, 0)
+	}
 	var decl = 1
 	while decl < d_kind.length; decl += 1 {
 		if d_kind.at(decl) == D_GLOBAL && decl < g_place.length && g_place.at(decl) != 0 && is_ended(decl) {
@@ -5437,6 +5450,9 @@ pub func write_start = (int inst, int main_, int init, Vec in_order, Vec g_inst)
 			address_of(0, REF_ZERO, global_place(decl))
 			call_drop(g_type.at(decl))
 		}
+	}
+	if for_audit {
+		write_call(rt_audit_done)
 	}
 	if is_kept {
 		move_reg(0, count)

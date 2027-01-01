@@ -77,15 +77,19 @@ Time against the current compiler's C through `clang -O2` (best of 3; more than 
   6,920 values of variables are the same and 964 aren't. Those looked at were right here: the current compiler
   also shows variables before they are declared, and this stops at a loop's first line on every turn. `dwarfdump --verify`
   finds nothing wrong.
-- The commands (`dev/commands.py`), next to the current ones: of 93, 60 do and print the same, 31 word something
+- The commands (`dev/commands.py`), next to the current ones: of 97, 64 do and print the same, 31 word something
   differently, and 2 end differently (`docs --in` a path that isn't there is an error here, and a stack overflow ends
   with another signal).
 - `format` (`dev/formatted.py`): of 3,758 sources, 3,579 come out the same and both skip 130. It formats 49 that the
   current one skips, which are damaged on purpose.
-- The language server: 17 of the current server's 20 tests pass (`NOMEN_LSP=build/nomenf`). Two expect other words for a
-  missing bracket, and one the "Audit" lens. Over the demos and benchmarks (`dev/editor.py`) its answers took 2.3 s where
+- The language server: 18 of the current server's 20 tests pass (`NOMEN_LSP=build/nomenf`). Two expect other words for a
+  missing bracket. Over the demos and benchmarks (`dev/editor.py`) its answers took 2.3 s where
   the current one's took 88 s.
 - 25,200 programs broken or half typed in some way (`dev/halves.py`): no crash and no hang.
+- Error codes (`dev/codes.py`), over 1,477 programs with an error: where both find something on the same line, the code is
+  the same for 1,040 and another for 361.
+- The 4,394 test programs that run, made with `--audit` (`MODE=--audit dev/suite.sh`): none leaks, and none frees
+  something twice.
 - `dev/fuzz.sh`: a minute at a time, about 37,000 functions with guarded reads each: no wrong proof.
 
 ## How it works
@@ -118,6 +122,8 @@ In `dev/`:
 - `port.sh`: compile the port. `pcmp.sh LIST [aarch64]`: does that port write the same code?
 - `suite.sh [filter]`: the test programs. `truth.sh` first writes what the current compiler makes of them.
   `compiler/tools/dev/test_programs.mjs` makes the programs. `worse.sh` lists what broke since `suite.keep`.
+  `MODE=--audit` makes it list what leaks in `build/audit.txt`, and `leaks.py` says where that was allocated.
+- `all.sh`: make the library and the compiler, and format its sources. `codes.py [-v]`: the error codes
 - `bench.sh try`, `speed.sh`: output and speed of the programs in `bench/`
 - `unsafe.sh`: the unsafe programs. `guard.py LIST`: programs under guard malloc. `fuzz.sh`: made-up guarded reads
 - `warned.py truth|cmp`: the warnings, against the current compiler's. `advice.py`: follow every warning in every program, and see

@@ -1,12 +1,14 @@
 #!/usr/bin/env python3
 # suite.py [filter]: the test programs with nomenf, against truth/. Results in suite.txt: ok, output, crash, refused (it should run), accepted (it shouldn't)
-# J=6 is how many at once; MODE=--release how to compile.
+# J=6 is how many at once; MODE=--release how to compile. MODE=--audit also finds the programs that leak, or free twice: in audit.txt
 import os, re, shutil, subprocess, sys
 from concurrent.futures import ThreadPoolExecutor
 os.chdir(os.path.join(os.path.dirname(os.path.abspath(__file__)), '../build'))
 here = os.getcwd()
 mode = os.environ.get('MODE', '').split()
-os.makedirs('sx', exist_ok=True)
+audits = '--audit' in mode
+folder = 'sx-audit' if audits else 'sx'
+os.makedirs(folder, exist_ok=True)
 
 def run(command, limit, **more):
     try:
@@ -20,7 +22,7 @@ def one(path):
     if not os.path.exists(truth) or os.path.getsize(truth) == 0:
         return None
     want = open(truth, 'rb').read()
-    x = f'{here}/sx/{n}'
+    x = f'{here}/{folder}/{n}'
     for end in ('bin', 'out', 'err', 'log'):
         if os.path.exists(f'{x}.{end}'):
             os.remove(f'{x}.{end}')
@@ -50,7 +52,11 @@ def one(path):
         out.write(f'exit {c}\n'.encode())
     shutil.rmtree(x + '.d', ignore_errors=True)
     os.remove(x + '.bin')
-    if open(x + '.out', 'rb').read() == want:
+    got = open(x + '.out', 'rb').read()
+    if audits and (wrong := re.findall(rb'^(?:LEAK|AUDIT-STALE-FREE): (-?\d+)', got, re.M)):
+        kind = 'leak' if b'LEAK:' in got else 'stale'
+        return f'{kind} {n} {b" ".join(wrong).decode()}'
+    if got == want:
         return f'ok {n}'
     return f'crash {n} exit {c}' if 130 <= c < 140 else f'output {n} exit {c}'
 
@@ -58,7 +64,7 @@ only = sys.argv[1] if len(sys.argv) > 1 else ''
 paths = [l.strip() for l in open('tests/run.txt') if re.search(only, l)]
 with ThreadPoolExecutor(int(os.environ.get('J', 6))) as pool:
     got = [r for r in pool.map(one, paths) if r]
-open('suite.txt', 'w').write('\n'.join(got) + '\n')
+open('audit.txt' if audits else 'suite.txt', 'w').write('\n'.join(got) + '\n')
 counts = {}
 for r in got:
     counts[r.split()[0]] = counts.get(r.split()[0], 0) + 1

@@ -72,6 +72,9 @@ CASES = {
     "bad_package": ({"package.jsonc": '{ "dependencies": { "X": { "url": "a/b", "tag": "1", "branch": "x" } } }', "main.nm": HI}, ["install"]),
     "cycle": ({"package.jsonc": '{ "dependencies": { "A": { "url": "HERE/a" } } }', "main.nm": HI, "a/package.jsonc": '{ "dependencies": { "B": { "url": "HERE/b" } } }', "b/package.jsonc": '{ "dependencies": { "A": { "url": "HERE/a" } } }'}, ["!" + GIT % ("a", "one") + GIT % ("b", "one"), "install"]),
     "init": ({}, ["init demo", "init demo", "init 9x", "init", "check --in demo", "run --in demo", "test --in demo"]),
+    "audit": ({"leaks.nm": 'import System\n\nforeign func malloc = (int size, out uint64)\nforeign func free = (uint64 at)\n\npub func main = () {\n\tconst a = malloc(10)\n\tconst b = malloc(10)\n\tfree(b)\n\tfree(b)\n\tConsole.write_line("\\{a != 0}")\n}\n',
+        "one.test.nm": 'import System\nimport System::Test\n\nforeign func calloc = (int count, int size, out uint64)\n\npub func test_good = (ref Tester t) {\n\tt.expect("a\\{1}" == "a1", "text")\n}\n\npub func test_leaks = (ref Tester t) {\n\tt.expect(calloc(1, 8) != 0, "got some")\n}\n'},
+        ["run --in leaks.nm --audit", "run --in leaks.nm", "test --audit", "test"]),
     "help": ({}, ["lib-path --help", "install"]),
 }
 

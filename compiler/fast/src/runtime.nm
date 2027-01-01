@@ -52,7 +52,9 @@ func read_runtime = (string name) {
 /** Whether the runtime has a function: then make the code that goes to it. **/
 func bind_runtime = (int inst, string name, out bool) {
 	if !rt_was_read {
-		read_runtime("runtime.bin")
+		// (The one that counts what is allocated has everything.)
+		rt_is_native = for_audit
+		read_runtime(if for_audit -> "audit.bin" else -> "runtime.bin")
 	}
 	var place = runtime_place(name)
 	if place < 0 && !rt_is_native {

@@ -71,6 +71,8 @@ pub func note_started = (int inst) {
 var d_small = Vec()
 /** `--release`: take more time to make a program that is faster. **/
 pub var for_release = false
+/** Whether the program counts what it allocates, and says at its end what is left. **/
+pub var for_audit = false
 
 inline func most_tokens = (out int) => if for_release -> 500 else -> 90
 
