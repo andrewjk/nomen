@@ -1518,6 +1518,30 @@ func use_local = (int n, int field) {
 	}
 }
 
+/** Whether this is what a global starts with. **/
+pub var in_start = false
+
+/** Whether a global starts with a number or text, and always has that. **/
+func starts_with_value = (int n, out bool) {
+	if n_kind.at(n) != N_NAME || n_x.at(n) != R_GLOBAL {
+		return false
+	}
+	const at = fd_value.at(d_first.at(n_d.at(n)))
+	return at >= 0 && kind_of(at) != T_NAME && begins(at + 1) && is_never_set(n_d.at(n))
+}
+
+/** Whether nothing but its declaration and this names a global, so that it isn't missing after it has moved. **/
+func is_last_mention = (int n, out bool) {
+	const name = value_of(n_tok.at(n))
+	var count = 0
+	for i of 0..toks.length {
+		if kind_of(i) == T_NAME && value_of(i) == name && !is_library_ns(file_ns.at(file_of(start_of(i)))) && (i == 0 || kind_of(i - 1) != T_DOT) {
+			count += 1
+		}
+	}
+	return count == 2
+}
+
 /** What a move takes: the variable or field that is empty after it. **/
 func move_place = (int n) {
 	var i = n
@@ -1541,6 +1565,9 @@ func move_place = (int n) {
 	const is_field = n_kind.at(i) == N_FIELD
 	const root = if is_field -> n_a.at(i) else -> i
 	if n_kind.at(root) != N_NAME || n_x.at(root) != R_LOCAL {
+		if in_start && n_kind.at(i) == N_NAME && n_x.at(i) == R_GLOBAL && is_last_mention(i) {
+			return
+		}
 		if n_kind.at(root) != N_NAME || (n_x.at(root) == R_GLOBAL && (is_field || !is_fine_empty(n_type.at(i)) || rule_of(d_first.at(n_d.at(root))) != 0)) {
 			report(
 				n_tok.at(n),
@@ -3458,7 +3485,7 @@ func walk_node = (int n) {
 		case N_AS {
 			const inner = n_a.at(n)
 			walk(inner)
-			if n_x.at(n) == AS_KNOWN && may_be_null(inner) {
+			if n_x.at(n) == AS_KNOWN && may_be_null(inner) && !(in_start && starts_with_value(inner)) {
 				const at = null_place(inner)
 				if at < 0 || at >= l_name.length || l_name.at(at) != 0 {
 					report(

@@ -1066,18 +1066,18 @@ func assume_fields = (int object, int type_, int name, int under) {
 var g_keeps = Vec()
 
 /** Whether an array in a global is always the one it starts with. **/
-func keeps_length = (int decl, out bool) {
-	if !is_array(g_type.at(decl)) {
-		return false
-	}
+func keeps_length = (int decl, out bool) => is_array(g_type.at(decl)) && is_never_set(decl)
+
+/** Whether a global always has what it starts with. **/
+pub func is_never_set = (int decl, out bool) {
 	g_keeps.fill_to(d_kind.length)
 	if g_keeps.at(decl) == 0 {
 		const name = d_name.at(decl)
-		const first = d_tok.at(decl)
+		const first = d_at.at(decl)
 		var is_kept = true
 		var i = 1
 		while i < toks.length - 1 && is_kept; i += 1 {
-			if kind_of(i) == T_NAME && value_of(i) == name && i != first && !(kind_of(i - 1) == T_NAME && (value_of(i - 1) == K_const || value_of(i - 1) == K_var)) {
+			if kind_of(i) == T_NAME && value_of(i) == name && i != first && !is_library_ns(file_ns.at(file_of(start_of(i)))) && !(kind_of(i - 1) == T_NAME && (value_of(i - 1) == K_const || value_of(i - 1) == K_var)) {
 				const before = kind_of(i - 1)
 				is_kept = kind_of(i + 1) != T_SET && before != T_LT && !(before == T_NAME && (value_of(i - 1) == K_ref || value_of(i - 1) == K_mv || value_of(i - 1) == K_swap))
 			}

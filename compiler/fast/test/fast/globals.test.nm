@@ -1,0 +1,66 @@
+import System
+import System::Test
+
+pub func test_moved_used = (ref Tester t) {
+	t.expect_compiles(
+		"import System
+		"
+		"var g = [\"a\\{1}\", \"b\"]
+		"var h = mv g
+		"pub func main = () {
+		"	Console.write_line(\"\\{g.length}\\{h.length}\")
+		"}",
+	)
+}
+
+pub func test_moved_last = (ref Tester t) {
+	t.expect_compiles(
+		"import System
+		"
+		"var g = [\"a\\{1}\", \"b\"]
+		"var h = mv g
+		"pub func main = () {
+		"	Console.write_line(\"\\{h.length}\")
+		"}",
+	)
+}
+
+pub func test_moved_twice = (ref Tester t) {
+	t.expect_compiles(
+		"import System
+		"
+		"var g = [\"a\\{1}\", \"b\"]
+		"var h = mv g
+		"var k = mv g
+		"pub func main = () {
+		"	Console.write_line(\"\\{h.length}\")
+		"}",
+	)
+}
+
+pub func test_null_set = (ref Tester t) {
+	t.expect_error(
+		"import System
+		"
+		"var int? x = 5
+		"const y = zap()
+		"const z = x + 1
+		"func zap = (out int) {
+		"	x = null
+		"	return 1
+		"}
+		"pub func main = () { Console.write_line(\"\\{z}\") }",
+		"variable_may_be_null",
+		5,
+	)
+}
+
+pub func test_null_fine = (ref Tester t) {
+	t.expect_compiles(
+		"import System
+		"
+		"var int? x = 5
+		"const z = x + 1
+		"pub func main = () { Console.write_line(\"\\{z}\") }",
+	)
+}

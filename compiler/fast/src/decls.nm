@@ -156,7 +156,7 @@ func add_decl = (int kind, int name, int file, int tok, int flags, int parent, o
 	return d_kind.length - 1
 }
 
-func is_library_ns = (int ns, out bool) {
+pub func is_library_ns = (int ns, out bool) {
 	var at = ns
 	while at > NS_SYSTEM {
 		at = ns_parent.at(at)

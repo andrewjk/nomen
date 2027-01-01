@@ -346,6 +346,7 @@ func check_unused = (int done) {
 				if decl >= g_state.length || g_state.at(decl) == 0 {
 					settle_global(decl)
 				}
+				check_start_value(decl)
 				if proves && fd_value.at(d_first.at(decl)) >= 0 && (g_state.at(decl) == 3 || rule_of(d_first.at(decl)) != 0) {
 					clear_nodes()
 					clear_locals()
@@ -376,6 +377,42 @@ func check_unused = (int done) {
 		}
 	}
 	only_names = false
+}
+
+/** Check what a global starts with as a function's own variables are checked. **/
+func check_start_value = (int decl) {
+	const at = fd_value.at(d_first.at(decl))
+	if at < 0 {
+		return
+	}
+	const word = if (d_flags.at(decl) & DF_MV) != 0 -> K_mv else -> value_of(d_tok.at(decl) - 1)
+	if g_state.at(decl) != 3 && word != K_mv && word != K_ref {
+		return
+	}
+	clear_nodes()
+	clear_locals()
+	cx = add_context(d_file.at(decl), 0, 0, 0, 0, 0)
+	p = at
+	const had = wrong_count
+	const parsed = parse_expression()
+	const was_call = n_kind.at(parsed) == N_CALL && n_kind.at(n_a.at(parsed)) != N_FIELD
+	const value = check_as(parsed, g_type.at(decl))
+	const made = node(N_ASSIGN, d_tok.at(decl), -1, value, 0)
+	n_d.set(made, -1)
+	if word == K_mv {
+		check_decl_word(made, value, word, true, was_call)
+	}
+	if word == K_ref {
+		error_tok(
+			d_at.at(decl),
+			"ref_to_copy", "A global has its own value, so this would be a copy: use 'var' or 'const' instead of 'ref'",
+		)
+	}
+	if wrong_count == had {
+		in_start = true
+		check_flow(0, made)
+		in_start = false
+	}
 }
 
 /** Go over every function of the library, the generic ones with stand-ins for their types. **/
