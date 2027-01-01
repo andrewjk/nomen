@@ -1,0 +1,54 @@
+import System
+import System::Test
+
+pub func test_known_text_plus = (ref Tester t) {
+	struct Point {
+		var x = 0
+	}
+	func run = () {
+		#for field of META.info(Point).fields {
+			if "field_" + field.name == "field_x" {
+				Console.write_line(field.name)
+			} else {
+				not_there()
+			}
+		}
+	}
+	run()
+	t.expect_output("x\n")
+}
+
+pub func test_known_text_plain = (ref Tester t) {
+	struct Point {
+		var x = 0
+	}
+	func run = () {
+		#for field of META.info(Point).fields {
+			if field.name == "x" {
+				Console.write_line(field.name)
+			} else {
+				not_there()
+			}
+		}
+	}
+	run()
+	t.expect_output("x\n")
+}
+
+pub func test_known_text_interp = (ref Tester t) {
+	struct Point {
+		var x = 0
+	}
+	func run = () {
+		#for field of META.info(Point).fields {
+			if "field_\{field.name}" == "field_x" {
+				Console.write_line(field.name)
+			} else {
+				not_there()
+			}
+		}
+		Console.write_line("a\t\"\{"b\n"}\x41}\\ é\{"ü"}")
+	}
+	run()
+	t.expect_output("x\na	\"b\nA}\\ éü\n")
+}

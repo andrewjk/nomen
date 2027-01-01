@@ -2143,7 +2143,19 @@ func check_interpolation = (int n, out int) {
 		}
 		n_a.set(i, value)
 	}
-	return set_type(n, TY_STRING)
+	i = n_a.at(n)
+	while i >= 0 && (n_a.at(i) < 0 || n_kind.at(n_a.at(i)) == N_STR); i = n_next.at(i) {}
+	return if i < 0 -> known_text(n) else -> set_type(n, TY_STRING)
+}
+
+/** One with nothing but names of fields and such in it is a plain string, so that a condition with it is known. **/
+func known_text = (int n, out int) {
+	var whole = ""
+	var i = n_a.at(n)
+	while i >= 0; i = n_next.at(i) {
+		whole += string_text(if n_a.at(i) < 0 -> n_tok.at(i) else -> n_tok.at(n_a.at(i)))
+	}
+	return text_node(n, whole)
 }
 
 /** `\{x:.2}`: the library's formatting, by the text of the format. **/
