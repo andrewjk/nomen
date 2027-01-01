@@ -2595,8 +2595,16 @@ func func_type = (int inst, out int) {
 }
 
 /** Find a global's type, and its value if that is plain. **/
+func param_flags = (int how, out int) => LF_PARAM | switch {
+	case how == BY_REF -> LF_REF
+	case how == BY_MOVE -> LF_TAKEN
+	case how == BY_REST -> LF_REST
+	case _ -> 0
+}
+
 /** What `func f = (…) => value` gives, from the value at `p`. **/
 pub func infer_result = (int inst, out int) {
+	const is_first = l_name.length == 0
 	const had = in_scope.length
 	var i = 0
 	while i < had; i += 1 {
@@ -2605,7 +2613,12 @@ pub func infer_result = (int inst, out int) {
 	const from = fi_params.at(inst)
 	i = 0
 	while i < fi_count.at(inst); i += 1 {
-		const local = add_local(p_name.at(from + i), p_type.at(from + i), 0, LF_PARAM)
+		const local = add_local(
+			p_name.at(from + i),
+			p_type.at(from + i),
+			0,
+			param_flags(p_how.at(from + i)),
+		)
 	}
 	const was_hidden = scope_hidden
 	const was_returns = returns
@@ -2622,10 +2635,15 @@ pub func infer_result = (int inst, out int) {
 			name_local.set(l_name.at(local), local + 1)
 		}
 	}
+	const sets = n_kind.at(value) == N_ASSIGN
+	if is_first {
+		// (The function that is checked next counts its variables from its own parameters on.)
+		cut_locals(0)
+	}
 	return match type_ {
 		case TY_TEXT -> TY_STRING
 		case TY_NONE, TY_NULL, TY_NEVER, TY_EMPTY -> TY_VOID
-		case _ -> if n_kind.at(value) == N_ASSIGN -> TY_VOID else -> type_
+		case _ -> if sets -> TY_VOID else -> type_
 	}
 }
 
@@ -3649,6 +3667,12 @@ func check_operator = (int n, int op, out int) {
 	if op == T_PLUS && is_text(a) && is_text(n_type.at(right)) {
 		return set_type(n, TY_STRING)
 	}
+	if (op == T_EQ || op == T_NE) && ty_kind.at(a) == TK_ENUM && ty_kind.at(n_type.at(right)) == TK_ENUM && a != n_type.at(right) && whole_enum(a) == whole_enum(n_type.at(right)) {
+		// (One of them, or both, is known to be a case.)
+		n_a.set(n, wrap(left, AS_SAME, whole_enum(a)))
+		n_b.set(n, wrap(right, AS_SAME, whole_enum(a)))
+		return check_operator(n, op)
+	}
 	if op == T_EQ || op == T_NE {
 		if a != n_type.at(right) && !(a == TY_STRING && n_type.at(right) == TY_TEXT) && !(a == TY_TEXT && n_type.at(right) == TY_STRING) {
 			error_node(
@@ -3667,12 +3691,6 @@ func check_operator = (int n, int op, out int) {
 		n_a.set(n, coerce(left, not_null(a)))
 		n_b.set(n, coerce(right, not_null(n_type.at(right))))
 		return check_binary(n, 0)
-	if (op == T_EQ || op == T_NE) && ty_kind.at(a) == TK_ENUM && ty_kind.at(n_type.at(right)) == TK_ENUM && a != n_type.at(right) && whole_enum(a) == whole_enum(n_type.at(right)) {
-		// (One of them, or both, is known to be a case.)
-		n_a.set(n, wrap(left, AS_SAME, whole_enum(a)))
-		n_b.set(n, wrap(right, AS_SAME, whole_enum(a)))
-		return check_operator(n, op)
-	}
 	}
 	const arg = node(N_ARG, tok, right, 0, 0)
 	if is_compare(op) {
@@ -3940,13 +3958,16 @@ pub func check_body = (int inst, out int) {
 	}
 	i = 0
 	while i < fi_count.at(inst); i += 1 {
-		const how = p_how.at(from + i)
-		const flags = LF_PARAM | (if how == BY_REF -> LF_REF else -> (if how == BY_MOVE -> LF_TAKEN else -> (if how == BY_REST -> LF_REST else -> 0)))
 		check_name_of(
 			d_tok.at(fi_decl.at(inst)),
 			if p_name.at(from + i) == K_self && i > 0 -> K_true else -> p_name.at(from + i),
 		)
-		const made = add_local(p_name.at(from + i), p_type.at(from + i), 0, flags)
+		const made = add_local(
+			p_name.at(from + i),
+			p_type.at(from + i),
+			0,
+			param_flags(p_how.at(from + i)),
+		)
 		if p_dims.at(from + i) != 0 && has_size(p_dims.at(from + i)) {
 			l_flags.set(made, l_flags.at(made) | LF_SIZED)
 		}

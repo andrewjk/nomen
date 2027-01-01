@@ -1,0 +1,108 @@
+import System
+import System::Test
+
+pub func test_arrow_with_ref_own = (ref Tester t) {
+	struct C {
+		var n = 0
+		pub func up = (ref self, int by) {
+			self.n += by
+		}
+	}
+	func bump = (ref C c) => c.up(2)
+	func run = () {
+		var c = C()
+		bump(ref c)
+		Console.write_line("\{c.n}")
+	}
+	run()
+	t.expect_output("2\n")
+}
+
+pub func test_arrow_with_ref_own_block = (ref Tester t) {
+	struct C {
+		var n = 0
+		pub func up = (ref self, int by) {
+			self.n += by
+		}
+	}
+	func bump = (ref C c) { c.up(2) }
+	func run = () {
+		var c = C()
+		bump(ref c)
+		Console.write_line("\{c.n}")
+	}
+	run()
+	t.expect_output("2\n")
+}
+
+pub func test_arrow_with_ref_gives = (ref Tester t) {
+	struct C {
+		var n = 0
+		pub func up = (ref self, int by, out int) {
+			self.n += by
+			return self.n
+		}
+	}
+	func bump = (ref C c, out int) => c.up(2)
+	func run = () {
+		var c = C()
+		Console.write_line("\{bump(ref c)}")
+	}
+	run()
+	t.expect_output("2\n")
+}
+
+pub func test_arrow_with_ref_own_number = (ref Tester t) {
+	struct C {
+		var n = 0
+		pub func up = (ref self, bool by, string s) {
+			self.n += 1
+		}
+	}
+	func bump = (ref C c) => c.up(true, "a")
+	func run = () {
+		var c = C()
+		bump(ref c)
+		Console.write_line("\{c.n}")
+	}
+	run()
+	t.expect_output("1\n")
+}
+
+pub func test_arrow_with_ref_scalar = (ref Tester t) {
+	func up = (ref int n) { n += 1 }
+	func bump = (ref int c) => up(ref c)
+	func run = () {
+		var c = 1
+		bump(ref c)
+		Console.write_line("\{c}")
+	}
+	run()
+	t.expect_output("2\n")
+}
+
+pub func test_arrow_with_ref_assigns = (ref Tester t) {
+	func bump = (ref int c) => c = 5
+	func run = () {
+		var c = 1
+		bump(ref c)
+		Console.write_line("\{c}")
+	}
+	run()
+	t.expect_output("5\n")
+}
+
+pub func test_arrow_with_ref_unused = (ref Tester t) {
+	struct C {
+		var n = 0
+		pub func up = (ref self, int by) {
+			self.n += by
+		}
+	}
+	func bump = (ref C c) => c.up(2)
+	func bump_block = (ref C c) { c.up(2) }
+	func run = () {
+	}
+	run()
+	t.expect_output("")
+}
