@@ -2496,32 +2496,39 @@ func gen_arm = (int n, int mode, int dest, int off, bool own) {
 	const had_top = frame_top
 	const had_homes = home_regs.length
 	const had_shown = shown_count()
-	if n_kind.at(n) == N_BLOCK {
-		const was_mode = let_mode
-		const was_dest = let_dest
-		const was_off = let_off
-		const was_own = let_own
-		const was_end = let_end
-		const was_clean = let_clean
-		let_mode = mode
-		let_dest = dest
-		let_off = off
-		let_own = own
-		let_end = new_label()
-		let_clean = had
-		gen_statement(n)
-		const end = let_end
-		let_mode = was_mode
-		let_dest = was_dest
-		let_off = was_off
-		let_own = was_own
-		let_end = was_end
-		let_clean = was_clean
-		meet(end)
-	} else {
-		allow_text(n)
-		mark_statement(n)
-		gen_value(n, mode, dest, off, own, had)
+	switch {
+		case n_kind.at(n) == N_BLOCK && mode == M_NONE && n_type.at(n) == 0 {
+			// (A 'let' in it is of what this is in.)
+			gen_statement(n)
+		}
+		case n_kind.at(n) == N_BLOCK {
+			const was_mode = let_mode
+			const was_dest = let_dest
+			const was_off = let_off
+			const was_own = let_own
+			const was_end = let_end
+			const was_clean = let_clean
+			let_mode = mode
+			let_dest = dest
+			let_off = off
+			let_own = own
+			let_end = new_label()
+			let_clean = had
+			gen_statement(n)
+			const end = let_end
+			let_mode = was_mode
+			let_dest = was_dest
+			let_off = was_off
+			let_own = was_own
+			let_end = was_end
+			let_clean = was_clean
+			meet(end)
+		}
+		case _ {
+			allow_text(n)
+			mark_statement(n)
+			gen_value(n, mode, dest, off, own, had)
+		}
 	}
 	end_shown(had_shown)
 	cut_cleanups(had)
