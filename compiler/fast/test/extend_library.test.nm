@@ -130,7 +130,7 @@ pub func test_readonly_and_internal_fields_2 = (ref Tester t) {
 
 // readonly and internal fields
 pub func test_readonly_and_internal_fields_3 = (ref Tester t) {
-	t.expect_compiles(
+	t.expect_error(
 		"import System
 		"
 		"extend struct BigInt {
@@ -139,6 +139,58 @@ pub func test_readonly_and_internal_fields_3 = (ref Tester t) {
 		"
 		"pub func main = () {
 		"}",
+		"cannot_assign_readonly",
+		4,
+	)
+}
+
+// (A generic one is checked for the types it is used with.)
+pub func test_a_list_is_shrunk_from_outside = (ref Tester t) {
+	t.expect_error(
+		"import System
+		"
+		"extend struct List<T> {
+		"	func shrink = (ref self) {
+		"		if self.length > 2 {
+		"			self.length = 1
+		"		}
+		"	}
+		"}
+		"
+		"pub func main = () {
+		"	var a = List<int>()
+		"	a.push(1)
+		"	a.shrink()
+		"}",
+		"cannot_assign_readonly",
+		6,
+	)
+}
+
+pub func test_an_internal_field_is_used_from_outside = (ref Tester t) {
+	t.expect_error(
+		"import System
+		"
+		"extend struct List<T> {
+		"	func room = (self, out int) => self.items.cap
+		"}
+		"
+		"pub func main = () {
+		"	const a = List<int>()
+		"	Console.write_line(\"\\{a.room()}\")
+		"}",
+		"cannot_access_field",
+		4,
+	)
+	t.expect_error(
+		"import System
+		"
+		"pub func main = () {
+		"	var a = List<int>()
+		"	a.items = Buffer<int>()
+		"}",
+		"cannot_access_field",
+		5,
 	)
 }
 

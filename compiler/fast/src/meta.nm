@@ -577,7 +577,7 @@ func put_access = (int at, int open_, ref Vec opened, out int) {
 	glue_end = -1
 	put_token(T_NAME, f_name.at(field), open_)
 	if how == B_SET {
-		if (fd_flags.at(f_decl.at(field)) & DF_READONLY) != 0 && !is_trusted() && cx_decl.at(cx) != field_decl(field) {
+		if (fd_flags.at(f_decl.at(field)) & DF_READONLY) != 0 && !is_trusted() && !is_own_code(field_decl(field)) {
 			error_tok(
 				open_,
 				"cannot_assign_readonly", "'\{name_text(f_name.at(field))}' is readonly: only its own type can change it",

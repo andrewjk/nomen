@@ -43,7 +43,6 @@ errors_test_ts_47
 errors_test_ts_58
 extend_library_test_ts_4
 extend_library_test_ts_5
-extend_library_test_ts_6
 extend_library_test_ts_7
 fable_review_test_ts_17
 fable_review_test_ts_39

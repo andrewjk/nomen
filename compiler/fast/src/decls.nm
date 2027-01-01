@@ -721,6 +721,13 @@ func import_root = (int file, out int) {
 	return if ns > NS_SYSTEM -> ns else -> NS_ROOT
 }
 
+/** Whether two files are of different packages: the program, the library, or a dependency. **/
+pub func in_other_package = (int one, int other, out bool) {
+	const first = is_library_ns(file_ns.at(one))
+	const second = is_library_ns(file_ns.at(other))
+	return first != second || (!first && import_root(one) != import_root(other))
+}
+
 /** The files that were imported by name, and the namespace of each. **/
 var files_wanted = List<string>()
 var files_wanted_ns = Vec()
@@ -1514,7 +1521,7 @@ pub func note_access = (int tok, int file, int decl) {
 		return
 	}
 	if (flags & DF_INTERNAL) != 0 {
-		if !is_library_ns(home) {
+		if !in_other_package(file, d_file.at(decl)) {
 			return
 		}
 	} else {

@@ -2889,6 +2889,16 @@ func check_field = (int n, int want, out int) {
 		return n
 	}
 	n_d.set(n, field)
+	if f_decl.at(field) > 0 && (fd_flags.at(f_decl.at(field)) & DF_INTERNAL) != 0 && !is_trusted() && ty_kind.at(type_) == TK_STRUCT && in_other_package(
+		cx_file.at(cx),
+		d_file.at(ty_a.at(type_)),
+	) {
+		error_node(
+			n,
+			"cannot_access_field",
+			"'\{name_text(name)}' is internal to the package of \{type_text(type_)}",
+		)
+	}
 	const has = f_type.at(field)
 	note_name(
 		n_tok.at(n),
@@ -3310,9 +3320,15 @@ func check_settable = (int n) {
 	is_assigned = false
 }
 
+/** Whether the code in hand is a type's own. (What another package adds to it isn't.) **/
+pub func is_own_code = (int decl, out bool) => cx_decl.at(cx) == decl && !in_other_package(
+	cx_file.at(cx),
+	d_file.at(decl),
+)
+
 func readonly_fault = (int n, out string) {
 	const owner = not_null(n_type.at(n_a.at(n)))
-	if ty_kind.at(owner) != TK_STRUCT || cx_decl.at(cx) == ty_a.at(owner) {
+	if ty_kind.at(owner) != TK_STRUCT || is_own_code(ty_a.at(owner)) {
 		return ""
 	}
 	const at = find_field(owner, n_b.at(n))

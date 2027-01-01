@@ -200,7 +200,7 @@ func check_spread = (int n, int base, int type_, out int) {
 			)
 			continue
 		}
-		if !is_trusted() && ty_kind.at(type_) == TK_STRUCT && cx_decl.at(cx) != ty_a.at(type_) && f_decl.at(field) > 0 && (fd_flags.at(f_decl.at(field)) & (DF_READONLY | DF_INTERNAL)) != 0 {
+		if !is_trusted() && ty_kind.at(type_) == TK_STRUCT && !is_own_code(ty_a.at(type_)) && f_decl.at(field) > 0 && (fd_flags.at(f_decl.at(field)) & (DF_READONLY | DF_INTERNAL)) != 0 {
 			error_node(
 				arg,
 				"cannot_assign_readonly", "'\{name_text(n_b.at(arg))}' can only be set by \{type_text(type_)} itself",
