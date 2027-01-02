@@ -94,10 +94,14 @@ func is_small_decl = (int decl, out bool) {
 	return d_small.at(decl) == 2
 }
 
+/** Whether each function is written as it is, and the C compiler does the rest. With `--release` more is known here than can
+be said in C: that what is stored in one list leaves the others alone, for one. **/
+pub func as_it_is = (out bool) => for_c && (for_js || !for_release || for_debug)
+
 /** Call a function whose arguments are in place, from instruction `from` on: maybe as a copy of it. **/
 pub func call_spot = (int inst, int from) {
 	const state = state_of(inst)
-	if for_c || state == IR_STARTED || state == IR_DONE || fi_decl.at(inst) == 0 || fi_count.at(inst) > 8 || !is_small_decl(fi_decl.at(inst)) {
+	if as_it_is() || state == IR_STARTED || state == IR_DONE || fi_decl.at(inst) == 0 || fi_count.at(inst) > 8 || !is_small_decl(fi_decl.at(inst)) {
 		write_call(inst)
 		return
 	}
@@ -400,7 +404,10 @@ pub func take_kept = (int inst) {
 	if for_release {
 		var _ = loop_self(inst)
 	}
-	join_self(inst)
+	if !for_c {
+		// (Which a C compiler does by itself, and more times.)
+		join_self(inst)
+	}
 }
 
 /** Put a function that calls itself into itself, once: that takes fewer calls. **/
@@ -658,7 +665,7 @@ func close_function = (int inst) {
 	if for_release && ln_at.length == 0 && call_at.length > first_call {
 		var _ = join_first_cases()
 	}
-	if !for_c && state_of(inst) != 0 && can_keep(inst) {
+	if !as_it_is() && state_of(inst) != 0 && can_keep(inst) {
 		keep(inst)
 		return
 	}
@@ -668,7 +675,7 @@ func close_function = (int inst) {
 pub func write_function = (int inst) {
 	write_cold()
 	written_inst = inst
-	if for_release && (for_c || for_js) {
+	if for_release && for_c {
 		// (Another function may be half done.)
 		const result = fn_result
 		const lends = fn_lends

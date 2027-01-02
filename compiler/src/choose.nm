@@ -194,9 +194,9 @@ func is_loaded_before = (int k, int i, out bool) {
 			return false
 		}
 		if (how & D_DEF) == 0 && f != k && ((how & IS_ITEM) == 0 && !is_same_base || !are_apart(
-			f,
-			k,
-		)) {
+				f,
+				k,
+			)) {
 			return false
 		}
 	}

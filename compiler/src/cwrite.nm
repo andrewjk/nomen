@@ -109,7 +109,7 @@ func cw_find_kinds = () {
 			const word = i_word.at(i) & 0xFFFFFFFF
 			const d = i_d.at(i)
 			const n = i_n.at(i)
-			const is_plain = (how & (IS_NUMBER | IS_PAIR | IS_CALL | IS_BRANCH | IS_END)) == 0
+			const is_plain = (how & (IS_NUMBER | IS_PAIR | IS_CALL | IS_BRANCH | IS_END | IS_GONE)) == 0
 			if d >= FIRST_V && v_float.at(d - FIRST_V) != 0 {
 				const had = given.at(d - FIRST_V)
 				const now_ = switch {
@@ -144,7 +144,7 @@ func cw_find_kinds = () {
 					bases = bases | (1 << n)
 				}
 				// (The last two: an item, from where the items are. For WebAssembly this has to be right: a place has 32 bits there.)
-				if is_memory(word) && cw_learn(
+				if (is_memory(word) || is_at_index(word)) && cw_learn(
 					n,
 					CK_PLACE,
 				) || !for_js && ((word & 0xFFFF03FF) == 0x8B000000 && (word & 0xFC00) != 0 && cw_learn(
@@ -192,6 +192,9 @@ func is_memory = (
 	int word,
 	out bool
 ) => (word & 0x3B000000) == 0x39000000 || ((word & 0x3B000000) == 0x38000000 && (word & 0x200C00) == 0)
+
+/** Whether it is a load or a store of what a register says how far on it is. **/
+func is_at_index = (int word, out bool) => (word & 0x3B200C00) == 0x38200800
 
 /** Give a register what has these bits. **/
 func cw_give = (int reg, string bits) {
@@ -332,7 +335,8 @@ func cw_unknown = (int word) {
 /** A load or a store: whether it is one. **/
 func cw_memory = (int i, int word, out bool) {
 	const form = word & 0x3B000000
-	if !is_memory(word) {
+	const is_index = is_at_index(word)
+	if !is_memory(word) && !is_index {
 		return false
 	}
 	const is_float_ = (word & 0x04000000) != 0
@@ -341,7 +345,15 @@ func cw_memory = (int i, int word, out bool) {
 	const size = if is_wide -> 4 else -> word >> 30
 	const off = if form == 0x39000000 -> ((word >> 10) & 4095) << size else -> (((word >> 12) & 511) << 55) >> 55
 	const d = i_d.at(i)
-	const at = cw_base(i_n.at(i), off)
+	var at = ""
+	if is_index {
+		const by = if (word & 0x1000) != 0 -> size else -> 0
+		const n = i_n.at(i)
+		const base = if cw_kind_of(n) == CK_PLACE -> cw_name(n) else -> cw_read(n)
+		at = "(\{base}+(\{cw_read(i_m.at(i))}<<\{by}))"
+	} else {
+		at = cw_base(i_n.at(i), off)
+	}
 	if is_wide {
 		if way == 2 {
 			cw("SET(\{at},d16);SET(\{cw_base(i_n.at(i), off + 8)},e16);\n")
@@ -386,10 +398,50 @@ func cw_bits = (int i, int word) {
 	cw_give(d, "\{n}<<\{63 - last}>>\{from - last - 1}")
 }
 
-/** Taking away a number that is moved up first. **/
-func cw_moved = (int word, string n, string m, out string) => switch {
-	case (word & 0xFFFF03FF) == 0xCB000000 -> "\{n}-(\{m}<<\{(word >> 10) & 63})"
-	case _ -> ""
+/** The number that is in an instruction as how many ones there are in a row, and where. **/
+func mask_of = (int word, out int) {
+	const round = (word >> 16) & 63
+	const ones = ((word >> 10) & 63) + 1
+	const wide = (word >> 22) & 1
+	var size = 64
+	var count = ones
+	if wide == 0 {
+		// (How many bits are repeated is in the same bits, above the count.)
+		size = 32
+		var top_ = 32
+		while top_ > 1 && ((ones - 1) & top_) != 0; top_ = top_ >> 1 {
+			size = size >> 1
+		}
+		count = ((ones - 1) & (size - 1)) + 1
+	}
+	const by = round & (size - 1)
+	var made = 0
+	var i = 0
+	while i < 64; i += 1 {
+		if ((i + by) & (size - 1)) < count {
+			made = made | (1 << i)
+		}
+	}
+	return made
+}
+
+/** What is done with a number that is moved up or down first. **/
+func cw_moved = (int word, string n, string m, out string) {
+	const op = match word & 0xFF2003FF {
+		case 0x8B000000 -> "+"
+		case 0xCB000000 -> "-"
+		case 0x8A000000 -> "&"
+		case 0xAA000000 -> "|"
+		case 0xCA000000 -> "^"
+		case _ -> ""
+	}
+	const by = (word >> 10) & 63
+	return switch {
+		case op == "" || (word & 0xC00000) == 0xC00000 -> ""
+		case (word & 0xC00000) == 0x800000 -> "\{n}\{op}(u64)((i64)\{m}>>\{by})"
+		case (word & 0xC00000) == 0x400000 -> "\{n}\{op}(\{m}>>\{by})"
+		case _ -> "\{n}\{op}(\{m}<<\{by})"
+	}
 }
 
 /** What an instruction on two or three registers does, as C. **/
@@ -471,6 +523,20 @@ func cw_plain = (int i, int word) {
 	}
 	if (word & 0xFFFF0FFF) == 0x9A800000 {
 		cw_give(d, "\{cw_condition((word >> 12) & 15)}?\{n}:\{m}")
+		return
+	}
+	if is_float_choice(word) {
+		cw_give(d, "\{cw_condition((word >> 12) & 15)}?\{n}:\{m}")
+		return
+	}
+	const on_mask = word & 0xFF8003FF
+	if on_mask == 0x92000000 || on_mask == 0xB2000000 || on_mask == 0xD2000000 {
+		const op = match on_mask {
+			case 0x92000000 -> "&"
+			case 0xB2000000 -> "|"
+			case _ -> "^"
+		}
+		cw_give(d, "\{n}\{op}\{cw_number(mask_of(word))}")
 		return
 	}
 	if word == 0x9B000000 {
@@ -567,6 +633,8 @@ func cw_address = (int inst, out string) {
 
 func cw_number = (int value, out string) => "\{value as uint}ull"
 
+var cw_which = Vec()
+
 /** Write the function in hand. **/
 pub func write_c = (int frame_size, int inst) {
 	cw_mask.fill_to(fi_decl.length)
@@ -593,8 +661,19 @@ pub func write_c = (int frame_size, int inst) {
 		}
 	}
 	var fix = 0
-	var next_call = first_call
-	var next_ref = first_ref
+	// For the place of each call and address, which of them it is.
+	cw_which.cut(0)
+	cw_which.fill_to(count + 1)
+	i = first_call
+	while i < call_at.length; i += 1 {
+		cw_which.set(call_at.at(i), i)
+	}
+	i = first_ref
+	while i < ref_at.length; i += 1 {
+		if ref_kind.at(i) != REF_NONE {
+			cw_which.set(ref_at.at(i), i)
+		}
+	}
 	var next_line = 0
 	var line = 0
 	i = 0
@@ -614,6 +693,7 @@ pub func write_c = (int frame_size, int inst) {
 		const word = i_word.at(i) & 0xFFFFFFFF
 		const d = i_d.at(i)
 		switch {
+			case (how & IS_GONE) != 0 {}
 			case (how & IS_END) != 0 {
 				cw("return (Two){x0,x1};\n")
 			}
@@ -644,18 +724,17 @@ pub func write_c = (int frame_size, int inst) {
 				if word == 0xD63F0000 {
 					cw("{Two r=((Any)\{cw_read(i_n.at(i))})(ALL);x0=r.a;x1=r.b;}\n")
 				} else {
-					const to = call_to.at(next_call)
+					const to = call_to.at(cw_which.at(i))
 					cw("{Two r=f\{to}(A\{to});x0=r.a;x1=r.b;}\n")
 					cw_calls.push(inst)
 					cw_calls.push(to)
 					cw_calls.push(cw_set)
-					next_call += 1
 				}
 				cw_set = cw_set | 3
 			}
 			case (how & IS_PAIR) != 0 {
+				const next_ref = cw_which.at(i)
 				cw_give(d, "\{cw_place(ref_kind.at(next_ref), ref_value.at(next_ref))}")
-				next_ref += 1
 			}
 			case word == 0xD61F0000 {
 				// (On to another function, with what this one was given.)

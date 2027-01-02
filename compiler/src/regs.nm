@@ -768,6 +768,9 @@ pub func finish_code = (int exit, int frame_size, bool has_calls, out int) {
 		return 0
 	}
 	if for_c {
+		if !as_it_is() {
+			make_better(exit, frame_size)
+		}
 		write_c(frame_size, written_inst)
 		return 0
 	}
@@ -858,7 +861,7 @@ func make_better = (int exit, int frame_size) {
 		clean_up()
 		is_changed = false
 	}
-	if for_release && goes_round() {
+	if for_release && !for_c && goes_round() {
 		var some = 0
 		while some < 12 && unroll_one(); some += 1 {
 			clean_up()
@@ -867,8 +870,10 @@ func make_better = (int exit, int frame_size) {
 			drop_stores()
 		}
 	}
-	give_early(exit)
-	if is_hot && narrow_code() {
+	if !for_c {
+		give_early(exit)
+	}
+	if is_hot && !for_c && narrow_code() {
 		is_changed = true
 	}
 	if is_changed {

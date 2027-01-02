@@ -736,7 +736,7 @@ func look_at_start = (int top_, int end) {
 	var kind = 0
 	const first_kept = kp_load.length
 	if is_straight(at, end) {
-		if (conditions == 1 || for_release) && can_be_pairs(at, end, reg) {
+		if (conditions == 1 || for_release) && !for_c && can_be_pairs(at, end, reg) {
 			kind = TU_PAIRS
 		} else {
 			if count_places(at, end) > 0 {
