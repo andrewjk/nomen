@@ -9,6 +9,7 @@ Each kind is for some of what makes --release faster:
 	pairs  lists of floats, worked on two at a time
 	twos   fields of points next to each other, in arrays and lists that may be the same
 	rec    functions that call themselves
+	made   structs that are made, given away, returned and freed
 
 What prints something else is shown, and its program is kept: the last line says where.
 """
@@ -24,7 +25,7 @@ import time
 options = argparse.ArgumentParser()
 options.add_argument("--seconds", type=float, default=40)
 options.add_argument("--seed", type=int, default=1)
-options.add_argument("--kind", default="twos", choices=["loop", "nest", "pairs", "twos", "rec"])
+options.add_argument("--kind", default="twos", choices=["loop", "nest", "pairs", "twos", "rec", "made"])
 options.add_argument("--arch", default="", choices=["", "c"])
 options = options.parse_args()
 
@@ -73,6 +74,39 @@ def rec(k):
     b+=f'\treturn {last}\n'
     s=f'func f{k} = ({", ".join(T+" "+p for p in "nab"[:n])}, out {T}) {{\n{b}}}\n'
     m=f'\tConsole.write_line("f{k}")\n'+''.join(f'\tConsole.write_line("\\{{f{k}({", ".join([str(q)]+[lit() for _ in range(n-1)])})}} \\{{count}}")\n' for q in (0,1,2,3,5,9))
+    return s,m
+def made(k):
+    plain=R.random()<.3; T='S' if plain else 'N'; names=[]; fresh=[0]; lit=lambda: str(R.randint(0,9))
+    num=lambda own=(): R.choice([lit,lit,lambda:'n',lambda:'from.id']+([lambda:f'{R.choice(names)}.id'] if names else []))()
+    cond=lambda: f'{num()} {R.choice(["<",">","=="])} {num()}'
+    def new():
+        r=R.random()
+        if r<.3: return f'{T}()'
+        if r<.45 and k: return f'f{R.randrange(k)}_{T}({num()}, from)'
+        return f'{T}(id = {num()}, a = {num()})' if plain or R.random()<.5 else f'{T}(id = {num()}, name = "m\\{{{num()}}}")'
+    def change(v):
+        r=R.random()
+        if plain or r<.25: return f'{v}.{R.choice(["id","a","b"])} {R.choice(["=","=","+="])} {num()}'
+        if r<.4: return f'{v}.name = {R.choice([chr(34)+"s"+chr(92)+"{"+num()+"}"+chr(34),"from.name.copy()",chr(34)*2])}'
+        if r<.6: return f'{v}.items.push({num()})'
+        if r<.8: return f'{v}.next = Box<N>({new() if len(names)<2 or R.random()<.6 else "mv "+R.choice(names)})'
+        if r<.87: return f'{v}.next = null'
+        return f'{v} = {new() if len(names)<2 or R.random()<.6 else "mv "+R.choice(names)}'
+    def block(d,ind,loop):
+        t='\t'*ind; b=''; had=len(names)
+        for _ in range(R.randint(1,5)):
+            r=R.random()
+            if r<.3 or not names: v=f'v{fresh[0]}'; fresh[0]+=1; b+=f'{t}var {v} = {new()}\n'; names.append(v)
+            elif r<.7: b+=f'{t}{change(R.choice(names))}\n'
+            elif r<.85 and d<2: b+=f'{t}if {cond()} {{\n{block(d+1,ind+1,loop)}{t}}}\n'
+            elif r<.93 and d<2: b+=f'{t}for _ of 0..{R.randint(1,3)} {{\n{block(d+1,ind+1,True)}{t}}}\n'
+            elif loop and d: b+=f'{t}if {cond()} {{\n{t}\t{R.choice(["break","continue"])}\n{t}}}\n'
+        if d and R.random()<.5: b+=f'{t}return {R.choice(names)}\n'
+        if not d: b+=f'{t}return {R.choice(names) if R.random()<.9 else new()}\n'
+        del names[had:]
+        return b
+    s=f'func f{k}_{T} = (int n, {T} from, out {T}) {{\n{block(0,1,False)}}}\n'
+    m=f'\tConsole.write_line("f{k}_{T}")\n\tfor n of 0..4 {{\n\t\tvar x = f{k}_{T}(n, {T}(id = {lit()}))\n\t\tshow_{T}(x)\n\t\tx = f{k}_{T}(n + 3, x)\n\t\tshow_{T}(x)\n\t}}\n'
     return s,m
 def nest(k):
     T=R.choice(['int','int','float']); f=T=='float'
@@ -156,6 +190,7 @@ def func(k):
     if options.kind == 'twos': return twos(k)
     if options.kind == 'nest': return nest(k)
     if options.kind == 'rec': return rec(k)
+    if options.kind == 'made': return made(k)
     if options.kind == 'pairs': return pairs(k)
     fl=R.random()<.5; T='float' if fl else 'int'; names='abc'[:R.randint(1,3)]; lo=R.choice([0,1,1]); hi=R.choice([0,0,1])
     num=lambda: f'{R.choice([0,1,2,3,-1,.5,1.5,10])*1.0}' if fl else str(R.choice([0,1,2,3,5,-1,7,100]))
@@ -207,6 +242,29 @@ struct P {
 	var float z
 	var float w
 }
+struct S {
+	var id = 0
+	var a = 1
+	var b = 2
+}
+mv struct N {
+	var id = 0
+	var a = 1
+	var b = 2
+	mv string name = ""
+	mv List<int> items = List<int>()
+	mv Box<N>? next = null
+	func #destroy = (ref self {}) {
+		Console.write_line("gone \\{self.id} \\{self.a} \\{self.b} \\{self.name} \\{self.items.length}")
+	}
+}
+func show_S = (S s) {
+	Console.write_line("\\{s.id} \\{s.a} \\{s.b}")
+}
+func show_N = (N s) {
+	Console.write_line("\\{s.id} \\{s.a} \\{s.b} \\{s.name} \\{s.next?.id ?? -1}")
+	show_i(s.items)
+}
 func show_n = (float a) {
 	Console.write(if a == a -> "\\{a} " else -> "nan ")
 }
@@ -253,8 +311,8 @@ while time.time()<end and bad<4:
         L=open(D+'p.nm').read().split('\n'); badf=set()
         for l in re.findall(r'p\.nm:(\d+)',b.stderr+b.stdout):
             k=int(l)-1
-            while k>=0 and not re.match(r'func f\d+ ',L[k]): k-=1
-            if k>=0: badf.add(re.match(r'func (f\d+) ',L[k])[1])
+            while k>=0 and not re.match(r'func f\d+(_\w)? ',L[k]): k-=1
+            if k>=0: badf.add(re.match(r'func (f\d+(?:_\w)?) ',L[k])[1])
         if not badf: print(b.stderr[:600]+b.stdout[:600]); sys.exit(1)
         fs=[x for x in fs if x[0].split(' ')[1] not in badf]
         if not fs: break
@@ -262,7 +320,7 @@ while time.time()<end and bad<4:
     if not fs: continue
     r=build(fs,'x1','--release',*(['--arch',options.arch] if options.arch else []))
     if r.returncode: print('REFUSED',r.stderr[:500]); bad+=1; continue
-    A=subprocess.run([D+'x0'],capture_output=True,text=True,timeout=20); Z=subprocess.run([D+'x1'],capture_output=True,text=True,timeout=20); n+=1; ok+=len(fs)
+    env={**os.environ,'MallocScribble':'1','MallocPreScribble':'1'}; A,Z=[subprocess.run([D+x],capture_output=True,text=True,timeout=20,env=env) for x in ('x0','x1')]; n+=1; ok+=len(fs)
     if A.stdout!=Z.stdout or A.returncode!=Z.returncode:
         bad+=1; w='?'
         for p,q in zip(A.stdout.split('\n'),Z.stdout.split('\n')):
