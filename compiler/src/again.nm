@@ -146,9 +146,9 @@ func loop_self = (int inst, out bool) {
 			return false
 		}
 		if i_d.at(i) == result && (i_how.at(i) & D_DEF) != 0 && (!is_direct || comes_to(
-			i + 1,
-			end,
-		)) {
+				i + 1,
+				end,
+			)) {
 			ends += 1
 		}
 	}

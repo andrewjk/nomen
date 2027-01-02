@@ -99,6 +99,112 @@ func stored_before = (int i, out int) {
 	return k
 }
 
+/** The same item of one list, also where each has loaded for itself where the list is. **/
+func is_same_item = (int i, int j, out bool) {
+	const a = i_n.at(i)
+	const b = i_n.at(j)
+	if ((i_word.at(i) ^ i_word.at(j)) & 0xFF3FFFFF) != 0 || i_m.at(i) != i_m.at(j) || v_float_of(i_d.at(i)) != v_float_of(
+		i_d.at(j),
+	) {
+		return false
+	}
+	if a == b {
+		return true
+	}
+	if a < FIRST_V || b < FIRST_V || v_defs.at(a - FIRST_V) != 1 || v_defs.at(b - FIRST_V) != 1 {
+		return false
+	}
+	const p = def_of(a)
+	const q = def_of(b)
+	if p < 0 || q < 0 || (i_how.at(p) & i_how.at(q) & (D_DEF | IS_HEAD)) != (D_DEF | IS_HEAD) || i_word.at(p) != i_word.at(q) {
+		return false
+	}
+	const from = i_n.at(p)
+	return from == i_n.at(q) && (from == 31 || (from >= FIRST_V && v_defs.at(from - FIRST_V) == 1))
+}
+
+/** Whether the item that the store at `k` is for surely has what the stored register had before the branch at `i`: it was
+loaded from there, and nothing but what the branch goes over changes one of them. Notes it in `cz_store`. **/
+func is_loaded_before = (int k, int i, out bool) {
+	const reg = i_d.at(k)
+	const n = i_n.at(k)
+	const m = i_m.at(k)
+	if (i_how.at(k) & IS_ITEM) == 0 || m < FIRST_V || v_defs.at(reg - FIRST_V) < 2 || cz_store.length >= 16 {
+		return false
+	}
+	// Where it gets its value, other than there.
+	var q = -1
+	var f = 0
+	while f < i_word.length; f += 1 {
+		if i_d.at(f) != reg || (i_how.at(f) & D_DEF) == 0 || (f >= cz_from && f < cz_to) {
+			continue
+		}
+		if q >= 0 || f > i {
+			return false
+		}
+		q = f
+	}
+	if q < 0 {
+		return false
+	}
+	var load_ = q
+	if i_how.at(q) == (D_DEF | IS_MOVE) {
+		const from = i_n.at(q)
+		load_ = if from >= FIRST_V && v_defs.at(from - FIRST_V) == 1 -> def_of(from) else -> -1
+	}
+	if load_ < 0 || load_ > q || (i_how.at(load_) & (D_DEF | IS_ITEM | IS_MOVE | IS_NUMBER | IS_PAIR)) != (D_DEF | IS_ITEM) || !is_same_item(
+		load_,
+		k,
+	) {
+		return false
+	}
+	const is_same_base = i_n.at(load_) == n
+	// Each way to the branch comes by the load, and this is as far as loops that it is in go.
+	var end = i
+	f = 0
+	while f < fix_at.length; f += 1 {
+		const at = fix_at.at(f)
+		const to = lab_pos.at(fix_label.at(f))
+		if to > load_ && to <= i {
+			if at < load_ {
+				return false
+			}
+			if at > end {
+				end = at
+			}
+		}
+	}
+	f = load_ + 1
+	while f <= end; f += 1 {
+		const how = i_how.at(f)
+		if (how & IS_GONE) != 0 {
+			continue
+		}
+		if (how & (IS_CALL | IS_RAW | IS_END)) != 0 {
+			return false
+		}
+		const d = i_d.at(f)
+		if (how & D_DEF) != 0 && ((d == n && is_same_base) || d == m) {
+			return false
+		}
+		if (how & (IS_BRANCH | IS_MOVE | IS_NUMBER | IS_PAIR)) != 0 || ((i_word.at(f) >> 25) & 5) != 4 {
+			continue
+		}
+		if !is_plain_reach(i_word.at(f)) {
+			return false
+		}
+		if (how & D_DEF) == 0 && f != k && ((how & IS_ITEM) == 0 && !is_same_base || !are_apart(
+			f,
+			k,
+		)) {
+			return false
+		}
+	}
+	cz_store.push(load_)
+	cz_value.push(reg)
+	return true
+}
+
 /** Whether the branch at `i` goes over instructions that can be made in any case. **/
 func can_choose = (int i, out bool) {
 	if taken_if(i) < 0 {
@@ -164,7 +270,10 @@ func can_choose = (int i, out bool) {
 		if (how & (D_DEF | IS_CALL | IS_BRANCH | IS_END | IS_RAW | IS_MOVE | IS_NUMBER | IS_PAIR)) != 0 || ((i_word.at(k) >> 25) & 5) != 4 || !is_plain_reach(i_word.at(k)) || i_d.at(k) < FIRST_V {
 			return false
 		}
-		const known = stored_before(k)
+		var known = stored_before(k)
+		if known < 0 && is_loaded_before(k, i) {
+			known = cz_store.length - 1
+		}
 		if known < 0 || cz_known.has(known) || cz_had.has(i_n.at(k)) || cz_had.has(i_m.at(k)) {
 			return false
 		}
@@ -255,7 +364,15 @@ func add_compare_zero = (int i) {
 func add_choices = (int condition, bool is_first) {
 	var k = 0
 	while k < cz_known.length; k += 1 {
-		const made = another_reg(i_d.at(cz_place.at(k)))
+		const reg = i_d.at(cz_place.at(k))
+		if cz_value.at(cz_known.at(k)) == reg && cz_had.has(reg) {
+			// (The register itself has it then.)
+			if is_first {
+				cz_made.push(reg)
+			}
+			continue
+		}
+		const made = another_reg(reg)
 		const had = if is_first -> cz_value.at(cz_known.at(k)) else -> cz_made.at(k)
 		add_choice(condition, made, newest(i_d.at(cz_place.at(k))), had)
 		if is_first {
@@ -325,14 +442,14 @@ func write_choice = (int i) {
 		add_choices(taken_if(cz_second) ^ 1, false)
 	}
 	k = 0
+	while k < cz_had.length; k += 1 {
+		forget_stored_of(cz_had.at(k))
+	}
+	k = 0
 	while k < cz_known.length; k += 1 {
 		const at = cz_place.at(k)
 		add_new(i_word.at(at), i_how.at(at), cz_made.at(k), i_n.at(at), i_m.at(at))
 		cz_value.set(cz_known.at(k), cz_made.at(k))
-	}
-	k = 0
-	while k < cz_had.length; k += 1 {
-		forget_stored_of(cz_had.at(k))
 	}
 }
 

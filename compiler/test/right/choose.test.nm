@@ -273,3 +273,70 @@ pub func test_what_is_kept_for_the_next_turn = (ref Tester t) {
 	main()
 	t.expect_output("48,118,194,290,318,355,422,488,517, 85,70,76,96,28,37,67,66,29, 102,260,270,460,644,808,838,838,122, 58,94,88,68,136,127,97,98,135, 95,59,60,61,62,63,64,65,66, 3 31,68,85,85,83,81,79,77,75, ")
 }
+
+// An item that was loaded before an inner loop, and only changes together with the variable that has it.
+pub func test_an_item_that_goes_with_a_variable = (ref Tester t) {
+	func least_around = (ref List<int> labels, out int) {
+		var changed = 0
+		var v = 0
+		while v < labels.length {
+			var best = labels.at(v)
+			var e = 0
+			while e < labels.length {
+				const at = (e * 3 + v) % 7
+				if at >= 0 && at < labels.length {
+					const l = labels.at(at)
+					if l < best {
+						best = l
+						labels.set(v, best)
+						changed += 1
+					}
+				}
+				e += 2
+			}
+			v += 1
+		}
+		return changed
+	}
+
+	// Here it is changed on its own too, so it can't be taken to be the same.
+	func changed_alone = (ref List<int> labels, out int) {
+		var changed = 0
+		var v = 0
+		while v < labels.length {
+			var best = labels.at(v)
+			var e = 0
+			while e < labels.length {
+				if labels.at(e) < best {
+					best = labels.at(e)
+					labels.set(v, best)
+					changed += 1
+				}
+				if e == 2 {
+					best = 50
+				}
+				e += 1
+			}
+			v += 1
+		}
+		return changed
+	}
+
+	func main = () {
+		for which of 0..2 {
+			var a = List<int>()
+			for i of 0..8 {
+				a.push((i * 37 + 11) % 23 + 10)
+			}
+			const changed = if which == 0 -> least_around(ref a) else -> changed_alone(ref a)
+			Console.write("\{changed}:")
+			for i of 0..a.length {
+				Console.write(" \{a.at(i)}")
+			}
+			Console.write(" | ")
+		}
+	}
+
+	main()
+	t.expect_output("8: 13 12 12 12 12 12 12 12 | 17: 13 13 13 13 13 13 13 13 | ")
+}
