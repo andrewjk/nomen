@@ -1,0 +1,321 @@
+import System
+import System::Test
+
+// With `--release`, a variable that every `return` gives is made where the result goes.
+
+mv struct Node {
+	var id = 0
+	mv name = ""
+	mv items = List<int>()
+	mv Box<Node>? next = null
+	func #destroy = (ref self {}) {
+		if self.id > 0 {
+			Console.write_line("gone \{self.id} \{self.name} \{self.items.length}")
+		}
+	}
+}
+
+struct Three {
+	var a = 1
+	var b = 2
+	var c = 3
+}
+
+// Two variables in two blocks.
+func make = (int depth, out Node) {
+	if depth == 0 {
+		var leaf = Node()
+		leaf.id = 100
+		leaf.name = "leaf"
+		return leaf
+	}
+	var node = Node()
+	node.id = depth
+	node.name = "node \{depth}"
+	node.items.push(depth)
+	node.next = Box<Node>(make(depth - 1))
+	return node
+}
+
+// It goes round with one that isn't given, and gives another after it.
+func first_even = (int from, out Node) {
+	for i of from..from + 3 {
+		var node = Node()
+		node.id = i
+		node.name = "try"
+		if i % 2 == 0 {
+			return node
+		}
+	}
+	return Node(id = 99, name = "none")
+}
+
+// One that is there while another is given.
+func either = (bool first, out Node) {
+	var one = Node()
+	one.id = 11
+	var other = Node()
+	other.id = 22
+	if first {
+		return one
+	}
+	return other
+}
+
+// What it reads is what it is then stored in.
+func turned = (Three from, out Three) {
+	var to = Three()
+	to.a = from.c
+	to.b = from.a
+	to.c = from.b
+	return to
+}
+
+func counted = (int n, out Three) {
+	var sum = Three()
+	for i of 0..n {
+		sum.a += i
+		sum.b += sum.a
+		sum.c = sum.b - sum.a
+	}
+	return sum
+}
+
+// Given away, and then a new one.
+func again = (out Node) {
+	var node = Node()
+	node.id = 7
+	node.name = "first"
+	const given = mv node
+	node = Node()
+	node.id = given.id + 1
+	node.name = "second"
+	return node
+}
+
+pub func test_returned_variables_are_made_in_the_result = (ref Tester t) {
+	{
+		const tree = make(2)
+		Console.write_line("\{tree.name} \{tree.next?.name ?? "-"}")
+	}
+	{
+		const even = first_even(3)
+		Console.write_line("even \{even.id}")
+	}
+	{
+		const a = either(true)
+		const b = either(false)
+		Console.write_line("\{a.id} \{b.id}")
+	}
+	var three = Three()
+	three = turned(three)
+	three = turned(three)
+	Console.write_line("\{three.a} \{three.b} \{three.c}")
+	const sum = counted(10)
+	Console.write_line("\{sum.a} \{sum.b} \{sum.c}")
+	{
+		const last = again()
+		Console.write_line(last.name)
+	}
+	t.expect_output(
+		"node 2 node 1
+		"gone 2 node 2 1
+		"gone 1 node 1 1
+		"gone 100 leaf 0
+		"gone 3 try 0
+		"even 4
+		"gone 4 try 0
+		"gone 22  0
+		"gone 11  0
+		"11 22
+		"gone 11  0
+		"gone 22  0
+		"2 3 1
+		"46 177 131
+		"gone 7 first 0
+		"second
+		"gone 8 second 0
+		"",
+	)
+}
+
+// One comparison for both ends of a range, and for what is below zero.
+
+func kind = (int x, out int) {
+	if x < 0 || x > 9 {
+		return 0
+	}
+	return if x >= 0 && x < 5 -> 1 else -> 2
+}
+
+func digits = (string text, out int) {
+	var sum = 0
+	for i of 0..text.length {
+		const digit = (text.at(i) as int) - 48
+		if digit < 0 || digit > 9 {
+			break
+		}
+		sum = sum * 10 + digit
+	}
+	return sum
+}
+
+pub func test_both_ends_of_a_range = (ref Tester t) {
+	for x of [-9223372036854775807, -10, -1, 0, 4, 5, 9, 10, 9223372036854775807] {
+		Console.write("\{kind(x)} ")
+	}
+	Console.write_line("\{digits("120/9")} \{digits("77:1")} \{digits("")} \{digits("-1")}")
+	t.expect_output("0 0 0 1 1 2 2 0 0 120 77 0 0\n")
+}
+
+// A byte is looked for eight at a time, and the rest of the text at once.
+
+pub func test_split_at_every_length = (ref Tester t) {
+	var wrong = 0
+	for length of 0..60 {
+		for at of 0..length + 1 {
+			var sb = StringBuilder()
+			for i of 0..length {
+				sb.append(if i == at || i == at + 9 -> "," else -> (if i % 3 == 0 -> "-" else -> "+"))
+			}
+			const text = sb.to_string()
+			var start = 0
+			var pieces = text.split(",")
+			for i of 0..text.length + 1 {
+				if i == text.length || text.at(i) == ',' {
+					view piece = pieces.next()
+					if piece.length != i - start {
+						wrong += 1
+					}
+					start = i + 1
+				}
+			}
+			if pieces.has_next() {
+				wrong += 1
+			}
+		}
+	}
+	Console.write_line("wrong: \{wrong}")
+	t.expect_output("wrong: 0\n")
+}
+
+// Two loads in a row in one instruction, unless the second needs what the first gives.
+
+mv struct Link {
+	mv Box<Link>? left = null
+	mv Box<Link>? right = null
+	var a = 0
+	var b = 0
+	var x = 0.0
+	var y = 0.0
+}
+
+func swap_all = (ref Link link) {
+	const a = link.a
+	const b = link.b
+	link.b = a
+	link.a = b
+	const y = link.y
+	const x = link.x
+	link.x = y
+	link.y = x
+}
+
+func deep = (ref Link link, out int) {
+	if link.left != null {
+		if link.left.right != null {
+			return link.left.right.b * 10 + link.left.b
+		}
+	}
+	return -1
+}
+
+pub func test_loads_and_stores_in_a_row = (ref Tester t) {
+	var link = Link(a = 1, b = 2, x = 3.5, y = 4.5)
+	swap_all(ref link)
+	link.left = Box<Link>(Link(b = 5))
+	Console.write_line("\{link.a} \{link.b} \{link.x} \{link.y} \{deep(ref link)}")
+	if link.left != null {
+		link.left.right = Box<Link>(Link(a = 8, b = 9))
+	}
+	Console.write_line("\{deep(ref link)}")
+	t.expect_output("2 1 4.5 3.5 -1\n95\n")
+}
+
+// What is given is made where it goes only if nothing can see that.
+mv struct Held {
+	var three = Three()
+	mv name = "held"
+	mv items = List<int>()
+}
+
+var shared = Three()
+
+func from_shared = (out Three) {
+	var to = Three(a = 0, b = 0, c = 0)
+	to.a = shared.c
+	to.b = shared.a
+	to.c = shared.b
+	return to
+}
+
+func from_held = (ref Held held, out Three) {
+	var to = Three(a = 0, b = 0, c = 0)
+	to.a = held.three.c
+	held.three.a += 10
+	to.b = held.three.a
+	to.c = held.three.b
+	return to
+}
+
+func from_list = (List<Three> list, out Three) {
+	var to = Three(a = 0, b = 0, c = 0)
+	to.a = list.at_or_panic(0).c
+	to.b = list.at_or_panic(0).a
+	to.c = list.at_or_panic(0).b
+	return to
+}
+
+func renamed = (Held held, out Held) {
+	var to = Held(name = "")
+	to.name = "\{held.name}+"
+	to.items.push(held.items.length)
+	to.items.push(held.name.length)
+	return to
+}
+
+func show_three = (Three t) {
+	Console.write_line("\{t.a} \{t.b} \{t.c}")
+}
+
+pub func test_a_result_that_replaces_what_the_function_reads = (ref Tester t) {
+	shared = from_shared()
+	show_three(shared)
+	shared = from_shared()
+	show_three(shared)
+	var held = Held()
+	held.three = from_held(ref held)
+	show_three(held.three)
+	held.three = from_held(ref held)
+	show_three(held.three)
+	var list = List<Three>()
+	list.push(Three())
+	list.set_or_panic(0, from_list(list))
+	show_three(list.at_or_panic(0))
+	held = renamed(held)
+	held = renamed(held)
+	Console.write_line("\{held.name} \{held.items.at_or_panic(0)} \{held.items.at_or_panic(1)}")
+	var array = [Three(), Three(a = 7)]
+	array.at(1) = from_shared()
+	show_three(array.at(1))
+	t.expect_output(
+		"3 1 2
+		"2 3 1
+		"3 11 2
+		"2 13 11
+		"3 1 2
+		"held++ 2 5
+		"1 2 3
+		"",
+	)
+}

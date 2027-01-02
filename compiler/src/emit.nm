@@ -3544,6 +3544,13 @@ func gen_return = (int n) {
 		allow_copy(value)
 	}
 	const was_skip = skip_local
+	if fn_result_home >= 0 && is_in_result(value) {
+		skip_local = if owns(fn_result) -> n_d.at(if n_kind.at(value) == N_MV -> n_a.at(value) else -> value) else -> -1
+		write_drops(0)
+		skip_local = was_skip
+		jump(fn_exit)
+		return
+	}
 	const moved = if fn_lends -> -1 else -> moved_local(value)
 	if moved >= 0 {
 		skip_local = if has_cleanup(moved) -> moved else -> -1
@@ -3573,6 +3580,12 @@ func gen_return = (int n) {
 	}
 	skip_local = was_skip
 	jump(fn_exit)
+}
+
+/** Whether this is a variable that is where the result goes. **/
+func is_in_result = (int n, out bool) {
+	const i = if n_kind.at(n) == N_MV -> n_a.at(n) else -> n
+	return n_kind.at(i) == N_NAME && n_x.at(i) == R_LOCAL && h_kind.at(n_d.at(i)) == H_PTR_REG && h_at.at(n_d.at(i)) == fn_result_home
 }
 
 /** At the end of a function that can fail: it didn't. **/
@@ -3764,6 +3777,43 @@ func put_rest = (int n, int first, int from, out int) {
 	return put_parts(n_b.at(n), put_rest(n_a.at(n), first, from))
 }
 
+/** Whether a new variable can be where the result goes: while it is there, each `return` gives it. **/
+func is_returned = (int n, int local, out bool) {
+	if for_debug || fn_lends || fn_result_home < 0 || is_result(fn_result) || (l_flags.at(local) & LF_MEMORY) != 0 {
+		return false
+	}
+	const word = n_x.at(n)
+	if word == K_view || word == K_ref || owns(fn_result) && !is_new(n_a.at(n)) {
+		return false
+	}
+	const from = n_tok.at(n)
+	var end = from
+	while end < toks.length && kind_of(end) != T_RBRACE; end += 1 {
+		const kind = kind_of(end)
+		if kind == T_LPAREN || kind == T_LBRACE || kind == T_LBRACK {
+			end = value_of(end)
+		}
+	}
+	var any = false
+	var i = 0
+	while i < n_kind.length; i += 1 {
+		if n_kind.at(i) != N_RETURN || n_tok.at(i) < from || n_tok.at(i) > end {
+			continue
+		}
+		const value = n_a.at(i)
+		if value < 0 || !is_plain_local(value, local) {
+			return false
+		}
+		any = true
+	}
+	return any
+}
+
+func is_plain_local = (int n, int local, out bool) {
+	const i = if n_kind.at(n) == N_MV -> n_a.at(n) else -> n
+	return n_kind.at(i) == N_NAME && n_x.at(i) == R_LOCAL && n_d.at(i) == local
+}
+
 func gen_decl = (int n) {
 	const local = n_d.at(n)
 	const value = n_a.at(n)
@@ -3814,6 +3864,20 @@ func gen_decl = (int n) {
 			frame_top = had_top
 		}
 		settle_top(local, false)
+		return
+	}
+	if for_release && type_ == fn_result && is_returned(n, local) {
+		push_local_result()
+		put(value, top(), 0, owns(type_))
+		pop_value()
+		if !has_view(type_) || cl_slot.length == had {
+			end_cleanups(had)
+			frame_top = had_top
+		}
+		set_home(local, H_PTR_REG, fn_result_home)
+		if owns(type_) {
+			add_cleanup(-1, local, type_)
+		}
 		return
 	}
 	if word == K_var && owns(type_) && !new_ && n_kind.at(value) == N_CALL && not_null(type_) != TY_STRING && ty_kind.at(type_) != TK_FUNC && (l_flags.at(local) & LF_SET) == 0 && !is_nullable(type_) {
