@@ -825,6 +825,9 @@ pub func finish_code = (int exit, int frame_size, bool has_calls, out int) {
 		keeps_some = true
 		assign_all(words)
 	}
+	if for_release && ln_at.length == 0 {
+		join_pairs()
+	}
 	const start = code.length
 	start_frame(start)
 	write_in(spills, has_calls)
@@ -902,6 +905,82 @@ func make_better = (int exit, int frame_size) {
 	}
 	if has_loops && !for_c && pair_up() {
 		drop_unused()
+	}
+}
+
+/** Where something goes to. **/
+var pr_goes = Vec()
+
+/** The register that one has now, or -1 if it is in the frame. **/
+inline func now_in = (int reg, out int) => if reg < FIRST_V -> reg else -> v_at.at(reg - FIRST_V)
+
+/** The operation for two of what this loads or stores, or 0. **/
+inline func pair_word = (int word, out int) => match word & 0xFFC00000 {
+	case 0xF9000000 -> 0xA9000000
+	case 0xF9400000 -> 0xA9400000
+	case 0xFD000000 -> 0x6D000000
+	case 0xFD400000 -> 0x6D400000
+	case 0x3D800000 -> 0xAD000000
+	case 0x3DC00000 -> 0xAD400000
+	case _ -> 0
+}
+
+/** Two loads or stores in a row, of what is next to each other: one instruction. Everything has its register. **/
+func join_pairs = () {
+	const count = i_word.length
+	pr_goes.cut(0)
+	pr_goes.fill_to(count + 1)
+	var f = 0
+	while f < fix_at.length; f += 1 {
+		const to = lab_pos.at(fix_label.at(f))
+		if to >= 0 && to <= count {
+			pr_goes.set(to, 1)
+		}
+	}
+	var i = 0
+	while i < count && i < up_skip.length; i += 1 {
+		const at = i + 1 + up_skip.at(i)
+		if up_skip.at(i) != 0 && at <= count {
+			pr_goes.set(at, 1)
+		}
+	}
+	const others = IS_MOVE | IS_CALL | IS_BRANCH | IS_PAIR | IS_END | IS_GONE | IS_RAW | IS_NUMBER
+	i = 0
+	while i < count; i += 1 {
+		const word = i_word.at(i) & 0xFFFFFFFF
+		const op = if (i_how.at(i) & others) != 0 || i_m.at(i) >= 0 || i_n.at(i) < 0 || i_d.at(i) < 0 -> 0 else -> pair_word(word)
+		if op == 0 {
+			continue
+		}
+		var k = i + 1
+		while k < count && (i_how.at(k) & IS_GONE) != 0 && pr_goes.at(k) == 0; k += 1 {}
+		if k >= count || pr_goes.at(k) != 0 || (i_how.at(k) & others) != 0 || i_m.at(k) >= 0 || i_n.at(k) < 0 || i_d.at(k) < 0 || ((i_word.at(k) & 0xFFFFFFFF) ^ word) >> 22 != 0 {
+			continue
+		}
+		const base = now_in(i_n.at(i))
+		const one = now_in(i_d.at(i))
+		const two_ = now_in(i_d.at(k))
+		if base < 0 || one < 0 || two_ < 0 || now_in(i_n.at(k)) != base {
+			continue
+		}
+		const loads = (word & 0x00C00000) == 0x00400000 || (word & 0x00C00000) == 0x00C00000
+		if loads && (one == two_ || one == base) {
+			continue
+		}
+		const from = (word >> 10) & 4095
+		const to = (i_word.at(k) >> 10) & 4095
+		const low = if from < to -> from else -> to
+		if from + to != low * 2 + 1 || low > 63 {
+			continue
+		}
+		i_word.set(i, op | (low << 15))
+		i_n.set(i, base)
+		i_d.set(i, if from == low -> one else -> two_)
+		i_a.set(i, if from == low -> two_ else -> one)
+		i_how.set(k, IS_GONE)
+		i_d.set(k, -1)
+		i_n.set(k, -1)
+		i = k
 	}
 }
 

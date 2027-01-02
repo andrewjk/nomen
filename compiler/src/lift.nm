@@ -901,9 +901,9 @@ func are_apart = (int i, int j, out bool) {
 		return start_byte(one) + (1 << size_shift(one)) <= start_byte(two_) || start_byte(two_) + (1 << size_shift(two_)) <= start_byte(one)
 	}
 	return i_n.at(i) >= FIRST_V && i_n.at(j) >= FIRST_V && (is_list_apart(
-		i_n.at(i),
-		i_n.at(j),
-	) || is_list_apart(i_n.at(j), i_n.at(i)) || are_own_heads(
+			i_n.at(i),
+			i_n.at(j),
+		) || is_list_apart(i_n.at(j), i_n.at(i)) || are_own_heads(
 			i_n.at(i),
 			i_n.at(j),
 		) || is_apart_in_frame(i_n.at(i), i_n.at(j)) || is_apart_in_frame(i_n.at(j), i_n.at(i)))

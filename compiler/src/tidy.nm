@@ -871,6 +871,8 @@ func is_short = (int reg, int at, out bool) {
 const OP_AND = 0x8A000000
 const OP_ORR = 0xAA000000
 const OP_EOR = 0xCA000000
+/** `~m`. **/
+const OP_NOT = 0xAA200000
 
 /** An operation on two registers, where one may be a number, or the result of a shift or multiplication. **/
 /** `--fast-math`: results may differ in the last digit. **/
@@ -928,6 +930,9 @@ func tidy_two = (int i) {
 		return
 	}
 	if !is_const_reg(m) {
+		if word == OP_AND && !for_c && !for_js && (and_not(i, n, m) || and_not(i, m, n)) {
+			return
+		}
 		if op == ADD || op == SUB || op == OP_AND || op == OP_ORR || op == OP_EOR {
 			join_shift(i, op, n, m)
 		}
@@ -979,6 +984,12 @@ func tidy_two = (int i) {
 				be_move(i)
 				return
 			}
+			if value == -1 && word == OP_EOR && !for_c && !for_js {
+				i_word.set(i, OP_NOT)
+				i_m.set(i, n)
+				i_n.set(i, 31)
+				return
+			}
 			const bits = mask_bits(value)
 			if bits >= 0 {
 				i_word.set(
@@ -990,6 +1001,25 @@ func tidy_two = (int i) {
 		}
 		case _ {}
 	}
+}
+
+/** `n & ~x` in one, where `not` is `~x`. **/
+func and_not = (int i, int n, int not, out bool) {
+	if not < FIRST_V || v_defs.at(not - FIRST_V) != 1 || v_uses.at(not - FIRST_V) != 1 {
+		return false
+	}
+	const j = v_def_at.at(not - FIRST_V)
+	if j >= i || (i_word.at(j) & 0xFFFFFFFF) != OP_NOT || i_n.at(j) != 31 || i_how.at(j) != D_DEF || !is_same_at(
+		i_m.at(j),
+		j,
+		i,
+	) {
+		return false
+	}
+	i_word.set(i, 0x8A200000)
+	i_n.set(i, n)
+	i_m.set(i, i_m.at(j))
+	return true
 }
 
 func be_move = (int i) {
@@ -1167,6 +1197,28 @@ func drop_fixes = () {
 	}
 }
 
+/** `x < 0 || x > 9`, where both go to the same place: one comparison of `x` without its sign. `i` is the first branch. **/
+func join_range = (int before, int i, out bool) {
+	if (i_word.at(before) & 0xFFFFFFFF) != 0xF100001F || i_how.at(before) != 0 {
+		return false
+	}
+	const k = skip_gone(i + 1)
+	const q = skip_gone(k + 1)
+	if q >= i_word.length || goes_to.at(k) > 0 || goes_to.at(q) > 0 || i_how.at(k) != 0 || i_n.at(k) != i_n.at(before) || (i_word.at(k) & 0xFFC0001F) != 0xF100001F || (i_how.at(q) & IS_BRANCH) == 0 {
+		return false
+	}
+	const to = lab_pos.at(fix_label.at(i_more.at(i)))
+	const word = i_word.at(q) & 0xFFFFFFFF
+	if (word != 0x5400000C && word != 0x5400000A) || lab_pos.at(fix_label.at(i_more.at(q))) != to || are_flags_read(to) || are_flags_read(q + 1) {
+		return false
+	}
+	i_word.set(q, if word == 0x5400000C -> 0x54000008 else -> 0x54000002)
+	i_how.set(before, IS_GONE)
+	i_n.set(before, -1)
+	drop_branch(i)
+	return true
+}
+
 /** Leave out branches whose way is known, and those to other branches: gives whether anything changed. **/
 func thread_jumps = (out bool) {
 	const count = i_word.length
@@ -1284,6 +1336,10 @@ func thread_jumps = (out bool) {
 			}
 		}
 		const word = i_word.at(i) & 0xFFFFFFFF
+		if word == 0x5400000B && join_range(before, i) {
+			changed = true
+			continue
+		}
 		if (word == 0x54000000 || word == 0x54000001) && (i_word.at(before) & 0xFFFFFFFF) == 0xF100001F && i_how.at(before) == 0 && i_n.at(before) >= 0 && i_n.at(before) != 31 && !is_float_reg(i_n.at(before)) && !reads_flags(skip_gone(i + 1)) {
 			i_word.set(i, if word == 0x54000000 -> 0xB4000000 else -> 0xB5000000)
 			i_how.set(i, IS_BRANCH | D_USE)

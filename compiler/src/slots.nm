@@ -155,6 +155,16 @@ func lift_slots = (int size, out bool) {
 		const reg = w_reg.at(off / 8)
 		const d = i_d.at(i)
 		if (i_word.at(i) & 0x00400000) != 0 {
+			const next = i + 1
+			if d == F16 && !is_float_reg(reg) && next < i_word.length && i_d.at(next) == F16 && i_how.at(next) == D_USE && (i_word.at(next) & 0xFFC00000) == 0xFD000000 {
+				// (A copy of eight bytes, through a float register: store it from where it is.)
+				i_word.set(next, i_word.at(next) ^ 0x04000000)
+				i_d.set(next, reg)
+				i_how.set(i, IS_GONE)
+				i_d.set(i, -1)
+				i_n.set(i, -1)
+				continue
+			}
 			i_n.set(i, reg)
 		} else {
 			i_d.set(i, reg)
