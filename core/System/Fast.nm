@@ -205,6 +205,7 @@ internal func fast_find = (uint64 text, int length, int byte, int from, out int)
 	}
 	const left = length - at
 	if left < 8 {
+		// (Not with one load of the last eight: a text that was just written byte by byte has to be waited for.)
 		while at < length; at += 1 {
 			if (text as ptr uint8)[at] as int == byte {
 				return at

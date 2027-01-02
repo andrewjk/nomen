@@ -629,10 +629,16 @@ With `while i < a.length && i < b.length && i < to.length`, and seven `if a.at(i
 About once in 75 runs it prints `7` without `done`. `var _ = Thread(save(0)).start()` has an error that nobody reads, and the thread
 may stop the program before the rest of it has run.
 
-## What programs on trees and `orders` lost against 0.19
+## What a few programs still lose against 0.19
 
-With `--release` (aarch64), merkletrees and orders take 1.14 times as long as 0.19's did, json-serde-typed 1.12, binarytrees 1.11
-and mandelbrot 1.10. Nobody has looked into why.
+With `--release` (aarch64), run one after the other on the same day:
+
+- mandelbrot takes 1.10 times as long. 0.19 wrote out all five turns of the loop inside each block of `mbrot8`, so what the lanes
+  have stayed in registers from one block to the next. Here that loop stays a loop, and its 16 registers are loaded before it and
+  stored after it for each block. `lift.nm` would have to keep them over the loop around it, or write out short loops with a loop in
+  them.
+- json-serde-typed takes 1.07 times as long and merkletrees 1.05. Nothing in their profiles stands out. In merkletrees part of it is
+  that `node.left = …` looks whether there is something to free, though the field was just made as `null`.
 
 ## `--release --arch c`: what working on the code before C costs
 

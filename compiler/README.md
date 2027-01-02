@@ -122,4 +122,4 @@ It uses one core, and has no cache: it starts from nothing each time. Go 1.26.3 
 lines) takes 35.4 s on one core and 11.5 s on all eight.
 
 The programs it makes with `--release` are about as fast as 0.19's were, on average over those in `bench/`: from 0.78 times as long
-(fibonacci) to 1.14 (merkletrees and orders). [bench/README.md](../bench/README.md) has the figures, and those of other languages.
+(fibonacci) to 1.08 (particles). [bench/README.md](../bench/README.md) has the figures, and those of other languages.
