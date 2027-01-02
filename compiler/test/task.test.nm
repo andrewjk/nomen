@@ -348,11 +348,12 @@ pub func test_async_block_waits_for_spawned_tasks = (ref Tester t) {
 }
 
 pub func test_async_block_joins_multiple_spawns = (ref Tester t) {
+	// (Which of them is first isn't known, so both print the same.)
 	func bg = (uint64 n) {
-		if n == 0 {
-			Console.write_line("zero")
+		if n < 2 {
+			Console.write_line("ran")
 		} else {
-			Console.write_line("nonzero")
+			Console.write_line("wrong")
 		}
 	}
 
@@ -362,7 +363,7 @@ pub func test_async_block_joins_multiple_spawns = (ref Tester t) {
 	}
 
 	Console.write_line("done")
-	t.expect_output("zero\nnonzero\ndone\n")
+	t.expect_output("ran\nran\ndone\n")
 }
 
 pub func test_spawn_inside_a_nursery_returns_a_usable_task = (ref Tester tester) {
