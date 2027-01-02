@@ -1107,6 +1107,7 @@ func add_all_turns = (int t, int turns) {
 	var i = tu_top.at(t)
 	while i < from; i += 1 {
 		if (i_how.at(i) & (IS_BRANCH | IS_GONE)) == 0 && i_how.at(i) != 0 {
+			copy_ref(i, ref pr_refs)
 			copy_one(i)
 		}
 	}
@@ -1203,6 +1204,7 @@ func add_pairs = (int t) {
 	var i = tu_top.at(t)
 	while i < from; i += 1 {
 		if (i_how.at(i) & (IS_BRANCH | IS_GONE)) == 0 && i_how.at(i) != 0 {
+			copy_ref(i, ref pr_refs)
 			copy_one(i)
 		}
 	}
@@ -1266,6 +1268,8 @@ func add_pairs = (int t) {
 
 /** Labels of loops that are added. **/
 var pr_labels = Vec()
+/** The addresses that copied instructions make: where, and what. **/
+var pr_refs = Vec()
 
 func add_both = (int reg) {
 	if reg < FIRST_V || !is_float_reg(reg) || pair_kind(reg) != 0 || pr_reg.at(reg - FIRST_V) != 0 {
@@ -1377,6 +1381,7 @@ func put_turned = () {
 	leasts.fill_to(tu_top.length)
 	var skips = Vec()
 	pr_labels.cut(0)
+	pr_refs.cut(0)
 	var next_pairs = 0
 	var keeps = -1
 	var fix = 0
@@ -1518,6 +1523,12 @@ func put_turned = () {
 		if ref_kind.at(i) != REF_NONE {
 			ref_at.set(i, up_new.at(ref_at.at(i)))
 		}
+	}
+	i = 0
+	while i < pr_refs.length; i += 3 {
+		ref_at.push(pr_refs.at(i))
+		ref_kind.push(pr_refs.at(i + 1))
+		ref_value.push(pr_refs.at(i + 2))
 	}
 	copy_back(ref up_word, ref i_word)
 	lines_together()
