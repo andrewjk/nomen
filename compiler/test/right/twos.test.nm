@@ -1,0 +1,245 @@
+import System
+import System::Test
+
+// With `--release` floats next to each other, such as `x` and `y` of a point, are worked on two at a time, and loops over
+// arrays are written out. These have to print the same either way (`npm test -- --release`).
+
+struct Spot {
+	var float x
+	var float y
+	var float z
+	var float w
+}
+
+struct Star {
+	var float x
+	var float y
+	var float z
+	var float vx
+	var float vy
+	var float vz
+	var float mass
+}
+
+pub func test_a_store_that_is_read_through_a_copy_of_the_address_stays = (ref Tester t) {
+	func show_n = (float a) {
+		Console.write(if a == a -> "\{a} " else -> "nan ")
+	}
+
+	func f11 = (ref Spot[2] ps, ref Spot[2] qs, out float) {
+		var v0 = 1.5
+		var v1 = 1.5
+		var i = 0
+		while i < 2; i += 1 {
+			var j = 0
+			while j < 2; j += 1 {
+				ps.at(j).y = ((3.0 * ps.at(j).w) * ps.at(i).y)
+			}
+		}
+		return v0 + v1
+	}
+
+	func main = () {
+		var Spot[2] a11 = [Spot(1.0, 2.0, 1.5, -1.5), Spot(4.5, 0.5, -3.0, -2.5)]
+		var Spot[2] b11 = [Spot(3.5, -4.5, 5.5, 6.5), Spot(0.0, 0.0, 5.5, -2.5)]
+		show_n(f11(ref a11, ref b11))
+		for p of a11 {
+			show_n(p.y)
+		}
+	}
+
+	main()
+	t.expect_output("3.0 -303.75 -506.25 ")
+}
+
+pub func test_what_a_turn_starts_with_is_set_in_each_turn = (ref Tester t) {
+	func show_n = (float a) {
+		Console.write(if a == a -> "\{a} " else -> "nan ")
+	}
+
+	func f3 = (ref Spot[2] ps, ref Spot[2] qs, out float) {
+		var v0 = 3.0
+		var v1 = 0.5
+		var i = 0
+		while i < 2; i += 1 {
+			var j = 0
+			while j < 2; j += 1 {
+			}
+		}
+		return v0 + v1
+	}
+
+	func f4 = (ref Spot[2] ps, ref Spot[2] qs, out float) {
+		var v0 = 0.5
+		var i = 0
+		while i < 2; i += 1 {
+			var j = 0
+			while j < 2; j += 1 {
+			}
+		}
+		return v0
+	}
+
+	func f7 = (ref Spot[4] ps, ref Spot[4] qs, out float) {
+		var v0 = 1.0
+		var v1 = 1.5
+		var v2 = 1.0
+		var i = 0
+		while i < 4; i += 1 {
+			var j = i
+			while j < 4; j += 1 {
+				v1 = ps.at(i).x
+				ps.at(i).w -= ((ps.at(j).y * v1) / 1.5)
+				v1 = (ps.at(j).x / v1)
+			}
+		}
+		return v0 + v1 + v2
+	}
+
+	func f8 = (ref Spot[2] ps, ref Spot[2] qs, out float) {
+		var v0 = 2.0
+		var i = 0
+		while i < 2; i += 1 {
+			const g1_y = (ps.at(i).y - (2.0 + ps.at(i).y))
+		}
+		return v0
+	}
+
+	func main = () {
+		var Spot[2] a3 = [Spot(5.0, 4.0, 1.5, -4.0), Spot(4.5, 1.5, 3.0, -2.5)]
+		var Spot[2] b3 = [Spot(0.0, -2.0, 4.0, 3.5), Spot(0.0, -2.5, 5.0, -2.5)]
+		show_n(f3(ref a3, ref b3))
+		show_n(f3(ref b3, ref a3))
+		var Spot[2] a4 = [Spot(6.5, -2.0, 4.0, 2.5), Spot(4.0, 4.0, -4.0, -4.5)]
+		var Spot[2] b4 = [Spot(-2.0, 0.0, -2.0, 1.5), Spot(1.5, 0.0, -1.5, 4.0)]
+		show_n(f4(ref a4, ref b4))
+		show_n(f4(ref b4, ref a4))
+		var Spot[4] a7 = [
+			Spot(0.5, -2.0, -2.0, 5.0),
+			Spot(-1.5, 5.5, 1.0, 3.5),
+			Spot(1.5, -1.0, -4.5, 0.0),
+			Spot(-4.0, 5.5, 3.0, -2.5),
+		]
+		var Spot[4] b7 = [
+			Spot(-3.0, 6.0, 2.5, 2.0),
+			Spot(-2.5, -4.0, 6.5, 1.5),
+			Spot(-4.5, -4.5, 5.0, 1.0),
+			Spot(0.5, 6.5, -2.0, 3.0),
+		]
+		show_n(f7(ref a7, ref b7))
+		show_n(f7(ref b7, ref a7))
+		for p of a7 {
+		}
+		for p of b7 {
+			show_n(p.w)
+		}
+		var Spot[2] a8 = [Spot(2.5, -4.0, -4.5, -4.5), Spot(4.5, 3.5, -1.0, -2.0)]
+	}
+
+	main()
+	t.expect_output("3.5 3.5 0.5 0.5 3.0 3.0 10.0 -1.833333333333334 7.0 0.8333333333333335 ")
+}
+
+pub func test_x_and_y_are_worked_out_together_and_z_by_itself = (ref Tester t) {
+	func step = (ref Star[3] ps, float dt, out float) {
+		var total = 0.0
+		var i = 0
+		while i < 3; i += 1 {
+			var vx = ps.at(i).vx
+			var vy = ps.at(i).vy
+			var vz = ps.at(i).vz
+			var j = i + 1
+			while j < 3; j += 1 {
+				const dx = ps.at(i).x - ps.at(j).x
+				const dy = ps.at(i).y - ps.at(j).y
+				const dz = ps.at(i).z - ps.at(j).z
+				const far = dx * dx + dy * dy + dz * dz
+				const by = dt / (far * Math.sqrt(far))
+				vx = vx - dx * (ps.at(j).mass * by)
+				vy = vy - dy * (ps.at(j).mass * by)
+				vz = vz - dz * (ps.at(j).mass * by)
+				ps.at(j).vx = ps.at(j).vx + dx * (ps.at(i).mass * by)
+				ps.at(j).vy = ps.at(j).vy + dy * (ps.at(i).mass * by)
+				ps.at(j).vz = ps.at(j).vz + dz * (ps.at(i).mass * by)
+				total += dy - far
+			}
+			ps.at(i).vx = vx
+			ps.at(i).vy = vy
+			ps.at(i).vz = vz
+		}
+		i = 0
+		while i < 3; i += 1 {
+			ps.at(i).x += dt * ps.at(i).vx
+			ps.at(i).y += dt * ps.at(i).vy
+			ps.at(i).z += dt * ps.at(i).vz
+		}
+		return total
+	}
+
+	func main = () {
+		var Star[3] ps = [
+			Star(0.0, 0.0, 0.0, 0.0, 0.0, 0.0, 4.0),
+			Star(1.0, 2.0, -1.0, 0.5, 0.0, 0.25, 1.0),
+			Star(-2.0, 1.0, 3.0, 0.0, -0.5, 0.0, 2.0),
+		]
+		for n of 0..3 {
+			Console.write_line("\{step(ref ps, 0.5)}")
+		}
+		for p of ps {
+			Console.write_line("\{p.x} \{p.y} \{p.z} \{p.vx} \{p.vy} \{p.vz}")
+		}
+	}
+
+	main()
+	t.expect_output("-48.0\n-44.47881774317991\n-37.45576314748726\n0.014578468567041616 0.27093459460429925 0.08482157631249002 0.03216950699119787 0.278623726377709 0.09233933821597204\n1.1189453724017548 1.0820123462683247 -0.12757622840813304 -0.22848256323412328 -0.971492105567291 0.7514812551364706\n-1.7136296233349608 0.16712463765723928 2.581644961579087 0.29990226763466593 -0.5715013999717724 -0.43541930400017936\n")
+}
+
+pub func test_two_floats_that_need_each_other_are_not_worked_out_together = (ref Tester t) {
+	func mix = (ref Spot[3] ps, ref Spot[3] qs, out float) {
+		var last = 1.0
+		var i = 0
+		while i < 3; i += 1 {
+			var j = 0
+			while j < 3; j += 1 {
+				ps.at(i).y = (ps.at(j).y + qs.at(i).y) * last
+				ps.at(i).x = (ps.at(j).x + ps.at(i).y) * last
+				const gy = qs.at(j).y / 2.0 - ps.at(i).x
+				const gx = qs.at(j).x / 2.0 - ps.at(j).y
+				qs.at(j).x = gx - last
+				qs.at(j).y = gy - last
+				qs.at(i).z = gy * 0.5
+				qs.at(i).w = gx * 0.5
+				last = (gx * gx + gy * gy) / 64.0 + gy
+				ps.at(j).z -= last * ps.at(i).w
+				ps.at(j).w -= last * ps.at(i).z
+				if last > 4.0 || last < -4.0 {
+					last = 0.5
+				}
+			}
+		}
+		return last
+	}
+
+	func main = () {
+		var Spot[3] ps = [
+			Spot(1.0, 2.0, 3.0, 4.0),
+			Spot(0.5, -1.0, 1.5, 0.0),
+			Spot(-2.0, 1.0, 0.25, 1.0),
+		]
+		var Spot[3] qs = [
+			Spot(3.0, 1.0, 0.0, 1.0),
+			Spot(-0.5, 2.0, 1.0, 1.0),
+			Spot(2.0, -3.0, 0.0, 0.5),
+		]
+		Console.write_line("\{mix(ref ps, ref qs)}")
+		for p of ps {
+			Console.write_line("\{p.x} \{p.y} \{p.z} \{p.w}")
+		}
+		for q of qs {
+			Console.write_line("\{q.x} \{q.y} \{q.z} \{q.w}")
+		}
+	}
+
+	main()
+	t.expect_output("-0.9673582353171966\n-1.875 -1.75 184271.07422326264 -7050831.069475619\n0.6566333778275748 3.3132667556551496 -420653.60659445805 14605840.21222327\n0.3829083444568937 -0.0860333444568937 -1404157.0984453901 -1316722.8816686892\n2.498040169779048 -4.649414624040151 0.1875 0.0\n-25.218410126507024 1.4614167222844685 -0.3595666889137874 -0.625\n-1.2889666555431063 -1.492475033370681 -0.49623751668534055 -0.39448332777155315\n")
+}

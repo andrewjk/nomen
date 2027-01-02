@@ -431,6 +431,14 @@ func join_moves = () {
 			label_at.set(lab_pos.at(i), 1)
 		}
 	}
+	// (The turns of a loop start after what was lifted out of it, where there is no label.)
+	i = 0
+	while i < count && i < up_skip.length; i += 1 {
+		const at = i + 1 + up_skip.at(i)
+		if up_skip.at(i) != 0 && at <= count {
+			label_at.set(at, 1)
+		}
+	}
 	i = 1
 	while i < count; i += 1 {
 		if (i_how.at(i) & IS_MOVE) == 0 {

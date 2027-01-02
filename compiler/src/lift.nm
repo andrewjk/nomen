@@ -801,14 +801,48 @@ inline func v_float_of = (
 
 /** Whether a register has where the items are of a list that is in the frame itself: nothing else has those. **/
 func is_own_list = (int reg, out bool) {
-	var i = 0
-	while i < i_word.length; i += 1 {
-		if i_d.at(i) == reg && (i_how.at(i) & D_DEF) != 0 {
-			return (i_how.at(i) & IS_HEAD) != 0 && i_n.at(i) == 31 && v_defs.at(reg - FIRST_V) == 1
-		}
-	}
-	return false
+	const i = def_of(reg)
+	return i >= 0 && (i_how.at(i) & IS_HEAD) != 0 && i_n.at(i) == 31
 }
+
+/** Whether `reg` may have an address in the list whose items are at `list`: a copy of that, or one that was worked out from it. **/
+func may_be_in = (int reg, int list, int deep, out bool) {
+	if reg == list {
+		return true
+	}
+	if reg < FIRST_V {
+		return false
+	}
+	const i = def_of(reg)
+	if i < 0 || deep == 0 {
+		return true
+	}
+	const how = i_how.at(i)
+	if (how & (IS_NUMBER | IS_PAIR)) != 0 {
+		return false
+	}
+	if (how & IS_MOVE) == 0 && ((i_word.at(i) >> 25) & 5) == 4 {
+		// (Loaded from the same place, it is the same.)
+		const j = def_of(list)
+		return j < 0 || (i_n.at(i) == i_n.at(j) && i_word.at(i) == i_word.at(j))
+	}
+	return may_be_in(
+		i_n.at(i),
+		list,
+		deep - 1,
+	) || may_be_in(i_m.at(i), list, deep - 1) || may_be_in(
+		i_a.at(i),
+		list,
+		deep - 1,
+	)
+}
+
+/** Whether nothing that `other` has can be in the list that `reg` has. **/
+func is_list_apart = (
+	int reg,
+	int other,
+	out bool
+) => is_own_list(reg) && !may_be_in(other, reg, 6)
 
 /** Where in the frame a register points, if it always points to the same place there, or -1. **/
 func points_at = (int reg, out int) {
@@ -866,7 +900,10 @@ func are_apart = (int i, int j, out bool) {
 		}
 		return start_byte(one) + (1 << size_shift(one)) <= start_byte(two_) || start_byte(two_) + (1 << size_shift(two_)) <= start_byte(one)
 	}
-	return i_n.at(i) >= FIRST_V && i_n.at(j) >= FIRST_V && (is_own_list(i_n.at(i)) || is_own_list(i_n.at(j)) || are_own_heads(
+	return i_n.at(i) >= FIRST_V && i_n.at(j) >= FIRST_V && (is_list_apart(
+		i_n.at(i),
+		i_n.at(j),
+	) || is_list_apart(i_n.at(j), i_n.at(i)) || are_own_heads(
 			i_n.at(i),
 			i_n.at(j),
 		) || is_apart_in_frame(i_n.at(i), i_n.at(j)) || is_apart_in_frame(i_n.at(j), i_n.at(i)))
