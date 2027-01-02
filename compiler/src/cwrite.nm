@@ -1043,56 +1043,125 @@ const CW_START = "#include <stdint.h>
 	"static inline u64 c_memmove(u64 a, u64 b, u64 n) { return (u64)memmove((void*)a, (void*)b, n); }
 	"static inline u64 c_memset(u64 a, u64 v, u64 n) { return (u64)memset((void*)a, (int)v, n); }
 	"static inline u64 c_memcmp(u64 a, u64 b, u64 n) { return (u64)(i64)memcmp((void*)a, (void*)b, n); }
+	"// (Four at a time: then what is carried stays in the flags.)
 	"static u64 kernel_add_n3(u64 _, u64 to, u64 a, u64 b, u64 n) {
-	"	u64 c = 0;
-	"	for (u64 i = 0; i < n; i++) {
-	"		unsigned long long more;
-	"		((u64a*)to)[i] = __builtin_addcll(((u64a*)a)[i], ((u64a*)b)[i], c, &more);
-	"		c = more;
+	"	unsigned long long c = 0;
+	"	u64 i = 0;
+	"	u64a *d = (u64a*)to, *x = (u64a*)a, *y = (u64a*)b;
+	"	for (; i + 4 <= n; i += 4) {
+	"		d[i + 0] = __builtin_addcll(x[i + 0], y[i + 0], c, &c);
+	"		d[i + 1] = __builtin_addcll(x[i + 1], y[i + 1], c, &c);
+	"		d[i + 2] = __builtin_addcll(x[i + 2], y[i + 2], c, &c);
+	"		d[i + 3] = __builtin_addcll(x[i + 3], y[i + 3], c, &c);
 	"	}
+	"	for (; i < n; i++) d[i] = __builtin_addcll(x[i], y[i], c, &c);
 	"	return c;
 	"}
 	"static u64 kernel_sub_n3(u64 _, u64 to, u64 a, u64 b, u64 n) {
-	"	u64 c = 0;
-	"	for (u64 i = 0; i < n; i++) {
-	"		unsigned long long more;
-	"		((u64a*)to)[i] = __builtin_subcll(((u64a*)a)[i], ((u64a*)b)[i], c, &more);
-	"		c = more;
+	"	unsigned long long c = 0;
+	"	u64 i = 0;
+	"	u64a *d = (u64a*)to, *x = (u64a*)a, *y = (u64a*)b;
+	"	for (; i + 4 <= n; i += 4) {
+	"		d[i + 0] = __builtin_subcll(x[i + 0], y[i + 0], c, &c);
+	"		d[i + 1] = __builtin_subcll(x[i + 1], y[i + 1], c, &c);
+	"		d[i + 2] = __builtin_subcll(x[i + 2], y[i + 2], c, &c);
+	"		d[i + 3] = __builtin_subcll(x[i + 3], y[i + 3], c, &c);
 	"	}
+	"	for (; i < n; i++) d[i] = __builtin_subcll(x[i], y[i], c, &c);
 	"	return c;
 	"}
 	"static u64 kernel_mul_1(u64 _, u64 to, u64 from, u64 n, u64 m) {
-	"	u64 c = 0;
-	"	for (u64 i = 0; i < n; i++) {
-	"		unsigned __int128 s = (unsigned __int128)((u64a*)from)[i] * m + c;
-	"		((u64a*)to)[i] = (u64)s;
-	"		c = (u64)(s >> 64);
+	"	unsigned long long c, high = 0, more = 0;
+	"	u64 i = 0;
+	"	u64a *d = (u64a*)to, *s = (u64a*)from;
+	"	for (; i + 4 <= n; i += 4) {
+	"		unsigned __int128 p0 = (unsigned __int128)s[i + 0] * m;
+	"		unsigned __int128 p1 = (unsigned __int128)s[i + 1] * m;
+	"		unsigned __int128 p2 = (unsigned __int128)s[i + 2] * m;
+	"		unsigned __int128 p3 = (unsigned __int128)s[i + 3] * m;
+	"		u64 t0 = __builtin_addcll((u64)p0, high, 0, &c);
+	"		u64 t1 = __builtin_addcll((u64)p1, (u64)(p0 >> 64), c, &c);
+	"		u64 t2 = __builtin_addcll((u64)p2, (u64)(p1 >> 64), c, &c);
+	"		u64 t3 = __builtin_addcll((u64)p3, (u64)(p2 >> 64), c, &c);
+	"		high = (u64)(p3 >> 64) + c;
+	"		d[i + 0] = t0;
+	"		d[i + 1] = t1;
+	"		d[i + 2] = t2;
+	"		d[i + 3] = t3;
 	"	}
-	"	return c;
+	"	high += more;
+	"	for (; i < n; i++) {
+	"		unsigned __int128 p = (unsigned __int128)s[i] * m + high;
+	"		d[i] = (u64)p;
+	"		high = (u64)(p >> 64);
+	"	}
+	"	return high;
 	"}
 	"static u64 kernel_addmul_row(u64 _, u64 to, u64 from, u64 n, u64 m) {
-	"	u64 c = 0;
-	"	for (u64 i = 0; i < n; i++) {
-	"		unsigned __int128 s = (unsigned __int128)((u64a*)from)[i] * m + ((u64a*)to)[i] + c;
-	"		((u64a*)to)[i] = (u64)s;
-	"		c = (u64)(s >> 64);
+	"	unsigned long long c, high = 0, more = 0;
+	"	u64 i = 0;
+	"	u64a *d = (u64a*)to, *s = (u64a*)from;
+	"	for (; i + 4 <= n; i += 4) {
+	"		unsigned __int128 p0 = (unsigned __int128)s[i + 0] * m;
+	"		unsigned __int128 p1 = (unsigned __int128)s[i + 1] * m;
+	"		unsigned __int128 p2 = (unsigned __int128)s[i + 2] * m;
+	"		unsigned __int128 p3 = (unsigned __int128)s[i + 3] * m;
+	"		u64 t0 = __builtin_addcll((u64)p0, high, 0, &c);
+	"		u64 t1 = __builtin_addcll((u64)p1, (u64)(p0 >> 64), c, &c);
+	"		u64 t2 = __builtin_addcll((u64)p2, (u64)(p1 >> 64), c, &c);
+	"		u64 t3 = __builtin_addcll((u64)p3, (u64)(p2 >> 64), c, &c);
+	"		high = (u64)(p3 >> 64) + c;
+	"		d[i + 0] = __builtin_addcll(d[i + 0], t0, more, &more);
+	"		d[i + 1] = __builtin_addcll(d[i + 1], t1, more, &more);
+	"		d[i + 2] = __builtin_addcll(d[i + 2], t2, more, &more);
+	"		d[i + 3] = __builtin_addcll(d[i + 3], t3, more, &more);
 	"	}
-	"	return c;
+	"	high += more;
+	"	for (; i < n; i++) {
+	"		unsigned __int128 p = (unsigned __int128)s[i] * m + d[i] + high;
+	"		d[i] = (u64)p;
+	"		high = (u64)(p >> 64);
+	"	}
+	"	return high;
 	"}
 	"static u64 kernel_submul_row(u64 _, u64 to, u64 from, u64 n, u64 m) {
-	"	u64 c = 0;
-	"	for (u64 i = 0; i < n; i++) {
-	"		unsigned __int128 s = (unsigned __int128)((u64a*)from)[i] * m + c;
-	"		u64 was = ((u64a*)to)[i], low = (u64)s;
-	"		((u64a*)to)[i] = was - low;
-	"		c = (u64)(s >> 64) + (was < low);
+	"	unsigned long long c, high = 0, more = 0;
+	"	u64 i = 0;
+	"	u64a *d = (u64a*)to, *s = (u64a*)from;
+	"	for (; i + 4 <= n; i += 4) {
+	"		unsigned __int128 p0 = (unsigned __int128)s[i + 0] * m;
+	"		unsigned __int128 p1 = (unsigned __int128)s[i + 1] * m;
+	"		unsigned __int128 p2 = (unsigned __int128)s[i + 2] * m;
+	"		unsigned __int128 p3 = (unsigned __int128)s[i + 3] * m;
+	"		u64 t0 = __builtin_addcll((u64)p0, high, 0, &c);
+	"		u64 t1 = __builtin_addcll((u64)p1, (u64)(p0 >> 64), c, &c);
+	"		u64 t2 = __builtin_addcll((u64)p2, (u64)(p1 >> 64), c, &c);
+	"		u64 t3 = __builtin_addcll((u64)p3, (u64)(p2 >> 64), c, &c);
+	"		high = (u64)(p3 >> 64) + c;
+	"		d[i + 0] = __builtin_subcll(d[i + 0], t0, more, &more);
+	"		d[i + 1] = __builtin_subcll(d[i + 1], t1, more, &more);
+	"		d[i + 2] = __builtin_subcll(d[i + 2], t2, more, &more);
+	"		d[i + 3] = __builtin_subcll(d[i + 3], t3, more, &more);
 	"	}
-	"	return c;
+	"	high += more;
+	"	for (; i < n; i++) {
+	"		unsigned __int128 p = (unsigned __int128)s[i] * m + high;
+	"		u64 was = d[i], low = (u64)p;
+	"		d[i] = was - low;
+	"		high = (u64)(p >> 64) + (was < low);
+	"	}
+	"	return high;
 	"}
+	"// (Eight at once: a byte of ones for each that is the same.)
+	"typedef int32_t Eight __attribute__((vector_size(32)));
+	"typedef int8_t Found __attribute__((vector_size(8)));
 	"static inline u64 MATCH(u64 at, u64 want) {
-	"	u64 found = 0;
-	"	for (int i = 0; i < 8; i++) found |= (u64)(((u32a*)at)[i] == (uint32_t)want) << (i * 8);
-	"	return found;
+	"	Eight has;
+	"	memcpy(&has, (void*)at, 32);
+	"	Found same = __builtin_convertvector(has == (int32_t)want, Found);
+	"	u64 found;
+	"	memcpy(&found, &same, 8);
+	"	return found & 0x0101010101010101ull;
 	"}
 ""
 
