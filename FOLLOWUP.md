@@ -628,3 +628,14 @@ With `while i < a.length && i < b.length && i < to.length`, and seven `if a.at(i
 
 About once in 75 runs it prints `7` without `done`. `var _ = Thread(save(0)).start()` has an error that nobody reads, and the thread
 may stop the program before the rest of it has run.
+
+## What programs on trees and `orders` lost against 0.19
+
+With `--release` (aarch64), merkletrees and orders take 1.14 times as long as 0.19's did, json-serde-typed 1.12, binarytrees 1.11
+and mandelbrot 1.10. Nobody has looked into why.
+
+## `--release --arch c`: what working on the code before C costs
+
+The compiler puts small functions in and lifts what it can out of loops before it writes C. That makes levenshtein 3 times as
+fast, and particles 4.5. But clang then gets more code: edigits takes 650 ms to build, not 305, and pidigits about 600, not 290. And
+loops runs for 638 ms, not 598, as what its inner loop adds up is kept in a variable. Without `lift_loops` it is as fast as before.
