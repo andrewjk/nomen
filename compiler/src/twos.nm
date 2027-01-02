@@ -1,0 +1,832 @@
+import System
+
+// Floats that are worked on two at a time where the code has no loop for it (`--release` only, arm64 only): the same sum for `x`
+// and for `y` of a point is one sum on a pair of registers.
+//
+// This looks at a stretch without branches or calls. It starts from two floats that are stored next to each other, or from
+// two products that are added up, and goes on to what those are made of for as long as both are made in the same way. If
+// that takes fewer instructions, the stretch is written again: each value right before the first that needs it.
+//
+// A value in here is the place of the instruction that makes it, or what comes from before the stretch: -2 - register.
+
+/** How many instructions a stretch can have, and how few floats it has to work on to be worth a look. **/
+const MOST_IN_STRETCH = 600
+const LEAST_FLOATS = 8
+const MOST_REACHES = 240
+
+/** The stretch in hand. **/
+var tw_from = 0
+var tw_to = 0
+/** For each of its instructions: its operands as values, and the two together that it is part of, + 1. **/
+var tw_n = Vec()
+var tw_m = Vec()
+var tw_a = Vec()
+var tw_two = Vec()
+/** How often it is used in the stretch, and whether its value is needed after it. **/
+var tw_uses = Vec()
+var tw_stays = Vec()
+/** While they are written again: 1 for one that is waiting for its operands, 2 for one that is there. **/
+var tw_state = Vec()
+/** For each register: where it got its value last, + 1. **/
+var tw_last = Vec()
+/** The loads and stores. **/
+var tw_reaches = Vec()
+/** Those that are two sums in one: where the second is, by where the first is. **/
+var tw_sums = Vec()
+
+/** The twos: the two instructions, and the register that has both. **/
+var two_a = Vec()
+var two_b = Vec()
+var two_reg = Vec()
+var tw_fails = false
+/** For each place where a stretch starts that was written again: where that is now, + 1. **/
+var tw_starts = Vec()
+
+inline func two_of = (int i, out int) => tw_two.at(i - tw_from) - 1
+
+/** The stretch from `from` on: gives where it ends. **/
+func find_stretch = (int from, out int) {
+	var i = from
+	while i < i_word.length && i - from < MOST_IN_STRETCH && (i == from || un_goes.at(i) == 0) && fits_stretch(i); i += 1 {}
+	return i
+}
+
+inline func is_virtual = (int reg, out bool) => reg < 0 || reg == 31 || reg >= FIRST_V
+
+func fits_stretch = (int i, out bool) {
+	const how = i_how.at(i)
+	if (how & IS_GONE) != 0 {
+		return true
+	}
+	if (how & (IS_BRANCH | IS_CALL | IS_RAW | IS_END)) != 0 || !is_virtual(i_d.at(i)) || !is_virtual(i_n.at(i)) || !is_virtual(i_m.at(i)) || !is_virtual(i_a.at(i)) {
+		return false
+	}
+	if (how & (IS_MOVE | IS_NUMBER | IS_PAIR)) != 0 {
+		return i_d.at(i) >= FIRST_V
+	}
+	const word = i_word.at(i) & 0xFFFFFFFF
+	if ((word >> 25) & 5) == 4 {
+		return is_plain_reach(word) && size_shift(word) < 4 && ((how & D_DEF) == 0 || i_d.at(i) >= FIRST_V)
+	}
+	return (how & D_DEF) != 0 && (how & D_USE) == 0 && i_d.at(i) >= FIRST_V && !reads_flags(i)
+}
+
+inline func is_reach = (
+	int i,
+	out bool
+) => (i_how.at(i) & (IS_GONE | IS_MOVE | IS_NUMBER | IS_PAIR)) == 0 && ((i_word.at(i) >> 25) & 5) == 4
+
+inline func is_store_at = (int i, out bool) => is_reach(i) && (i_how.at(i) & D_DEF) == 0
+
+/** Whether it loads or stores a float of 64 bits at a fixed place. **/
+func reaches_double = (
+	int i,
+	out bool
+) => is_reach(i) && (i_word.at(i) & 0xFF800000) == 0xFD000000 && i_d.at(i) >= FIRST_V
+
+/** What a register is as a value, where the stretch has come to. **/
+func tw_value = (int reg, out int) {
+	if reg < FIRST_V {
+		return -1
+	}
+	const at = tw_last.at(reg - FIRST_V) - 1
+	if at < tw_from {
+		// (Noted as used before it's made here, if it is.)
+		tw_last.set(reg - FIRST_V, -1 - tw_from)
+		return -2 - reg
+	}
+	if (i_how.at(at) & IS_MOVE) != 0 {
+		// (The same as what was moved, if that is still there.)
+		const from = i_n.at(at)
+		if from >= FIRST_V && v_defs.at(from - FIRST_V) == 1 && v_float.at(from - FIRST_V) == v_float.at(reg - FIRST_V) {
+			return tw_n.at(at - tw_from)
+		}
+	}
+	return at
+}
+
+/** Find out what each instruction of the stretch works with: gives whether it may be worth more. **/
+func look_at_stretch = (out bool) {
+	const count = tw_to - tw_from
+	tw_n.cut(0)
+	tw_m.cut(0)
+	tw_a.cut(0)
+	tw_two.cut(0)
+	tw_two.fill_to(count)
+	tw_uses.cut(0)
+	tw_uses.fill_to(count)
+	tw_stays.cut(0)
+	tw_stays.fill_to(count)
+	tw_state.cut(0)
+	tw_state.fill_to(count)
+	tw_seen.cut(0)
+	tw_seen.fill_to(count)
+	tw_look = 0
+	tw_reaches.cut(0)
+	tw_sums.cut(0)
+	two_a.cut(0)
+	two_b.cut(0)
+	two_reg.cut(0)
+	var i = tw_from
+	while i < tw_to; i += 1 {
+		if (i_how.at(i) & IS_GONE) != 0 {
+			tw_n.push(-1)
+			tw_m.push(-1)
+			tw_a.push(-1)
+			continue
+		}
+		const n = tw_value(i_n.at(i))
+		const m = tw_value(i_m.at(i))
+		tw_n.push(n)
+		tw_m.push(m)
+		// (What is stored is where there is never anything else.)
+		const is_stored_ = is_store_at(i)
+		tw_a.push(if is_stored_ -> tw_value(i_d.at(i)) else -> tw_value(i_a.at(i)))
+		if (i_how.at(i) & D_DEF) != 0 {
+			const d = i_d.at(i) - FIRST_V
+			if tw_last.at(d) == -1 - tw_from && v_defs.at(d) == 1 {
+				return false
+			}
+			tw_last.set(d, i + 1)
+		}
+		if is_reach(i) {
+			tw_reaches.push(i)
+		}
+	}
+	// A value is needed after it if its register is used where the stretch isn't, or has others.
+	i = tw_from
+	while i < tw_to; i += 1 {
+		const d = i_d.at(i)
+		if d >= FIRST_V && (i_how.at(i) & D_DEF) != 0 {
+			v_count.set(d - FIRST_V, v_count.at(d - FIRST_V) - 1)
+		}
+		leave_count(i_n.at(i))
+		leave_count(i_m.at(i))
+		leave_count(i_a.at(i))
+		if d >= FIRST_V && (i_how.at(i) & D_DEF) == 0 {
+			leave_count(d)
+		}
+	}
+	i = tw_from
+	while i < tw_to; i += 1 {
+		const d = i_d.at(i)
+		if d >= FIRST_V && (i_how.at(i) & D_DEF) != 0 && tw_last.at(d - FIRST_V) == i + 1 && (v_defs.at(d - FIRST_V) != 1 || v_count.at(d - FIRST_V) > 0) {
+			tw_stays.set(i - tw_from, 1)
+		}
+	}
+	return tw_reaches.length <= MOST_REACHES
+}
+
+func leave_count = (int reg) {
+	if reg >= FIRST_V {
+		v_count.set(reg - FIRST_V, v_count.at(reg - FIRST_V) - 1)
+	}
+}
+
+/** Count what is needed to get what stays, and what is stored. **/
+func count_wanted = (int i) {
+	if i < 0 || tw_state.at(i - tw_from) != 0 {
+		return
+	}
+	tw_state.set(i - tw_from, 1)
+	want_value(tw_n.at(i - tw_from))
+	want_value(tw_m.at(i - tw_from))
+	want_value(tw_a.at(i - tw_from))
+}
+
+func want_value = (int value) {
+	if value >= 0 {
+		tw_uses.set(value - tw_from, tw_uses.at(value - tw_from) + 1)
+		count_wanted(value)
+	}
+}
+
+/** Whether two loads or stores surely are of places apart. **/
+func are_reaches_apart = (int i, int j, out bool) {
+	const is_store_i = (i_how.at(i) & D_DEF) == 0
+	const is_store_j = (i_how.at(j) & D_DEF) == 0
+	if !is_store_i && !is_store_j {
+		return true
+	}
+	if (is_store_i && (i_how.at(i) & IS_ITEM) != 0 && (i_how.at(j) & IS_HEAD) != 0) || (is_store_j && (i_how.at(j) & IS_ITEM) != 0 && (i_how.at(i) & IS_HEAD) != 0) {
+		return true
+	}
+	if i_n.at(i) >= FIRST_V && v_defs.at(i_n.at(i) - FIRST_V) != 1 || i_n.at(j) >= FIRST_V && v_defs.at(i_n.at(j) - FIRST_V) != 1 {
+		return false
+	}
+	return are_apart(i, j)
+}
+
+/** Whether what is at `i` needs what is at `to`, which comes before it. **/
+func needs_value = (int i, int to, out bool) {
+	tw_look += 1
+	return leads_to(i, to)
+}
+
+/** For each instruction: the last look that came by. **/
+var tw_seen = Vec()
+var tw_look = 0
+
+func leads_to = (int i, int to, out bool) {
+	if i <= to {
+		return i == to
+	}
+	const at = i - tw_from
+	if tw_seen.at(at) == tw_look {
+		return false
+	}
+	tw_seen.set(at, tw_look)
+	return leads_to(tw_n.at(at), to) || leads_to(tw_m.at(at), to) || leads_to(tw_a.at(at), to)
+}
+
+// ---- Finding them
+
+/** What a tree of twos saves. **/
+var tw_saves = 0
+
+/** Two loads or stores of floats that are next to each other, which nothing between them is in the way of. **/
+func are_neighbours = (int a, int b, out bool) {
+	if !reaches_double(a) || !reaches_double(b) || i_word.at(a) + 0x400 != i_word.at(b) || i_n.at(a) != i_n.at(b) {
+		return false
+	}
+	const base = i_n.at(a)
+	if base != 31 && v_defs.at(base - FIRST_V) != 1 {
+		return false
+	}
+	const from = start_byte(i_word.at(a) & 0xFFFFFFFF)
+	if from > 255 && (from & 15) != 0 {
+		return false
+	}
+	var k = 0
+	while k < tw_reaches.length; k += 1 {
+		const j = tw_reaches.at(k)
+		if (j > a && j < b || j > b && j < a) && !are_reaches_apart(j, a) && !are_reaches_apart(
+			j,
+			b,
+		) {
+			return false
+		}
+	}
+	return true
+}
+
+/** Make one of two instructions, if they can be: gives which, or -1. **/
+func make_two = (int a, int b, out int) {
+	if a < 0 || b < 0 || a == b || (tw_sums.length > 0 && (tw_sums.has(a) || tw_sums.has(b))) {
+		return -1
+	}
+	const had = two_of(a)
+	if had >= 0 || two_of(b) >= 0 {
+		return if had == two_of(b) && two_a.at(had) == a -> had else -> -1
+	}
+	if is_reach(a) || is_reach(b) {
+		if !are_neighbours(a, b) || (i_how.at(a) & D_DEF) != (i_how.at(b) & D_DEF) {
+			return -1
+		}
+		if (i_how.at(a) & D_DEF) != 0 && !is_single(a, b) {
+			return -1
+		}
+		const made = note_two(a, b)
+		if (i_how.at(a) & D_DEF) == 0 {
+			follow(tw_a.at(a - tw_from), tw_a.at(b - tw_from), false)
+		}
+		return made
+	}
+	const word = i_word.at(a) & 0xFFFFFFFF
+	if (i_how.at(a) | i_how.at(b)) != D_DEF || word != (i_word.at(b) & 0xFFFFFFFF) || pair_op(word) == 0 || !is_single(
+		a,
+		b,
+	) {
+		return -1
+	}
+	if (if a > b -> needs_value(a, b) else -> needs_value(b, a)) {
+		return -1
+	}
+	const made = note_two(a, b)
+	const is_product = word == 0x1E600800
+	if is_product && tw_n.at(a - tw_from) == tw_n.at(b - tw_from) && tw_m.at(a - tw_from) != tw_m.at(b - tw_from) {
+		// (One number times two others: that is the second operand.)
+		swap_operands(a)
+		swap_operands(b)
+	}
+	follow(tw_n.at(a - tw_from), tw_n.at(b - tw_from), false)
+	if tw_m.at(a - tw_from) != -1 {
+		follow(tw_m.at(a - tw_from), tw_m.at(b - tw_from), is_product)
+	}
+	return made
+}
+
+func is_single = (
+	int a,
+	int b,
+	out bool
+) => v_defs.at(i_d.at(a) - FIRST_V) == 1 && v_defs.at(i_d.at(b) - FIRST_V) == 1
+
+func swap_operands = (int i) {
+	const at = i - tw_from
+	const was = tw_n.at(at)
+	tw_n.set(at, tw_m.at(at))
+	tw_m.set(at, was)
+}
+
+func note_two = (int a, int b, out int) {
+	two_a.push(a)
+	two_b.push(b)
+	two_reg.push(-1)
+	tw_two.set(a - tw_from, two_a.length)
+	tw_two.set(b - tw_from, two_a.length)
+	tw_saves += 1
+	return two_a.length - 1
+}
+
+/** Go on to an operand of both. **/
+func follow = (int x, int y, bool is_factor) {
+	if x == y {
+		if !is_factor {
+			tw_saves -= 1
+		}
+		return
+	}
+	if make_two(x, y) < 0 {
+		tw_saves -= 1
+	}
+}
+
+/** What it takes to get the second of each two from `from` on out again, for what needs it by itself. **/
+func count_taken_out = (int from, out int) {
+	var count = 0
+	var k = from
+	while k < two_b.length; k += 1 {
+		const b = two_b.at(k)
+		if (i_how.at(b) & D_DEF) == 0 {
+			continue
+		}
+		if tw_stays.at(two_a.at(k) - tw_from) != 0 {
+			count += 1
+		}
+		if tw_stays.at(b - tw_from) != 0 || tw_uses.at(b - tw_from) > uses_in_twos(b) {
+			count += 1
+		}
+	}
+	return count
+}
+
+/** How many of the uses of a value are by twos that have it as a second. **/
+func uses_in_twos = (int value, out int) {
+	var count = 0
+	var k = 0
+	while k < two_b.length; k += 1 {
+		const a = two_a.at(k) - tw_from
+		const b = two_b.at(k) - tw_from
+		const first = two_a.at(two_of(value))
+		if tw_n.at(b) == value && tw_n.at(a) == first {
+			count += 1
+		}
+		if tw_m.at(b) == value && tw_m.at(a) == first {
+			count += 1
+		}
+		if tw_a.at(b) == value && tw_a.at(a) == first {
+			count += 1
+		}
+	}
+	k = 0
+	while k < tw_sums.length; k += 1 {
+		const at = tw_sums.at(k) - tw_from
+		if tw_m.at(at) == value || tw_n.at(at) == value {
+			count += 1
+		}
+	}
+	return count
+}
+
+func forget_twos = (int from) {
+	while two_a.length > from {
+		tw_two.set(two_a.pop() - tw_from, 0)
+		tw_two.set(two_b.pop() - tw_from, 0)
+		var _ = two_reg.pop()
+	}
+}
+
+/** Find the twos of the stretch: gives whether they save enough. **/
+func find_twos = (out bool) {
+	var total = 0
+	// Two stores.
+	var k = 0
+	while k < tw_reaches.length; k += 1 {
+		const a = tw_reaches.at(k)
+		if !is_store_at(a) || two_of(a) >= 0 || !reaches_double(a) {
+			continue
+		}
+		var h = 0
+		while h < tw_reaches.length; h += 1 {
+			const b = tw_reaches.at(h)
+			if h == k || !is_store_at(b) || two_of(b) >= 0 || i_word.at(b) != i_word.at(a) + 0x400 || i_n.at(b) != i_n.at(a) {
+				continue
+			}
+			const had = two_a.length
+			tw_saves = 0
+			const _ = make_two(a, b)
+			if tw_saves < 1 {
+				forget_twos(had)
+				continue
+			}
+			total += tw_saves
+			break
+		}
+	}
+	// Two products that are added up.
+	var i = tw_from
+	while i < tw_to; i += 1 {
+		if i_how.at(i) != D_DEF || i_word.at(i) != 0x1E602800 || two_of(i) >= 0 || tw_state.at(i - tw_from) == 0 {
+			continue
+		}
+		const x = tw_n.at(i - tw_from)
+		const y = tw_m.at(i - tw_from)
+		if x < 0 || y < 0 || x == y || i_word.at(x) != 0x1E600800 || i_word.at(y) != 0x1E600800 || tw_uses.at(x - tw_from) != 1 || tw_uses.at(y - tw_from) != 1 || (tw_stays.at(
+				x - tw_from,
+			) | tw_stays.at(y - tw_from)) != 0 {
+			continue
+		}
+		const had = two_a.length
+		tw_saves = 0
+		if make_two(x, y) < 0 {
+			continue
+		}
+		if tw_saves < 1 {
+			forget_twos(had)
+			continue
+		}
+		tw_sums.push(i)
+		total += tw_saves
+	}
+	return two_a.length > 0 && total - count_taken_out(0) >= 4
+}
+
+// ---- Writing them
+
+/** The register that has a value. **/
+func reg_for = (int value, out int) {
+	if value < 0 {
+		return if value == -1 -> -1 else -> -2 - value
+	}
+	const two = two_of(value)
+	// (The first of two is the lower half of the register with both.)
+	return if two >= 0 && two_a.at(two) == value -> two_reg.at(two) else -> i_d.at(value)
+}
+
+/** An operand of two instructions, as a pair: it is there already, or it is made here. **/
+func both = (int x, int y, out int) {
+	const two = if x >= 0 -> two_of(x) else -> -1
+	if two >= 0 && y >= 0 && two_a.at(two) == x && two_b.at(two) == y {
+		return two_reg.at(two)
+	}
+	const made = late_pair()
+	if x == y {
+		add_new(0x4E080400, D_DEF, made, reg_for(x), -1)
+	} else {
+		// zip1: the lower halves of two.
+		add_new(0x4EC03800, D_DEF, made, reg_for(x), reg_for(y))
+	}
+	return made
+}
+
+/** Write what the instruction at `i` has to come after. **/
+func write_before = (int i) {
+	const at = i - tw_from
+	const two = two_of(i)
+	write_value(tw_n.at(at), two)
+	write_value(tw_m.at(at), two)
+	write_value(tw_a.at(at), two)
+	if is_reach(i) {
+		var k = 0
+		while k < tw_reaches.length && tw_reaches.at(k) < i; k += 1 {
+			const j = tw_reaches.at(k)
+			if tw_state.at(j - tw_from) != 2 && is_wanted(j) && (two < 0 || two_of(j) != two) && !are_reaches_apart(
+				j,
+				i,
+			) {
+				write_value(j, two)
+			}
+		}
+	}
+	const d = i_d.at(i)
+	if (i_how.at(i) & D_DEF) != 0 && v_defs.at(d - FIRST_V) != 1 {
+		// The register has another value until here, for those that are before it.
+		var j = tw_from
+		while j < i; j += 1 {
+			if tw_state.at(j - tw_from) != 2 && is_wanted(j) && (i_d.at(j) == d || has_from(j, d)) {
+				write_value(j, two)
+			}
+		}
+	}
+}
+
+/** Whether `j` works with what register `d` has, which is given another value later. **/
+func has_from = (int j, int d, out bool) {
+	const at = j - tw_from
+	return reg_of_value(tw_n.at(at)) == d || reg_of_value(tw_m.at(at)) == d || reg_of_value(tw_a.at(at)) == d
+}
+
+func reg_of_value = (
+	int value,
+	out int
+) => if value >= 0 -> i_d.at(value) else -> (if value == -1 -> -1 else -> -2 - value)
+
+/** Whether anything needs it: a store, what stays, or what those are made of. **/
+inline func is_wanted = (int i, out bool) => tw_wanted.at(i - tw_from) != 0
+var tw_wanted = Vec()
+
+func write_value = (int i, int for_two) {
+	if i < tw_from || tw_fails {
+		return
+	}
+	const two = two_of(i)
+	if two >= 0 && two == for_two {
+		// (One of the two needs the other.)
+		tw_fails = true
+		return
+	}
+	const state = tw_state.at(i - tw_from)
+	if state == 2 {
+		return
+	}
+	if state == 1 {
+		tw_fails = true
+		return
+	}
+	if two >= 0 {
+		write_two(two)
+		return
+	}
+	tw_state.set(i - tw_from, 1)
+	write_before(i)
+	if tw_fails {
+		return
+	}
+	tw_state.set(i - tw_from, 2)
+	up_new.set(i, up_word.length)
+	const at = i - tw_from
+	if tw_sums.length > 0 && tw_sums.has(i) {
+		// faddp: both halves of a pair.
+		const x = tw_n.at(at)
+		add_new(0x7E70D800, D_DEF, i_d.at(i), two_reg.at(two_of(x)), -1)
+		return
+	}
+	copy_one(i)
+	const last = up_word.length - 1
+	if i_n.at(i) >= FIRST_V {
+		up_n.set(last, reg_for(tw_n.at(at)))
+	}
+	if i_m.at(i) >= FIRST_V {
+		up_m.set(last, reg_for(tw_m.at(at)))
+	}
+	if is_store_at(i) {
+		if i_d.at(i) >= FIRST_V {
+			up_d.set(last, reg_for(tw_a.at(at)))
+		}
+	} else {
+		if i_a.at(i) >= FIRST_V {
+			up_a.set(last, reg_for(tw_a.at(at)))
+		}
+	}
+}
+
+func write_two = (int two) {
+	const a = two_a.at(two)
+	const b = two_b.at(two)
+	const at = a - tw_from
+	const other = b - tw_from
+	tw_state.set(at, 1)
+	tw_state.set(other, 1)
+	write_before(a)
+	write_before(b)
+	if tw_fails {
+		return
+	}
+	tw_state.set(at, 2)
+	tw_state.set(other, 2)
+	const word = i_word.at(a) & 0xFFFFFFFF
+	if is_reach(a) {
+		const from = start_byte(word)
+		const place = if (from & 15) == 0 -> 0x3D800000 | ((from >> 4) << 10) else -> 0x3C800000 | (from << 12)
+		const base = reg_for(tw_n.at(at))
+		if (i_how.at(a) & D_DEF) == 0 {
+			const value = both(tw_a.at(at), tw_a.at(other))
+			add_new(place, D_USE | (i_how.at(a) & i_how.at(b) & IS_ITEM), value, base, -1)
+			up_new.set(a, up_word.length - 1)
+			up_new.set(b, up_word.length - 1)
+			return
+		}
+		two_reg.set(two, late_pair())
+		add_new(place | 0x400000, D_DEF, two_reg.at(two), base, -1)
+	} else {
+		const n = both(tw_n.at(at), tw_n.at(other))
+		const x = tw_m.at(at)
+		const y = tw_m.at(other)
+		const made = late_pair()
+		switch {
+			case word == 0x1E600800 && x == y {
+				// Both times one number: that is the lower half of its register.
+				add_new(0x4FC09000, D_DEF, made, n, reg_for(x))
+			}
+			case x == -1 {
+				add_new(pair_op(word), D_DEF, made, n, -1)
+			}
+			case _ {
+				const m = both(x, y)
+				add_new(pair_op(word), D_DEF, made, n, m)
+			}
+		}
+		two_reg.set(two, made)
+	}
+	up_new.set(a, up_word.length - 1)
+	up_new.set(b, up_word.length - 1)
+	if tw_stays.at(at) != 0 {
+		add_new(0, D_DEF | IS_MOVE, i_d.at(a), two_reg.at(two), -1)
+	}
+	if tw_stays.at(other) != 0 || tw_uses.at(other) > uses_in_twos(b) {
+		// The upper half by itself.
+		add_new(0x5E180400, D_DEF, i_d.at(b), two_reg.at(two), -1)
+	}
+}
+
+/** Write the stretch again: gives whether that went well. **/
+func write_stretch = (out bool) {
+	tw_fails = false
+	var i = tw_from
+	while i < tw_to; i += 1 {
+		up_new.set(i, up_word.length)
+	}
+	tw_state.cut(0)
+	tw_state.fill_to(tw_to - tw_from)
+	i = tw_from
+	while i < tw_to && !tw_fails; i += 1 {
+		if is_store_at(i) || tw_stays.at(i - tw_from) != 0 {
+			write_value(i, -1)
+		}
+	}
+	return !tw_fails
+}
+
+/** Where what starts at `at` is now. **/
+func place_now = (
+	int at,
+	out int
+) => if tw_starts.at(at) != 0 -> tw_starts.at(at) - 1 else -> up_new.at(at)
+
+/** Work on floats two at a time where that takes less: gives whether anything changed. **/
+func pair_up = (out bool) {
+	// (Is there anything to find?)
+	const count = i_word.length
+	var floats = 0
+	var i = 0
+	while i < count; i += 1 {
+		if i_how.at(i) == D_DEF && pair_op(i_word.at(i)) != 0 {
+			floats += 1
+		}
+	}
+	if floats < LEAST_FLOATS {
+		return false
+	}
+	un_goes.cut(0)
+	un_goes.fill_to(count + 1)
+	var f = 0
+	while f < fix_at.length; f += 1 {
+		const to = lab_pos.at(fix_label.at(f))
+		if to < 0 {
+			return false
+		}
+		un_goes.set(to, 1)
+	}
+	// (Where the turns of a loop start, after what was lifted out of it, has no label: its end goes there all the same.)
+	i = 0
+	while i < count && i < up_skip.length; i += 1 {
+		const at = i + 1 + up_skip.at(i)
+		if up_skip.at(i) != 0 && at <= count {
+			un_goes.set(at, 1)
+		}
+	}
+	i = 0
+	while i < kept_reg.length; i += 1 {
+		un_goes.set(kept_from.at(i), 1)
+	}
+	count_defs()
+	tw_last.cut(0)
+	tw_last.fill_to(v_float.length)
+	pr_refs.cut(0)
+	lines_apart()
+	up_new.cut(0)
+	up_new.fill_to(count + 1)
+	up_fix_at.cut(0)
+	up_fix_label.cut(0)
+	tw_starts.cut(0)
+	tw_starts.fill_to(count + 1)
+	var any = false
+	i = 0
+	while i < count {
+		tw_from = i
+		tw_to = find_stretch(i)
+		if tw_to - tw_from > LEAST_FLOATS && find_in_stretch() {
+			const at = up_word.length
+			if write_stretch() {
+				any = true
+				// (Its first instruction may be somewhere else now.)
+				tw_starts.set(tw_from, at + 1)
+				leave_out_unwritten()
+				i = tw_to
+				continue
+			}
+			take_back(at)
+		}
+		const end = if tw_to > i -> tw_to else -> i + 1
+		while i < end; i += 1 {
+			up_new.set(i, up_word.length)
+			copy_with_fix(i)
+		}
+	}
+	up_new.set(count, up_word.length)
+	i = 0
+	while i < lab_pos.length; i += 1 {
+		const at = lab_pos.at(i)
+		if at >= 0 && at <= count {
+			lab_pos.set(i, place_now(at))
+		}
+	}
+	// (What is kept in a register for a loop is from where its turns start to the branch at its end.)
+	i = 0
+	while i < kept_reg.length; i += 1 {
+		kept_from.set(i, place_now(kept_from.at(i)))
+		kept_to.set(i, up_new.at(kept_to.at(i)))
+	}
+	// (And what a turn that isn't the first goes past.)
+	var skips = Vec()
+	i = 0
+	while i < count && i < up_skip.length; i += 1 {
+		if up_skip.at(i) != 0 {
+			const at = up_new.at(i)
+			skips.push(at)
+			skips.push(place_now(i + 1 + up_skip.at(i)) - at - 1)
+		}
+	}
+	up_skip.cut(0)
+	up_skip.fill_to(up_word.length + 1)
+	i = 0
+	while i < skips.length; i += 2 {
+		up_skip.set(skips.at(i), skips.at(i + 1))
+	}
+	take_new_order()
+	return any
+}
+
+func find_in_stretch = (out bool) {
+	var floats = 0
+	var k = tw_from
+	while k < tw_to; k += 1 {
+		if i_how.at(k) == D_DEF && pair_op(i_word.at(k)) != 0 {
+			floats += 1
+		}
+	}
+	if floats < LEAST_FLOATS {
+		return false
+	}
+	count_uses()
+	if !look_at_stretch() {
+		return false
+	}
+	var i = tw_from
+	while i < tw_to; i += 1 {
+		if is_store_at(i) || tw_stays.at(i - tw_from) != 0 {
+			count_wanted(i)
+		}
+	}
+	tw_wanted.cut(0)
+	i = 0
+	while i < tw_state.length; i += 1 {
+		tw_wanted.push(tw_state.at(i))
+	}
+	return find_twos()
+}
+
+/** What nothing needed isn't there any more: nor are the addresses in it. **/
+func leave_out_unwritten = () {
+	var i = tw_from
+	while i < tw_to; i += 1 {
+		if tw_state.at(i - tw_from) != 2 && (i_how.at(i) & IS_PAIR) != 0 {
+			drop_ref(i)
+		}
+	}
+}
+
+/** Forget what was written from `at` on. **/
+func take_back = (int at) {
+	up_word.cut(at)
+	up_how.cut(at)
+	up_d.cut(at)
+	up_n.cut(at)
+	up_m.cut(at)
+	up_a.cut(at)
+	up_more.cut(at)
+	if up_tok.length > at {
+		up_tok.cut(at)
+	}
+}

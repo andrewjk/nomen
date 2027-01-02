@@ -413,7 +413,7 @@ func unuse = (int reg) {
 func drop_ref = (int at) {
 	var i = ref_at.length - 1
 	while i >= first_ref; i -= 1 {
-		if ref_at.at(i) == at {
+		if ref_at.at(i) == at && ref_kind.at(i) != REF_NONE {
 			ref_kind.set(i, REF_NONE)
 			return
 		}
@@ -869,7 +869,9 @@ func make_better = (int exit, int frame_size) {
 		clean_up()
 		is_changed = false
 	}
-	if for_release && goes_round() {
+	// (One that is written out isn't there any more later.)
+	const has_loops = for_release && goes_round()
+	if has_loops {
 		var some = 0
 		while some < 12 && unroll_one(); some += 1 {
 			clean_up()
@@ -897,6 +899,9 @@ func make_better = (int exit, int frame_size) {
 		drop_fixes()
 		drop_unused()
 		drop_kept()
+	}
+	if has_loops && !for_c && pair_up() {
+		drop_unused()
 	}
 }
 
