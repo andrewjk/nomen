@@ -193,16 +193,26 @@ internal func fast_find = (uint64 text, int length, int byte, int from, out int)
 	const ones = 0x0101010101010101 as uint64
 	const pattern = ones * byte as uint64
 	var at = from
-	var tries = 0
-	while tries < 4 && at + 8 <= length; tries += 1 {
+	const most = length - 8
+	const near = if from + 24 < most -> from + 24 else -> most
+	while at <= near {
 		const word = ((text + at as uint64) as ptr uint64)[0] ^ pattern
 		const hits = (word - ones) & (word ^ 0xFFFFFFFFFFFFFFFF as uint64) & (ones << 7)
 		if hits != 0 {
-			return at + asm_ctz(hits) / 8
+			return at + (asm_ctz(hits) >> 3)
 		}
 		at += 8
 	}
-	if length - at < 8 {
+	const left = length - at
+	if left < 8 {
+		if left > 0 && length >= 8 {
+			// (The end of the last eight, moved down. The zeros that come in at the top are found too, after the rest.)
+			const last = ((text + (length - 8) as uint64) as ptr uint64)[0]
+			const word = (last ^ pattern) >> ((8 - left) * 8)
+			const hits = (word - ones) & (word ^ 0xFFFFFFFFFFFFFFFF as uint64) & (ones << 7)
+			const by = asm_ctz(hits) >> 3
+			return if by < left -> at + by else -> -1
+		}
 		while at < length; at += 1 {
 			if (text as ptr uint8)[at] as int == byte {
 				return at
@@ -210,7 +220,7 @@ internal func fast_find = (uint64 text, int length, int byte, int from, out int)
 		}
 		return -1
 	}
-	const found = memchr(text + at as uint64, byte, length - at)
+	const found = memchr(text + at as uint64, byte, left)
 	return if found == 0 -> -1 else -> (found - text) as int
 }
 

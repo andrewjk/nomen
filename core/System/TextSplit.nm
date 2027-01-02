@@ -43,7 +43,7 @@ pub struct TextSplit: Iterable<view string> {
 			end = find_byte(self.text, self.separator.at(0), start)
 		}
 		if self.separator.length > 1 {
-			end = self.text.index_of_from(self.separator, start)
+			end = find_text(self.text, self.separator, start)
 		}
 		if end >= start && end <= self.text.length {
 			self.at = end + self.separator.length
