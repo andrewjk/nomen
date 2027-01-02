@@ -56,6 +56,8 @@ const M_NONE = 0
 const M_REG = 1
 /** In memory. **/
 const M_DEST = 2
+/** Where it is: that goes in a register, `dest`. **/
+const M_WHERE = 3
 var let_mode = 0
 var let_dest = 0
 var let_off = 0
@@ -667,13 +669,41 @@ func gen_addr = (int n) {
 		return
 	}
 	const type_ = n_type.at(n)
-	const slot = take_slot(size_of(type_))
 	const own = is_new(n)
+	if fn_lends && type_ == TY_STRING && !own {
+		// (What is called with it may lend it, and then this function does.)
+		gen_where(n)
+		return
+	}
+	const slot = take_slot(size_of(type_))
 	put_frame(n, slot, own)
 	if own && owns(type_) {
 		add_cleanup(slot, -1, type_)
 	}
 	push_frame(slot)
+}
+
+/** The address of something that is there when this function is done. **/
+func gen_where = (int n) {
+	if is_place(n) {
+		gen_place(n)
+		return
+	}
+	const kind = n_kind.at(n)
+	switch {
+		case kind == N_IN || kind == N_MV || (kind == N_AS && n_x.at(n) == AS_SAME) {
+			gen_where(n_a.at(n))
+		}
+		case kind == N_IF || kind == N_SWITCH || kind == N_MATCH || kind == N_BLOCK || (kind == N_ELSE && is_place(n_a.at(n))) {
+			gen_choice(n, M_WHERE, take_temp(), 0, false)
+		}
+		case _ {
+			// (A constant: always the same there.)
+			const reg = take_temp()
+			address_of(reg, REF_ZERO, take_zeros(size_of(n_type.at(n))))
+			put(n, push_value(S_MEM, reg, 0), 0, is_new(n))
+		}
+	}
 }
 
 func put_frame = (int n, int slot, bool own) {
@@ -2786,6 +2816,15 @@ func gen_value = (int n, int mode, int dest, int off, bool own, int clean) {
 		}
 		return
 	}
+	if mode == M_WHERE {
+		gen_where(n)
+		if !is_dead {
+			write_drops(clean)
+			move_to(top(), dest)
+		}
+		pop_value()
+		return
+	}
 	const type_ = n_type.at(n)
 	if own && owns(type_) {
 		gen(n)
@@ -2892,11 +2931,19 @@ func gen_choice = (int n, int mode, int dest, int off, bool own) {
 		}
 		push_temp(dest)
 	}
+	if mode == M_WHERE {
+		var _ = push_value(S_MEM, dest, 0)
+	}
 }
 
 /** Give the payload at an address on top, of type `type_`, as the choice's value. **/
 func give_payload = (int type_, int mode, int dest, int off, bool own, bool was_new) {
 	const from = top()
+	if mode == M_WHERE {
+		move_to(from, dest)
+		pop_value()
+		return
+	}
 	if mode == M_REG {
 		load_top(type_)
 		if own && owns(type_) && !was_new {
@@ -3477,13 +3524,10 @@ func gen_return = (int n) {
 	}
 	if fn_lends && !is_nullable(fn_result) {
 		// Where it is, and for a single register what it is too.
-		if is_place(value) {
-			gen_place(value)
-		} else {
-			const reg = take_temp()
-			address_of(reg, REF_ZERO, take_zeros(size_of(fn_result)))
-			const at = push_value(S_MEM, reg, 0)
-			put(value, at, 0, is_new(value))
+		gen_where(value)
+		if is_dead {
+			pop_value()
+			return
 		}
 		write_drops(0)
 		if is_scalar(fn_result) {

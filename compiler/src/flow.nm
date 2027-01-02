@@ -1021,6 +1021,91 @@ func find_lenders = (int n) {
 	}
 }
 
+const GONE_LOAN = -8
+
+/** What stands for values that are only there until the function is done. **/
+func gone_mark = (out int) {
+	const mark_ = field_mark(0, GONE_LOAN)
+	first_edge.fill_to(now_.length)
+	first_loan.fill_to(now_.length)
+	return mark_
+}
+
+func is_gone_mark = (
+	int mark_,
+	out bool
+) => mark_ >= l_name.length && mf_field.at(mark_ - l_name.length) == GONE_LOAN
+
+/** Put on `lender` what a value that is lent may be in, and `find_lenders` doesn't look for because it owns nothing: a variable
+of this function, or a value that has no name. **/
+func find_gone = (int n) {
+	if n < 0 || n_type.at(n) == TY_NEVER {
+		return
+	}
+	match n_kind.at(n) {
+		case N_NAME {
+			if n_x.at(n) == R_LOCAL && !can_borrow(n_type.at(n)) {
+				find_lenders(n)
+			}
+		}
+		case N_FIELD, N_INDEX, N_IN, N_MV {
+			find_gone(n_a.at(n))
+		}
+		case N_AS {
+			if is_place(n) || n_x.at(n) == AS_SAME {
+				find_gone(n_a.at(n))
+			} else {
+				push_lender(gone_mark(), 0)
+			}
+		}
+		// (A constant has a place of its own.)
+		case N_STR {}
+		case N_IF {
+			find_gone(last_of(n_b.at(n)))
+			find_gone(last_of(n_c.at(n)))
+		}
+		case N_SWITCH, N_MATCH {
+			var i = if n_kind.at(n) == N_MATCH -> n_b.at(n) else -> n_a.at(n)
+			while i >= 0; i = n_next.at(i) {
+				find_gone(last_of(n_b.at(i)))
+			}
+		}
+		case N_BLOCK {
+			find_gone(last_of(n))
+		}
+		case N_ELSE {
+			if is_place(n_a.at(n)) {
+				find_gone(n_a.at(n))
+			} else {
+				push_lender(gone_mark(), 0)
+			}
+			find_gone(last_of(n_b.at(n)))
+		}
+		case N_CALL {
+			if !is_place(n) {
+				push_lender(gone_mark(), 0)
+				return
+			}
+			if n_x.at(n) != C_FUNC && n_x.at(n) != C_TRAIT {
+				return
+			}
+			var i = 0
+			while i < n_c.at(n); i += 1 {
+				const arg = args.at(n_b.at(n) + i)
+				if arg >= 0 && !is_scalar(n_type.at(arg)) && can_lend(
+					n_type.at(arg),
+					n_type.at(n),
+				) && !is_other_param(n, i) {
+					find_gone(arg)
+				}
+			}
+		}
+		case _ {
+			push_lender(gone_mark(), 0)
+		}
+	}
+}
+
 /** The value of an arm: its `let`, if it is a block. **/
 func last_of = (int n, out int) {
 	if n < 0 || n_type.at(n) == TY_NEVER {
@@ -2061,6 +2146,9 @@ func walk_decl = (int n) {
 	switch {
 		case word == K_ref || (can_borrow(type_) && has_view(type_)) {
 			find_lenders(value)
+			if word == K_ref && result_lends && !is_scalar(type_) && !is_nullable(type_) {
+				find_gone(value)
+			}
 		}
 		case !owns(type_) || word == K_mv || is_new(value) || ty_kind.at(not_null(type_)) == TK_FUNC {}
 		case word != K_var {
@@ -3325,6 +3413,9 @@ func walk_return = (int n) {
 			lends_new = false
 			find_lenders(value)
 			shows_new = shows_new || (lends_new && result_lends)
+			if result_lends && !shows_new && !is_scalar(result_type) && !is_nullable(result_type) {
+				find_gone(value)
+			}
 			check_shown(n)
 			while lender.length > base {
 				const local = lender.pop()
@@ -3333,6 +3424,12 @@ func walk_return = (int n) {
 					report(
 						n_tok.at(n),
 						"weakhandle_object_lent", "This would return a borrow of what a WeakHandle gave, which can be gone after it: return a copy",
+					)
+				}
+				if is_gone_mark(local) && result_lends {
+					report(
+						n_tok.at(n),
+						"cannot_return_view", "This would return a borrow of a value that is gone after it: keep that in a field, or give the result with 'out'",
 					)
 				}
 				if local >= l_name.length {

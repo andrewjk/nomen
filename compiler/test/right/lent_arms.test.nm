@@ -1,0 +1,78 @@
+import System
+import System::Test
+
+struct Pair {
+	pub var a = 0
+	pub var b = 0
+}
+
+mv struct Shelf {
+	mv titles = List<string>()
+	mv pairs = List<Pair>()
+	mv name = "first".copy()
+	mv other = "second".copy()
+	var pair = Pair(a = 7, b = 8)
+
+	func either = (self, bool c, ref out string) {
+		return if c -> self.name else -> self.other
+	}
+
+	func word = (self, int n, ref out string) {
+		return match n {
+			case 0 -> "none"
+			case 1 -> self.name
+			case _ -> "many"
+		}
+	}
+
+	func title = (self, ref out string) {
+		return self.titles.at_or(0, "no title")
+	}
+
+	func title_or = (self, bool c, ref out string) {
+		return self.titles.at_or(0, if c -> "x" else -> self.other)
+	}
+
+	func any_pair = (self, Pair mine, bool c, ref out Pair) {
+		return if c -> mine else -> self.pairs.at_or(0, self.pair)
+	}
+}
+
+func busy = (int n, out int) {
+	var text = "a\{n}b\{n * 3}c\{n * 5}"
+	for i of 0..5 {
+		text = "\{text}-\{i}"
+	}
+	return text.length
+}
+
+// What is lent is the one that the arm has: not a copy that the next call changes, or that is in the frame of a function that is done.
+pub func test_lent_arms = (ref Tester t) {
+	const s = Shelf()
+	ref a = s.either(true)
+	ref b = s.either(false)
+	ref c = s.word(0)
+	ref d = s.word(1)
+	ref e = s.word(2)
+	ref f = s.title()
+	ref g = s.title_or(true)
+	ref h = s.title_or(false)
+	const mine = Pair(a = 1, b = 2)
+	ref i = s.any_pair(mine, true)
+	ref j = s.any_pair(mine, false)
+	const n = busy(7)
+	Console.write_line("\{a} \{b} \{c} \{d} \{e} \{f} \{g} \{h} \{i.a}\{i.b} \{j.a}\{j.b} \{n}")
+	t.expect_output("first second none first many no title x second 12 78 18\n")
+}
+
+pub func test_lent_arm_of_something_gone = (ref Tester t) {
+	const s = Shelf()
+	ref a = s.either(true)
+	if busy(1) > 0 {
+		var other = Shelf()
+		other.name = "gone" + "-\{busy(2)}"
+		Console.write("\{other.either(true)} ")
+	}
+	Console.write_line(a)
+	t.expect_output("gone-17 first\n")
+}

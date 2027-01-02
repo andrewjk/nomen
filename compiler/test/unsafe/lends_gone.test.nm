@@ -1,0 +1,115 @@
+import System
+import System::Test
+
+// A function that lends can't lend what is only there until it is done.
+pub func test_lends_gone_a_pair = (ref Tester t) {
+	t.expect_error(
+		"import System
+		"struct Pair { pub var a = 0 pub var b = 0 }
+		"mv struct Shelf {
+		"	mv pairs = List<Pair>()
+		"	var pair = Pair(a = 7, b = 8)
+		"
+		"	// It.
+		"	func first = (self, ref out Pair) {
+		"		return self.pairs.at_or(0, Pair(a = 1, b = 2))
+		"	}
+		"}
+		"pub func main = () {
+		"	const s = Shelf()
+		"	Console.write_line(\"\\{s.first().a}\")
+		"}",
+		"cannot_return_view",
+		9,
+	)
+}
+
+pub func test_lends_gone_a_variable = (ref Tester t) {
+	t.expect_error(
+		"import System
+		"struct Pair { pub var a = 0 pub var b = 0 }
+		"mv struct Shelf {
+		"	mv pairs = List<Pair>()
+		"	var pair = Pair(a = 7, b = 8)
+		"
+		"	// It.
+		"	func first = (self, ref out Pair) {
+		"		const mine = Pair(a = 1, b = 2)
+		"		return self.pairs.at_or(0, mine)
+		"	}
+		"}
+		"pub func main = () {
+		"	const s = Shelf()
+		"	Console.write_line(\"\\{s.first().a}\")
+		"}",
+		"cannot_return_view",
+		10,
+	)
+}
+
+pub func test_lends_gone_by_name = (ref Tester t) {
+	t.expect_error(
+		"import System
+		"struct Pair { pub var a = 0 pub var b = 0 }
+		"mv struct Shelf {
+		"	mv pairs = List<Pair>()
+		"	var pair = Pair(a = 7, b = 8)
+		"
+		"	// It.
+		"	func first = (self, ref out Pair) {
+		"		ref one = self.pairs.at_or(0, Pair(a = 1, b = 2))
+		"		return one
+		"	}
+		"}
+		"pub func main = () {
+		"	const s = Shelf()
+		"	Console.write_line(\"\\{s.first().a}\")
+		"}",
+		"cannot_return_view",
+		10,
+	)
+}
+
+pub func test_lends_gone_in_an_arm = (ref Tester t) {
+	t.expect_error(
+		"import System
+		"struct Pair { pub var a = 0 pub var b = 0 }
+		"mv struct Shelf {
+		"	mv pairs = List<Pair>()
+		"	var pair = Pair(a = 7, b = 8)
+		"
+		"	// It.
+		"	func first = (self, ref out Pair) {
+		"		return self.pairs.at_or(0, if self.pairs.length > 3 -> self.pair else -> Pair(a = 1, b = 2))
+		"	}
+		"}
+		"pub func main = () {
+		"	const s = Shelf()
+		"	Console.write_line(\"\\{s.first().a}\")
+		"}",
+		"cannot_return_view",
+		9,
+	)
+}
+
+pub func test_lends_gone_new = (ref Tester t) {
+	t.expect_error(
+		"import System
+		"struct Pair { pub var a = 0 pub var b = 0 }
+		"mv struct Shelf {
+		"	mv pairs = List<Pair>()
+		"	var pair = Pair(a = 7, b = 8)
+		"
+		"	// It.
+		"	func first = (self, ref out Pair) {
+		"		return Pair(a = 1, b = 2)
+		"	}
+		"}
+		"pub func main = () {
+		"	const s = Shelf()
+		"	Console.write_line(\"\\{s.first().a}\")
+		"}",
+		"cannot_return_view",
+		9,
+	)
+}
