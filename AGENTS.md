@@ -59,6 +59,7 @@ each commit, and the ones for what you change (`-f`) as you go. There is no lock
 | What is proved: constraints, bounds, narrowing, loops | `npm run fuzz:prover -- --minutes 1`                   |
 | Generated code, moves, what is freed                  | `compiler/dev/bench.sh`, `bench/leakcheck.sh`          |
 | What makes `--release` faster (`regs.nm`, `lift.nm`)  | `npm test -- --release`, `compiler/dev/self.sh`        |
+| The same, with random programs                        | `python3 compiler/dev/release_fuzz.py --kind twos`     |
 | `System::Controls`, `library/controls.m`              | `node compiler/dev/gui.mjs`                            |
 | The parser, error messages                            | `python3 compiler/dev/halves.py --seconds 60 --seed 1` |
 | Errors and warnings                                   | `python3 compiler/dev/codes.py`                        |
