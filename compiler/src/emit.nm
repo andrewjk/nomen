@@ -396,6 +396,15 @@ func write_call = (int inst) {
 /** Free the value whose address is in x0. **/
 func call_drop = (int type_) {
 	fn_calls = true
+	if for_release && (is_box(type_) || ty_kind.at(type_) == TK_NULLABLE) {
+		// (Often there is nothing.)
+		const nothing = new_label()
+		load_word(X16, 0, 0)
+		jump_if_zero(X16, nothing)
+		call(glue_of(G_DROP, type_))
+		meet(nothing)
+		return
+	}
 	call(glue_of(G_DROP, type_))
 }
 
@@ -1439,13 +1448,16 @@ func gen_call = (int n, int dest, int off) {
 }
 
 /** Whether it is a table of the library, whose `#destroy` leaves its fields empty. **/
-func frees_all = (int type_, out bool) {
-	if ty_kind.at(type_) != TK_STRUCT || (d_flags.at(ty_a.at(type_)) & DF_LIBRARY) == 0 {
-		return false
-	}
-	const name = name_text(d_name.at(ty_a.at(type_)))
-	return name == "Map" || name == "Set"
-}
+func frees_all = (
+	int type_,
+	out bool
+) => is_library_type(type_, "Map") || is_library_type(type_, "Set")
+
+func is_library_type = (
+	int type_,
+	string name,
+	out bool
+) => ty_kind.at(type_) == TK_STRUCT && (d_flags.at(ty_a.at(type_)) & DF_LIBRARY) != 0 && name_text(d_name.at(ty_a.at(type_))) == name
 
 /** A `memcpy` of a few bytes, whose result isn't used: do that here. **/
 func copies_few = (int n, out bool) {
@@ -5138,6 +5150,21 @@ func drop_part = (int type_, int base, int off) {
 	if !owns(type_) {
 		return
 	}
+	const some_type = not_null(type_)
+	if for_release && is_box(some_type) && !uses_weak && (some_type == type_ || after_null(type_) == 0) {
+		// (As below, without another call.)
+		const inner = bare_arg(some_type, 0)
+		const nothing = new_label()
+		load_word(0, base, off)
+		jump_if_zero(0, nothing)
+		if owns(inner) {
+			call_drop(inner)
+			load_word(0, base, off)
+		}
+		write_call(rt_free)
+		meet(nothing)
+		return
+	}
 	add_int(0, base, off)
 	call_drop(type_)
 }
@@ -5238,7 +5265,7 @@ func drop_value = (int type_, int a) {
 			if own != 0 && !parts_only {
 				move_reg(0, a)
 				write_call(inst_of(own, type_, 0))
-				if frees_all(type_) {
+				if is_library_type(type_, "StableList") || frees_all(type_) {
 					jump(fn_exit)
 					return
 				}
