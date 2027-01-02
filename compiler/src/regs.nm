@@ -920,7 +920,9 @@ func write_top = (int i, int top_, out bool) {
 		return false
 	}
 	const label = fix_label.at(i_more.at(q))
-	if lab_pos.at(label) <= i {
+	// (Or it goes on with the loop, and out of it if not.)
+	const goes_on = lab_pos.at(label) > q && lab_pos.at(label) <= i
+	if lab_pos.at(label) <= q {
 		return false
 	}
 	var k = top_
@@ -934,6 +936,15 @@ func write_top = (int i, int top_, out bool) {
 	const word = i_word.at(q)
 	const after = new_label()
 	lab_pos.set(after, q + 1 + (if q < up_skip.length -> up_skip.at(q) else -> 0))
+	if goes_on {
+		out_at.push(code.length)
+		out_label.push(label)
+		code.push(word | r)
+		out_at.push(code.length)
+		out_label.push(after)
+		code.push(0x14000000)
+		return true
+	}
 	out_at.push(code.length)
 	out_label.push(after)
 	code.push((if (word & 0x7E000000) == 0x54000000 -> word ^ 1 else -> word ^ 0x01000000) | r)

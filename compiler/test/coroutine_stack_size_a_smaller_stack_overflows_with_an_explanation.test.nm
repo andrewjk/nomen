@@ -6,7 +6,8 @@ func depth = (int n, out int) {
 		return 0
 	}
 	const below = depth(n - 1)
-	return below + 1
+	// (Not only a sum, which would need no stack.)
+	return if below == n - 1 -> n else -> 0
 }
 
 func program = () {

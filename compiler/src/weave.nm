@@ -397,6 +397,9 @@ pub func take_kept = (int inst) {
 		put_ins(0, D_DEF | IS_MOVE, 1, base + 10, -1)
 	}
 	put_ins(0, IS_END, -1, -1, -1)
+	if for_release {
+		var _ = loop_self(inst)
+	}
 	join_self(inst)
 }
 
@@ -652,6 +655,9 @@ func is_worth = (
 
 /** The function in hand has all of its instructions, and nothing that it waits for. **/
 func close_function = (int inst) {
+	if for_release && ln_at.length == 0 && call_at.length > first_call {
+		var _ = join_first_cases()
+	}
 	if !for_c && state_of(inst) != 0 && can_keep(inst) {
 		keep(inst)
 		return
@@ -662,6 +668,16 @@ func close_function = (int inst) {
 pub func write_function = (int inst) {
 	write_cold()
 	written_inst = inst
+	if for_release && (for_c || for_js) {
+		// (Another function may be half done.)
+		const result = fn_result
+		const lends = fn_lends
+		fn_result = fi_result.at(inst)
+		fn_lends = fi_lends.at(inst) != 0
+		var _ = loop_self(inst)
+		fn_result = result
+		fn_lends = lends
+	}
 	fi_code.set(inst, finish_code(fn_exit, frame_most, fn_calls))
 	if state_of(inst) != IR_KEPT {
 		set_state(inst, IR_DONE)

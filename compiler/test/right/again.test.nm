@@ -1,0 +1,98 @@
+import System
+import System::Test
+
+// With `--release` a last call whose result is only added to something goes back to the start of its function, and
+// `if n == 0 { return 0 } if n == 1 { return 1 }` is one test. These have to print the same either way.
+
+pub func test_first_cases_that_give_what_they_compare = (ref Tester t) {
+	func two = (int n, out int) {
+		if n == 0 {
+			return 0
+		}
+		if n == 1 {
+			return 1
+		}
+		if n < 0 {
+			return 1000
+		}
+		return two(n - 1) + two(n - 3)
+	}
+
+	func three = (int n, int a, out int) {
+		if n == 0 {
+			return 0
+		}
+		if n == 1 {
+			return 1
+		}
+		if n == 2 {
+			return 2
+		}
+		if n < 0 {
+			return a
+		}
+		return three(n - 2, a + n) + three(n - 3, n)
+	}
+
+	func not_the_same = (int n, out int) {
+		if n == 0 {
+			return 1
+		}
+		if n == 1 {
+			return 0
+		}
+		return not_the_same(n - 1) + not_the_same(n - 2)
+	}
+
+	func main = () {
+		Console.write("\{two(-1)} \{two(0)} \{two(1)} \{two(2)} \{two(9)} ")
+		Console.write("\{three(-4, 3)} \{three(0, 3)} \{three(2, 3)} \{three(11, 3)} ")
+		Console.write("\{not_the_same(0)} \{not_the_same(1)} \{not_the_same(10)}")
+	}
+
+	main()
+	t.expect_output("1000 0 1 1001 9013 3 0 2 17 1 0 34")
+}
+
+pub func test_calls_that_go_back_to_the_start = (ref Tester t) {
+	func sum = (int n, out int) {
+		if n == 0 {
+			return 0
+		}
+		return n + sum(n - 1)
+	}
+
+	// The arguments of the next turn are worked out from those of this one, all at once.
+	func swapped = (int n, int a, int b, out int) {
+		if n == 0 {
+			return a * 10 + b
+		}
+		return a + swapped(n - 1, b, a + n)
+	}
+
+	func in_between = (int n, out int) {
+		if n <= 0 {
+			return 5
+		}
+		const part = in_between(n - 2)
+		if part > 100 {
+			return in_between(n - 3) + 1
+		}
+		return part + in_between(n - 1)
+	}
+
+	// Not a sum of what comes last.
+	func less = (int n, out int) {
+		if n < 2 {
+			return n
+		}
+		return less(n - 1) - less(n - 2)
+	}
+
+	func main = () {
+		Console.write("\{sum(0)} \{sum(100000)} \{swapped(7, 1, 2)} \{in_between(12)} \{less(11)}")
+	}
+
+	main()
+	t.expect_output("0 5000050000 217 107 -1")
+}

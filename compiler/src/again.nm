@@ -1,0 +1,377 @@
+import System
+
+// `return fib(n - 1) + fib(n - 2)`: what the last call gives is only added to something. So that call can go back to the
+// start instead, with its arguments, and what it would be added to is kept in a sum that is added at the end. That takes
+// half the calls, and none at all for something like `return n + sum(n - 1)`.
+
+/** For each such call: where it is, where its arguments start to be put in their registers, and what is added to what it
+gives: a register, or -1 and a number as the instruction that adds it, or 0 for nothing. **/
+var ag_call = Vec()
+var ag_from = Vec()
+var ag_with = Vec()
+var ag_word = Vec()
+/** The end of what comes after it. **/
+var ag_to = Vec()
+
+const ADD_ONE = 0x91000000
+
+/** How often a register is looked at. **/
+func count_looks = (int reg, out int) {
+	var looks = 0
+	var i = 0
+	while i < i_word.length; i += 1 {
+		looks += (if i_n.at(i) == reg -> 1 else -> 0) + (if i_m.at(i) == reg -> 1 else -> 0) + (if i_a.at(i) == reg -> 1 else -> 0)
+		looks += if i_d.at(i) == reg && (i_how.at(i) & D_USE) != 0 -> 1 else -> 0
+	}
+	return looks
+}
+
+/** Note the call at `c` if what it gives is only added to something and then given back. **/
+func note_last_call = (int inst, int c, int end, int result) {
+	const from = start_of_args(inst, c)
+	var i = c + 1
+	if from < 0 || i_how.at(i) != (D_DEF | IS_MOVE) || i_n.at(i) != 0 {
+		return
+	}
+	var has = i_d.at(i)
+	var with_ = -1
+	var word = 0
+	i += 1
+	while has != result; i += 1 {
+		if i >= end || has < FIRST_V || is_aimed_at(i) || count_looks(has) != 1 {
+			return
+		}
+		const how = i_how.at(i)
+		const n = i_n.at(i)
+		const m = i_m.at(i)
+		switch {
+			case how == (D_DEF | IS_MOVE) && n == has {}
+			case how == D_DEF && word == 0 && (i_word.at(i) & 0xFFFFFFFF) == ADD && (n == has || m == has) {
+				word = ADD
+				with_ = if n == has -> m else -> n
+				if with_ < FIRST_V {
+					return
+				}
+			}
+			case how == D_DEF && word == 0 && (i_word.at(i) & 0xFF800000) == ADD_ONE && n == has {
+				word = i_word.at(i) & 0xFFFFFFFF
+			}
+			case _ {
+				return
+			}
+		}
+		has = i_d.at(i)
+	}
+	if i < end {
+		if is_aimed_at(i) || (i_how.at(i) & IS_BRANCH) == 0 || (i_word.at(i) & 0x7C000000) != 0x14000000 {
+			return
+		}
+		const fix = fix_index(i)
+		if fix < 0 || lab_pos.at(fix_label.at(fix)) != end {
+			return
+		}
+		i += 1
+	}
+	ag_call.push(c)
+	ag_from.push(from)
+	ag_with.push(with_)
+	ag_word.push(word)
+	ag_to.push(i)
+}
+
+/** Whether the code goes to `end` from `i`, by way of no more than a jump. **/
+func comes_to = (
+	int i,
+	int end,
+	out bool
+) => i == end || (is_jump(i) && lab_pos.at(fix_label.at(fix_index(i))) == end)
+
+func drop_calls = () {
+	var left = first_call
+	var i = first_call
+	while i < call_at.length; i += 1 {
+		if !ag_call.has(call_at.at(i)) {
+			call_at.set(left, call_at.at(i))
+			call_to.set(left, call_to.at(i))
+			left += 1
+		}
+	}
+	call_at.cut(left)
+	call_to.cut(left)
+}
+
+/** Whether something is part of what comes after one of those calls. **/
+func is_last_call = (int i, out bool) {
+	var k = 0
+	while k < ag_call.length; k += 1 {
+		if i >= ag_call.at(k) && i < ag_to.at(k) {
+			return true
+		}
+	}
+	return false
+}
+
+/** Make calls of the function to itself that come last go back to its start. **/
+func loop_self = (int inst, out bool) {
+	const last = i_word.length - 1
+	// (Or each way there puts it in x0 itself.)
+	const is_direct = last >= 0 && lab_pos.at(fn_exit) == last
+	const end = if is_direct -> last else -> last - 1
+	if end < 1 || ln_at.length > 0 || fn_lends || (fn_result != TY_INT && fn_result != TY_UINT) || frame_most > 0 {
+		return false
+	}
+	const result = if is_direct -> 0 else -> i_n.at(end)
+	if !is_direct && (i_how.at(end) != (D_DEF | IS_MOVE) || i_d.at(end) != 0 || result < FIRST_V) {
+		return false
+	}
+	ag_call.cut(0)
+	ag_from.cut(0)
+	ag_with.cut(0)
+	ag_word.cut(0)
+	ag_to.cut(0)
+	var i = first_call
+	while i < call_at.length; i += 1 {
+		if call_to.at(i) == inst {
+			note_last_call(inst, call_at.at(i), end, result)
+		}
+	}
+	if ag_call.length == 0 {
+		return false
+	}
+	// Nothing of it is in the frame, which the next turn would have too; and it can end.
+	var ends = 0
+	i = 0
+	while i < end; i += 1 {
+		if (i_how.at(i) & IS_RAW) != 0 || i_n.at(i) == 31 || i_m.at(i) == 31 || i_d.at(i) == 31 {
+			return false
+		}
+		if i_d.at(i) == result && (i_how.at(i) & D_DEF) != 0 && (!is_direct || comes_to(
+			i + 1,
+			end,
+		)) {
+			ends += 1
+		}
+	}
+	if ends <= ag_call.length || (!is_direct && count_looks(result) != 1) {
+		return false
+	}
+	var gives = result
+	if ends == ag_call.length + 1 && !is_direct {
+		// (Only one other way there: if it is for another register, that has it still.)
+		i = end - 1
+		while i > 0 && (i_d.at(i) != result || is_last_call(i)); i -= 1 {}
+		const next = skip_gone(i + 1)
+		if i_how.at(i) == (D_DEF | IS_MOVE) && i_n.at(i) >= FIRST_V && is_jump(next) && lab_pos.at(fix_label.at(fix_index(next))) == end {
+			gives = i_n.at(i)
+		}
+	}
+	const count = fi_count.at(inst)
+	i = 0
+	while i < count; i += 1 {
+		if i_how.at(i) != (D_DEF | IS_MOVE) || i_n.at(i) != i {
+			return false
+		}
+	}
+	lines_apart()
+	pr_refs.cut(0)
+	up_new.cut(0)
+	up_new.fill_to(last + 2)
+	up_fix_at.cut(0)
+	up_fix_label.cut(0)
+	var args = Vec()
+	i = 0
+	while i < count; i += 1 {
+		const reg = new_reg(false)
+		args.push(reg)
+		add_new(0, D_DEF | IS_MOVE, reg, i, -1)
+	}
+	const sum = new_reg(false)
+	add_new(0, D_DEF | IS_NUMBER, sum, -1, -1)
+	const top_ = new_label()
+	const starts = up_word.length
+	var some = 0
+	var f = 0
+	var fix = 0
+	i = 0
+	while i < last; i += 1 {
+		up_new.set(i, up_word.length)
+		if some < ag_call.length && i == ag_call.at(some) {
+			const with_ = ag_with.at(some)
+			const word = ag_word.at(some)
+			if word != 0 {
+				add_new(word, D_DEF, sum, sum, with_)
+			}
+			add_new_branch(0x14000000, top_)
+			while i + 1 < ag_to.at(some); i += 1 {
+				up_new.set(i + 1, up_word.length)
+			}
+			while fix < fix_at.length && fix_at.at(fix) <= i; fix += 1 {}
+			some += 1
+			continue
+		}
+		if fix < fix_at.length && fix_at.at(fix) == i {
+			up_fix_at.push(up_word.length)
+			up_fix_label.push(fix_label.at(fix))
+			fix += 1
+		}
+		if i < count {
+			add_new(0, D_DEF | IS_MOVE, i_d.at(i), args.at(i), -1)
+			continue
+		}
+		if i == end {
+			const both = new_reg(false)
+			add_new(ADD, D_DEF, both, sum, gives)
+			add_new(0, D_DEF | IS_MOVE, 0, both, -1)
+			continue
+		}
+		copy_one(i)
+		if some < ag_call.length && i >= ag_from.at(some) && i_d.at(i) >= 0 && i_d.at(i) < 9 {
+			up_d.set(up_d.length - 1, args.at(i_d.at(i)))
+		}
+	}
+	up_new.set(last, up_word.length)
+	if is_direct {
+		add_new(ADD, D_DEF, 0, sum, 0)
+	}
+	copy_one(last)
+	up_new.set(last + 1, up_word.length)
+	i = 0
+	while i < lab_pos.length; i += 1 {
+		const at = lab_pos.at(i)
+		if at >= 0 && at <= last {
+			lab_pos.set(i, up_new.at(at))
+		}
+	}
+	lab_pos.set(top_, starts)
+	if is_direct {
+		drop_calls()
+		take_new_order()
+		return true
+	}
+	// (What goes to the exit goes to where the sum is added now.)
+	const adds = new_label()
+	lab_pos.set(adds, up_new.at(end))
+	f = 0
+	while f < up_fix_label.length; f += 1 {
+		if lab_pos.at(up_fix_label.at(f)) == up_new.at(end) {
+			up_fix_label.set(f, adds)
+			lab_uses.set(adds, lab_uses.at(adds) + 1)
+		}
+	}
+	lab_uses.set(fn_exit, 0)
+	lab_pos.set(fn_exit, up_new.at(end) + 1)
+	drop_calls()
+	take_new_order()
+	return true
+}
+
+/** What `if x == number { return number }` at `i` compares, where the number is as said: gives the jump at its end, or -1. **/
+func gives_what_it_is = (int i, int number, out int) {
+	if i + 3 >= i_word.length || i_how.at(i) != 0 || (i_word.at(i) & 0xFFFFFFFF) != (0xF100001F | (number << 10)) {
+		return -1
+	}
+	if (i_how.at(i + 1) & IS_BRANCH) == 0 || (i_word.at(i + 1) & 0xFF00001F) != (0x54000000 | NE) {
+		return -1
+	}
+	if i_how.at(i + 2) != (D_DEF | IS_NUMBER) || i_word.at(i + 2) != number || i_more.at(i + 2) != 0 {
+		return -1
+	}
+	if (i_how.at(i + 3) & IS_BRANCH) == 0 || (i_word.at(i + 3) & 0x7C000000) != 0x14000000 || is_aimed_at(i + 1) || is_aimed_at(i + 2) || is_aimed_at(i + 3) {
+		return -1
+	}
+	const fix = fix_index(i + 1)
+	return if fix >= 0 && lab_pos.at(fix_label.at(fix)) == i + 4 -> i + 3 else -> -1
+}
+
+/** `if n == 0 { return 0 } if n == 1 { return 1 }` is `if n < 2 { return n }`, without a sign: one branch is easier to
+foresee than two. Gives whether there was one. **/
+func join_first_cases = (out bool) {
+	var i = 0
+	while i + 7 < i_word.length; i += 1 {
+		if i_how.at(i) != 0 || gives_what_it_is(i, 0) < 0 || gives_what_it_is(i + 4, 1) < 0 {
+			continue
+		}
+		const n = i_n.at(i)
+		const first = fix_index(i + 3)
+		const second = fix_index(i + 7)
+		if n < FIRST_V || i_n.at(i + 4) != n || i_d.at(i + 2) != i_d.at(i + 6) || first < 0 || second < 0 || lab_pos.at(
+			fix_label.at(first),
+		) != lab_pos.at(fix_label.at(second)) || count_aims(i + 4) != 1 {
+			continue
+		}
+		var most = 2
+		while gives_what_it_is(
+			i + most * 4,
+			most,
+		) >= 0 && i_n.at(i + most * 4) == n && i_d.at(i + most * 4 + 2) == i_d.at(
+			i + 2,
+		) && count_aims(i + most * 4) == 1 && lab_pos.at(fix_label.at(fix_index(i + most * 4 + 3))) == lab_pos.at(
+			fix_label.at(first),
+		) {
+			most += 1
+		}
+		// The last of them stays, for all.
+		var k = i
+		while k < i + (most - 1) * 4; k += 1 {
+			if (i_how.at(k) & IS_BRANCH) != 0 {
+				drop_fix(fix_index(k))
+			}
+			put_at(k, 0, IS_GONE, -1, -1, -1)
+		}
+		put_at(k, 0xF100001F | (most << 10), 0, -1, n, -1)
+		i_word.set(k + 1, 0x54000000 | HS)
+		put_at(k + 2, 0, D_DEF | IS_MOVE, i_d.at(k + 2), n, -1)
+		leave_out_gone()
+		return true
+	}
+	return false
+}
+
+/** (What writes C and WebAssembly has none of those.) **/
+func leave_out_gone = () {
+	const count = i_word.length
+	lines_apart()
+	pr_refs.cut(0)
+	up_new.cut(0)
+	up_new.fill_to(count + 1)
+	up_fix_at.cut(0)
+	up_fix_label.cut(0)
+	var i = 0
+	while i < count; i += 1 {
+		if (i_how.at(i) & IS_GONE) == 0 {
+			copy_with_fix(i)
+		} else {
+			up_new.set(i, up_word.length)
+		}
+	}
+	up_new.set(count, up_word.length)
+	i = 0
+	while i < lab_pos.length; i += 1 {
+		const at = lab_pos.at(i)
+		if at >= 0 && at <= count {
+			lab_pos.set(i, up_new.at(at))
+		}
+	}
+	take_new_order()
+}
+
+func count_aims = (int place, out int) {
+	var aims = 0
+	var i = 0
+	while i < fix_at.length; i += 1 {
+		aims += if lab_pos.at(fix_label.at(i)) == place -> 1 else -> 0
+	}
+	return aims
+}
+
+func drop_fix = (int which) {
+	const label = fix_label.at(which)
+	lab_uses.set(label, lab_uses.at(label) - 1)
+	var i = which
+	while i + 1 < fix_at.length; i += 1 {
+		fix_at.set(i, fix_at.at(i + 1))
+		fix_label.set(i, fix_label.at(i + 1))
+	}
+	fix_at.cut(fix_at.length - 1)
+	fix_label.cut(fix_label.length - 1)
+}
