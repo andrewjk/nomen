@@ -540,6 +540,10 @@ func share = (int i) {
 	const m = i_m.at(i)
 	const a = i_a.at(i)
 	const more = i_more.at(i)
+	if (word & 0xFFE00000) == 0x9A800000 || (word & 0xFFE00C00) == 0x1E600C00 {
+		// (It looks at the flags.)
+		return
+	}
 	if (n >= 0 && n < FIRST_V && n != 31) || (m >= 0 && m < FIRST_V && m != 31) {
 		return
 	}
@@ -1119,7 +1123,7 @@ func reads_flags = (int i, out bool) {
 		return false
 	}
 	const word = i_word.at(i) & 0xFFFFFFFF
-	return ((i_how.at(i) & IS_BRANCH) != 0 && (word & 0xFF000000) == 0x54000000) || (word & 0xFFE00000) == 0x9A800000 || (word & 0xFFE00000) == 0xFA400000
+	return ((i_how.at(i) & IS_BRANCH) != 0 && (word & 0xFF000000) == 0x54000000) || (word & 0xFFE00000) == 0x9A800000 || (word & 0xFFE00C00) == 0x1E600C00 || (word & 0xFFE00000) == 0xFA400000
 }
 
 /** Whether something looks at the flags from here on, before they are set again. **/

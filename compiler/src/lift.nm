@@ -549,6 +549,8 @@ var tu_body = Vec()
 var tu_out = Vec()
 var tu_reg = Vec()
 var tu_first = Vec()
+/** How many conditions it starts with. **/
+var tu_conditions = Vec()
 /** What else to do with it. **/
 var tu_kind = Vec()
 /** For TU_KEEPS: the first of `kp_load`. **/
@@ -557,6 +559,8 @@ var tu_load = Vec()
 const TU_PAIRS = 1
 /** What is in one place in memory is kept in a register until the loop ends. **/
 const TU_KEEPS = 2
+/** What a turn has of item `i` is kept in a register for the next, for which that is item `i - 1`. **/
+const TU_CARRIES = 3
 /** The upper bounds: a register, or -1 and a number. **/
 var tu_with = Vec()
 var tu_word = Vec()
@@ -570,6 +574,9 @@ func only_counts = (int reg, int from, int to, out bool) {
 	while i <= to; i += 1 {
 		if lp_end.at(i) != 0 && i > from {
 			// (Nothing in an inner loop.)
+			if lp_end.at(i) >= i_word.length {
+				return false
+			}
 			var k = i
 			while k <= lp_end.at(i); k += 1 {
 				if i_d.at(k) == reg && (i_how.at(k) & D_DEF) != 0 {
@@ -629,8 +636,10 @@ func turn_loops = () {
 	lp_end.fill_to(count + 1)
 	tu_top.cut(0)
 	tu_kind.cut(0)
+	tu_conditions.cut(0)
 	tu_load.cut(0)
 	kp_load.cut(0)
+	kp_from.cut(0)
 	kp_reg.cut(0)
 	tu_end.cut(0)
 	tu_body.cut(0)
@@ -727,11 +736,21 @@ func look_at_start = (int top_, int end) {
 	var kind = 0
 	const first_kept = kp_load.length
 	if is_straight(at, end) {
-		if conditions == 1 && can_be_pairs(at, end, reg) {
+		if (conditions == 1 || for_release) && can_be_pairs(at, end, reg) {
 			kind = TU_PAIRS
 		} else {
 			if count_places(at, end) > 0 {
 				kind = TU_KEEPS
+			} else {
+				if for_release && count_carried(at, end, reg) > 0 {
+					kind = TU_CARRIES
+					if choose_carried_last(at, end, first_kept) {
+						// (They are at other places now.)
+						kp_load.cut(first_kept)
+						kp_from.cut(first_kept)
+						var _ = count_carried(at, end, reg)
+					}
+				}
 			}
 		}
 	}
@@ -741,6 +760,7 @@ func look_at_start = (int top_, int end) {
 		return
 	}
 	tu_kind.push(kind)
+	tu_conditions.push(conditions)
 	tu_load.push(first_kept)
 	tu_top.push(top_)
 	tu_end.push(end)
@@ -918,12 +938,256 @@ func count_places = (int from, int end, out int) {
 	return kp_load.length - first
 }
 
+/** For TU_CARRIES: for each of `kp_load`, the load or store in the turn before that has the same. **/
+var kp_from = Vec()
+
+/** Whether an instruction only makes `count - 1`. **/
+func is_one_less = (
+	int i,
+	int count,
+	out bool
+) => i >= 0 && i_how.at(i) == D_DEF && (i_word.at(i) & 0xFFFFFFFF) == 0xD1000400 && i_n.at(i) == count
+
+inline func is_made_in = (int i, int from, int to, out bool) => i >= from && i < to
+
+/** What loads item `count - 1` of something, where the turn before had it as item `count`: gives how many those are. **/
+func count_carried = (int from, int end, int count, out int) {
+	const first = kp_load.length
+	kp_from.fill_to(first)
+	var loads_ = Vec()
+	var others = Vec()
+	var i = from
+	while i < end; i += 1 {
+		const how = i_how.at(i)
+		const word = i_word.at(i) & 0xFFFFFFFF
+		if (how & (IS_GONE | IS_MOVE | IS_NUMBER | IS_PAIR)) != 0 || ((word >> 25) & 5) != 4 {
+			continue
+		}
+		if !is_plain_reach(word) {
+			return 0
+		}
+		const m = i_m.at(i)
+		if (how & D_DEF) != 0 && m != count && m >= FIRST_V && size_shift(word) == 3 && i_d.at(i) >= FIRST_V && is_made_in(
+			def_of(m),
+			from,
+			i,
+		) && is_one_less(def_of(m), count) {
+			loads_.push(i)
+		} else {
+			others.push(i)
+		}
+	}
+	if loads_.length == 0 || !only_counts(count, from, end) {
+		return 0
+	}
+	var counts = from
+	while i_d.at(counts) != count || (i_how.at(counts) & D_DEF) == 0; counts += 1 {}
+	var l = 0
+	while l < loads_.length && kp_load.length - first < 4; l += 1 {
+		const load_ = loads_.at(l)
+		const n = i_n.at(load_)
+		if load_ > counts || n < FIRST_V || is_set_between(n, from, end) {
+			continue
+		}
+		var source = -1
+		var stored = false
+		var fine = true
+		var k = first
+		while k < kp_load.length; k += 1 {
+			fine = fine && !is_same_place(kp_load.at(k), load_)
+		}
+		k = 0
+		while k < others.length && fine; k += 1 {
+			const j = others.at(k)
+			const is_store = (i_how.at(j) & D_DEF) == 0
+			const is_it = i_n.at(j) == n && i_m.at(j) == count && ((i_word.at(j) ^ i_word.at(load_)) & 0xFF3FFFFF) == 0 && i_d.at(j) >= FIRST_V && v_float_of(
+				i_d.at(j),
+			) == v_float_of(i_d.at(load_)) && j < counts
+			if is_it {
+				// (The last store, or if there is none, a load.)
+				if is_store || !stored {
+					source = j
+				}
+				stored = stored || is_store
+			} else {
+				fine = !is_store || are_apart(j, load_)
+			}
+		}
+		// (Nor does anything else change what is carried, from there on.)
+		k = 0
+		while k < others.length && fine && source >= 0; k += 1 {
+			const j = others.at(k)
+			fine = j <= source || (i_how.at(j) & D_DEF) != 0 || are_apart(j, source)
+		}
+		if fine && source >= 0 && (v_defs.at(i_d.at(source) - FIRST_V) == 1 || !is_set_between(
+				i_d.at(source),
+				source + 1,
+				end,
+			)) {
+			kp_load.push(load_)
+			kp_from.push(source)
+		}
+	}
+	return kp_load.length - first
+}
+
+/** Whether what a register has was made from what the turn before stored. **/
+func is_from_carried = (int reg, int first, int steps, out bool) {
+	const i = def_of(reg)
+	if i < 0 || steps == 0 {
+		return false
+	}
+	var k = first
+	while k < kp_load.length; k += 1 {
+		if kp_load.at(k) == i {
+			return (i_how.at(kp_from.at(k)) & D_DEF) == 0
+		}
+	}
+	return is_from_carried(i_n.at(i), first, steps - 1) || is_from_carried(
+		i_m.at(i),
+		first,
+		steps - 1,
+	)
+}
+
+/** The next instruction that isn't gone, before `end`, or -1. **/
+func next_in = (int from, int end, out int) {
+	const i = skip_gone(from)
+	return if i < end -> i else -> -1
+}
+
+/** Whether there is `if x < least { least = x }` without a branch at `i`, for whole numbers. **/
+func takes_least = (int i, int end, out bool) {
+	if i < 0 || i_how.at(i) != 0 || (i_word.at(i) & 0xFFFFFFFF) != 0xEB00001F || i_n.at(i) < FIRST_V || i_m.at(i) < FIRST_V {
+		return false
+	}
+	const j = next_in(i + 1, end)
+	if j < 0 || i_how.at(j) != D_DEF || (i_word.at(j) & 0xFFFF0FFF) != 0x9A800000 {
+		return false
+	}
+	const condition = (i_word.at(j) >> 12) & 15
+	return condition >= GE && condition <= LE && i_d.at(j) == i_m.at(i) && i_m.at(j) == i_m.at(i) && i_n.at(j) == i_n.at(i)
+}
+
+/** The least of three, where the first that is looked at waits for the turn before: look at that one last, so that fewer
+things wait for it. Gives whether anything changed. **/
+func choose_carried_last = (int from, int end, int first, out bool) {
+	var i = from
+	while i < end; i += 1 {
+		if !takes_least(i, end) || !is_from_carried(i_n.at(i), first, 4) {
+			continue
+		}
+		const j = next_in(i + 1, end)
+		const least = i_d.at(j)
+		const one = i_n.at(i)
+		// What is between it and the next goes before both.
+		var k = j + 1
+		var fine = true
+		while k < end && fine && !takes_least(k, end); k += 1 {
+			const how = i_how.at(k)
+			if (how & IS_GONE) != 0 {
+				continue
+			}
+			fine = how != 0 && !reads_flags(k) && (how & (IS_PAIR | IS_CALL | IS_RAW | IS_BRANCH)) == 0 && i_d.at(k) != least && i_n.at(k) != least && i_m.at(k) != least && i_a.at(k) != least && i_d.at(
+				k,
+			) != one
+		}
+		if !fine || k >= end {
+			continue
+		}
+		const next = next_in(k + 1, end)
+		const other = i_n.at(k)
+		if flags_wait(next + 1) {
+			continue
+		}
+		if i_m.at(k) != least || i_word.at(next) != i_word.at(j) || is_from_carried(
+			other,
+			first,
+			4,
+		) {
+			continue
+		}
+		const compares = i_word.at(i)
+		const chooses = i_word.at(j)
+		var to = i
+		var q = i
+		while q < k; q += 1 {
+			if q != i && q != j && (i_how.at(q) & IS_GONE) == 0 {
+				move_ins(q, to)
+				to += 1
+			}
+		}
+		put_at(to, compares, 0, -1, other, least)
+		put_at(to + 1, chooses, D_DEF, least, other, least)
+		to += 2
+		while to < k; to += 1 {
+			put_at(to, 0, IS_GONE, -1, -1, -1)
+		}
+		i_n.set(k, one)
+		i_n.set(next, one)
+		return true
+	}
+	return false
+}
+
+func put_at = (int i, int word, int how, int d, int n, int m) {
+	i_word.set(i, word)
+	i_how.set(i, how)
+	i_d.set(i, d)
+	i_n.set(i, n)
+	i_m.set(i, m)
+	i_a.set(i, -1)
+	i_more.set(i, 0)
+}
+
+func move_ins = (int from, int to) {
+	const a = i_a.at(from)
+	const more = i_more.at(from)
+	put_at(
+		to,
+		i_word.at(from),
+		i_how.at(from),
+		i_d.at(from),
+		i_n.at(from),
+		i_m.at(from),
+	)
+	i_a.set(to, a)
+	i_more.set(to, more)
+	if i_d.at(to) >= FIRST_V && (i_how.at(to) & D_DEF) != 0 {
+		v_def_at.set(i_d.at(to) - FIRST_V, to)
+	}
+}
+
 // ---- Two turns at once
 
 const LOAD_D = 0xFD400000
 const LOAD_D_AT = 0xFC607800
 const STORE_D = 0xFD000000
 const STORE_D_AT = 0xFC207800
+
+/** As many as there are registers for. **/
+const MOST_PAIRS = 22
+
+/** A comparison of pairs for a condition, as its instruction; + 1 if that has its two the other way round, + 2 if it is so
+where the condition isn't. 0 if there is none. **/
+func pair_compares = (int condition, out int) => match condition {
+	case EQ -> 0x4E60E400
+	case NE -> 0x4E60E402
+	case GT -> 0x6EE0E400
+	case LE -> 0x6EE0E402
+	case GE -> 0x6E60E400
+	case LT -> 0x6E60E402
+	case MI -> 0x6EE0E401
+	case PL -> 0x6EE0E403
+	case LS -> 0x6E60E401
+	case HI -> 0x6E60E403
+	case _ -> 0
+}
+
+const COMPARE_D = 0x1E602000
+
+/** `if … -> a else -> b` for floats, after a comparison. **/
+inline func is_float_choice = (int word, out bool) => (word & 0xFFFF0FFF) == 0x1E600C00
 
 /** The same operation on a pair, or 0. **/
 func pair_op = (int word, out int) => match word {
@@ -954,6 +1218,7 @@ func can_be_pairs = (int from, int end, int count, out bool) {
 	var made = 0
 	var counts = 0
 	var stores = 0
+	var compares = false
 	var i = from
 	while i < end; i += 1 {
 		const how = i_how.at(i)
@@ -964,6 +1229,14 @@ func can_be_pairs = (int from, int end, int count, out bool) {
 		const d = i_d.at(i)
 		const n = i_n.at(i)
 		const m = i_m.at(i)
+		if how == 0 && word == COMPARE_D && counts == 0 && can_pair(
+			n,
+			from,
+			end,
+		) && can_pair(m, from, end) {
+			compares = true
+			continue
+		}
 		if counts == 1 && (how & IS_MOVE) != 0 && d == count && pair_kind(n) == 3 {
 			// (One more, by way of another register.)
 			continue
@@ -1019,7 +1292,8 @@ func can_be_pairs = (int from, int end, int count, out bool) {
 			}
 			continue
 		}
-		if pair_op(word) == 0 || v_defs.at(d - FIRST_V) != 1 || !can_pair(
+		const chooses = compares && is_float_choice(word) && pair_compares((word >> 12) & 15) != 0
+		if (!chooses && pair_op(word) == 0) || v_defs.at(d - FIRST_V) != 1 || !can_pair(
 			n,
 			from,
 			end,
@@ -1029,7 +1303,7 @@ func can_be_pairs = (int from, int end, int count, out bool) {
 		pr_kind.set(d - FIRST_V, 1)
 		made += 1
 	}
-	if counts != 1 || stores == 0 || made > 14 {
+	if counts != 1 || stores == 0 || made > MOST_PAIRS {
 		return false
 	}
 	// Nothing of that is looked at anywhere else.
@@ -1060,6 +1334,42 @@ func late_pair = (out int) {
 	return made
 }
 
+/** The comparison of floats that was passed last. **/
+var pr_compares = 0
+
+/** An operation on floats, for a pair. **/
+func add_pair_op = (int i) {
+	const word = i_word.at(i) & 0xFFFFFFFF
+	if word == COMPARE_D {
+		pr_compares = i
+		return
+	}
+	const d = i_d.at(i)
+	const n = pair_reg(i_n.at(i))
+	const m = if i_m.at(i) >= 0 -> pair_reg(i_m.at(i)) else -> -1
+	const made = late_pair()
+	pr_reg.set(d - FIRST_V, made)
+	if !is_float_choice(word) {
+		add_new(pair_op(word), D_DEF, made, n, m)
+		return
+	}
+	// All bits are set where it is so; then those say which to take.
+	const form = pair_compares((word >> 12) & 15)
+	const a = pair_reg(i_n.at(pr_compares))
+	const b = pair_reg(i_m.at(pr_compares))
+	const is_turned = (form & 1) != 0
+	const is_opposite = (form & 2) != 0
+	add_new(form & -4, D_DEF, made, if is_turned -> b else -> a, if is_turned -> a else -> b)
+	add_new(
+		0x6E601C00,
+		D_USE | D_DEF,
+		made,
+		if is_opposite -> m else -> n,
+		if is_opposite -> n else -> m,
+	)
+	v_defs.set(made - FIRST_V, 2)
+}
+
 /** The address of item `count` from `base`, which is worked out once in a turn. **/
 func add_item_address = (int base, int count, out int) {
 	if pr_reg.at(base - FIRST_V) == 0 {
@@ -1073,7 +1383,7 @@ func add_item_address = (int base, int count, out int) {
 /** How many turns a loop with pairs always takes, if those are few; or 0. **/
 func all_turns = (int t, out int) {
 	const first = tu_first.at(t)
-	if tu_with.at(first) >= 0 {
+	if tu_with.at(first) >= 0 || tu_conditions.at(t) != 1 {
 		return 0
 	}
 	const turns = (tu_word.at(first) >> 10) & 4095
@@ -1148,15 +1458,7 @@ func add_all_turns = (int t, int turns) {
 					add_new(0x3D800000 | off, D_USE | IS_ITEM, pair_reg(d), at, -1)
 				}
 				case _ {
-					const made = late_pair()
-					add_new(
-						pair_op(word),
-						D_DEF,
-						made,
-						pair_reg(n),
-						if m >= 0 -> pair_reg(m) else -> -1,
-					)
-					pr_reg.set(d - FIRST_V, made)
+					add_pair_op(i)
 				}
 			}
 		}
@@ -1186,13 +1488,48 @@ func add_pairs = (int t) {
 	const over = new_label()
 	var limit = -1
 	var compares = 0
-	if bound < 0 {
+	const has_more = tu_conditions.at(t) > 1
+	if has_more {
+		// (What is between them was lifted to there.)
+		var k = tu_top.at(t)
+		while k < from; k += 1 {
+			if (i_how.at(k) & IS_GONE) != 0 {
+				continue
+			}
+			if (i_how.at(k) & IS_BRANCH) != 0 {
+				add_new_branch(i_word.at(k), over)
+			} else {
+				copy_ref(k, ref pr_refs)
+				copy_one(k)
+			}
+		}
+		const to = if t + 1 < tu_first.length -> tu_first.at(t + 1) else -> tu_with.length
+		var least = add_least(t, to)
+		if least < 0 {
+			least = bound
+		}
+		if least < 0 {
+			least = late_reg()
+			add_new(
+				(tu_word.at(tu_first.at(t)) >> 10) & 4095,
+				D_DEF | IS_NUMBER,
+				least,
+				-1,
+				-1,
+			)
+		}
+		limit = late_reg()
+		compares = 0xEB00001F
+		add_new(0xD1000400, D_DEF, limit, least, -1)
+	}
+	if !has_more && bound < 0 {
 		const value = (tu_word.at(tu_first.at(t)) >> 10) & 4095
 		if value < 2 {
 			return
 		}
 		compares = 0xF100001F | ((value - 1) << 10)
-	} else {
+	}
+	if !has_more && bound >= 0 {
 		limit = late_reg()
 		compares = 0xEB00001F
 		add_new(compares, 0, -1, count, bound)
@@ -1201,7 +1538,7 @@ func add_pairs = (int t) {
 	}
 	add_new(compares, 0, -1, count, limit)
 	add_new_branch(0x54000000 | GE, over)
-	var i = tu_top.at(t)
+	var i = if has_more -> from else -> tu_top.at(t)
 	while i < from; i += 1 {
 		if (i_how.at(i) & (IS_BRANCH | IS_GONE)) == 0 && i_how.at(i) != 0 {
 			copy_ref(i, ref pr_refs)
@@ -1247,15 +1584,7 @@ func add_pairs = (int t) {
 				add_new(0x3D800000, D_USE | IS_ITEM, pair_reg(d), at, -1)
 			}
 			case _ {
-				const made = late_pair()
-				add_new(
-					pair_op(word),
-					D_DEF,
-					made,
-					pair_reg(n),
-					if m >= 0 -> pair_reg(m) else -> -1,
-				)
-				pr_reg.set(d - FIRST_V, made)
+				add_pair_op(i)
 			}
 		}
 	}
@@ -1418,7 +1747,7 @@ func put_turned = () {
 		if which >= 0 && tu_body.at(which) == i {
 			const to = if which + 1 < tu_first.length -> tu_first.at(which + 1) else -> tu_with.length
 			leasts.set(which, add_least(which, to))
-			if tu_kind.at(which) == TU_KEEPS {
+			if tu_kind.at(which) == TU_KEEPS || tu_kind.at(which) == TU_CARRIES {
 				keeps = which
 				var k = tu_load.at(which)
 				const last = if which + 1 < tu_load.length -> tu_load.at(which + 1) else -> kp_load.length
@@ -1427,7 +1756,12 @@ func put_turned = () {
 					const load_ = kp_load.at(k)
 					const reg = late_reg()
 					v_float.set(reg - FIRST_V, v_float.at(i_d.at(load_) - FIRST_V))
-					add_new(i_word.at(load_), i_how.at(load_), reg, i_n.at(load_), i_m.at(load_))
+					var index = i_m.at(load_)
+					if tu_kind.at(which) == TU_CARRIES {
+						index = late_reg()
+						add_new(0xD1000400, D_DEF, index, tu_reg.at(which), -1)
+					}
+					add_new(i_word.at(load_), i_how.at(load_), reg, i_n.at(load_), index)
 					kp_reg.set(k, reg)
 				}
 			}
@@ -1436,6 +1770,14 @@ func put_turned = () {
 			bodies.set(which, label)
 		}
 		if which >= 0 && tu_end.at(which) == i {
+			if keeps == which && tu_kind.at(which) == TU_CARRIES {
+				var k = tu_load.at(which)
+				const last = if which + 1 < tu_load.length -> tu_load.at(which + 1) else -> kp_load.length
+				while k < last; k += 1 {
+					add_new(0, D_DEF | IS_MOVE, kp_reg.at(k), i_d.at(kp_from.at(k)), -1)
+				}
+				keeps = -1
+			}
 			const from = tu_first.at(which)
 			const least = leasts.at(which)
 			if least >= 0 {
@@ -1514,15 +1856,24 @@ func put_turned = () {
 	kept_reg.cut(kept_)
 	kept_from.cut(kept_)
 	kept_to.cut(kept_)
-	i = first_call
+	take_new_order()
+	up_skip.cut(0)
+	up_skip.fill_to(i_word.length + 1)
+	i = 0
+	while i + 1 < skips.length; i += 2 {
+		up_skip.set(skips.at(i), skips.at(i + 1))
+	}
+}
+
+/** The function is what was written anew; `up_new` has where each instruction went. **/
+func take_new_order = () {
+	var i = first_call
 	while i < call_at.length; i += 1 {
 		call_at.set(i, up_new.at(call_at.at(i)))
 	}
 	i = first_ref
 	while i < ref_at.length; i += 1 {
-		if ref_kind.at(i) != REF_NONE {
-			ref_at.set(i, up_new.at(ref_at.at(i)))
-		}
+		ref_at.set(i, up_new.at(ref_at.at(i)))
 	}
 	i = 0
 	while i < pr_refs.length; i += 3 {
@@ -1540,12 +1891,6 @@ func put_turned = () {
 	copy_back(ref up_more, ref i_more)
 	copy_back(ref up_fix_at, ref fix_at)
 	copy_back(ref up_fix_label, ref fix_label)
-	up_skip.cut(0)
-	up_skip.fill_to(i_word.length + 1)
-	i = 0
-	while i + 1 < skips.length; i += 2 {
-		up_skip.set(skips.at(i), skips.at(i + 1))
-	}
 }
 
 func is_new_body = (Vec bodies, int label, out bool) {

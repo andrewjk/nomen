@@ -618,3 +618,13 @@ and arrays of a fixed length are only covered by programs written by hand (`comp
 
 `nomen check --fix` and the editor no longer offer to declare a change that an error names (``Declare `out: self.count += 1` ``,
 for `changes_length_undeclared`), to declare `out T` or `ref out T`, or to remove a field set that isn't needed.
+
+## A bound is forgotten after six `if`s in a turn
+
+With `while i < a.length && i < b.length && i < to.length`, and seven `if a.at(i) … b.at(i) { to.set(i, …) }` in a row, the last
+`to.set` is refused: "Not known: i < to.length". The facts about `a` and `b` are still listed. Six are fine.
+
+## `test_reading_discarding_succeeding_or_cancelling_never_reports` fails now and then
+
+About once in 75 runs it prints `7` without `done`. `var _ = Thread(save(0)).start()` has an error that nobody reads, and the thread
+may stop the program before the rest of it has run.

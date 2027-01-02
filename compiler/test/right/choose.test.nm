@@ -1,0 +1,275 @@
+import System
+import System::Test
+
+// With `--release` a short `if` in a loop is done without a branch, and what a turn has of an item can be kept for the
+// next. These have to print the same either way (`npm test -- --release`).
+
+pub func test_ifs_on_floats_choose_as_the_branch_did = (ref Tester t) {
+	func bounce = (ref List<float> x, ref List<float> v) {
+		var i = 0
+		while i < x.length && i < v.length; i += 1 {
+			x.set(i, x.at(i) + v.at(i) * 0.5)
+			if x.at(i) < 0.0 || x.at(i) > 1.0 {
+				v.set(i, 0.0 - v.at(i))
+			}
+			if x.at(i) < 0.0 {
+				x.set(i, 0.0)
+				v.set(i, v.at(i) * 2.0)
+			}
+		}
+	}
+
+	func count_nan = (List<float> a, out int) {
+		var count = 0
+		for i of 0..a.length {
+			if a.at(i) != a.at(i) {
+				count += 1
+			}
+		}
+		return count
+	}
+
+	func main = () {
+		var x = List<float>()
+		var v = List<float>()
+		const zero = 0.0
+		for i of 0..9 {
+			x.push(if i == 3 -> zero / zero else -> (i as float) * 0.25 - 0.5)
+			v.push(if i == 6 -> zero / zero else -> (i as float) * 0.5 - 2.0)
+		}
+		bounce(ref x, ref v)
+		bounce(ref x, ref v)
+		var i = 0
+		while i < x.length && i < v.length; i += 1 {
+			if x.at(i) == x.at(i) && v.at(i) == v.at(i) {
+				Console.write("\{x.at(i)}/\{v.at(i)} ")
+			}
+		}
+		Console.write("\{count_nan(x)} \{count_nan(v)}")
+	}
+
+	main()
+	t.expect_output("2.0/-4.0 1.5/-3.0 1.0/2.0 0.5/0.0 1.25/-0.5 1.25/1.5 1.5/2.0 2 1")
+}
+
+pub func test_each_comparison_of_floats_chooses_with_nan = (ref Tester t) {
+	func codes = (float[] a, float[] b, ref List<float> to) {
+		var i = 0
+		while i < a.length && i < b.length && i < to.length; i += 1 {
+			to.set(i, 0.0)
+			if a.at(i) < b.at(i) {
+				to.set(i, 1.0)
+			}
+			if a.at(i) <= b.at(i) {
+				to.set(i, to.at(i) + 2.0)
+			}
+			if a.at(i) > b.at(i) {
+				to.set(i, to.at(i) + 4.0)
+			}
+			if a.at(i) >= b.at(i) {
+				to.set(i, to.at(i) + 8.0)
+			}
+		}
+		i = 0
+		while i < a.length && i < b.length && i < to.length; i += 1 {
+			if a.at(i) == b.at(i) {
+				to.set(i, to.at(i) + 16.0)
+			}
+			if a.at(i) != b.at(i) {
+				to.set(i, to.at(i) + 32.0)
+			}
+			if !(a.at(i) < b.at(i)) {
+				to.set(i, to.at(i) + 64.0)
+			}
+			if !(a.at(i) >= b.at(i)) {
+				to.set(i, to.at(i) + 128.0)
+			}
+		}
+	}
+
+	func main = () {
+		const zero = 0.0
+		const nan = zero / zero
+		const a = [1.0, 2.0, 2.0, nan, 1.0, nan, 0.0]
+		const b = [2.0, 1.0, 2.0, 1.0, nan, nan, -0.0]
+		var to = List<float>()
+		for i of 0..7 {
+			to.push(9.0)
+		}
+		codes(a, b, ref to)
+		for i of 0..to.length {
+			Console.write("\{to.at(i)} ")
+		}
+	}
+
+	main()
+	t.expect_output("163.0 108.0 90.0 224.0 224.0 224.0 90.0 ")
+}
+
+pub func test_an_arm_that_goes_on_after_its_store = (ref Tester t) {
+	func run = (ref List<int> a, out int) {
+		var v = 1
+		var total = 0
+		var i = 0
+		while i < a.length; i += 1 {
+			a.set(i, v)
+			if (i & 3) == 1 {
+				v = v + 5
+				a.set(i, v)
+				v = v * 3
+			}
+			total += a.at(i)
+		}
+		return total * 1000 + (v & 511)
+	}
+
+	func swap = (int[] a, out int) {
+		var low = 100
+		var high = -100
+		var i = 0
+		while i < a.length; i += 1 {
+			if a.at(i) < low {
+				const had = low
+				low = a.at(i)
+				high = had
+			}
+		}
+		return low * 1000 + high
+	}
+
+	func first_of_least = (int[] a, out int) {
+		var least = 1000
+		var at = 0
+		var i = 0
+		while i < a.length; i += 1 {
+			if a.at(i) < least {
+				least = a.at(i)
+				at = i
+			}
+		}
+		return least * 100 + at
+	}
+
+	func main = () {
+		var a = List<int>()
+		for i of 0..11 {
+			a.push(0)
+		}
+		Console.write("\{run(ref a)} ")
+		const b = [7, 9, 5, 5, 3, 8, 3]
+		Console.write("\{swap(b)} \{first_of_least(b)}")
+	}
+
+	main()
+	t.expect_output("587222 3005 304")
+}
+
+pub func test_what_is_kept_for_the_next_turn = (ref Tester t) {
+	// What was stored is what the next turn has.
+	func sums = (ref List<int> a) {
+		var i = 1
+		while i < a.length; i += 1 {
+			a.set(i, a.at(i - 1) + a.at(i))
+		}
+	}
+
+	// (A load only: what was there, not what is stored in the other.)
+	func steps = (List<int> a, ref List<int> to) {
+		var i = 1
+		while i < a.length && i < to.length; i += 1 {
+			to.set(i, a.at(i) - a.at(i - 1))
+		}
+	}
+
+	// The place that is carried is stored to after it was loaded.
+	func changed = (ref List<int> a) {
+		var i = 1
+		while i + 1 < a.length; i += 1 {
+			const had = a.at(i)
+			a.set(i, had + a.at(i - 1))
+			a.set(i + 1, a.at(i + 1) * 2)
+			a.set(i - 1, a.at(i - 1) + had)
+		}
+	}
+
+	// `i - 1` was only so before the loop.
+	func fixed = (ref List<int> a) {
+		var i = 1
+		const back = i - 1
+		while i < a.length && back < a.length; i += 1 {
+			a.set(i, a.at(i) + a.at(back))
+		}
+	}
+
+	func least_of_three = (List<int> above, ref List<int> to) {
+		var i = 1
+		while i < above.length && i < to.length; i += 1 {
+			var least = above.at(i) + 1
+			if to.at(i - 1) + 1 < least {
+				least = to.at(i - 1) + 1
+			}
+			if above.at(i - 1) + (i & 1) < least {
+				least = above.at(i - 1) + (i & 1)
+			}
+			to.set(i, least)
+		}
+	}
+
+	func greatest_and_where = (List<int> above, ref List<int> to, out int) {
+		var i = 1
+		var where_ = 0
+		while i < above.length && i < to.length; i += 1 {
+			var most = above.at(i)
+			if to.at(i - 1) - 2 > most {
+				most = to.at(i - 1) - 2
+			}
+			if above.at(i - 1) > most {
+				most = above.at(i - 1)
+				where_ = i
+			}
+			to.set(i, most)
+		}
+		return where_
+	}
+
+	func show = (List<int> a) {
+		for i of 0..a.length {
+			Console.write("\{a.at(i)},")
+		}
+		Console.write(" ")
+	}
+
+	func numbers = (int seed, out List<int>) {
+		var made = List<int>()
+		var x = seed
+		for i of 0..9 {
+			x = (x * 37 + 11) % 101
+			made.push(x)
+		}
+		return made
+	}
+
+	func main = () {
+		var a = numbers(1)
+		sums(ref a)
+		show(a)
+		var b = numbers(2)
+		steps(a, ref b)
+		show(b)
+		var c = numbers(3)
+		changed(ref c)
+		show(c)
+		var d = numbers(4)
+		fixed(ref d)
+		show(d)
+		var e = numbers(5)
+		least_of_three(d, ref e)
+		show(e)
+		var f = numbers(6)
+		Console.write("\{greatest_and_where(numbers(7), ref f)} ")
+		show(f)
+	}
+
+	main()
+	t.expect_output("48,118,194,290,318,355,422,488,517, 85,70,76,96,28,37,67,66,29, 102,260,270,460,644,808,838,838,122, 58,94,88,68,136,127,97,98,135, 95,59,60,61,62,63,64,65,66, 3 31,68,85,85,83,81,79,77,75, ")
+}

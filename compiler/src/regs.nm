@@ -43,6 +43,14 @@ pub func mark_last = (int flag) {
 	}
 }
 
+/** If the instruction that was added last loads a number of eight bytes: that is where a text is. **/
+pub func mark_text = () {
+	const i = i_how.length - 1
+	if i >= 0 && i_how.at(i) == D_DEF && (i_word.at(i) & 0xFFC00000) == 0xF9400000 {
+		i_how.set(i, D_DEF | IS_HEAD)
+	}
+}
+
 var i_word = Vec()
 var i_how = Vec()
 var i_d = Vec()
@@ -864,6 +872,10 @@ func make_better = (int exit, int frame_size) {
 		is_changed = true
 	}
 	if is_changed {
+		clean_up()
+	}
+	if for_release && goes_round() && choose() {
+		drop_stores()
 		clean_up()
 	}
 	lift_loops()

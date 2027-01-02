@@ -106,6 +106,8 @@ Memory:
   function that gives something back. Write `case x { return value }`, or `return match …`.
 - **Tests that write a program to the temp folder also read the `.nm` files one folder up.** A scratch file left in `$TMPDIR`
   made two of the language server's tests fail. Keep scratch files in a folder of their own.
+- **`quick.sh` builds with the last compiler that went well**, so running it twice doesn't build the new one with itself. Run
+  `compiler/dev/self.sh` or `npm run build` for that.
 
 ## Better fixed in the compiler
 

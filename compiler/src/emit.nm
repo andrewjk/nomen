@@ -563,7 +563,11 @@ func gen_place = (int n) {
 		case N_INDEX {
 			const object = n_a.at(n)
 			if ty_kind.at(n_type.at(object)) == TK_PTR {
+				const had = here()
 				gen(object)
+				if n_kind.at(object) == N_AS && here() > had && (n_type.at(n_a.at(object)) == TY_STRING || n_type.at(n_a.at(object)) == TY_TEXT) {
+					mark_text()
+				}
 			} else {
 				gen_addr(object)
 				load_top(TY_UINT)

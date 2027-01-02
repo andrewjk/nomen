@@ -1,0 +1,534 @@
+import System
+
+// A branch in a loop over a few instructions that only make values: make them in any case, and then take those or what was
+// there, without a branch. Which way such a branch goes often can't be foreseen, and a turn without branches can be made
+// faster in other ways (lift.nm).
+
+/** How many branches go to each place. **/
+var cz_goes = Vec()
+/** More than 0 for what is in a loop. **/
+var cz_loop = Vec()
+/** Stores that were passed, and the register that each place has the value of. **/
+var cz_store = Vec()
+var cz_value = Vec()
+/** What the instructions in hand give a new value, and the register that has it for now. **/
+var cz_had = Vec()
+var cz_new = Vec()
+/** The same for places in memory: which of `cz_store`, the store, and the register. **/
+var cz_known = Vec()
+var cz_place = Vec()
+var cz_made = Vec()
+/** The branch in hand: from where to where its instructions are, and a second branch right before them, or -1. **/
+var cz_from = 0
+var cz_to = 0
+var cz_second = -1
+
+/** More than these isn't faster than a branch. **/
+const MOST_MADE = 3
+const MOST_CHOSEN = 3
+/** With numbers and moves. **/
+const MOST_IN_ARM = 12
+/** So far is looked, with what is gone. **/
+const MOST_AWAY = 200
+
+/** The condition under which a branch is taken, or -1 if it has none. **/
+func taken_if = (int i, out int) {
+	if (i_how.at(i) & (IS_BRANCH | IS_GONE)) != IS_BRANCH {
+		return -1
+	}
+	if (i_word.at(i) & 0xFF000000) == 0x54000000 {
+		return i_word.at(i) & 15
+	}
+	const kind = zero_kind(i)
+	return if kind == 1 -> EQ else -> (if kind == 2 -> NE else -> -1)
+}
+
+/** Whether an instruction only makes a value: nothing else changes, and it can't go wrong. **/
+func only_makes = (int i, out bool) {
+	const how = i_how.at(i)
+	if (how & (D_USE | IS_CALL | IS_BRANCH | IS_END | IS_RAW)) != 0 || (how & D_DEF) == 0 || i_d.at(i) < FIRST_V {
+		return false
+	}
+	if !is_made_here(i_n.at(i)) || !is_made_here(i_m.at(i)) || !is_made_here(i_a.at(i)) {
+		return false
+	}
+	if v_float.at(i_d.at(i) - FIRST_V) == 2 {
+		return false
+	}
+	if (how & IS_MOVE) != 0 {
+		return i_n.at(i) >= FIRST_V && (is_float_reg(i_n.at(i)) == is_float_reg(i_d.at(i)) || v_defs.at(i_d.at(i) - FIRST_V) == 1)
+	}
+	if (how & (IS_NUMBER | IS_PAIR)) != 0 {
+		return true
+	}
+	const word = i_word.at(i) & 0xFFFFFFFF
+	return switch {
+		// (In memory.)
+		case ((word >> 25) & 5) == 4 -> false
+		// (It looks at the flags.)
+		case (word & 0x1FE00000) == 0x1A800000 || (word & 0xFF200C00) == 0x1E200C00 || (word & 0xFF200C00) == 0x1E200400 -> false
+		// (It sets them.)
+		case (word & 0x3F000000) == 0x2B000000 || (word & 0x3F000000) == 0x31000000 || (word & 0x7F000000) == 0x6A000000 || (word & 0x7F800000) == 0x72000000 || (word & 0x1FE00000) == 0x1A000000 -> false
+		// (It takes long: a division or a root.)
+		case (word & 0x7FE0F800) == 0x1AC00800 || (word & 0xFF20FC00) == 0x1E201800 || (word & 0xFF3FFC00) == 0x1E21C000 -> false
+		case _ -> true
+	}
+}
+
+inline func is_made_here = (int reg, out bool) => reg < 0 || reg >= FIRST_V
+
+func is_comparison = (int i, out bool) {
+	const word = i_word.at(i) & 0xFFFFFFFF
+	return i_how.at(i) == 0 && i_n.at(i) >= FIRST_V && is_made_here(i_m.at(i)) && ((word & 0xFFE0FFFF) == 0xEB00001F || (word & 0xFFC0001F) == 0xF100001F || (word & 0xFFC0001F) == 0xB100001F || word == 0x1E602000 || word == 0x1E202000)
+}
+
+/** Where the last of the stores that were passed to the same place is in `cz_store`, or -1 if that isn't known to be there
+still. **/
+func stored_before = (int i, out int) {
+	var k = cz_store.length - 1
+	while k >= 0 && !is_same_place(cz_store.at(k), i); k -= 1 {}
+	if k < 0 || cz_value.at(k) < 0 {
+		return -1
+	}
+	var later = k + 1
+	while later < cz_store.length; later += 1 {
+		if !are_apart(cz_store.at(later), i) {
+			return -1
+		}
+	}
+	return k
+}
+
+/** Whether the branch at `i` goes over instructions that can be made in any case. **/
+func can_choose = (int i, out bool) {
+	if taken_if(i) < 0 {
+		return false
+	}
+	const to = lab_pos.at(fix_label.at(fix_index(i)))
+	if to <= i || to - i > MOST_AWAY {
+		return false
+	}
+	cz_second = -1
+	cz_from = i + 1
+	cz_to = to
+	if cz_goes.at(to) == 1 {
+		// Is it `if a || b`, where this goes to what is done and the next goes over it?
+		var j = to - 1
+		while j > i && (i_how.at(j) & IS_GONE) != 0 {
+			j -= 1
+		}
+		if j > i && taken_if(j) >= 0 {
+			const out_ = lab_pos.at(fix_label.at(fix_index(j)))
+			if out_ > to && out_ - to <= MOST_AWAY {
+				cz_second = j
+				cz_from = to
+				cz_to = out_
+			}
+		}
+	}
+	cz_had.cut(0)
+	cz_known.cut(0)
+	cz_place.cut(0)
+	var made = 0
+	var k = cz_from
+	while k < cz_to; k += 1 {
+		if cz_goes.at(k) > 0 && (k > cz_from || cz_second < 0) {
+			return false
+		}
+		const how = i_how.at(k)
+		if (how & IS_GONE) != 0 {
+			continue
+		}
+		if is_jump(k) && skip_gone(k + 1) >= cz_to && lab_pos.at(fix_label.at(fix_index(k))) == cz_to {
+			// (It is right there.)
+			continue
+		}
+		if only_makes(k) {
+			const d = i_d.at(k)
+			if v_defs.at(d - FIRST_V) > 1 && !cz_had.has(d) {
+				cz_had.push(d)
+			}
+			// (What was stored has to be what it has at the end.)
+			var p = 0
+			while p < cz_place.length; p += 1 {
+				if i_d.at(cz_place.at(p)) == d {
+					return false
+				}
+			}
+			if (how & (IS_MOVE | IS_NUMBER)) == 0 {
+				made += 1
+			}
+			continue
+		}
+		// A store to where something was stored already: that again is fine.
+		if (how & (D_DEF | IS_CALL | IS_BRANCH | IS_END | IS_RAW | IS_MOVE | IS_NUMBER | IS_PAIR)) != 0 || ((i_word.at(k) >> 25) & 5) != 4 || !is_plain_reach(i_word.at(k)) || i_d.at(k) < FIRST_V {
+			return false
+		}
+		const known = stored_before(k)
+		if known < 0 || cz_known.has(known) || cz_had.has(i_n.at(k)) || cz_had.has(i_m.at(k)) {
+			return false
+		}
+		cz_known.push(known)
+		cz_place.push(k)
+	}
+	const chosen = cz_had.length + cz_known.length
+	if made > MOST_MADE || chosen == 0 || chosen > MOST_CHOSEN {
+		return false
+	}
+	// What is between two branches has to be fine in any case too, and mustn't look at what is chosen.
+	k = i + 1
+	while k < cz_second; k += 1 {
+		if cz_goes.at(k) > 0 {
+			return false
+		}
+		if (i_how.at(k) & IS_GONE) != 0 {
+			continue
+		}
+		if !is_comparison(k) && (!only_makes(k) || v_defs.at(i_d.at(k) - FIRST_V) != 1) {
+			return false
+		}
+		if cz_had.has(i_n.at(k)) || cz_had.has(i_m.at(k)) || cz_had.has(i_a.at(k)) {
+			return false
+		}
+	}
+	if (zero_kind(i) > 0 || (cz_second >= 0 && zero_kind(cz_second) > 0)) && flags_wait(cz_to) {
+		return false
+	}
+	return cz_second < 0 || zero_kind(cz_second) == 0 || !cz_had.has(i_d.at(cz_second))
+}
+
+/** Whether what comes at `from` looks at flags that were set before it. **/
+func flags_wait = (int from, out bool) {
+	var i = from
+	while i < i_word.length; i += 1 {
+		const how = i_how.at(i)
+		if (how & IS_GONE) != 0 {
+			continue
+		}
+		if (how & (IS_MOVE | IS_NUMBER | IS_PAIR)) == 0 && reads_flags(i) {
+			return true
+		}
+		if is_comparison(i) || (how & (IS_BRANCH | IS_CALL | IS_END)) != 0 {
+			return false
+		}
+	}
+	return false
+}
+
+/** The register that has the new value of `reg`, or `reg`. **/
+func newest = (int reg, out int) {
+	var k = 0
+	while k < cz_had.length; k += 1 {
+		if cz_had.at(k) == reg && cz_new.at(k) >= 0 {
+			return cz_new.at(k)
+		}
+	}
+	return reg
+}
+
+/** Whether a register for whole numbers is always 0. **/
+func is_zero_reg = (int reg, out bool) {
+	const i = if is_float_reg(reg) -> -1 else -> def_of(reg)
+	return i >= 0 && (i_how.at(i) & IS_NUMBER) != 0 && i_word.at(i) == 0 && i_more.at(i) == 0
+}
+
+func another_reg = (int like, out int) {
+	const made = late_reg()
+	v_float.set(made - FIRST_V, v_float.at(like - FIRST_V))
+	return made
+}
+
+/** `to = if condition -> one else -> other`. **/
+func add_choice = (int condition, int to, int one, int other) {
+	const word = if is_float_reg(to) -> 0x1E600C00 else -> 0x9A800000
+	add_new(word | (condition << 12), D_DEF, to, one, other)
+}
+
+/** For a branch that looks at a register itself. **/
+func add_compare_zero = (int i) {
+	if zero_kind(i) > 0 {
+		add_new(0xF100001F, 0, -1, i_d.at(i), -1)
+	}
+}
+
+/** Take the new values if `condition` holds: first those that are stored, as what was there may be in a register that changes. **/
+func add_choices = (int condition, bool is_first) {
+	var k = 0
+	while k < cz_known.length; k += 1 {
+		const made = another_reg(i_d.at(cz_place.at(k)))
+		const had = if is_first -> cz_value.at(cz_known.at(k)) else -> cz_made.at(k)
+		add_choice(condition, made, newest(i_d.at(cz_place.at(k))), had)
+		if is_first {
+			cz_made.push(made)
+		} else {
+			cz_made.set(k, made)
+		}
+	}
+	k = 0
+	while k < cz_had.length; k += 1 {
+		add_choice(condition, cz_had.at(k), cz_new.at(k), cz_had.at(k))
+	}
+}
+
+/** Write what `can_choose` found without a branch. **/
+func write_choice = (int i) {
+	cz_new.cut(0)
+	cz_made.cut(0)
+	var k = 0
+	while k < cz_had.length; k += 1 {
+		cz_new.push(-1)
+	}
+	k = cz_from
+	while k < cz_to; k += 1 {
+		if (i_how.at(k) & IS_GONE) != 0 || (i_how.at(k) & D_DEF) == 0 {
+			continue
+		}
+		up_new.set(k, up_word.length)
+		const d = i_d.at(k)
+		var to = d
+		if cz_had.has(d) {
+			to = another_reg(d)
+		}
+		if (i_how.at(k) & IS_MOVE) != 0 && is_float_reg(d) && is_zero_reg(i_n.at(k)) {
+			add_new(0x2F00E400, D_DEF, to, -1, -1)
+		} else {
+			add_new(
+				i_word.at(k),
+				i_how.at(k),
+				to,
+				newest(i_n.at(k)),
+				newest(i_m.at(k)),
+			)
+			up_a.set(up_a.length - 1, newest(i_a.at(k)))
+			up_more.set(up_more.length - 1, i_more.at(k))
+		}
+		if to != d {
+			var h = 0
+			while cz_had.at(h) != d; h += 1 {}
+			cz_new.set(h, to)
+		}
+	}
+	add_compare_zero(i)
+	const taken = taken_if(i)
+	if cz_second < 0 {
+		add_choices(taken ^ 1, true)
+	} else {
+		add_choices(taken, true)
+		k = i + 1
+		while k < cz_second; k += 1 {
+			if (i_how.at(k) & IS_GONE) == 0 {
+				up_new.set(k, up_word.length)
+				copy_one(k)
+			}
+		}
+		add_compare_zero(cz_second)
+		add_choices(taken_if(cz_second) ^ 1, false)
+	}
+	k = 0
+	while k < cz_known.length; k += 1 {
+		const at = cz_place.at(k)
+		add_new(i_word.at(at), i_how.at(at), cz_made.at(k), i_n.at(at), i_m.at(at))
+		cz_value.set(cz_known.at(k), cz_made.at(k))
+	}
+	k = 0
+	while k < cz_had.length; k += 1 {
+		forget_stored_of(cz_had.at(k))
+	}
+}
+
+/** Forget the first `count` stores. **/
+func drop_stores_before = (int count) {
+	var k = count
+	while k < cz_store.length; k += 1 {
+		cz_store.set(k - count, cz_store.at(k))
+		cz_value.set(k - count, cz_value.at(k))
+	}
+	cz_store.cut(cz_store.length - count)
+	cz_value.cut(cz_value.length - count)
+}
+
+/** A register gets another value. **/
+func forget_stored_of = (int reg) {
+	var k = cz_store.length - 1
+	while k >= 0; k -= 1 {
+		const at = cz_store.at(k)
+		if i_n.at(at) == reg || i_m.at(at) == reg {
+			// (Where that is can't be compared any more.)
+			drop_stores_before(k + 1)
+			return
+		}
+		if cz_value.at(k) == reg {
+			cz_value.set(k, -1)
+		}
+	}
+}
+
+/** What is known to be stored after an instruction that stays as it is. **/
+func note_store_here = (int i) {
+	const how = i_how.at(i)
+	if (how & IS_GONE) != 0 {
+		return
+	}
+	if (how & (IS_CALL | IS_RAW | IS_END)) != 0 {
+		cz_store.cut(0)
+		cz_value.cut(0)
+		return
+	}
+	const d = i_d.at(i)
+	if (how & D_DEF) != 0 && d >= FIRST_V && v_defs.at(d - FIRST_V) > 1 {
+		forget_stored_of(d)
+	}
+	if (how & (IS_BRANCH | IS_MOVE | IS_NUMBER | IS_PAIR)) != 0 || ((i_word.at(i) >> 25) & 5) != 4 {
+		return
+	}
+	if !is_plain_reach(i_word.at(i)) {
+		cz_store.cut(0)
+		cz_value.cut(0)
+		return
+	}
+	if (how & D_DEF) != 0 {
+		return
+	}
+	if i_n.at(i) < FIRST_V || !is_made_here(i_m.at(i)) {
+		cz_store.cut(0)
+		cz_value.cut(0)
+		return
+	}
+	if cz_store.length == 16 {
+		drop_stores_before(1)
+	}
+	cz_store.push(i)
+	cz_value.push(if d >= FIRST_V -> d else -> -1)
+}
+
+/** A first look, at little cost: whether what a branch goes over may be little enough. **/
+func may_choose = (int i, out bool) {
+	if taken_if(i) < 0 {
+		return false
+	}
+	const to = lab_pos.at(fix_label.at(fix_index(i)))
+	if to <= i || to - i > MOST_AWAY {
+		return false
+	}
+	var some = 0
+	var k = i + 1
+	while k < to; k += 1 {
+		const how = i_how.at(k)
+		if (how & IS_GONE) != 0 {
+			continue
+		}
+		some += 1
+		if some > MOST_IN_ARM || (how & (IS_CALL | IS_RAW | IS_END)) != 0 {
+			return false
+		}
+	}
+	return true
+}
+
+/** Copy an instruction that stays as it is, and where it goes to. **/
+func copy_with_fix = (int i) {
+	up_new.set(i, up_word.length)
+	if (i_how.at(i) & (IS_BRANCH | IS_GONE)) == IS_BRANCH {
+		up_fix_at.push(up_word.length)
+		up_fix_label.push(fix_label.at(fix_index(i)))
+	}
+	copy_one(i)
+}
+
+/** Gives whether anything changed. **/
+func choose = (out bool) {
+	const count = i_word.length
+	cz_goes.cut(0)
+	cz_goes.fill_to(count + 1)
+	cz_loop.cut(0)
+	cz_loop.fill_to(count + 2)
+	var f = 0
+	while f < fix_at.length; f += 1 {
+		const at = fix_at.at(f)
+		const to = lab_pos.at(fix_label.at(f))
+		if at < 0 || to < 0 {
+			return false
+		}
+		cz_goes.set(to, cz_goes.at(to) + 1)
+		if to <= at {
+			cz_loop.set(to, cz_loop.at(to) + 1)
+			cz_loop.set(at + 1, cz_loop.at(at + 1) - 1)
+		}
+	}
+	var loops = 0
+	var i = 0
+	var may = false
+	while i < count && !may; i += 1 {
+		loops += cz_loop.at(i)
+		may = loops > 0 && (i_how.at(i) & IS_BRANCH) != 0 && may_choose(i)
+	}
+	if !may {
+		return false
+	}
+	count_defs()
+	cz_store.cut(0)
+	cz_value.cut(0)
+	var any = false
+	loops = 0
+	i = 0
+	while i < count; i += 1 {
+		loops += cz_loop.at(i)
+		if cz_goes.at(i) > 0 {
+			cz_store.cut(0)
+			cz_value.cut(0)
+		}
+		if loops > 0 && (i_how.at(i) & IS_BRANCH) != 0 && can_choose(i) {
+			if !any {
+				// (Nothing was copied until now.)
+				any = true
+				pr_refs.cut(0)
+				lines_apart()
+				up_new.cut(0)
+				up_new.fill_to(count + 1)
+				up_fix_at.cut(0)
+				up_fix_label.cut(0)
+				var k = 0
+				while k < i; k += 1 {
+					copy_with_fix(k)
+				}
+			}
+			up_new.set(i, up_word.length)
+			// (Nothing goes to those any more.)
+			const to = lab_pos.at(fix_label.at(fix_index(i)))
+			cz_goes.set(to, cz_goes.at(to) - 1)
+			if cz_second >= 0 {
+				cz_goes.set(cz_to, cz_goes.at(cz_to) - 1)
+			}
+			var k = i + 1
+			while k < cz_to; k += 1 {
+				up_new.set(k, up_word.length)
+				loops += cz_loop.at(k)
+				if is_jump(k) {
+					cz_goes.set(cz_to, cz_goes.at(cz_to) - 1)
+				}
+			}
+			write_choice(i)
+			i = cz_to - 1
+			continue
+		}
+		if loops > 0 {
+			note_store_here(i)
+		}
+		if any {
+			copy_with_fix(i)
+		}
+	}
+	if !any {
+		return false
+	}
+	up_new.set(count, up_word.length)
+	i = 0
+	while i < lab_pos.length; i += 1 {
+		const at = lab_pos.at(i)
+		if at >= 0 && at <= count {
+			lab_pos.set(i, up_new.at(at))
+		}
+	}
+	take_new_order()
+	return true
+}
