@@ -205,14 +205,6 @@ internal func fast_find = (uint64 text, int length, int byte, int from, out int)
 	}
 	const left = length - at
 	if left < 8 {
-		if left > 0 && length >= 8 {
-			// (The end of the last eight, moved down. The zeros that come in at the top are found too, after the rest.)
-			const last = ((text + (length - 8) as uint64) as ptr uint64)[0]
-			const word = (last ^ pattern) >> ((8 - left) * 8)
-			const hits = (word - ones) & (word ^ 0xFFFFFFFFFFFFFFFF as uint64) & (ones << 7)
-			const by = asm_ctz(hits) >> 3
-			return if by < left -> at + by else -> -1
-		}
 		while at < length; at += 1 {
 			if (text as ptr uint8)[at] as int == byte {
 				return at
